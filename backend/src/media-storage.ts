@@ -53,13 +53,23 @@ function s3() {
 
 export async function applyBucketCors() {
   const config = requireB2();
+  const allowedOrigins = ["*"];
+  try {
+    const origin = new URL(env.FRONTEND_ORIGIN).origin;
+    if (!allowedOrigins.includes(origin)) {
+      allowedOrigins.push(origin);
+    }
+  } catch {
+    // ignore invalid frontend origin
+  }
+
   await s3().send(
     new PutBucketCorsCommand({
       Bucket: config.bucket,
       CORSConfiguration: {
         CORSRules: [
           {
-            AllowedOrigins: [new URL(env.FRONTEND_ORIGIN).origin],
+            AllowedOrigins: allowedOrigins,
             AllowedMethods: ["GET", "PUT", "HEAD"],
             AllowedHeaders: ["*"],
             ExposeHeaders: ["ETag", "Content-Length"],

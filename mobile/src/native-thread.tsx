@@ -4,7 +4,9 @@ import {
   ActivityIndicator,
   AppState,
   FlatList,
+  Image,
   Keyboard,
+  Modal,
   Platform,
   Pressable,
   StyleSheet,
@@ -15,6 +17,7 @@ import {
   type NativeSyntheticEvent,
 } from "react-native";
 import * as Haptics from "expo-haptics";
+import * as ImagePicker from "expo-image-picker";
 import type { LocalMessage } from "../../frontend/lib/crypto/types";
 import { b64ToBytes } from "../../frontend/lib/crypto/bytes";
 import { openGroupRecord, sealGroupRecord } from "../../frontend/lib/crypto/group-store";
@@ -50,6 +53,18 @@ import {
 } from "../../frontend/lib/idb";
 import { api, setApiCookie, type Conversation } from "./api";
 import { ActionButton, C, Input, Notice } from "./ui";
+import {
+  decryptPhotoBytes,
+  downloadBinary,
+  encryptPhotoFile,
+  parseAlbumPayload,
+  parseImagePayload,
+  photoDataUri,
+  uploadBinary,
+  type AlbumPayload,
+  type EncryptedPhoto,
+  type ImagePayload,
+} from "./media";
 
 type Props = { conversation: Conversation; cookie: string };
 
@@ -111,6 +126,10 @@ export function NativeThread({ conversation, cookie }: Props) {
   const [groupStatus, setGroupStatus] = useState<GroupStatus | null>(null);
   const [loadingEarlier, setLoadingEarlier] = useState(false);
   const [hasEarlier, setHasEarlier] = useState(false);
+  const [imagePicker, setImagePicker] = useState<{ uri: string; mime: string; base64?: string | null } | null>(null);
+  const [uploadingPhoto, setUploadingPhoto] = useState(false);
+  const [photoError, setPhotoError] = useState("");
+  const [viewingPhoto, setViewingPhoto] = useState<{ uri: string; caption?: string } | null>(null);
   const listRef = useRef<FlatList<LocalMessage>>(null);
   const autoScroll = useRef(true);
   const refreshInFlight = useRef(false);
@@ -411,6 +430,87 @@ export function NativeThread({ conversation, cookie }: Props) {
     }
   }
 
+  async function handleImagePick() {
+    const permission = await ImagePicker.getMediaLibraryPermissionsAsync();
+    if (!permission.granted) {
+      const request = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (!request.granted) {
+        setPhotoError("Photo library access is required to send photos.");
+        return;
+      }
+    }
+    setPhotoError("");
+    const result = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ImagePicker.MediaTypeOptions.Images,
+      allowsMultipleSelection: false,
+      quality: 0.85,
+      base64: true,
+    });
+    if (result.canceled || !result.assets[0]) return;
+    const asset = result.assets[0];
+    setImagePicker({
+      uri: asset.uri,
+      mime: asset.mimeType || "image/jpeg",
+      base64: asset.base64,
+    });
+  }
+
+  async function sendPhoto() {
+    const pick = imagePicker;
+    if (!pick) return;
+    setUploadingPhoto(true);
+    setPhotoError("");
+    try {
+      const encrypted = await encryptPhotoFile(pick);
+      const { mediaId, uploadUrl, headers } = await api.mediaUpload(
+        conversation.id,
+        encrypted.ciphertext.byteLength,
+        "photo",
+      );
+      await uploadBinary(uploadUrl, encrypted.ciphertext, headers);
+      const payload: string = `PM1IMG:${JSON.stringify({
+        id: mediaId,
+        k: encrypted.key,
+        n: encrypted.nonce,
+        mime: encrypted.mime,
+        bytes: encrypted.ciphertext.byteLength,
+      })}`;
+      const encryptedPayload = await encryptOutgoing(conversation.id, payload);
+      if (conversation.type === "DIRECT") {
+        const queued: PendingDirectSend = {
+          id: encryptedPayload.logicalMessageId,
+          conversationId: conversation.id,
+          plaintext: payload,
+          createdAt: new Date().toISOString(),
+          payload: encryptedPayload,
+        };
+        await savePendingDirectSend(queued);
+        setPendingSends((current) => [...current.filter((item) => item.id !== queued.id), queued]);
+        await sendPending(queued);
+      } else {
+        const userId = currentUserId();
+        const vaultKey = currentVaultKey();
+        if (!userId || !vaultKey) throw new Error("Unlock this device to send group messages.");
+        const sealed = await loadSealedGroup(userId, conversation.id);
+        if (!sealed) throw new Error("This device is waiting for an existing group member to add it.");
+        const record = await openGroupRecord(vaultKey, userId, conversation.id, sealed);
+        if (!record.session) throw new Error("This device is waiting for an existing group member to add it.");
+        const queued = await queueGroupMessage(record, payload);
+        await saveSealedGroup(userId, conversation.id, await sealGroupRecord(vaultKey, userId, conversation.id, queued));
+      }
+      setImagePicker(null);
+      setDraft("");
+      await refreshLocal();
+      autoScroll.current = true;
+      listRef.current?.scrollToEnd({ animated: true });
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => undefined);
+    } catch (error) {
+      setPhotoError(error instanceof Error ? error.message : "Could not send this photo.");
+    } finally {
+      setUploadingPhoto(false);
+    }
+  }
+
   async function loadEarlier() {
     const oldest = messages[0];
     if (!oldest || loadingEarlier) return;
@@ -507,10 +607,28 @@ export function NativeThread({ conversation, cookie }: Props) {
         <Text style={styles.earlierText}>{loadingEarlier ? "Loading earlier messages" : "Load earlier messages"}</Text>
       </Pressable> : undefined}
       ListEmptyComponent={<View style={styles.emptyMessages}><View style={styles.emptyIcon}><Ionicons name="chatbubble-ellipses-outline" size={21} color={C.purple} /></View><Text style={styles.emptyTitle}>A fresh start</Text><Text style={styles.emptyCopy}>Messages are private to the people in this conversation. Send the first note when you're ready.</Text></View>}
-      renderItem={({ item }) => <MessageBubble message={item} conversation={conversation} pending={pendingSends.some((send) => send.id === item.id)} />}
+      renderItem={({ item }) => <MessageBubble message={item} conversation={conversation} pending={pendingSends.some((send) => send.id === item.id)} onPhotoPress={(uri, caption) => setViewingPhoto({ uri, caption })} />}
     />
     {conversation.type === "GROUP" && groupStatus && !groupStatus.joined ? null : <View style={styles.composerWrap}>
       <View style={styles.composer}>
+        {!!imagePicker && (
+          <View style={styles.photoPreview}>
+            <Image source={{ uri: imagePicker.uri }} style={styles.photoPreviewImage} />
+            <Pressable onPress={() => setImagePicker(null)} style={styles.photoPreviewRemove}>
+              <Ionicons name="close-outline" size={16} color="white" />
+            </Pressable>
+            {uploadingPhoto && <ActivityIndicator size="small" color="white" style={styles.photoUploadSpinner} />}
+          </View>
+        )}
+        {!imagePicker && (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Pick a photo"
+            onPress={() => void handleImagePick()}
+            style={styles.photoButton}>
+            <Ionicons name="image-outline" size={20} color={C.purple} />
+          </Pressable>
+        )}
         <TextInput
           value={draft}
           onChangeText={setDraft}
@@ -518,7 +636,7 @@ export function NativeThread({ conversation, cookie }: Props) {
           placeholderTextColor={C.faint}
           multiline
           maxLength={8000}
-          editable={!sending}
+          editable={!sending && !uploadingPhoto}
           textAlignVertical="center"
           style={styles.composerInput}
           accessibilityLabel="Message"
@@ -526,26 +644,167 @@ export function NativeThread({ conversation, cookie }: Props) {
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="Send message"
-          disabled={!draft.trim() || sending}
-          onPress={() => void send()}
-          style={[styles.sendButton, (!draft.trim() || sending) && styles.sendDisabled]}
+          disabled={((!draft.trim() && !imagePicker) || sending || uploadingPhoto)}
+          onPress={() => { if (imagePicker) void sendPhoto(); else void send(); }}
+          style={[styles.sendButton, ((!draft.trim() && !imagePicker) || sending || uploadingPhoto) && styles.sendDisabled]}
         >
-          {sending ? <ActivityIndicator color="white" size="small" /> : <Ionicons name="arrow-up" size={20} color="white" />}
+          {uploadingPhoto ? <ActivityIndicator color="white" size="small" /> : sending ? <ActivityIndicator color="white" size="small" /> : <Ionicons name="arrow-up" size={20} color="white" />}
         </Pressable>
       </View>
       <View style={styles.composerFooter}><Ionicons name="lock-closed" size={12} color={C.green} /><Text style={styles.composerFooterText}>End-to-end encrypted</Text><Text style={styles.charCount}>{draft.length}/8000</Text></View>
+      {!!photoError && <View style={styles.composerFooter}><Text style={styles.photoErrorText}>{photoError}</Text></View>}
     </View>}
+    {viewingPhoto && (
+      <Modal visible transparent onRequestClose={() => setViewingPhoto(null)}>
+        <Pressable style={StyleSheet.absoluteFill} onPress={() => setViewingPhoto(null)} accessibilityLabel="Close photo" />
+        <View style={styles.photoViewer}>
+          <Image source={{ uri: viewingPhoto.uri }} style={styles.photoViewerImage} />
+          {viewingPhoto.caption && <Text style={styles.photoViewerCaption}>{viewingPhoto.caption}</Text>}
+          <Pressable onPress={() => setViewingPhoto(null)} style={styles.photoViewerClose}>
+            <Ionicons name="close-outline" size={24} color="white" />
+          </Pressable>
+        </View>
+      </Modal>
+    )}
   </View>;
 }
 
-function MessageBubble({ message, conversation, pending }: { message: LocalMessage; conversation: Conversation; pending: boolean }) {
-  const sender = message.fromMe
-    ? "You"
-    : conversation.type === "DIRECT"
-      ? conversation.peer?.displayName || conversation.peer?.username || "Member"
-      : conversation.members?.find((member) => member.userId === message.senderUserId)?.displayName
-        || conversation.members?.find((member) => member.userId === message.senderUserId)?.username
-        || "Member";
+function PhotoMessage({ message, conversation, onPhotoPress }: { message: LocalMessage; conversation: Conversation; onPhotoPress: (uri: string, caption?: string) => void }) {
+  const [imageUri, setImageUri] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const payload = parseImagePayload(message.plaintext);
+    if (!payload) return;
+    setLoading(true);
+    setError(null);
+    let active = true;
+    (async () => {
+      try {
+        const { downloadUrl } = await api.mediaDownload(conversation.id, payload.id);
+        const ciphertext = await downloadBinary(downloadUrl);
+        if (ciphertext.byteLength !== payload.bytes) {
+          throw new Error("The downloaded photo has an invalid size.");
+        }
+        const plaintext = await decryptPhotoBytes(ciphertext, payload.k, payload.n, payload.mime);
+        const uri = photoDataUri(plaintext, payload.mime);
+        if (active) setImageUri(uri);
+      } catch (caught) {
+        if (active) setError(caught instanceof Error ? caught.message : "This photo could not be opened.");
+      } finally {
+        if (active) setLoading(false);
+      }
+    })();
+    return () => { active = false; };
+  }, [message.plaintext, conversation.id]);
+
+  const payload = parseImagePayload(message.plaintext);
+  if (!payload) return null;
+
+  return (
+    <View style={[styles.messageRow, message.fromMe ? styles.messageRowMine : styles.messageRowPeer]}>
+      <View style={[styles.messageBubble, message.fromMe ? styles.messageBubbleMine : styles.messageBubblePeer, { padding: 4 }]}>
+        {conversation.type === "GROUP" && !message.fromMe && <Text style={[styles.senderName, { paddingHorizontal: 9, paddingTop: 6 }]}>{senderName(message, conversation)}</Text>}
+        {loading ? (
+          <View style={styles.photoLoading}><ActivityIndicator size="small" color={C.purple} /><Text style={styles.photoLoadingText}>Loading photo…</Text></View>
+        ) : error ? (
+          <Text style={[styles.photoError, message.fromMe && styles.messageTextMine]}>{error}</Text>
+        ) : imageUri ? (
+          <Pressable onPress={() => onPhotoPress(imageUri, payload.caption)}>
+            <Image source={{ uri: imageUri }} style={styles.photoBubbleImage} resizeMode="cover" />
+          </Pressable>
+        ) : null}
+        {payload.caption && <Text numberOfLines={2} style={[styles.photoCaption, { paddingHorizontal: 9, paddingBottom: 6 }]}>{payload.caption}</Text>}
+      </View>
+      <View style={styles.messageMeta}>
+        <Text style={[styles.messageTime, message.fromMe && styles.messageTimeMine]}>
+          {new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" }).format(new Date(message.createdAt))}
+        </Text>
+        {message.fromMe && <Ionicons name="checkmark-done" size={13} color="#DCD2ED" />}
+      </View>
+    </View>
+  );
+}
+
+function AlbumMessage({ message, conversation, onPhotoPress }: { message: LocalMessage; conversation: Conversation; onPhotoPress: (uri: string, caption?: string) => void }) {
+  const album = parseAlbumPayload(message.plaintext);
+  if (!album) return null;
+
+  return (
+    <View style={[styles.messageRow, message.fromMe ? styles.messageRowMine : styles.messageRowPeer]}>
+      <View style={[styles.messageBubble, message.fromMe ? styles.messageBubbleMine : styles.messageBubblePeer, { padding: 6, maxWidth: "88%" }]}>
+        {conversation.type === "GROUP" && !message.fromMe && <Text style={[styles.senderName, { paddingHorizontal: 6, paddingTop: 4 }]}>{senderName(message, conversation)}</Text>}
+        <View style={styles.albumGrid}>
+          {album.items.map((item, idx) => (
+            <AlbumItemView key={item.id || idx} item={item} conversationId={conversation.id} onPhotoPress={onPhotoPress} />
+          ))}
+        </View>
+        {album.caption && <Text numberOfLines={3} style={[styles.photoCaption, { paddingHorizontal: 6, paddingBottom: 4 }]}>{album.caption}</Text>}
+      </View>
+      <View style={styles.messageMeta}>
+        <Text style={[styles.messageTime, message.fromMe && styles.messageTimeMine]}>
+          {new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" }).format(new Date(message.createdAt))}
+        </Text>
+        {message.fromMe && <Ionicons name="checkmark-done" size={13} color="#DCD2ED" />}
+      </View>
+    </View>
+  );
+}
+
+function AlbumItemView({ item, conversationId, onPhotoPress }: { item: ImagePayload; conversationId: string; onPhotoPress: (uri: string, caption?: string) => void }) {
+  const [imageUri, setImageUri] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    setLoading(true);
+    (async () => {
+      try {
+        const { downloadUrl } = await api.mediaDownload(conversationId, item.id);
+        const ciphertext = await downloadBinary(downloadUrl);
+        const plaintext = await decryptPhotoBytes(ciphertext, item.k, item.n, item.mime);
+        const uri = photoDataUri(plaintext, item.mime);
+        if (active) setImageUri(uri);
+      } catch (caught) {
+        if (active) setError(caught instanceof Error ? caught.message : "Error");
+      } finally {
+        if (active) setLoading(false);
+      }
+    })();
+    return () => { active = false; };
+  }, [conversationId, item.id]);
+
+  if (loading) {
+    return <View style={styles.albumItemPlaceholder}><ActivityIndicator size="small" color={C.purple} /></View>;
+  }
+  if (error || !imageUri) {
+    return <View style={styles.albumItemPlaceholder}><Ionicons name="image-outline" size={24} color={C.muted} /></View>;
+  }
+  return (
+    <Pressable onPress={() => onPhotoPress(imageUri, item.caption)}>
+      <Image source={{ uri: imageUri }} style={styles.albumItemImage} resizeMode="cover" />
+    </Pressable>
+  );
+}
+
+function senderName(message: LocalMessage, conversation: Conversation): string {
+  if (message.fromMe) return "You";
+  if (conversation.type === "DIRECT") {
+    return conversation.peer?.displayName || conversation.peer?.username || "Member";
+  }
+  return conversation.members?.find((member) => member.userId === message.senderUserId)?.displayName
+    || conversation.members?.find((member) => member.userId === message.senderUserId)?.username
+    || "Member";
+}
+
+function MessageBubble({ message, conversation, pending, onPhotoPress }: { message: LocalMessage; conversation: Conversation; pending: boolean; onPhotoPress: (uri: string, caption?: string) => void }) {
+  const imgPayload = parseImagePayload(message.plaintext);
+  if (imgPayload) return <PhotoMessage message={message} conversation={conversation} onPhotoPress={onPhotoPress} />;
+  const albumPayload = parseAlbumPayload(message.plaintext);
+  if (albumPayload) return <AlbumMessage message={message} conversation={conversation} onPhotoPress={onPhotoPress} />;
+  const sender = senderName(message, conversation);
   const time = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" }).format(new Date(message.createdAt));
   return <View style={[styles.messageRow, message.fromMe ? styles.messageRowMine : styles.messageRowPeer]}>
     <View style={[styles.messageBubble, message.fromMe ? styles.messageBubbleMine : styles.messageBubblePeer]}>
@@ -593,11 +852,29 @@ const styles = StyleSheet.create({
   messageTime: { color: C.faint, fontSize: 10 },
   messageTimeMine: { color: "#DDD5EB" },
   composerWrap: { paddingTop: 9, paddingHorizontal: 12, paddingBottom: 9, backgroundColor: C.paper, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: C.line },
-  composer: { minHeight: 48, maxHeight: 125, borderRadius: 18, backgroundColor: C.bg, borderWidth: 1, borderColor: C.line, paddingLeft: 15, paddingRight: 6, flexDirection: "row", alignItems: "flex-end", gap: 8 },
+  composer: { minHeight: 48, maxHeight: 125, borderRadius: 18, backgroundColor: C.bg, borderWidth: 1, borderColor: C.line, paddingLeft: 15, paddingRight: 6, flexDirection: "row", alignItems: "flex-end", gap: 8, position: "relative" },
   composerInput: { flex: 1, minHeight: 44, maxHeight: 120, paddingTop: 12, paddingBottom: 11, color: C.ink, fontSize: 15, lineHeight: 20 },
   sendButton: { width: 36, height: 36, borderRadius: 13, marginBottom: 5, backgroundColor: C.purple, alignItems: "center", justifyContent: "center" },
   sendDisabled: { opacity: 0.42 },
   composerFooter: { flexDirection: "row", alignItems: "center", gap: 5, paddingHorizontal: 5, paddingTop: 6 },
   composerFooterText: { color: C.muted, fontSize: 10 },
   charCount: { color: C.faint, fontSize: 10, marginLeft: "auto" },
+  photoPreview: { position: "absolute", left: 10, top: 10, width: 56, height: 56, borderRadius: 12, overflow: "hidden", backgroundColor: C.line },
+  photoPreviewImage: { width: 56, height: 56 },
+  photoPreviewRemove: { position: "absolute", top: 2, right: 2, width: 20, height: 20, borderRadius: 10, backgroundColor: "rgba(0,0,0,0.6)", alignItems: "center", justifyContent: "center" },
+  photoUploadSpinner: { position: "absolute", left: 0, right: 0, top: 0, bottom: 0, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(0,0,0,0.4)" },
+  photoButton: { width: 34, height: 34, borderRadius: 12, backgroundColor: C.lilac, alignItems: "center", justifyContent: "center", marginRight: 6 },
+  photoErrorText: { color: C.red, fontSize: 11, lineHeight: 16, paddingHorizontal: 10, paddingTop: 4 },
+  photoLoading: { flexDirection: "row", alignItems: "center", gap: 8, padding: 10 },
+  photoLoadingText: { color: C.muted, fontSize: 12 },
+  photoError: { color: C.red, fontSize: 12, lineHeight: 18, padding: 10 },
+  photoBubbleImage: { width: 220, height: 220, borderRadius: 14, backgroundColor: C.line },
+  albumGrid: { flexDirection: "row", flexWrap: "wrap", gap: 6, maxWidth: 236 },
+  albumItemImage: { width: 112, height: 112, borderRadius: 10, backgroundColor: C.line },
+  albumItemPlaceholder: { width: 112, height: 112, borderRadius: 10, backgroundColor: C.line, alignItems: "center", justifyContent: "center" },
+  photoCaption: { color: C.muted, fontSize: 11, lineHeight: 16, marginTop: 4 },
+  photoViewer: { flex: 1, backgroundColor: "#000", alignItems: "center", justifyContent: "center", padding: 20 },
+  photoViewerImage: { width: "100%", height: "80%" },
+  photoViewerCaption: { color: "white", fontSize: 13, lineHeight: 18, marginTop: 10, textAlign: "center" },
+  photoViewerClose: { position: "absolute", top: 50, right: 20, zIndex: 10, backgroundColor: "rgba(0,0,0,0.6)", width: 44, height: 44, borderRadius: 22, alignItems: "center", justifyContent: "center" },
 });

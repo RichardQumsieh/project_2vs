@@ -176,4 +176,18 @@ export const api = {
   cloudConsent: (cookie: string) => request<{ active: boolean; purposeText: string; versionId: string }>("/sophia/cloud/consent", {}, cookie),
   grantCloudConsent: (cookie: string, purposeText: string, versionId: string) => request("/sophia/cloud/consent", { method: "POST", body: JSON.stringify({ accepted: true, purposeText, versionId }) }, cookie),
   completeCloudSophia: (cookie: string, prompt: string) => request<{ reply: string }>("/sophia/cloud/complete", { method: "POST", body: JSON.stringify({ prompt }) }, cookie),
+  mediaUpload: (conversationId: string, byteSize: number, kind: "photo" | "video" | "voice" | "file") =>
+    request<{
+      mediaId: string;
+      uploadUrl: string;
+      headers: Record<string, string>;
+    }>(`/conversations/${encodeURIComponent(conversationId)}/media`, {
+      method: "POST",
+      body: JSON.stringify({ byteSize, kind }),
+    }),
+  mediaDownload: (conversationId: string, mediaId: string) =>
+    request<{ downloadUrl: string }>(
+      `/conversations/${encodeURIComponent(conversationId)}/media/${encodeURIComponent(mediaId)}/download`,
+      { method: "POST" }
+    ),
 };
