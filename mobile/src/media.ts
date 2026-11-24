@@ -1,5 +1,27 @@
-import base64 from "base64-js";
-import { b64ToBytes, bytesToB64, randomBytes } from "../../frontend/lib/crypto/bytes";
+// Inline crypto byte helpers (no cross-workspace imports on EAS)
+function randomBytes(length: number): Uint8Array {
+  const result = new Uint8Array(length);
+  crypto.getRandomValues(result);
+  return result;
+}
+
+function bytesToB64(bytes: Uint8Array): string {
+  let binary = "";
+  const chunkSize = 0x8000;
+  for (let offset = 0; offset < bytes.length; offset += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(offset, Math.min(offset + chunkSize, bytes.length)));
+  }
+  return btoa(binary);
+}
+
+function b64ToBytes(value: string): Uint8Array {
+  const binary = atob(value);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes;
+}
 
 export const maxPhotoBytes = 6_000_000;
 export const allowedPhotoMimes = [
@@ -187,8 +209,7 @@ export async function decryptPhotoBytes(
 }
 
 export function photoDataUri(bytes: Uint8Array, mime: AllowedPhotoMime): string {
-  const b64 = base64.fromByteArray(bytes);
-  return `data:${mime};base64,${b64}`;
+  return `data:${mime};base64,${bytesToB64(bytes)}`;
 }
 
 function asBufferSource(value: Uint8Array): ArrayBuffer {
@@ -255,39 +276,17 @@ export function parseAlbumPayload(plaintext: string): AlbumPayload | null {
     const json = JSON.parse(plaintext.slice(albumPayloadPrefix.length));
     if (!Array.isArray(json.items) || json.items.length === 0) return null;
     return {
-      items: json.items.map((item: any) => ({
-        id: item.id,
-        k: item.k,
-        n: item.n,
+      items: json.items.map((item: Record<string, unknown>) => ({
+        id: item.id as string,
+        k: item.k as string,
+        n: item.n as string,
         mime: item.mime as AllowedPhotoMime,
-        w: item.w,
-        h: item.h,
-        bytes: item.bytes,
+        w: item.w as number | undefined,
+        h: item.h as number | undefined,
+        bytes: item.bytes as number,
+        caption: item.caption as string | undefined,
       })),
-      caption: json.caption,
-    };
-  } catch {
-    return null;
-  }
-}
-
-
-export function parseAlbumPayload(plaintext: string): AlbumPayload | null {
-  if (!plaintext.startsWith(albumPayloadPrefix)) return null;
-  try {
-    const json = JSON.parse(plaintext.slice(albumPayloadPrefix.length));
-    if (!Array.isArray(json.items) || json.items.length === 0) return null;
-    return {
-      items: json.items.map((item: any) => ({
-        id: item.id,
-        k: item.k,
-        n: item.n,
-        mime: item.mime as AllowedPhotoMime,
-        w: item.w,
-        h: item.h,
-        bytes: item.bytes,
-      })),
-      caption: json.caption,
+      caption: json.caption as string | undefined,
     };
   } catch {
     return null;

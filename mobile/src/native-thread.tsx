@@ -736,7 +736,7 @@ function AlbumMessage({ message, conversation, onPhotoPress }: { message: LocalM
       <View style={[styles.messageBubble, message.fromMe ? styles.messageBubbleMine : styles.messageBubblePeer, { padding: 6, maxWidth: "88%" }]}>
         {conversation.type === "GROUP" && !message.fromMe && <Text style={[styles.senderName, { paddingHorizontal: 6, paddingTop: 4 }]}>{senderName(message, conversation)}</Text>}
         <View style={styles.albumGrid}>
-          {album.items.map((item, idx) => (
+          {album.items.map((item: ImagePayload, idx: number) => (
             <AlbumItemView key={item.id || idx} item={item} conversationId={conversation.id} onPhotoPress={onPhotoPress} />
           ))}
         </View>
