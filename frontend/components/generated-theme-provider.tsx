@@ -47,6 +47,7 @@ function applyVariables(theme: GeneratedTheme | null) {
     for (const key of [
       "--surface", "--primary", "--secondary", "--bubble-mine", "--bubble-mine-text",
       "--bubble-theirs", "--bubble-theirs-text", "--theme-radius", "--theme-font-weight", "--icon-accent",
+      "--theme-gradient-angle", "--theme-gradient-from", "--theme-gradient-to", "--bubble-style",
     ]) root.style.removeProperty(key);
     return;
   }

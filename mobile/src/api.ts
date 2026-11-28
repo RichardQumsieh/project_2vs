@@ -242,7 +242,7 @@ export const api = {
   callIceServers: () =>
     request<{ iceServers: { urls?: string | string[]; username?: string; credential?: string }[] }>("/calls/ice-servers"),
   generateTheme: (body: { prompt: string; tweak?: string; previous?: unknown }, cookie?: string | null) =>
-    request<{ theme: unknown; adjustments: { path: string }[]; source: "model" | "mock" }>("/themes/generate", { method: "POST", body: JSON.stringify(body) }, cookie),
+    request<{ theme: unknown; adjustments: { path: string }[]; source: "model" | "mock" | "fallback"; notice: string | null }>("/themes/generate", { method: "POST", body: JSON.stringify(body) }, cookie),
   saveTheme: (body: { prompt: string; theme: unknown }, cookie?: string | null) =>
     request<Record<string, unknown>>("/themes", { method: "POST", body: JSON.stringify(body) }, cookie),
   myThemes: (cookie?: string | null) => request<{ themes: Record<string, unknown>[] }>("/themes", {}, cookie),

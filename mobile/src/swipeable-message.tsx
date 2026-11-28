@@ -195,10 +195,10 @@ export function SwipeableMessage({
               {showSender && group ? <Text style={[styles.sender, { color }]}>{name}</Text> : null}
               <NativeMessageBody conversationId={conversation.id} plaintext={message.plaintext} fromMe={mine} onRetry={onRetry} color={bubble?.color} />
               <View style={styles.meta}>
-                <Text style={[styles.time, { color: mine ? "#DDD5EB" : colors.faint }]}>{pending ? "…" : time}</Text>
-                {mine && !pending && !group ? <Ionicons name="checkmark-done" size={13} color="#DCD2ED" /> : null}
-                {mine && !pending && group ? <Ionicons name="checkmark" size={13} color="#DCD2ED" accessibilityLabel={t("sent")} /> : null}
-                {readLabel ? <Text style={[styles.time, { color: mine ? "#DDD5EB" : colors.faint }]}>{readLabel}</Text> : null}
+                <Text style={[styles.time, { color: bubble?.color ?? (mine ? colors.mineInk : colors.faint) }]}>{pending ? "…" : time}</Text>
+                {mine && !pending && !group ? <Ionicons name="checkmark-done" size={13} color={bubble?.color ?? colors.mineInk} /> : null}
+                {mine && !pending && group ? <Ionicons name="checkmark" size={13} color={bubble?.color ?? colors.mineInk} accessibilityLabel={t("sent")} /> : null}
+                {readLabel ? <Text style={[styles.time, { color: bubble?.color ?? (mine ? colors.mineInk : colors.faint) }]}>{readLabel}</Text> : null}
               </View>
             </View>
           </Pressable>

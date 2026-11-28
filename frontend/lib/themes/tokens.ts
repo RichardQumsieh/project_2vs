@@ -1,8 +1,11 @@
 export const THEME_FONT_WEIGHTS = ["regular", "medium", "semibold", "bold"] as const;
 export const THEME_MOTIFS = ["gradient", "dots", "waves", "grid", "rings", "rays", "diagonal"] as const;
+export const THEME_BUBBLE_STYLES = ["rounded", "soft", "square", "cloud"] as const;
 
 export type ThemeFontWeight = (typeof THEME_FONT_WEIGHTS)[number];
 export type ThemeMotif = (typeof THEME_MOTIFS)[number];
+export type ThemeBubbleStyle = (typeof THEME_BUBBLE_STYLES)[number];
+export type ThemeGradient = { angle: number; colors: string[] };
 
 export type ThemePalette = {
   primary: string;
@@ -30,10 +33,19 @@ export type GeneratedTheme = {
   fontWeight: ThemeFontWeight;
   cornerRadius: number;
   iconAccent: string;
+  bubbleStyle: ThemeBubbleStyle;
   light: ThemePalette;
   dark: ThemePalette;
   wallpaper: ThemeWallpaper;
+  gradient: ThemeGradient;
 };
+
+export function bubbleRadius(theme: Pick<GeneratedTheme, "cornerRadius" | "bubbleStyle">): number {
+  if (theme.bubbleStyle === "square") return 8;
+  if (theme.bubbleStyle === "soft") return Math.min(28, theme.cornerRadius + 8);
+  if (theme.bubbleStyle === "cloud") return 28;
+  return theme.cornerRadius;
+}
 
 const HEX = /^#[0-9a-fA-F]{6}$/;
 
@@ -84,19 +96,41 @@ export function parseGeneratedTheme(value: unknown): GeneratedTheme | null {
   ) {
     return null;
   }
+  const parsedWallpaper: ThemeWallpaper = {
+    motif: paper.motif as ThemeMotif,
+    angle: Math.round(paper.angle) % 361,
+    colors: (paper.colors as string[]).map((color) => color.toLowerCase()),
+  };
+  const bubbleRaw = typeof record.bubbleStyle === "string" ? record.bubbleStyle : "rounded";
+  const bubbleStyle = THEME_BUBBLE_STYLES.includes(bubbleRaw as ThemeBubbleStyle) ? bubbleRaw as ThemeBubbleStyle : "rounded";
+  const gradientSource = record.gradient;
+  let gradient: ThemeGradient = { angle: parsedWallpaper.angle, colors: parsedWallpaper.colors };
+  if (gradientSource && typeof gradientSource === "object") {
+    const gradientRecord = gradientSource as Record<string, unknown>;
+    if (
+      typeof gradientRecord.angle === "number" &&
+      Array.isArray(gradientRecord.colors) &&
+      gradientRecord.colors.length >= 2 &&
+      gradientRecord.colors.length <= 4 &&
+      gradientRecord.colors.every((color) => typeof color === "string" && isHex(color))
+    ) {
+      gradient = {
+        angle: Math.round(gradientRecord.angle) % 361,
+        colors: (gradientRecord.colors as string[]).map((color) => color.toLowerCase()),
+      };
+    }
+  }
   return {
     name: record.name.trim(),
     emoji: record.emoji.trim(),
     fontWeight: record.fontWeight as ThemeFontWeight,
     cornerRadius: Math.round(record.cornerRadius),
     iconAccent: record.iconAccent.toLowerCase(),
+    bubbleStyle,
     light,
     dark,
-    wallpaper: {
-      motif: paper.motif as ThemeMotif,
-      angle: Math.round(paper.angle) % 361,
-      colors: (paper.colors as string[]).map((color) => color.toLowerCase()),
-    },
+    wallpaper: parsedWallpaper,
+    gradient,
   };
 }
 
@@ -127,9 +161,13 @@ export function themeCssVariables(theme: GeneratedTheme, mode: "light" | "dark")
     "--bubble-mine-text": palette.textOnMine,
     "--bubble-theirs": palette.bubbleTheirs,
     "--bubble-theirs-text": palette.textOnTheirs,
-    "--theme-radius": `${theme.cornerRadius}px`,
+    "--theme-radius": `${bubbleRadius(theme)}px`,
     "--theme-font-weight": FONT_WEIGHT[theme.fontWeight],
     "--icon-accent": theme.iconAccent,
+    "--theme-gradient-angle": `${theme.gradient.angle}deg`,
+    "--theme-gradient-from": theme.gradient.colors[0] ?? palette.accent,
+    "--theme-gradient-to": theme.gradient.colors[theme.gradient.colors.length - 1] ?? palette.background,
+    "--bubble-style": theme.bubbleStyle,
   };
 }
 

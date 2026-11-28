@@ -7,6 +7,7 @@ import { authCookieSameSite } from "./auth.js";
 import { allowedFrontendOrigins, isAllowedFrontendOrigin } from "./cors-allowlist.js";
 import { env, trustProxy } from "./env.js";
 import { createLoggerOptions } from "./log-redaction.js";
+import { isSophiaModelConfigured } from "./model-provider.js";
 import { apiSecurityHeaders } from "./security-config.js";
 import { prisma } from "./db.js";
 import { redis, redisSub } from "./redis.js";
@@ -104,6 +105,11 @@ app.get("/health", async (request) => ({
   safetyNumbers: env.SAFETY_NUMBERS_ENABLED,
   // true unless SOPHIA_AGENT_ENABLED is exactly "false".
   sophiaAgent: env.SOPHIA_AGENT_ENABLED,
+  // True when SOPHIA_MODEL_API_KEY is set. An empty base URL still defaults to https://api.x.ai/v1.
+  sophiaModelConfigured: isSophiaModelConfigured({
+    apiKey: env.SOPHIA_MODEL_API_KEY,
+    baseUrl: env.SOPHIA_MODEL_BASE_URL,
+  }),
   trustProxy: trustProxy === false ? "disabled" : "restricted",
   hsts: request.protocol === "https" ? "enabled" : "off",
 }));

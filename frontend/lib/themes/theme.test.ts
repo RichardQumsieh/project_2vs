@@ -47,6 +47,8 @@ describe("generated themes", () => {
     const css = themeCssVariables(theme, "light");
     expect(css["--bubble-mine"]).toBe("#1d4e89");
     expect(css["--theme-radius"]).toBe("18px");
+    expect(css["--theme-gradient-from"]).toBe("#1d4e89");
+    expect(css["--bubble-style"]).toBe("rounded");
     expect(contrastRatio(css["--bubble-mine-text"]!, css["--bubble-mine"]!)).toBeGreaterThanOrEqual(4.5);
     const svg = wallpaperSvg(theme.wallpaper);
     expect(wallpaperIsSafe(svg)).toBe(true);

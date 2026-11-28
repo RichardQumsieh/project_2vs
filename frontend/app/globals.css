@@ -940,6 +940,22 @@ html[data-generated-theme="on"] .thread-message:not(.ms-auto) {
   border-radius: var(--theme-radius, 1.35rem) !important;
 }
 
+html[data-generated-theme="on"] body {
+  background:
+    linear-gradient(var(--theme-gradient-angle, 160deg), color-mix(in srgb, var(--theme-gradient-from, var(--accent)) 28%, transparent), transparent 32rem),
+    var(--background);
+  color: var(--foreground);
+}
+
+html[data-generated-theme="on"] .inbox-shell--pro,
+html[data-generated-theme="on"] .thread-stage,
+html[data-generated-theme="on"] .inbox-sidebar {
+  background:
+    linear-gradient(var(--theme-gradient-angle, 160deg), color-mix(in srgb, var(--theme-gradient-from, var(--accent)) 34%, transparent), var(--background) 72%),
+    var(--background) !important;
+  color: var(--foreground);
+}
+
 @keyframes companion-pulse {
   0% {
     opacity: .7;

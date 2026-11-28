@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, type FormEvent } from "react";
 import { PersonAvatar } from "@/components/avatar/person-avatar";
+import { useChatWallpaper } from "@/components/generated-theme-provider";
 import { GroupComposer } from "@/components/group-composer";
 import { GroupInfo } from "@/components/group-info";
 import { GroupMessageBody } from "@/components/group-message-body";
@@ -189,6 +190,7 @@ export function GroupThread({ conversation }: { conversation: Conversation }) {
   const router = useRouter();
   const queryClient = useQueryClient();
   const { t } = useI18n();
+  const chatWallpaper = useChatWallpaper(conversation.id);
   const [actionError, setActionError] = useState<MessageKey | null>(null);
   const [notice, setNotice] = useState<MessageKey | null>(null);
   const [sending, setSending] = useState(false);
@@ -438,7 +440,7 @@ export function GroupThread({ conversation }: { conversation: Conversation }) {
           </span>
         </button>
       </header>
-      <div className="min-h-0 flex-1 space-y-1 overflow-y-auto px-4 py-4" aria-live="polite">
+      <div className="min-h-0 flex-1 space-y-1 overflow-y-auto px-4 py-4" style={chatWallpaper} aria-live="polite">
         {rows.length === 0 ? (
           <p className="text-sm text-white/45">{joined ? t("group.empty") : status}</p>
         ) : rows.map((row) => {

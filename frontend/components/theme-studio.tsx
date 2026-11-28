@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { ApiError, api } from "@/lib/api";
 import { useI18n } from "@/lib/i18n/locale";
+import type { MessageKey } from "@/lib/i18n/messages";
 import { wallpaperDataUri } from "@/lib/themes/wallpaper";
 import {
   parseGeneratedTheme,
@@ -12,8 +13,27 @@ import {
 } from "@/lib/themes/tokens";
 import { useGeneratedTheme } from "@/components/generated-theme-provider";
 
-function message(error: unknown) {
-  return error instanceof ApiError ? error.message : "Something went wrong. Please try again.";
+function message(error: unknown, t: (key: MessageKey) => string) {
+  if (error instanceof ApiError && error.code === "theme_storage") return t("themes.storage");
+  if (error instanceof ApiError && error.message) return error.message;
+  if (error instanceof Error && error.message) return error.message;
+  return t("themes.genericError");
+}
+
+const TWEAKS = [
+  ["darker", "themes.tweakDarker"],
+  ["lighter", "themes.tweakLighter"],
+  ["warmer", "themes.tweakWarmer"],
+  ["cooler", "themes.tweakCooler"],
+  ["rounder", "themes.tweakRounder"],
+] as const;
+
+function noticeKey(notice: string | null): MessageKey | null {
+  if (notice === "model_auth") return "themes.notice.model_auth";
+  if (notice === "model_not_found") return "themes.notice.model_not_found";
+  if (notice === "model_invalid") return "themes.notice.model_invalid";
+  if (notice === "model_unavailable") return "themes.notice.model_unavailable";
+  return null;
 }
 
 function Preview({ theme }: { theme: GeneratedTheme }) {
@@ -58,7 +78,8 @@ export function ThemeStudio() {
   const [tweak, setTweak] = useState("");
   const [draft, setDraft] = useState<GeneratedTheme | null>(null);
   const [adjustments, setAdjustments] = useState(0);
-  const [source, setSource] = useState<"model" | "mock" | null>(null);
+  const [source, setSource] = useState<"model" | "mock" | "fallback" | null>(null);
+  const [modelNotice, setModelNotice] = useState<MessageKey | null>(null);
   const [mine, setMine] = useState<SavedTheme[]>([]);
   const [gallery, setGallery] = useState<SavedTheme[]>([]);
   const [query, setQuery] = useState("");
@@ -82,7 +103,7 @@ export function ThemeStudio() {
   }
 
   useEffect(() => {
-    void loadLists().catch((cause) => setError(message(cause)));
+    void loadLists().catch((cause) => setError(message(cause, t)));
     // The first gallery load does not depend on later searches.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -91,6 +112,7 @@ export function ThemeStudio() {
     setBusy("generate");
     setError("");
     setNotice("");
+    setModelNotice(null);
     try {
       const result = await api.generateTheme({
         prompt,
@@ -98,13 +120,14 @@ export function ThemeStudio() {
         ...(draft ? { previous: draft } : {}),
       });
       const theme = parseGeneratedTheme(result.theme);
-      if (!theme) throw new Error("The theme could not be previewed.");
+      if (!theme) throw new Error(t("themes.previewEmpty"));
       setDraft(theme);
       setAdjustments(result.adjustments.length);
       setSource(result.source);
+      setModelNotice(noticeKey(result.notice));
       themes.setPreview(theme);
     } catch (cause) {
-      setError(message(cause));
+      setError(message(cause, t));
     } finally {
       setBusy("");
     }
@@ -119,7 +142,7 @@ export function ThemeStudio() {
       await loadLists();
       setNotice(t("themes.saved"));
     } catch (cause) {
-      setError(message(cause));
+      setError(message(cause, t));
     } finally {
       setBusy("");
     }
@@ -136,10 +159,11 @@ export function ThemeStudio() {
         conversationId = entered;
       }
       await api.applyTheme({ themeId, scope, conversationId, wallpaperOnly: scope === "chat" });
+      themes.setPreview(null);
       await themes.refresh();
       setNotice(scope === "app" ? t("themes.appliedApp") : t("themes.appliedChat"));
     } catch (cause) {
-      setError(message(cause));
+      setError(message(cause, t));
     } finally {
       setBusy("");
     }
@@ -168,14 +192,22 @@ export function ThemeStudio() {
           />
         </label>
         <div className="flex flex-wrap gap-2">
+          {TWEAKS.map(([value, key]) => (
+            <button key={value} type="button" className="rounded-full border border-white/15 px-3 py-1 text-xs" onClick={() => setTweak(value)}>{t(key)}</button>
+          ))}
+        </div>
+        <div className="flex flex-wrap gap-2">
           <button type="button" className="rounded-full bg-white px-4 py-2 text-sm text-black" onClick={() => void generate()} disabled={busy === "generate" || !prompt.trim()}>
             {draft ? t("themes.regenerate") : t("themes.generate")}
           </button>
           <button type="button" className="rounded-full border border-white/20 px-4 py-2 text-sm" onClick={() => void save()} disabled={!draft || busy === "save"}>
             {t("themes.save")}
           </button>
+          {draft ? <button type="button" className="rounded-full border border-white/20 px-4 py-2 text-sm" onClick={() => themes.setPreview(null)}>{t("themes.dismissPreview")}</button> : null}
         </div>
-        {source ? <p className="text-xs text-white/55">{source === "mock" ? t("themes.mock") : t("themes.model")} {adjustments > 0 ? t("themes.adjusted") : ""}</p> : null}
+        {source ? <p className="text-xs text-white/55">{source === "mock" ? t("themes.mock") : source === "fallback" ? t("themes.fallback") : t("themes.model")} {adjustments > 0 ? t("themes.adjusted") : ""}</p> : null}
+        {modelNotice ? <p className="text-sm text-amber-100">{t(modelNotice)}</p> : null}
+        {draft ? <p className="text-sm text-white/70">{t("themes.previewLive")}</p> : null}
         {draft ? <Preview theme={draft} /> : <p className="text-sm text-white/60">{t("themes.previewEmpty")}</p>}
       </section>
 
@@ -198,7 +230,7 @@ export function ThemeStudio() {
         <h2 className="text-lg">{t("themes.gallery")}</h2>
         <form className="flex gap-2" onSubmit={(event) => {
           event.preventDefault();
-          void loadLists(query).catch((cause) => setError(message(cause)));
+          void loadLists(query).catch((cause) => setError(message(cause, t)));
         }}>
           <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder={t("themes.search")} className="h-11 flex-1 rounded-2xl border border-white/10 bg-black/20 px-3" />
           <button type="submit" className="rounded-full border border-white/20 px-4">{t("themes.searchAction")}</button>

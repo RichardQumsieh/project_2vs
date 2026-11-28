@@ -45,6 +45,11 @@ export function resolveModelMode(config: { apiKey?: string; baseUrl?: string }):
   return "mock";
 }
 
+/** True when an API key and HTTPS base URL are set. An empty base URL defaults to https://api.x.ai/v1, so this is true whenever the key is set. */
+export function isSophiaModelConfigured(config: { apiKey?: string; baseUrl?: string }): boolean {
+  return resolveModelMode(config) === "real";
+}
+
 export function estimateTokens(value: unknown) {
   const text = typeof value === "string" ? value : JSON.stringify(value);
   return Math.max(1, Math.ceil(text.length / 4));

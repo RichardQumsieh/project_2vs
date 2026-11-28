@@ -1,4 +1,4 @@
-import type { GeneratedTheme } from "../../frontend/lib/themes/tokens";
+import { bubbleRadius, type GeneratedTheme } from "../../frontend/lib/themes/tokens";
 
 export function bubbleColors(theme: GeneratedTheme | null, scheme: "light" | "dark", mine: boolean) {
   if (!theme) return null;
@@ -6,7 +6,7 @@ export function bubbleColors(theme: GeneratedTheme | null, scheme: "light" | "da
   return {
     backgroundColor: mine ? palette.bubbleMine : palette.bubbleTheirs,
     color: mine ? palette.textOnMine : palette.textOnTheirs,
-    borderRadius: theme.cornerRadius,
+    borderRadius: bubbleRadius(theme),
   };
 }
 

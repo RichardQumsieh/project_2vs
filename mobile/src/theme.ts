@@ -1,4 +1,7 @@
+import { useEffect, useState } from "react";
 import { useColorScheme } from "react-native";
+import type { GeneratedTheme } from "../../frontend/lib/themes/tokens";
+import { readGeneratedTheme, subscribeGeneratedTheme } from "./generated-theme-store";
 
 export type Palette = {
   scheme: "light" | "dark";
@@ -72,6 +75,32 @@ export const darkPalette: Palette = {
   scrim: "rgba(0,0,0,0.56)",
 };
 
+function paintPalette(base: Palette, theme: GeneratedTheme, scheme: "light" | "dark"): Palette {
+  const palette = theme[scheme];
+  return {
+    ...base,
+    scheme,
+    statusBar: scheme === "dark" ? "light-content" : "dark-content",
+    bg: palette.background,
+    paper: palette.surface,
+    ink: palette.text,
+    muted: palette.textMuted,
+    faint: palette.textMuted,
+    purple: palette.accent,
+    purpleDark: palette.primary,
+    lilac: palette.surface,
+    lilac2: palette.bubbleTheirs,
+    mine: palette.bubbleMine,
+    mineInk: palette.textOnMine,
+    green: palette.secondary,
+  };
+}
+
 export function useColors() {
-  return useColorScheme() === "dark" ? darkPalette : lightPalette;
+  const scheme = useColorScheme() === "dark" ? "dark" : "light";
+  const base = scheme === "dark" ? darkPalette : lightPalette;
+  const [, bump] = useState(0);
+  useEffect(() => subscribeGeneratedTheme(() => bump((value) => value + 1)), []);
+  const generated = readGeneratedTheme();
+  return generated ? paintPalette(base, generated, scheme) : base;
 }

@@ -232,7 +232,7 @@ const isSubpage = page === "assistant" || page === "chat" || page === "web" || p
       {TABS.map((tab) => {
         const selected = activeTab === tab.id;
         return <Pressable key={tab.id} accessibilityRole="tab" accessibilityState={{ selected }} onPress={() => navigate(tab.id)} style={styles.tab}>
-          <View style={[styles.tabIcon, selected && styles.tabIconActive]}><Ionicons name={selected ? tab.selected : tab.icon} size={20} color={selected ? C.purple : C.muted} /></View>
+          <View style={[styles.tabIcon, selected && styles.tabIconActive]}><Ionicons name={selected ? tab.selected : tab.icon} size={20} color={selected ? colors.purple : colors.muted} /></View>
           <Text style={[styles.tabText, selected && styles.tabTextActive]}>{tab.title}</Text>
         </Pressable>;
       })}

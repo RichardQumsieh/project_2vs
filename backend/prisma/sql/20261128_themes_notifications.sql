@@ -1,6 +1,8 @@
 -- Themes, gallery, and E2EE-safe push devices.
--- This repo applies schema changes with `npx prisma db push`.
+-- This repo applies schema changes with `npx prisma db push` from the backend folder.
 -- The statements below match backend/prisma/schema.prisma for operators who apply SQL directly.
+-- Run this file once against the production database if `prisma db push` is not available.
+-- Until these tables exist, theme generate still returns a palette, and save/apply tell the caller to run the push.
 
 CREATE TABLE IF NOT EXISTS "ThemeRecord" (
   "id" TEXT NOT NULL,
@@ -85,6 +87,10 @@ CREATE INDEX IF NOT EXISTS "ThemeRecord_published_flagged_likeCount_idx" ON "The
 CREATE INDEX IF NOT EXISTS "ThemeApplication_themeId_idx" ON "ThemeApplication"("themeId");
 CREATE UNIQUE INDEX IF NOT EXISTS "PushDevice_userId_token_key" ON "PushDevice"("userId", "token");
 CREATE INDEX IF NOT EXISTS "PushDevice_userId_revokedAt_idx" ON "PushDevice"("userId", "revokedAt");
+
+ALTER TABLE "ThemeRecord" ALTER COLUMN "updatedAt" SET DEFAULT CURRENT_TIMESTAMP;
+ALTER TABLE "ThemeApplication" ALTER COLUMN "updatedAt" SET DEFAULT CURRENT_TIMESTAMP;
+ALTER TABLE "NotificationPreference" ALTER COLUMN "updatedAt" SET DEFAULT CURRENT_TIMESTAMP;
 
 DO $$ BEGIN
   ALTER TABLE "ThemeRecord" ADD CONSTRAINT "ThemeRecord_ownerUserId_fkey" FOREIGN KEY ("ownerUserId") REFERENCES "User"("id") ON DELETE CASCADE ON UPDATE CASCADE;

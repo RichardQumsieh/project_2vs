@@ -13,6 +13,62 @@ const hex = z.string().regex(HEX);
 
 export const FONT_WEIGHTS = ["regular", "medium", "semibold", "bold"] as const;
 export const WALLPAPER_MOTIFS = ["gradient", "dots", "waves", "grid", "rings", "rays", "diagonal"] as const;
+export const BUBBLE_STYLES = ["rounded", "soft", "square", "cloud"] as const;
+
+const FONT_ALIASES: Record<string, (typeof FONT_WEIGHTS)[number]> = {
+  regular: "regular",
+  normal: "regular",
+  "400": "regular",
+  medium: "medium",
+  "500": "medium",
+  semibold: "semibold",
+  "semi-bold": "semibold",
+  semibolded: "semibold",
+  "600": "semibold",
+  bold: "bold",
+  "700": "bold",
+};
+
+const MOTIF_ALIASES: Record<string, (typeof WALLPAPER_MOTIFS)[number]> = {
+  gradient: "gradient",
+  dots: "dots",
+  dot: "dots",
+  waves: "waves",
+  wave: "waves",
+  grid: "grid",
+  web: "grid",
+  rings: "rings",
+  circles: "rings",
+  rays: "rays",
+  sunburst: "rays",
+  diagonal: "diagonal",
+  stripes: "diagonal",
+};
+
+const BUBBLE_ALIASES: Record<string, (typeof BUBBLE_STYLES)[number]> = {
+  rounded: "rounded",
+  round: "rounded",
+  soft: "soft",
+  cloud: "cloud",
+  square: "square",
+  sharp: "square",
+};
+
+const NAMED_COLORS: Record<string, string> = {
+  red: "#c8102e",
+  blue: "#1d4e89",
+  white: "#ffffff",
+  black: "#111111",
+  yellow: "#f5c518",
+  green: "#15803d",
+  orange: "#ea580c",
+  purple: "#6d28d9",
+  pink: "#db2777",
+  navy: "#0f2744",
+  gold: "#d4a017",
+  gray: "#4b5563",
+  grey: "#4b5563",
+};
 
 export const paletteSchema = z.object({
   primary: hex,
@@ -34,15 +90,22 @@ export const wallpaperSchema = z.object({
   colors: z.array(hex).min(2).max(4),
 }).strict();
 
+export const gradientSchema = z.object({
+  angle: z.number().int().min(0).max(360),
+  colors: z.array(hex).min(2).max(4),
+}).strict();
+
 export const generatedThemeSchema = z.object({
   name: z.string().trim().min(1).max(32),
   emoji: z.string().trim().min(1).max(16),
   fontWeight: z.enum(FONT_WEIGHTS),
   cornerRadius: z.number().int().min(8).max(28),
   iconAccent: hex,
+  bubbleStyle: z.enum(BUBBLE_STYLES),
   light: paletteSchema,
   dark: paletteSchema,
   wallpaper: wallpaperSchema,
+  gradient: gradientSchema,
 }).strict();
 
 export type ThemePalette = z.infer<typeof paletteSchema>;
@@ -55,6 +118,11 @@ export type ContrastAdjustment = {
 };
 
 const NAME_PATTERN = /^[\p{L}\p{N}\p{Extended_Pictographic}\s'’.,!&+-]{1,32}$/u;
+const MARKUP = /[<>]|https?:|data:/i;
+const PALETTE_KEYS = [
+  "primary", "secondary", "accent", "background", "surface",
+  "bubbleMine", "bubbleTheirs", "text", "textMuted", "textOnMine", "textOnTheirs",
+] as const;
 
 export function themeIssue(theme: GeneratedTheme): string | null {
   if (!NAME_PATTERN.test(theme.name)) return "Theme names use letters, numbers, and a short emoji.";
@@ -115,9 +183,134 @@ function iconAgainstBoth(color: string, lightBackground: string, darkBackground:
   return score(darkFixed) > score(lightFixed) ? darkFixed : lightFixed;
 }
 
+export function coerceHex(value: unknown, fallback: string): string {
+  if (typeof value !== "string") return fallback;
+  const text = value.trim().toLowerCase();
+  const named = NAMED_COLORS[text];
+  if (named) return named;
+  const short = /^#([0-9a-f]{3})$/.exec(text);
+  if (short?.[1]) {
+    const [r, g, b] = short[1];
+    return `#${r}${r}${g}${g}${b}${b}`;
+  }
+  const full = /^#?([0-9a-f]{6})$/.exec(text);
+  if (full?.[1]) return `#${full[1]}`;
+  return fallback;
+}
+
+function coerceInt(value: unknown, fallback: number, min: number, max: number): number {
+  const number = typeof value === "number"
+    ? value
+    : typeof value === "string" && value.trim()
+      ? Number(value)
+      : Number.NaN;
+  if (!Number.isFinite(number)) return fallback;
+  return Math.max(min, Math.min(max, Math.round(number)));
+}
+
+function unwrapTheme(value: unknown): unknown {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return value;
+  const record = value as Record<string, unknown>;
+  if ("light" in record || "dark" in record || "wallpaper" in record || "iconAccent" in record) return record;
+  for (const key of ["theme", "sophia_theme", "data", "result"]) {
+    const inner = record[key];
+    if (inner && typeof inner === "object") return unwrapTheme(inner);
+  }
+  return record;
+}
+
+function sanitizeName(value: unknown): unknown {
+  if (typeof value !== "string") return value;
+  const cleaned = value
+    .normalize("NFKC")
+    .replace(/[^\p{L}\p{N}\p{Extended_Pictographic}\s'’.,!&+-]/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 32);
+  return cleaned || "Custom theme";
+}
+
+function coercePalette(value: unknown): unknown {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return value;
+  const record = value as Record<string, unknown>;
+  const next: Record<string, string> = {};
+  for (const key of PALETTE_KEYS) {
+    if (!(key in record) || record[key] == null || record[key] === "") continue;
+    const raw = record[key];
+    next[key] = coerceHex(raw, typeof raw === "string" ? raw : "");
+  }
+  return next;
+}
+
+function normalizeWallpaper(value: unknown): unknown {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return value;
+  const record = value as Record<string, unknown>;
+  const motifRaw = typeof record.motif === "string" ? record.motif.trim().toLowerCase() : "";
+  const colors = Array.isArray(record.colors)
+    ? record.colors.slice(0, 4).map((color) => coerceHex(color, typeof color === "string" ? color : ""))
+    : record.colors;
+  return {
+    motif: MOTIF_ALIASES[motifRaw] ?? record.motif,
+    angle: record.angle === undefined ? record.angle : coerceInt(record.angle, 0, 0, 360),
+    colors,
+  };
+}
+
+/**
+ * Drop unknown keys, expand shorthand colors, and soften names the model
+ * decorates with parentheses. Markup and links stay rejected.
+ */
+export function normalizeThemeInput(value: unknown): { ok: true; value: unknown } | { ok: false; error: string } {
+  const unwrapped = unwrapTheme(value);
+  if (!unwrapped || typeof unwrapped !== "object" || Array.isArray(unwrapped)) {
+    return { ok: true, value: unwrapped };
+  }
+  const record = unwrapped as Record<string, unknown>;
+  if (typeof record.name === "string" && MARKUP.test(record.name)) {
+    return { ok: false, error: "Theme names cannot include links or markup." };
+  }
+  if (typeof record.emoji === "string" && MARKUP.test(record.emoji)) {
+    return { ok: false, error: "Theme names cannot include links or markup." };
+  }
+  const fontRaw = typeof record.fontWeight === "string" ? record.fontWeight.trim().toLowerCase() : "";
+  const bubbleRaw = typeof record.bubbleStyle === "string" ? record.bubbleStyle.trim().toLowerCase() : "";
+  const wallpaper = normalizeWallpaper(record.wallpaper);
+  const wallpaperRecord = wallpaper && typeof wallpaper === "object" ? wallpaper as { angle?: unknown; colors?: unknown } : null;
+  const gradientSource = record.gradient && typeof record.gradient === "object" ? record.gradient as Record<string, unknown> : null;
+  const gradient = gradientSource
+    ? {
+        angle: coerceInt(gradientSource.angle, 24, 0, 360),
+        colors: Array.isArray(gradientSource.colors)
+          ? gradientSource.colors.slice(0, 4).map((color) => coerceHex(color, typeof color === "string" ? color : ""))
+          : gradientSource.colors,
+      }
+    : wallpaperRecord && Array.isArray(wallpaperRecord.colors)
+      ? { angle: coerceInt(wallpaperRecord.angle, 24, 0, 360), colors: wallpaperRecord.colors }
+      : record.gradient;
+  return {
+    ok: true,
+    value: {
+      name: typeof record.name === "string" ? sanitizeName(record.name) : record.name,
+      emoji: typeof record.emoji === "string" && record.emoji.trim() ? record.emoji.trim().slice(0, 16) : record.emoji,
+      fontWeight: FONT_ALIASES[fontRaw] ?? record.fontWeight,
+      cornerRadius: record.cornerRadius === undefined ? record.cornerRadius : coerceInt(record.cornerRadius, 16, 8, 28),
+      iconAccent: record.iconAccent === undefined
+        ? record.iconAccent
+        : coerceHex(record.iconAccent, typeof record.iconAccent === "string" ? record.iconAccent : ""),
+      bubbleStyle: BUBBLE_ALIASES[bubbleRaw] ?? (record.bubbleStyle === undefined ? "rounded" : record.bubbleStyle),
+      light: coercePalette(record.light),
+      dark: coercePalette(record.dark),
+      wallpaper,
+      gradient,
+    },
+  };
+}
+
 /** Validate a model object and rewrite any pair that misses WCAG AA. */
 export function acceptTheme(value: unknown): { ok: true; theme: GeneratedTheme; adjustments: ContrastAdjustment[] } | { ok: false; error: string } {
-  const parsed = generatedThemeSchema.safeParse(value);
+  const prepared = normalizeThemeInput(value);
+  if (!prepared.ok) return prepared;
+  const parsed = generatedThemeSchema.safeParse(prepared.value);
   if (!parsed.success) return { ok: false, error: "The theme did not match the required color schema." };
   const issue = themeIssue(parsed.data);
   if (issue) return { ok: false, error: issue };
@@ -132,10 +325,18 @@ export function acceptTheme(value: unknown): { ok: true; theme: GeneratedTheme; 
       ...parsed.data.wallpaper,
       colors: parsed.data.wallpaper.colors.map(normalizeHex),
     },
+    gradient: {
+      angle: parsed.data.gradient.angle,
+      colors: parsed.data.gradient.colors.map(normalizeHex),
+    },
   };
   const adjustments: ContrastAdjustment[] = [];
-  enforcePalette(theme.light, "light", adjustments);
-  enforcePalette(theme.dark, "dark", adjustments);
+  try {
+    enforcePalette(theme.light, "light", adjustments);
+    enforcePalette(theme.dark, "dark", adjustments);
+  } catch {
+    return { ok: false, error: "The theme colors could not be corrected for contrast." };
+  }
   const icon = iconAgainstBoth(theme.iconAccent, theme.light.background, theme.dark.background);
   if (icon !== theme.iconAccent) {
     adjustments.push({ path: "iconAccent", from: theme.iconAccent, to: icon });
@@ -157,19 +358,42 @@ export function paletteMeetsContrast(palette: ThemePalette): boolean {
   );
 }
 
-/** JSON schema sent to the model. No image, URL, or SVG fields exist. */
+const paletteJsonSchema = {
+  type: "object",
+  additionalProperties: false,
+  required: [
+    "primary", "secondary", "accent", "background", "surface",
+    "bubbleMine", "bubbleTheirs", "text", "textMuted", "textOnMine", "textOnTheirs",
+  ],
+  properties: {
+    primary: { type: "string", pattern: "^#[0-9A-Fa-f]{6}$" },
+    secondary: { type: "string", pattern: "^#[0-9A-Fa-f]{6}$" },
+    accent: { type: "string", pattern: "^#[0-9A-Fa-f]{6}$" },
+    background: { type: "string", pattern: "^#[0-9A-Fa-f]{6}$" },
+    surface: { type: "string", pattern: "^#[0-9A-Fa-f]{6}$" },
+    bubbleMine: { type: "string", pattern: "^#[0-9A-Fa-f]{6}$" },
+    bubbleTheirs: { type: "string", pattern: "^#[0-9A-Fa-f]{6}$" },
+    text: { type: "string", pattern: "^#[0-9A-Fa-f]{6}$" },
+    textMuted: { type: "string", pattern: "^#[0-9A-Fa-f]{6}$" },
+    textOnMine: { type: "string", pattern: "^#[0-9A-Fa-f]{6}$" },
+    textOnTheirs: { type: "string", pattern: "^#[0-9A-Fa-f]{6}$" },
+  },
+} as const;
+
+/** JSON schema sent to the model. Palettes are inlined; some providers reject $ref. */
 export const THEME_RESPONSE_SCHEMA = {
   type: "object",
   additionalProperties: false,
-  required: ["name", "emoji", "fontWeight", "cornerRadius", "iconAccent", "light", "dark", "wallpaper"],
+  required: ["name", "emoji", "fontWeight", "cornerRadius", "iconAccent", "bubbleStyle", "light", "dark", "wallpaper", "gradient"],
   properties: {
     name: { type: "string", minLength: 1, maxLength: 32 },
     emoji: { type: "string", minLength: 1, maxLength: 8 },
     fontWeight: { type: "string", enum: [...FONT_WEIGHTS] },
     cornerRadius: { type: "integer", minimum: 8, maximum: 28 },
     iconAccent: { type: "string", pattern: "^#[0-9A-Fa-f]{6}$" },
-    light: { $ref: "#/$defs/palette" },
-    dark: { $ref: "#/$defs/palette" },
+    bubbleStyle: { type: "string", enum: [...BUBBLE_STYLES] },
+    light: paletteJsonSchema,
+    dark: paletteJsonSchema,
     wallpaper: {
       type: "object",
       additionalProperties: false,
@@ -185,27 +409,18 @@ export const THEME_RESPONSE_SCHEMA = {
         },
       },
     },
-  },
-  $defs: {
-    palette: {
+    gradient: {
       type: "object",
       additionalProperties: false,
-      required: [
-        "primary", "secondary", "accent", "background", "surface",
-        "bubbleMine", "bubbleTheirs", "text", "textMuted", "textOnMine", "textOnTheirs",
-      ],
+      required: ["angle", "colors"],
       properties: {
-        primary: { type: "string", pattern: "^#[0-9A-Fa-f]{6}$" },
-        secondary: { type: "string", pattern: "^#[0-9A-Fa-f]{6}$" },
-        accent: { type: "string", pattern: "^#[0-9A-Fa-f]{6}$" },
-        background: { type: "string", pattern: "^#[0-9A-Fa-f]{6}$" },
-        surface: { type: "string", pattern: "^#[0-9A-Fa-f]{6}$" },
-        bubbleMine: { type: "string", pattern: "^#[0-9A-Fa-f]{6}$" },
-        bubbleTheirs: { type: "string", pattern: "^#[0-9A-Fa-f]{6}$" },
-        text: { type: "string", pattern: "^#[0-9A-Fa-f]{6}$" },
-        textMuted: { type: "string", pattern: "^#[0-9A-Fa-f]{6}$" },
-        textOnMine: { type: "string", pattern: "^#[0-9A-Fa-f]{6}$" },
-        textOnTheirs: { type: "string", pattern: "^#[0-9A-Fa-f]{6}$" },
+        angle: { type: "integer", minimum: 0, maximum: 360 },
+        colors: {
+          type: "array",
+          minItems: 2,
+          maxItems: 4,
+          items: { type: "string", pattern: "^#[0-9A-Fa-f]{6}$" },
+        },
       },
     },
   },

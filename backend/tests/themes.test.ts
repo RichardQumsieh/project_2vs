@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import Fastify from "fastify";
 import { TEXT_CONTRAST, contrastRatio } from "../src/contrast.js";
+import { isSophiaModelConfigured } from "../src/model-provider.js";
 import { screenThemeText } from "../src/theme-content.js";
-import { backgroundLuminance, generateThemeForUser, mockTheme, themeSystemPrompt } from "../src/theme-generate.js";
+import { backgroundLuminance, generateThemeForUser, isBlueHex, isRedHex, isYellowHex, mockTheme, noticeForThemeFailure, parseModelJson, themeSystemPrompt } from "../src/theme-generate.js";
 import { acceptTheme, paletteMeetsContrast, type GeneratedTheme } from "../src/theme-tokens.js";
 
 const whiteOnWhite: GeneratedTheme = {
@@ -38,6 +40,8 @@ const whiteOnWhite: GeneratedTheme = {
     textOnTheirs: "#000000",
   },
   wallpaper: { motif: "dots", angle: 0, colors: ["#ffffff", "#000000"] },
+  bubbleStyle: "rounded",
+  gradient: { angle: 0, colors: ["#ffffff", "#000000"] },
 };
 
 describe("theme generation", () => {
@@ -160,5 +164,182 @@ describe("theme generation", () => {
       config,
     });
     assert.equal(other.ok, true);
+  });
+
+  it("parses fenced, trailing-comma, and content-part model output", () => {
+    const fenced = parseModelJson("Sure:\n```json\n" + JSON.stringify(whiteOnWhite) + "\n```");
+    assert.equal((fenced as { name: string }).name, "Blank");
+    const trailing = parseModelJson('{"name":"Blank","emoji":"✨",}');
+    assert.equal((trailing as { emoji: string }).emoji, "✨");
+    const parts = parseModelJson([{ type: "text", text: "{\"nested\":true}" }]);
+    assert.equal((parts as { nested: boolean }).nested, true);
+    const wrapped = parseModelJson({ theme: { name: "Inside", light: { primary: "#112233" } } });
+    assert.equal((wrapped as { name: string }).name, "Inside");
+  });
+
+  it("corrects contrast and keeps a parenthetical name instead of rejecting it", () => {
+    const accepted = acceptTheme({
+      ...whiteOnWhite,
+      name: "Spider-Man (Holland)",
+      fontWeight: "semi-bold",
+      cornerRadius: "18",
+      iconAccent: "#fff",
+      bubbleStyle: "sharp",
+      light: { ...whiteOnWhite.light, primary: "red", background: "#fff" },
+    });
+    assert.equal(accepted.ok, true);
+    if (!accepted.ok) return;
+    assert.equal(accepted.theme.name, "Spider-Man Holland");
+    assert.equal(accepted.theme.fontWeight, "semibold");
+    assert.equal(accepted.theme.bubbleStyle, "square");
+    assert.equal(accepted.theme.iconAccent.length, 7);
+    assert.equal(paletteMeetsContrast(accepted.theme.light), true);
+    assert.equal(paletteMeetsContrast(accepted.theme.dark), true);
+    assert.ok(accepted.adjustments.length > 0);
+  });
+
+  it("builds recognizable palettes for known prompts without a model", () => {
+    const spider = mockTheme("Spiderman Tom Holland theme");
+    assert.equal(spider.name, "Spider-Man");
+    assert.equal(spider.emoji, "🕷️");
+    assert.equal(spider.wallpaper.motif, "grid");
+    assert.ok(spider.wallpaper.colors.some((color) => isRedHex(color)));
+    assert.ok(spider.wallpaper.colors.some((color) => isBlueHex(color)));
+    assert.equal(paletteMeetsContrast(spider.light), true);
+    assert.equal(paletteMeetsContrast(spider.dark), true);
+    const batman = mockTheme("batman");
+    assert.ok(batman.wallpaper.colors.some((color) => isYellowHex(color)));
+    assert.equal(mockTheme("ocean waves").wallpaper.motif, "waves");
+    assert.equal(mockTheme("sunset").emoji, "🌅");
+    const again = mockTheme("sunset", undefined, spider);
+    assert.notEqual(again.light.background, mockTheme("sunset").light.background);
+  });
+
+  it("retries once and then falls back when the model keeps failing", async () => {
+    let calls = 0;
+    const retried = await generateThemeForUser({
+      userId: "user-retry",
+      prompt: "Spiderman Tom Holland theme",
+      now: 9_000,
+      buckets: new Map(),
+      config: {
+        apiKey: "test-key",
+        baseUrl: "https://model.test/v1",
+        model: "grok-4.7",
+        fetchImpl: (async () => {
+          calls += 1;
+          if (calls === 1) {
+            return new Response(JSON.stringify({
+              choices: [{ message: { content: "Here is a theme: {not json" } }],
+            }), { status: 200, headers: { "content-type": "application/json" } });
+          }
+          return new Response(JSON.stringify({
+            choices: [{ message: { content: [{ type: "text", text: JSON.stringify(whiteOnWhite) }] } }],
+          }), { status: 200, headers: { "content-type": "application/json" } });
+        }) as typeof fetch,
+      },
+    });
+    assert.equal(calls, 2);
+    assert.equal(retried.ok, true);
+    if (!retried.ok) return;
+    assert.equal(retried.source, "model");
+    assert.equal(paletteMeetsContrast(retried.theme.light), true);
+
+    const fallen = await generateThemeForUser({
+      userId: "user-fallback",
+      prompt: "Spiderman Tom Holland theme",
+      now: 9_000,
+      buckets: new Map(),
+      config: {
+        apiKey: "test-key",
+        baseUrl: "https://model.test/v1",
+        fetchImpl: (async () => new Response("no", { status: 401 })) as typeof fetch,
+      },
+    });
+    assert.equal(fallen.ok, true);
+    if (!fallen.ok) return;
+    assert.equal(fallen.source, "fallback");
+    assert.equal(fallen.notice, "model_auth");
+    assert.equal(noticeForThemeFailure("model status 404"), "model_not_found");
+    assert.ok(fallen.theme.wallpaper.colors.some((color) => isRedHex(color)));
+    assert.equal(JSON.stringify(fallen).includes("test-key"), false);
+    assert.equal(isSophiaModelConfigured({ apiKey: "present", baseUrl: "https://api.x.ai/v1" }), true);
+    assert.equal(isSophiaModelConfigured({}), false);
+  });
+});
+
+describe("theme routes", () => {
+  it("generates a spiderman theme without a model and reports storage setup clearly", async () => {
+    process.env.DATABASE_URL ??= "postgresql://messenger:messenger@127.0.0.1:55432/messenger";
+    process.env.REDIS_URL ??= "redis://127.0.0.1:6379";
+    process.env.JWT_SECRET ??= "test-jwt-secret-test-jwt-secret-32";
+    process.env.TOTP_ENCRYPTION_KEY ??= "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    process.env.FRONTEND_ORIGIN ??= "http://localhost:3000";
+    const { themeRoutes, themeStorageMessage } = await import("../src/routes/themes.js");
+    const cookie = (await import("@fastify/cookie")).default;
+    const app = Fastify({ logger: false });
+    await app.register(cookie);
+    await app.register(themeRoutes, {
+      requireUser: async () => ({ sub: "user-1", username: "ada", sessionId: "session-1", expiresAt: new Date(Date.now() + 60_000) }),
+      modelConfig: {},
+    });
+    const generated = await app.inject({
+      method: "POST",
+      url: "/themes/generate",
+      headers: { "content-type": "application/json" },
+      payload: { prompt: "Spiderman Tom Holland theme" },
+    });
+    assert.equal(generated.statusCode, 200);
+    const body = generated.json();
+    assert.equal(body.source, "mock");
+    assert.equal(body.notice, null);
+    assert.equal(body.theme.name, "Spider-Man");
+    assert.ok(body.theme.wallpaper.colors.some((color: string) => isRedHex(color)));
+
+    const blocked = await app.inject({
+      method: "POST",
+      url: "/themes/generate",
+      headers: { "content-type": "application/json" },
+      payload: { prompt: "" },
+    });
+    assert.equal(blocked.statusCode, 400);
+    assert.match(blocked.json().error, /few words/);
+
+    const anon = Fastify({ logger: false });
+    await anon.register(cookie);
+    await anon.register(themeRoutes, { modelConfig: {} });
+    const denied = await anon.inject({
+      method: "POST",
+      url: "/themes/generate",
+      headers: { "content-type": "application/json" },
+      payload: { prompt: "ocean" },
+    });
+    assert.equal(denied.statusCode, 401);
+
+    const missing = Fastify({ logger: false });
+    await missing.register(themeRoutes, {
+      requireUser: async () => ({ sub: "user-1", username: "ada", sessionId: "session-1", expiresAt: new Date(Date.now() + 60_000) }),
+      modelConfig: {},
+      db: {
+        themeRecord: {
+          count: async () => {
+            throw new Error("The table `public.ThemeRecord` does not exist in the current database");
+          },
+        },
+      } as never,
+    });
+    const saved = await missing.inject({
+      method: "POST",
+      url: "/themes",
+      headers: { "content-type": "application/json" },
+      payload: { prompt: "ocean", theme: whiteOnWhite },
+    });
+    assert.equal(saved.statusCode, 503);
+    assert.equal(saved.json().code, "theme_storage");
+    assert.match(saved.json().error, /prisma db push/);
+    assert.match(themeStorageMessage(new Error("The table `public.ThemeRecord` does not exist in the current database")) ?? "", /prisma db push/);
+    await app.close();
+    await anon.close();
+    await missing.close();
   });
 });
