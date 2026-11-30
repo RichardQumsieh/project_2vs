@@ -118,6 +118,8 @@ model User {
 
   displayName String?
   avatarUrl   String?
+  // 3D avatar model (GLB with blendshapes) used by the mobile Filament avatar engine.
+  avatarModelUrl String?
   interests   String[] @default([])
 
   createdAt DateTime @default(now())

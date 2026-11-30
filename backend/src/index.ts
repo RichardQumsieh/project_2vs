@@ -35,6 +35,8 @@ import { billingWebhookRoutes } from "./routes/billing-webhook.js";
 import { workspaceRoutes } from "./routes/workspaces.js";
 import { waitlistRoutes } from "./routes/waitlist.js";
 import { registerRealtime } from "./ws.js";
+import { avatarRoutes } from "./routes/avatars.js";
+
 
 const app = Fastify({
   logger: createLoggerOptions(),
@@ -123,6 +125,7 @@ if (process.env.NODE_ENV === "production" && trustProxy === false) {
 }
 
 await app.register(authRoutes);
+await app.register(avatarRoutes);
 await app.register(deviceRoutes);
 await app.register(conversationRoutes);
 await app.register(groupRoutes);

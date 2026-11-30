@@ -524,3 +524,25 @@ export const createAiConsentSchema = z.object({
   conversationId: z.string().uuid().optional(),
   evidenceVersion: z.number().int().min(1).max(100).optional().default(1),
 }).strict();
+
+export const updateAvatarSchema = z.object({
+  avatarUrl: z.string().trim().url().max(512).optional().nullable(),
+  avatarModelUrl: z.string().trim().url().max(512).optional().nullable(),
+}).strict().refine(
+  (value) =>
+    value.avatarUrl !== undefined ||
+    value.avatarModelUrl !== undefined,
+  { message: "At least one avatar field is required" },
+);
+
+export const updatePresenceSchema = z.object({
+  status: z.enum(["online", "away", "offline"]).optional(),
+  avatarState: z.enum(["idle", "talking", "speaking", "listening"]).optional(),
+  speaking: z.boolean().optional(),
+}).strict().refine(
+  (value) =>
+    value.status !== undefined ||
+    value.avatarState !== undefined ||
+    value.speaking !== undefined,
+  { message: "At least one presence field is required" },
+);
