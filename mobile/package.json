@@ -12,6 +12,7 @@
   "dependencies": {
     "@expo/vector-icons": "^15.0.2",
     "@preeternal/react-native-cookie-manager": "^7.0.0",
+    "babel-preset-expo": "~58.0.0",
     "base-64": "^1.0.0",
     "expo": "~58.1.0",
     "expo-asset": "~58.0.21",
