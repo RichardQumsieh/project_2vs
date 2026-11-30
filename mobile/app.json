@@ -30,7 +30,11 @@
             "minSdkVersion": 33
           }
         }
-      ]
+      ],
+      "expo-video",
+      "expo-audio",
+      "expo-asset",
+      "expo-system-ui"
     ],
     "extra": {
       "eas": {
