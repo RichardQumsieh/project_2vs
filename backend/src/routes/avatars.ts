@@ -1,7 +1,9 @@
 import type { FastifyInstance } from "fastify";
+import { Prisma } from "@prisma/client";
 import { requireUser } from "../auth.js";
+import { updateAvatarSchema } from "../avatar.js";
 import { prisma } from "../db.js";
-import { updateAvatarSchema } from "../schemas.js";
+import { publicUser } from "../util.js";
 
 export async function avatarRoutes(app: FastifyInstance) {
   // Read another user's avatar only when sharing a conversation.
@@ -35,6 +37,9 @@ export async function avatarRoutes(app: FastifyInstance) {
         displayName: true,
         avatarUrl: true,
         avatarModelUrl: true,
+        avatarConfig: true,
+        greetingText: true,
+        greetingAnimation: true,
       },
     });
 
@@ -68,6 +73,19 @@ export async function avatarRoutes(app: FastifyInstance) {
         ...(data.avatarModelUrl !== undefined
           ? { avatarModelUrl: data.avatarModelUrl }
           : {}),
+        ...(data.avatarConfig !== undefined
+          ? {
+              avatarConfig: data.avatarConfig === null
+                ? Prisma.DbNull
+                : data.avatarConfig,
+            }
+          : {}),
+        ...(data.greetingText !== undefined
+          ? { greetingText: data.greetingText || null }
+          : {}),
+        ...(data.greetingAnimation !== undefined
+          ? { greetingAnimation: data.greetingAnimation }
+          : {}),
       },
       select: {
         id: true,
@@ -75,10 +93,13 @@ export async function avatarRoutes(app: FastifyInstance) {
         displayName: true,
         avatarUrl: true,
         avatarModelUrl: true,
+        avatarConfig: true,
+        greetingText: true,
+        greetingAnimation: true,
       },
     });
 
     reply.header("Cache-Control", "no-store");
-    return { user: updatedUser };
+    return { user: publicUser(updatedUser) };
   });
 }

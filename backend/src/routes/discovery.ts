@@ -10,6 +10,9 @@ type RecommendedUser = {
   username: string;
   displayName: string | null;
   avatarUrl: string | null;
+  avatarConfig: unknown;
+  greetingText: string | null;
+  greetingAnimation: string | null;
   interests: string[];
   sharedInterestCount: number;
 };
@@ -73,8 +76,11 @@ export async function discoveryRoutes(app: FastifyInstance) {
         username: string;
         displayName: string | null;
         avatarUrl: string | null;
+        avatarConfig: unknown;
+        greetingText: string | null;
+        greetingAnimation: string | null;
       }>>`
-        SELECT "id", "username", "displayName", "avatarUrl"
+        SELECT "id", "username", "displayName", "avatarUrl", "avatarConfig", "greetingText", "greetingAnimation"
         FROM "User"
         WHERE "id" <> ${session.sub}
           AND (
@@ -124,6 +130,9 @@ export async function discoveryRoutes(app: FastifyInstance) {
           candidate."username",
           candidate."displayName",
           candidate."avatarUrl",
+          candidate."avatarConfig",
+          candidate."greetingText",
+          candidate."greetingAnimation",
           candidate."interests",
           (
             SELECT COUNT(*)::int

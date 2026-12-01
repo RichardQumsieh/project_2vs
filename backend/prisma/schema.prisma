@@ -120,6 +120,9 @@ model User {
   avatarUrl   String?
   // 3D avatar model (GLB with blendshapes) used by the mobile Filament avatar engine.
   avatarModelUrl String?
+  avatarConfig       Json?
+  greetingText       String?   @db.VarChar(80)
+  greetingAnimation  String?   @db.VarChar(16)
   interests   String[] @default([])
 
   createdAt DateTime @default(now())

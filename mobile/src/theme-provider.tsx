@@ -1,0 +1,81 @@
+import React, { createContext, useContext, useEffect, useMemo, useState } from "react";
+import { useColorScheme } from "react-native";
+import { api } from "./api";
+import { publishGeneratedTheme } from "./generated-theme-store";
+import { parseGeneratedTheme, type GeneratedTheme, type ThemeWallpaper } from "../../frontend/lib/themes/tokens";
+import { bubbleColors } from "./theme-surface";
+
+type ChatTheme = { conversationId: string; wallpaperOnly: boolean; theme: GeneratedTheme };
+
+type ThemeValue = {
+  theme: GeneratedTheme | null;
+  scheme: "light" | "dark";
+  preview: GeneratedTheme | null;
+  setPreview: (theme: GeneratedTheme | null) => void;
+  refresh: () => Promise<void>;
+  wallpaperFor: (conversationId?: string | null) => ThemeWallpaper | null;
+};
+
+const ThemeContext = createContext<ThemeValue>({
+  theme: null,
+  scheme: "light",
+  preview: null,
+  setPreview: () => undefined,
+  refresh: async () => undefined,
+  wallpaperFor: () => null,
+});
+
+export function MobileThemeProvider({ cookie, children }: { cookie: string | null; children: React.ReactNode }) {
+  const scheme: "light" | "dark" = useColorScheme() === "dark" ? "dark" : "light";
+  const [appTheme, setAppTheme] = useState<GeneratedTheme | null>(null);
+  const [appWallpaperOnly, setAppWallpaperOnly] = useState(false);
+  const [chats, setChats] = useState<ChatTheme[]>([]);
+  const [preview, setPreview] = useState<GeneratedTheme | null>(null);
+  const refresh = useMemo(() => async () => {
+    if (!cookie) {
+      setAppTheme(null);
+      setChats([]);
+      return;
+    }
+    try {
+      const applied = await api.appliedThemes(cookie);
+      const tokens = applied.app ? parseGeneratedTheme(applied.app.theme.tokens) : null;
+      setAppWallpaperOnly(Boolean(applied.app?.wallpaperOnly));
+      setAppTheme(tokens);
+      setChats(applied.chats.flatMap((chat) => {
+        const theme = parseGeneratedTheme(chat.theme.tokens);
+        return theme && chat.conversationId ? [{ conversationId: chat.conversationId, wallpaperOnly: chat.wallpaperOnly, theme }] : [];
+      }));
+    } catch {
+      setAppTheme(null);
+      setChats([]);
+    }
+  }, [cookie]);
+  useEffect(() => {
+    void refresh();
+  }, [refresh]);
+  const theme = preview ?? (appTheme && !appWallpaperOnly ? appTheme : null);
+  useEffect(() => {
+    publishGeneratedTheme(theme);
+  }, [theme]);
+  useEffect(() => () => publishGeneratedTheme(null), []);
+  const wallpaperFor = useMemo(() => (conversationId?: string | null) => {
+    if (preview) return preview.wallpaper;
+    const chat = conversationId ? chats.find((item) => item.conversationId === conversationId) : undefined;
+    return chat?.theme.wallpaper ?? appTheme?.wallpaper ?? null;
+  }, [appTheme, chats, preview]);
+  const value = useMemo(
+    () => ({ theme, scheme, preview, setPreview, refresh, wallpaperFor }),
+    [theme, scheme, preview, refresh, wallpaperFor],
+  );
+  return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>;
+}
+
+export function useMobileTheme() {
+  return useContext(ThemeContext);
+}
+
+export function useBubbleStyle(mine: boolean) {
+  const { theme, scheme } = useMobileTheme();
+  return bubbleColors(theme, scheme, mine);
+}

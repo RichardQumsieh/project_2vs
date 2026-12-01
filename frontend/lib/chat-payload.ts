@@ -8,6 +8,9 @@ export const filePayloadPrefix = "PM1FIL:";
 export const locationPayloadPrefix = "PM1LOC:";
 export const albumPayloadPrefix = "PM1ALB:";
 export const replyPayloadPrefix = "PM1RPL:";
+export const callPayloadPrefix = "PM1CALL:";
+export const systemPayloadPrefix = "PM1SYS:";
+export const waitingPayloadPrefix = "PM1WAIT:";
 export const maxAlbumPhotos = 10;
 export const maxReplyRefs = 8;
 export const maxFileAttachmentBytes = 450_000_000;
@@ -50,6 +53,7 @@ const voicePayloadSchema = z.object({
   mime: z.enum(["audio/webm", "audio/ogg", "audio/mp4"]),
   duration: z.number().positive(),
   bytes: z.number().int().min(17).max(maxEncryptedVoiceNoteBytes),
+  wave: z.array(z.number().min(0).max(1)).max(48).optional(),
   caption: z.string().max(4000).optional(),
 });
 
@@ -98,11 +102,33 @@ const replyRefSchema = z.object({
   id: z.string().min(1).max(120),
   preview: z.string().min(1).max(280),
   fromMe: z.boolean(),
+  sender: z.string().min(1).max(80).optional(),
 });
 
 const replyPayloadSchema = z.object({
   refs: z.array(replyRefSchema).min(1).max(maxReplyRefs),
   body: z.string().min(1).max(4000),
+});
+
+const systemPayloadSchema = z.object({
+  event: z.enum(["created", "added", "removed", "left", "renamed"]),
+  actor: z.string().min(1).max(80).optional(),
+  actorId: z.string().min(1).max(80).optional(),
+  target: z.string().min(1).max(80).optional(),
+  targetId: z.string().min(1).max(80).optional(),
+  title: z.string().min(1).max(80).optional(),
+});
+
+const waitingPayloadSchema = z.object({
+  id: z.string().min(1).max(80),
+});
+
+const callPayloadSchema = z.object({
+  callId: z.string().uuid(),
+  mode: z.enum(["audio", "video"]),
+  outcome: z.enum(["completed", "missed", "declined", "cancelled"]),
+  durationSeconds: z.number().min(0).max(24 * 60 * 60),
+  at: z.string().datetime({ offset: true }).max(64),
 });
 
 export type ImageChatPayload = z.infer<typeof imagePayloadSchema> & {
@@ -133,6 +159,18 @@ export type ReplyChatPayload = z.infer<typeof replyPayloadSchema> & {
   type: "reply";
 };
 
+export type CallChatPayload = z.infer<typeof callPayloadSchema> & {
+  type: "call";
+};
+
+export type SystemChatPayload = z.infer<typeof systemPayloadSchema> & {
+  type: "system";
+};
+
+export type WaitingChatPayload = z.infer<typeof waitingPayloadSchema> & {
+  type: "waiting";
+};
+
 export type ChatPayload =
   | { type: "text"; text: string }
   | ImageChatPayload
@@ -141,7 +179,22 @@ export type ChatPayload =
   | FileChatPayload
   | LocationChatPayload
   | AlbumChatPayload
-  | ReplyChatPayload;
+  | ReplyChatPayload
+  | CallChatPayload
+  | SystemChatPayload
+  | WaitingChatPayload;
+
+export function callLogLabel(payload: Omit<CallChatPayload, "type" | "callId" | "at">) {
+  const kind = payload.mode === "video" ? "video call" : "voice call";
+  if (payload.outcome === "missed") return `Missed ${kind}`;
+  if (payload.outcome === "declined") return `Declined ${kind}`;
+  if (payload.outcome === "cancelled") return `Cancelled ${kind}`;
+  const total = Math.max(0, Math.round(payload.durationSeconds));
+  const minutes = Math.floor(total / 60);
+  const seconds = total % 60;
+  const title = payload.mode === "video" ? "Video call" : "Voice call";
+  return `${title} · ${minutes}:${String(seconds).padStart(2, "0")}`;
+}
 
 export function encodeImagePayload(
   payload: Omit<ImageChatPayload, "type">,
@@ -185,6 +238,43 @@ export function encodeReplyPayload(
   return `${replyPayloadPrefix}${JSON.stringify(payload)}`;
 }
 
+export function encodeCallPayload(
+  payload: Omit<CallChatPayload, "type">,
+) {
+  return `${callPayloadPrefix}${JSON.stringify(payload)}`;
+}
+
+export function encodeSystemPayload(
+  payload: Omit<SystemChatPayload, "type">,
+) {
+  return `${systemPayloadPrefix}${JSON.stringify(payload)}`;
+}
+
+export function encodeWaitingPayload(
+  payload: Omit<WaitingChatPayload, "type">,
+) {
+  return `${waitingPayloadPrefix}${JSON.stringify(payload)}`;
+}
+
+export function isSystemPlaintext(plaintext: string) {
+  return plaintext.startsWith(systemPayloadPrefix);
+}
+
+export function isWaitingPlaintext(plaintext: string) {
+  return plaintext.startsWith(waitingPayloadPrefix);
+}
+
+export function systemMessageText(payload: Omit<SystemChatPayload, "type">) {
+  const actor = payload.actor?.trim() || "Someone";
+  const target = payload.target?.trim() || "a member";
+  if (payload.event === "created") return `${actor} created this group`;
+  if (payload.event === "added") return `${actor} added ${target}`;
+  if (payload.event === "removed") return `${actor} removed ${target}`;
+  if (payload.event === "left") return `${actor} left`;
+  const title = payload.title?.trim();
+  return title ? `${actor} named the group “${title}”` : `${actor} changed the group name`;
+}
+
 export function parseChatPayload(plaintext: string): ChatPayload {
   if (
     !plaintext.startsWith(imagePayloadPrefix) &&
@@ -193,7 +283,10 @@ export function parseChatPayload(plaintext: string): ChatPayload {
     !plaintext.startsWith(filePayloadPrefix) &&
     !plaintext.startsWith(locationPayloadPrefix) &&
     !plaintext.startsWith(albumPayloadPrefix) &&
-    !plaintext.startsWith(replyPayloadPrefix)
+    !plaintext.startsWith(replyPayloadPrefix) &&
+    !plaintext.startsWith(callPayloadPrefix) &&
+    !plaintext.startsWith(systemPayloadPrefix) &&
+    !plaintext.startsWith(waitingPayloadPrefix)
   ) {
     return { type: "text", text: plaintext };
   }
@@ -241,6 +334,27 @@ export function parseChatPayload(plaintext: string): ChatPayload {
       return { type: "reply", ...parsed };
     }
 
+    if (plaintext.startsWith(callPayloadPrefix)) {
+      const parsed = callPayloadSchema.parse(
+        JSON.parse(plaintext.slice(callPayloadPrefix.length)),
+      );
+      return { type: "call", ...parsed };
+    }
+
+    if (plaintext.startsWith(systemPayloadPrefix)) {
+      const parsed = systemPayloadSchema.parse(
+        JSON.parse(plaintext.slice(systemPayloadPrefix.length)),
+      );
+      return { type: "system", ...parsed };
+    }
+
+    if (plaintext.startsWith(waitingPayloadPrefix)) {
+      const parsed = waitingPayloadSchema.parse(
+        JSON.parse(plaintext.slice(waitingPayloadPrefix.length)),
+      );
+      return { type: "waiting", ...parsed };
+    }
+
     const parsed = filePayloadSchema.parse(
       JSON.parse(plaintext.slice(filePayloadPrefix.length)),
     );
@@ -272,6 +386,12 @@ export function messagePreviewText(plaintext: string) {
       return payload.name?.trim() || "Shared location";
     case "file":
       return payload.caption?.trim() || payload.name || "File attachment";
+    case "call":
+      return callLogLabel(payload);
+    case "system":
+      return systemMessageText(payload);
+    case "waiting":
+      return "Waiting for this message";
   }
 }
 
@@ -279,6 +399,15 @@ export function assistantVisibleText(plaintext: string) {
   const payload = parseChatPayload(plaintext);
   if (payload.type === "reply") {
     return payload.body;
+  }
+  if (payload.type === "call") {
+    return callLogLabel(payload);
+  }
+  if (payload.type === "system") {
+    return systemMessageText(payload);
+  }
+  if (payload.type === "waiting") {
+    return "";
   }
   if (
     payload.type === "image" ||
@@ -316,7 +445,10 @@ export function assistantVisibleText(plaintext: string) {
     plaintext.startsWith(filePayloadPrefix) ||
     plaintext.startsWith(locationPayloadPrefix) ||
     plaintext.startsWith(albumPayloadPrefix) ||
-    plaintext.startsWith(replyPayloadPrefix)
+    plaintext.startsWith(replyPayloadPrefix) ||
+    plaintext.startsWith(callPayloadPrefix) ||
+    plaintext.startsWith(systemPayloadPrefix) ||
+    plaintext.startsWith(waitingPayloadPrefix)
   ) {
     return "";
   }

@@ -227,9 +227,15 @@ async function readZipEntry(
   if (typeof DecompressionStream === "undefined") {
     throw new Error("This browser cannot safely verify Office files. Try an up-to-date browser.");
   }
-  const stream = new Blob([asBufferSource(compressed)])
-    .stream()
-    .pipeThrough(new DecompressionStream("deflate-raw"));
+  const source = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(new Uint8Array(compressed));
+      controller.close();
+    },
+  });
+  const stream = source.pipeThrough(
+    new DecompressionStream("deflate-raw") as ReadableWritablePair<Uint8Array, Uint8Array>,
+  );
   const reader = stream.getReader();
   const chunks: Uint8Array[] = [];
   let size = 0;
@@ -309,19 +315,18 @@ function validateTextFile(bytes: Uint8Array) {
   }
 }
 
-export async function inspectAndEncryptFileAttachment(file: File): Promise<EncryptedFileAttachment> {
-  if (file.size === 0 || file.size > maxFileAttachmentBytes) {
+/** Encrypt a verified attachment from raw bytes (shared by web File and native URI paths). */
+export async function inspectAndEncryptFileAttachmentBytes(
+  bytes: Uint8Array,
+  fileName: string,
+): Promise<EncryptedFileAttachment> {
+  if (bytes.byteLength === 0 || bytes.byteLength > maxFileAttachmentBytes) {
     throw new Error("Files must be non-empty and 450 MB or smaller.");
   }
-  const name = sanitizeAttachmentName(file.name);
+  const name = sanitizeAttachmentName(fileName);
   const extensionParts = name.split(".");
   const extension = extensionParts[extensionParts.length - 1]!.toLowerCase();
   const mime = mimeByExtension[extension];
-  const fileBuffer = await file.arrayBuffer();
-  const bytes = new Uint8Array(fileBuffer);
-  if (bytes.byteLength !== file.size) {
-    throw new Error("The selected file could not be read completely.");
-  }
 
   let containsExternalLinks = false;
   if (extension === "pdf") {
@@ -347,7 +352,7 @@ export async function inspectAndEncryptFileAttachment(file: File): Promise<Encry
     await crypto.subtle.encrypt(
       { name: "AES-GCM", iv: asBufferSource(nonce) },
       key,
-      fileBuffer,
+      asBufferSource(bytes),
     ),
   );
   if (ciphertext.byteLength > maxEncryptedFileAttachmentBytes) {
@@ -361,6 +366,18 @@ export async function inspectAndEncryptFileAttachment(file: File): Promise<Encry
     name,
     containsExternalLinks,
   };
+}
+
+export async function inspectAndEncryptFileAttachment(file: File): Promise<EncryptedFileAttachment> {
+  if (file.size === 0 || file.size > maxFileAttachmentBytes) {
+    throw new Error("Files must be non-empty and 450 MB or smaller.");
+  }
+  const fileBuffer = await file.arrayBuffer();
+  const bytes = new Uint8Array(fileBuffer);
+  if (bytes.byteLength !== file.size) {
+    throw new Error("The selected file could not be read completely.");
+  }
+  return inspectAndEncryptFileAttachmentBytes(bytes, file.name);
 }
 
 export async function decryptFileAttachment(

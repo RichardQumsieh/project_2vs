@@ -8,6 +8,8 @@ import { useParams, useRouter } from "next/navigation";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useForm, useWatch } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
+import { ChatPresence } from "@/components/avatar/chat-presence";
+import { PersonAvatar } from "@/components/avatar/person-avatar";
 import { ExperimentalBadge } from "@/components/experimental-badge";
 import { outgoingTextDestination } from "@/lib/ai/chat-route";
 import { LanguageSwitcher } from "@/components/language-switcher";
@@ -16,6 +18,8 @@ import { Input } from "@/components/ui/input";
 import { GroupThread, GroupUnavailable, NewGroupForm } from "@/components/group-thread";
 import { groupE2eeEnabled } from "@/lib/group-e2ee-flag";
 import { api } from "@/lib/api";
+import { useChatWallpaper } from "@/components/generated-theme-provider";
+import { forgetWebPushToken, storedWebPushToken } from "@/lib/notifications/web-push";
 import { BidiText, LtrIsolate } from "@/lib/i18n/bidi";
 import { localizedRuntimeMessage } from "@/lib/i18n/action-summary";
 import { useI18n } from "@/lib/i18n/locale";
@@ -440,6 +444,9 @@ export function InboxShell({
     setUnlockedUserId(null);
     queryClient.clear();
     try {
+      const pushToken = storedWebPushToken();
+      if (pushToken) await api.unregisterPushDevice(pushToken).catch(() => undefined);
+      forgetWebPushToken();
       await api.logout();
       window.location.replace("/login");
     } catch (error) {
@@ -759,12 +766,11 @@ export function InboxShell({
                   : "border-white/10 bg-white/[0.02] hover:border-cyan-300/25 hover:bg-white/[0.05]"
               }`}
             >
-              <span
-                aria-hidden="true"
-                className="grid size-9 shrink-0 place-items-center rounded-full border border-cyan-300/20 bg-cyan-300/10 text-xs font-semibold text-cyan-50"
-              >
-                {label.slice(0, 1).toUpperCase()}
-              </span>
+              <PersonAvatar
+                person={conversation.type === "GROUP" ? null : conversation.peer}
+                title={label.slice(0, 1).toUpperCase()}
+                size={36}
+              />
               <span className="min-w-0 flex-1">
                 <p className="truncate text-sm font-medium tracking-tight"><BidiText>{label}</BidiText></p>
                 <p className="mt-0.5 truncate text-xs text-white/40">
@@ -868,6 +874,26 @@ function ThreadConversation({
   const queryClient = useQueryClient();
   const reduceMotion = useReducedMotion();
   const calls = useCallControls();
+  const chatWallpaper = useChatWallpaper(conversationId);
+  useEffect(() => {
+    let stopped = false;
+    const beat = () => {
+      if (stopped || document.visibilityState === "hidden") {
+        void api.setNotificationPresence({ conversationId: null, foreground: false }).catch(() => undefined);
+        return;
+      }
+      void api.setNotificationPresence({ conversationId, foreground: true }).catch(() => undefined);
+    };
+    beat();
+    const timer = window.setInterval(beat, 20_000);
+    document.addEventListener("visibilitychange", beat);
+    return () => {
+      stopped = true;
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", beat);
+      void api.setNotificationPresence({ conversationId: null, foreground: document.visibilityState !== "hidden" }).catch(() => undefined);
+    };
+  }, [conversationId]);
   const [olderMessages, setOlderMessages] = useState<LocalMessage[]>([]);
   const [loadingOlderMessages, setLoadingOlderMessages] = useState(false);
   const [hasOlderMessages, setHasOlderMessages] = useState(true);
@@ -3517,6 +3543,17 @@ function ThreadConversation({
           >
             <ArrowLeft aria-hidden="true" className="size-4 rtl-flip" />
           </Button>
+          {conversation.peer && conversation.lastMessageAt ? (
+            <ChatPresence
+              person={conversation.peer}
+              contactId={conversation.peer.id}
+              conversationId={conversation.id}
+              isNew={false}
+              size={40}
+            />
+          ) : conversation.peer ? (
+            <PersonAvatar person={conversation.peer} size={40} />
+          ) : null}
           <div className="min-w-0">
           <p className="truncate text-sm font-medium"><BidiText>{conversation.peer?.displayName}</BidiText></p>
             <p className="truncate text-xs text-white/40">
@@ -4322,6 +4359,7 @@ function ThreadConversation({
           }
         }}
         className="thread-scroll absolute inset-0 space-y-3 overflow-y-auto overscroll-contain px-3 py-3 sm:px-6 sm:py-6"
+        style={chatWallpaper}
       >
         {loadingOlderMessages ? (
           <p role="status" className="py-2 text-center text-xs text-white/45">
@@ -4343,10 +4381,22 @@ function ThreadConversation({
             Beginning of conversation
           </p>
         ) : null}
+        {conversation.peer && !conversation.lastMessageAt ? (
+          <div className="flex justify-center py-8">
+            <ChatPresence
+              person={conversation.peer}
+              contactId={conversation.peer.id}
+              conversationId={conversation.id}
+              isNew
+              size={148}
+            />
+          </div>
+        ) : null}
         {activitySheet ? null : (
           <ThreadMessageList
             messages={visibleMessages}
             conversationId={conversationId}
+            peer={conversation.peer}
             replySelectMode={replySelectMode}
             selectedReplyIds={selectedReplyIds}
             confirmDeleteId={confirmDeleteId}

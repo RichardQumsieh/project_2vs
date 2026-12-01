@@ -95,12 +95,20 @@ export async function request<T>(path: string, options: RequestInit = {}, cookie
   return data as T;
 }
 
-export type User = { id: string; username: string; displayName: string | null; avatarUrl: string | null };
+export type User = {
+  id: string;
+  username: string;
+  displayName: string | null;
+  avatarUrl: string | null;
+  avatarConfig?: unknown;
+  greetingText?: string | null;
+  greetingAnimation?: string | null;
+};
 export type TotpSetup = { setupRequired: true; setupToken: string; secret: string; otpauthUrl: string };
 export type SessionUser = User & { vaultVersion: number; interests: string[] };
 export type Conversation = {
-  id: string; type: "DIRECT" | "GROUP"; title?: string | null; memberUserIds?: string[];
-  members?: { userId: string; username: string; displayName: string | null; role: "ADMIN" | "MEMBER" }[];
+  id: string; type: "DIRECT" | "GROUP"; title?: string | null; createdAt?: string; memberUserIds?: string[];
+  members?: { userId: string; username: string; displayName: string | null; avatarUrl?: string | null; avatarConfig?: unknown; greetingText?: string | null; greetingAnimation?: string | null; role: "ADMIN" | "MEMBER"; readCursor?: { blobId: string; createdAt: string } | null }[];
   updatedAt: string; peer: User | null; lastMessageAt: string | null; unreadCount?: number;
 };
 export type Task = {
@@ -137,14 +145,21 @@ export const api = {
   confirmTotp: (body: { setupToken: string; code: string }) =>
     request<{ user: User; recoveryCodes: string[] }>("/auth/totp/confirm", { method: "POST", body: JSON.stringify(body) }),
   me: (cookie: string) => request<{ user: SessionUser; devices: { id: string; deviceName: string }[] }>("/me", {}, cookie),
+  updateAvatar: (cookie: string, body: { avatarConfig: unknown; greetingText: string | null; greetingAnimation: string | null }) =>
+    request<{ user: User }>("/me/avatar", { method: "PATCH", body: JSON.stringify(body) }, cookie),
   logout: (cookie: string) => request("/auth/logout", { method: "POST" }, cookie),
   conversations: (cookie: string) => request<{ conversations: Conversation[] }>("/conversations", {}, cookie),
   lookupPeople: (cookie: string, query: string) => request<{ users: User[] }>(`/users/lookup?q=${encodeURIComponent(query)}`, {}, cookie),
+  searchPeople: (query: string) => request<{ users: User[] }>(`/users/lookup?q=${encodeURIComponent(query)}`),
+  addGroupMember: (conversationId: string, userId: string) => request<{ ok: true }>(`/conversations/${encodeURIComponent(conversationId)}/members`, { method: "POST", body: JSON.stringify({ userId }) }),
+  removeGroupMember: (conversationId: string, userId: string) => request<{ ok: true }>(`/conversations/${encodeURIComponent(conversationId)}/members/${encodeURIComponent(userId)}`, { method: "DELETE" }),
+  setGroupMemberRole: (conversationId: string, userId: string, role: "ADMIN" | "MEMBER") => request<{ ok: true }>(`/conversations/${encodeURIComponent(conversationId)}/members/${encodeURIComponent(userId)}`, { method: "PATCH", body: JSON.stringify({ role }) }),
   createDirect: (cookie: string, username: string) => request<Conversation>("/conversations/direct", { method: "POST", body: JSON.stringify({ username }) }, cookie),
   createGroup: (cookie: string, body: { memberUserIds: string[]; title?: string }) => request<Conversation>("/conversations/group", { method: "POST", body: JSON.stringify(body) }, cookie),
   groupDevices: (conversationId: string) => request<{ devices: { userId: string; deviceId: string; signingPublicKey: string; role: "admin" | "member"; username: string; displayName: string | null }[] }>(`/conversations/${encodeURIComponent(conversationId)}/group-devices`),
   groupMls: (conversationId: string, deviceId: string, after?: string) => request<{ blobs: { id: string; clientId: string | null; kind: "key_package" | "welcome" | "commit" | "proposal" | "application"; senderDeviceId: string; recipientDeviceId: string | null; payload: string; bindingSignature: string | null; createdAt: string }[] }>(`/conversations/${encodeURIComponent(conversationId)}/mls?deviceId=${encodeURIComponent(deviceId)}&limit=100${after ? `&after=${encodeURIComponent(after)}` : ""}`),
-  postGroupMls: (conversationId: string, body: { senderDeviceId: string; clientId?: string; kind: "key_package" | "welcome" | "commit" | "proposal" | "application"; payload: string; recipientDeviceId?: string; bindingSignature?: string }) => request<{ id: string; kind: string; payload: string }>(`/conversations/${encodeURIComponent(conversationId)}/mls`, { method: "POST", body: JSON.stringify(body) }),
+  postGroupMls: (conversationId: string, body: { senderDeviceId: string; clientId?: string; kind: "key_package" | "welcome" | "commit" | "proposal" | "application"; payload: string; recipientDeviceId?: string; bindingSignature?: string }) => request<{ id: string; kind: string; payload: string; createdAt?: string }>(`/conversations/${encodeURIComponent(conversationId)}/mls`, { method: "POST", body: JSON.stringify(body) }),
+  renameGroup: (conversationId: string, title: string) => request<{ ok: true; title: string }>(`/conversations/${encodeURIComponent(conversationId)}`, { method: "PATCH", body: JSON.stringify({ title }) }),
   markGroupRead: (conversationId: string, blobId?: string) => request<{ ok: true; blobId: string | null }>(`/conversations/${encodeURIComponent(conversationId)}/read`, { method: "POST", body: JSON.stringify(blobId ? { blobId } : {}) }),
   messages: (conversationId: string, deviceId: string, before?: { createdAt: string; id: string }, fromStart = false, after?: string, limit = 50) => {
     const query = new URLSearchParams({ deviceId, limit: String(limit) });
@@ -176,7 +191,11 @@ export const api = {
   cloudConsent: (cookie: string) => request<{ active: boolean; purposeText: string; versionId: string }>("/sophia/cloud/consent", {}, cookie),
   grantCloudConsent: (cookie: string, purposeText: string, versionId: string) => request("/sophia/cloud/consent", { method: "POST", body: JSON.stringify({ accepted: true, purposeText, versionId }) }, cookie),
   completeCloudSophia: (cookie: string, prompt: string) => request<{ reply: string }>("/sophia/cloud/complete", { method: "POST", body: JSON.stringify({ prompt }) }, cookie),
-  mediaUpload: (conversationId: string, byteSize: number, kind: "photo" | "video" | "voice" | "file") =>
+  mediaUpload: (
+    conversationId: string,
+    byteSize: number,
+    kind: "photo" | "video" | "voice" | "file",
+  ) =>
     request<{
       mediaId: string;
       uploadUrl: string;
@@ -185,84 +204,98 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ byteSize, kind }),
     }),
-  mediaDownload: (conversationId: string, mediaId: string) =>
-    request<{ downloadUrl: string }>(
+  mediaDownload: async (conversationId: string, mediaId: string) => {
+    const result = await request<{ downloadUrl: string }>(
       `/conversations/${encodeURIComponent(conversationId)}/media/${encodeURIComponent(mediaId)}/download`,
-      { method: "POST" }
-    ),
-      // Push notifications
-  notificationSettings: (cookie: string) =>
-    request<NotificationSettings>("/notifications/settings", {}, cookie),
-
-  updateNotificationSettings: (
-    cookie: string,
-    hidePreviews: boolean,
-  ) =>
-    request<{ ok: true }>(
-      "/notifications/settings",
-      {
-        method: "PUT",
-        body: JSON.stringify({ hidePreviews }),
-      },
-      cookie,
-    ),
-
-  registerNotificationDevice: (
-    cookie: string,
-    platform: NotificationPlatform,
-    token: string,
-  ) =>
-    request<unknown>(
-      "/notifications/devices",
-      {
-        method: "POST",
-        body: JSON.stringify({ platform, token }),
-      },
-      cookie,
-    ),
-
-  unregisterNotificationDevice: (cookie: string, token: string) =>
-    request<unknown>(
-      "/notifications/devices",
-      {
-        method: "DELETE",
-        body: JSON.stringify({ token }),
-      },
-      cookie,
-    ),
-
-  updateNotificationPresence: (
-    cookie: string,
-    presence: NotificationPresence,
-  ) =>
-    request<{ ok: true }>(
-      "/notifications/presence",
-      {
-        method: "PUT",
-        body: JSON.stringify(presence),
-      },
-      cookie,
-    ),
-
-  clearNotificationBadge: (cookie: string) =>
-    request<{ ok: true }>(
-      "/notifications/badge/clear",
       { method: "POST" },
-      cookie,
-    ),
+    );
+    let downloadUrl: URL;
+    try {
+      if (typeof result.downloadUrl !== "string") {
+        throw new TypeError("Expected a download URL string.");
+      }
+      downloadUrl = new URL(result.downloadUrl);
+    } catch {
+      throw new ApiError("The media service returned an invalid download URL.", 502);
+    }
+    if (
+      downloadUrl.protocol !== "https:" ||
+      !downloadUrl.hostname.endsWith(".backblazeb2.com") ||
+      downloadUrl.username ||
+      downloadUrl.password
+    ) {
+      throw new ApiError("The media service returned an untrusted download URL.", 502);
+    }
+    return result;
+  },
+  checkUrlSafety: (urls: string[]) =>
+    request<{
+      results: {
+        url: string;
+        status: "clean" | "threat" | "unverifiable" | "unavailable";
+        threatTypes: string[];
+      }[];
+    }>("/url-safety/check", {
+      method: "POST",
+      body: JSON.stringify({ urls }),
+    }),
+  callIceServers: () =>
+    request<{ iceServers: { urls?: string | string[]; username?: string; credential?: string }[] }>("/calls/ice-servers"),
+  generateTheme: (body: { prompt: string; tweak?: string; previous?: unknown }, cookie?: string | null) =>
+    request<{ theme: unknown; adjustments: { path: string }[]; source: "model" | "mock" | "fallback"; notice: string | null }>("/themes/generate", { method: "POST", body: JSON.stringify(body) }, cookie),
+  saveTheme: (body: { prompt: string; theme: unknown }, cookie?: string | null) =>
+    request<Record<string, unknown>>("/themes", { method: "POST", body: JSON.stringify(body) }, cookie),
+  myThemes: (cookie?: string | null) => request<{ themes: Record<string, unknown>[] }>("/themes", {}, cookie),
+  themeGallery: (query: string, cookie?: string | null) =>
+    request<{ themes: Record<string, unknown>[] }>(`/themes/gallery${query ? `?q=${encodeURIComponent(query)}` : ""}`, {}, cookie),
+  publishTheme: (id: string, published: boolean, cookie?: string | null) =>
+    request<Record<string, unknown>>(`/themes/${id}`, { method: "PATCH", body: JSON.stringify({ published }) }, cookie),
+  installTheme: (id: string, cookie?: string | null) =>
+    request<Record<string, unknown>>(`/themes/${id}/install`, { method: "POST" }, cookie),
+  likeTheme: (id: string, cookie?: string | null) =>
+    request<{ liked: boolean }>(`/themes/${id}/like`, { method: "POST" }, cookie),
+  reportTheme: (id: string, cookie?: string | null) =>
+    request<{ ok: true }>(`/themes/${id}/report`, { method: "POST", body: JSON.stringify({ reason: "other" }) }, cookie),
+  appliedThemes: (cookie?: string | null) =>
+    request<{ app: { wallpaperOnly: boolean; theme: Record<string, unknown> } | null; chats: { conversationId: string; wallpaperOnly: boolean; theme: Record<string, unknown> }[] }>("/themes/applied", {}, cookie),
+  applyTheme: (body: { themeId: string; scope: "app" | "chat"; conversationId?: string; wallpaperOnly?: boolean }, cookie?: string | null) =>
+    request<{ ok: true }>("/themes/applied", { method: "PUT", body: JSON.stringify(body) }, cookie),
+  notificationSettings: (cookie?: string | null) =>
+    request<{ hidePreviews: boolean; badgeCount: number }>("/notifications/settings", {}, cookie),
+  saveNotificationSettings: (hidePreviews: boolean, cookie?: string | null) =>
+    request<{ hidePreviews: boolean }>("/notifications/settings", { method: "PUT", body: JSON.stringify({ hidePreviews }) }, cookie),
+  registerPushDevice: (body: { platform: "ios" | "android" | "web"; token: string }, cookie?: string | null) =>
+    request<{ id: string }>("/notifications/devices", { method: "POST", body: JSON.stringify(body) }, cookie),
+  unregisterPushDevice: (token: string, cookie?: string | null) =>
+    request<{ ok: true }>("/notifications/devices", { method: "DELETE", body: JSON.stringify({ token }) }, cookie),
+  setNotificationPresence: (body: { conversationId: string | null; foreground: boolean }, cookie?: string | null) =>
+    request<{ ok: true }>("/notifications/presence", { method: "PUT", body: JSON.stringify(body) }, cookie),
+  clearNotificationBadge: (cookie?: string | null) =>
+    request<{ badgeCount: number }>("/notifications/badge/clear", { method: "POST" }, cookie),
+  setConversationMute: (conversationId: string, muted: boolean, cookie?: string | null) =>
+    request<{ muted: boolean }>(`/notifications/mutes/${conversationId}`, { method: "PUT", body: JSON.stringify({ muted, mutedUntil: null }) }, cookie),
+  callInvite: (callId: string, cookie?: string | null) =>
+    request<{ invite: { callId: string; conversationId: string; senderId: string; mode: "audio" | "video"; scope: "direct" | "group"; offer?: { type: "offer"; sdp: string } } }>(`/calls/${callId}/invite`, {}, cookie),
 };
 
-export type NotificationPlatform = "ios" | "android";
+export function wsUrl() {
+  const url = new URL(API_URL);
+  url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+  url.pathname = "/ws";
+  return url.toString();
+}
 
-export type NotificationSettings = {
-  hidePreviews: boolean;
-  badgeCount: number;
-  devices: number;
-  webPushConfigured: boolean;
-  vapidPublicKey: string | null;
-};
-
-export type NotificationPresence = {
-  conversationId: string | null;
-  foreground: boolean;
-};
+export function openSignalingSocket() {
+  const Socket = WebSocket as unknown as new (
+    url: string,
+    protocols?: string[] | null,
+    options?: { headers?: Record<string, string> },
+  ) => WebSocket;
+  const cookie = activeApiCookie;
+  return new Socket(wsUrl(), null, {
+    headers: {
+      Origin: REQUEST_ORIGIN,
+      ...(cookie ? { Cookie: `${COOKIE_NAME}=${cookie}` } : {}),
+    },
+  });
+}

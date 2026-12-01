@@ -5,16 +5,31 @@
     "scheme": "sophia",
     "version": "1.0.0",
     "orientation": "portrait",
-    "userInterfaceStyle": "light",
+    "userInterfaceStyle": "automatic",
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "com.sophia.messenger"
+      "bundleIdentifier": "com.sophia.messenger",
+      "infoPlist": {
+        "NSCameraUsageDescription": "Sophia uses the camera so you can take photos, record videos, and join encrypted video calls.",
+        "NSMicrophoneUsageDescription": "Sophia uses the microphone so you can record voice messages and join encrypted voice and video calls.",
+        "NSPhotoLibraryUsageDescription": "Sophia uses your photo library so you can send encrypted photos and videos.",
+        "NSPhotoLibraryAddUsageDescription": "Sophia can save media you choose to keep on this device."
+      }
     },
     "android": {
-      "package": "com.sophia.messenger"
+      "package": "com.sophia.messenger",
+      "permissions": [
+        "android.permission.CAMERA",
+        "android.permission.RECORD_AUDIO",
+        "android.permission.READ_MEDIA_IMAGES",
+        "android.permission.READ_MEDIA_VIDEO",
+        "android.permission.READ_MEDIA_AUDIO",
+        "android.permission.MODIFY_AUDIO_SETTINGS",
+        "android.permission.ACCESS_NETWORK_STATE",
+        "android.permission.BLUETOOTH_CONNECT"
+      ]
     },
     "plugins": [
-      "expo-notifications",
       "expo-secure-store",
       "expo-font",
       [
@@ -25,18 +40,55 @@
       ],
       "react-native-quick-crypto",
       [
+        "expo-image-picker",
+        {
+          "photosPermission": "Sophia uses your photo library so you can send encrypted photos and videos.",
+          "cameraPermission": "Sophia uses the camera so you can take photos, record videos, and join encrypted video calls.",
+          "microphonePermission": "Sophia uses the microphone so you can record voice messages and join encrypted calls."
+        }
+      ],
+      [
         "expo-build-properties",
         {
           "android": {
-            "minSdkVersion": 33
+            "minSdkVersion": 33,
+"extraProguardRules": "-keep class org.webrtc.** { *; }\n-dontwarn org.webrtc.**\n-keep class expo.modules.gl.** { *; }\n-keep class expo.modules.speech.** { *; }\n-keep class com.sophia.messenger.call.** { *; }\n-keep class com.facebook.react.bridge.** { *; }"
           }
         }
       ],
+      "expo-localization",
+      "./plugins/with-default-locale-strings.js",
+      "./plugins/with-webrtc.js",
+      "./plugins/with-call-notifications.js",
+      [
+        "expo-notifications",
+        {
+          "color": "#6D55A5"
+        }
+      ],
+      [
+        "expo-audio",
+        {
+          "microphonePermission": "Sophia uses the microphone so you can record voice messages and join encrypted voice and video calls."
+        }
+      ],
       "expo-video",
-      "expo-audio",
       "expo-asset",
-      "expo-system-ui"
+      "expo-image",
+      "expo-sharing",
+      [
+        "expo-media-library",
+        {
+          "photosPermission": "Sophia uses your photo library so you can send encrypted photos and videos.",
+          "savePhotosPermission": "Sophia can save media you choose to keep on this device.",
+          "isAccessMediaLocationEnabled": false
+        }
+      ]
     ],
+    "locales": {
+      "en": "./locales/en.json",
+      "ar": "./locales/ar.json"
+    },
     "extra": {
       "eas": {
         "projectId": "447dd9a5-8bfd-4026-aeef-6c5fbee8dba6"
