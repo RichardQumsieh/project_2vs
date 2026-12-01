@@ -1,22 +1,44 @@
+
 import { createHmac } from "node:crypto";
 import type { FastifyInstance } from "fastify";
 import type { WebSocket } from "@fastify/websocket";
+import { z } from "zod";
 import { requireUser } from "./auth.js";
 import { prisma } from "./db.js";
 import { env } from "./env.js";
 import { redis } from "./redis.js";
 import { callSignalSchema } from "./schemas.js";
-
-type CallState = {
-  conversationId: string;
-  callerId: string;
-  calleeId: string;
-  status: "ringing" | "active";
-};
+import {
+  parseCallState,
+  type CallState,
+} from "./call-state.js";
+import {
+  assertGroupMediaRoute,
+  createGroupCall,
+  isGroupCallRecord,
+  joinGroupCall,
+  leaveGroupCall,
+  type GroupCallRecord,
+} from "./group-call.js";
+import {
+  isStoredInvite,
+  readRingingInvite,
+  type DirectCallState,
+  type StoredCallInvite,
+} from "./call-invite.js";
+import { relayGroupTyping } from "./group-typing.js";
+import { queueCallPush } from "./notifications-dispatch.js";
 
 const ringingTtlSeconds = 45;
 const activeTtlSeconds = 4 * 60 * 60;
-const signalRateLimits = new Map<string, { startedAt: number; count: number; invites: number }>();
+
+const signalRateLimits = new Map<
+  string,
+  { startedAt: number; count: number; invites: number }
+>();
+
+const callKey = (callId: string) => `call:${callId}`;
+const inviteKey = (callId: string) => `call-invite:${callId}`;
 
 function sendCallError(socket: WebSocket, message: string) {
   if (socket.readyState === socket.OPEN) {
@@ -24,23 +46,172 @@ function sendCallError(socket: WebSocket, message: string) {
   }
 }
 
+/**
+ * Validate Redis data before treating it as a call state.
+ * Redis contents are not assumed to be trustworthy merely because
+ * JSON.parse succeeded.
+ */
+
+const groupCallCasScript = `
+  if redis.call("GET", KEYS[1]) ~= ARGV[1] then
+    return 0
+  end
+
+  if ARGV[2] == "delete" then
+    redis.call("DEL", KEYS[1], KEYS[2])
+  else
+    redis.call("SET", KEYS[1], ARGV[3], "EX", ARGV[4])
+  end
+
+  return 1
+`;
+
+const directCallCasScript = `
+  if redis.call("GET", KEYS[1]) ~= ARGV[1] then
+    return 0
+  end
+
+  if ARGV[2] == "delete" then
+    redis.call("DEL", KEYS[1], KEYS[2])
+  else
+    redis.call("SET", KEYS[1], ARGV[3], "EX", ARGV[4])
+  end
+
+  return 1
+`;
+
+async function areConversationMembers(
+  conversationId: string,
+  userIds: string[],
+): Promise<boolean> {
+  const uniqueUserIds = [...new Set(userIds)];
+
+  const members = await prisma.conversationMember.findMany({
+    where: {
+      conversationId,
+      userId: { in: uniqueUserIds },
+    },
+    select: {
+      userId: true,
+    },
+  });
+
+  return members.length === uniqueUserIds.length;
+}
+
+async function updateGroupCallAtomically(
+  callId: string,
+  conversationId: string,
+  transition: (current: GroupCallRecord) => {
+    state: GroupCallRecord | null;
+    ended: boolean;
+    notifyIds: string[];
+  },
+) {
+  const key = callKey(callId);
+  const invite = inviteKey(callId);
+
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const original = await redis.get(key);
+
+    if (!original) {
+      throw new Error("This call has ended.");
+    }
+
+    let decoded: unknown;
+
+    try {
+      decoded = JSON.parse(original);
+    } catch {
+      throw new Error("Invalid group call state.");
+    }
+
+    const current = parseCallState(decoded);
+
+    if (
+      !current ||
+      !isGroupCallRecord(current) ||
+      current.conversationId !== conversationId
+    ) {
+      throw new Error("Invalid or expired group call state.");
+    }
+
+    const result = transition(current);
+
+    const deleteState = result.ended || !result.state;
+
+    const ttl = result.state?.status === "active"
+      ? activeTtlSeconds
+      : ringingTtlSeconds;
+
+    const saved = await redis.eval(
+      groupCallCasScript,
+      2,
+      key,
+      invite,
+      original,
+      deleteState ? "delete" : "set",
+      deleteState ? "" : JSON.stringify(result.state),
+      String(ttl),
+    );
+
+    if (Number(saved) === 1) {
+      return result;
+    }
+  }
+
+  throw new Error("Group call changed repeatedly. Please retry.");
+}
+
 function enforceSignalRateLimit(userId: string, type: string) {
   const now = Date.now();
   let rate = signalRateLimits.get(userId);
+
   if (!rate || now - rate.startedAt >= 60_000) {
     rate = { startedAt: now, count: 0, invites: 0 };
     signalRateLimits.set(userId, rate);
   }
+
   rate.count += 1;
-  if (type === "call:invite") rate.invites += 1;
+
+  if (type === "call:invite" || type === "call:group-invite") {
+    rate.invites += 1;
+  }
 
   if (signalRateLimits.size > 10_000) {
     for (const [id, entry] of signalRateLimits) {
-      if (now - entry.startedAt >= 60_000) signalRateLimits.delete(id);
+      if (now - entry.startedAt >= 60_000) {
+        signalRateLimits.delete(id);
+      }
     }
   }
+
   if (rate.count > 120 || rate.invites > 5) {
     throw new Error("Too many call requests. Please wait a moment.");
+  }
+}
+
+async function publishToUsers(userIds: string[], payload: unknown) {
+  const uniqueIds = [...new Set(userIds)];
+
+  await Promise.all(
+    uniqueIds.map((id) =>
+      redis.publish(`user:${id}`, JSON.stringify(payload)),
+    ),
+  );
+}
+
+async function storeCallInvite(invite: StoredCallInvite) {
+  const created = await redis.set(
+    inviteKey(invite.callId),
+    JSON.stringify(invite),
+    "EX",
+    ringingTtlSeconds,
+    "NX",
+  );
+
+  if (created !== "OK") {
+    throw new Error("This call invitation could not be stored.");
   }
 }
 
@@ -49,11 +220,17 @@ export async function relayCallSignal(
   value: unknown,
 ): Promise<void> {
   const parsed = callSignalSchema.safeParse(value);
+
   if (!parsed.success) {
     throw new Error("Invalid call signaling message.");
   }
+
   const signal = parsed.data;
   enforceSignalRateLimit(userId, signal.type);
+
+  // ---------------------------------------------------------
+  // Direct call invitation
+  // ---------------------------------------------------------
 
   if (signal.type === "call:invite") {
     const conversation = await prisma.conversation.findFirst({
@@ -78,86 +255,380 @@ export async function relayCallSignal(
         },
       },
     });
+
     if (!conversation || conversation.members.length !== 2) {
-      throw new Error("Calls are only available in a one-to-one conversation.");
+      throw new Error(
+        "Calls are only available in a one-to-one conversation.",
+      );
     }
-    const caller = conversation.members.find((member) => member.userId === userId);
-    const callee = conversation.members.find((member) => member.userId !== userId);
+
+    const caller = conversation.members.find(
+      (member) => member.userId === userId,
+    );
+    const callee = conversation.members.find(
+      (member) => member.userId !== userId,
+    );
+
     if (!caller || !callee) {
       throw new Error("Conversation participants could not be verified.");
     }
 
-    const state: CallState = {
+    const state: DirectCallState = {
       conversationId: signal.conversationId,
       callerId: userId,
       calleeId: callee.userId,
       status: "ringing",
     };
+
     const created = await redis.set(
-      `call:${signal.callId}`,
+      callKey(signal.callId),
       JSON.stringify(state),
       "EX",
       ringingTtlSeconds,
       "NX",
     );
-    if (created !== "OK") throw new Error("This call could not be started.");
+
+    if (created !== "OK") {
+      throw new Error("This call could not be started.");
+    }
 
     try {
-      await redis.publish(`user:${callee.userId}`, JSON.stringify({
-        ...signal,
+      await storeCallInvite({
+        callId: signal.callId,
+        conversationId: signal.conversationId,
         senderId: userId,
-        peer: caller.user,
-      }));
+        mode: signal.mode,
+        scope: "direct",
+        offer: signal.offer,
+      });
+
+      await redis.publish(
+        `user:${callee.userId}`,
+        JSON.stringify({
+          ...signal,
+          senderId: userId,
+          peer: caller.user,
+        }),
+      );
+
+      await queueCallPush({
+        conversationId: signal.conversationId,
+        senderUserId: userId,
+        recipientUserIds: [callee.userId],
+        callId: signal.callId,
+        mode: signal.mode,
+        scope: "direct",
+      });
     } catch (error) {
-      await redis.del(`call:${signal.callId}`);
+      await redis.del(callKey(signal.callId), inviteKey(signal.callId));
       throw error;
     }
+
     return;
   }
 
-  const stateJson = await redis.get(`call:${signal.callId}`);
-  if (!stateJson) throw new Error("This call has ended or expired.");
-  const state = JSON.parse(stateJson) as CallState;
-  if (
-    state.conversationId !== signal.conversationId ||
-    (userId !== state.callerId && userId !== state.calleeId)
-  ) {
-    throw new Error("You are not a participant in this call.");
-  }
-  const targetUserId = userId === state.callerId ? state.calleeId : state.callerId;
+  // ---------------------------------------------------------
+  // Group call invitation
+  // ---------------------------------------------------------
 
-  if (signal.type === "call:answer") {
-    if (userId !== state.calleeId || state.status !== "ringing") {
-      throw new Error("This call cannot be answered.");
+  if (signal.type === "call:group-invite") {
+    const conversation = await prisma.conversation.findFirst({
+      where: {
+        id: signal.conversationId,
+        type: "GROUP",
+        members: { some: { userId } },
+      },
+      select: {
+        members: {
+          select: { userId: true },
+        },
+      },
+    });
+
+    if (!conversation) {
+      throw new Error("You are not a member of this group.");
     }
-    state.status = "active";
-    await redis.set(
-      `call:${signal.callId}`,
+
+    const memberIds = conversation.members.map(
+      (member) => member.userId,
+    );
+
+    const state = createGroupCall({
+      conversationId: signal.conversationId,
+      callerId: userId,
+      mode: signal.mode,
+      memberIds,
+    });
+
+    const created = await redis.set(
+      callKey(signal.callId),
       JSON.stringify(state),
       "EX",
-      activeTtlSeconds,
+      ringingTtlSeconds,
+      "NX",
     );
-  } else if (signal.type === "call:ice") {
-    await redis.expire(
-      `call:${signal.callId}`,
-      state.status === "ringing" ? ringingTtlSeconds : activeTtlSeconds,
-    );
-  } else if (signal.type === "call:reject") {
-    if (userId !== state.calleeId || state.status !== "ringing") {
-      throw new Error("This call cannot be declined.");
+
+    if (created !== "OK") {
+      throw new Error("This call could not be started.");
     }
-    await redis.del(`call:${signal.callId}`);
-  } else {
-    await redis.del(`call:${signal.callId}`);
+
+    try {
+      await storeCallInvite({
+        callId: signal.callId,
+        conversationId: signal.conversationId,
+        senderId: userId,
+        mode: signal.mode,
+        scope: "group",
+      });
+
+      const recipientIds = state.participantIds.filter(
+        (id) => id !== userId,
+      );
+
+      await publishToUsers(
+        recipientIds,
+        {
+          ...signal,
+          senderId: userId,
+        },
+      );
+
+      await queueCallPush({
+        conversationId: signal.conversationId,
+        senderUserId: userId,
+        recipientUserIds: recipientIds,
+        callId: signal.callId,
+        mode: signal.mode,
+        scope: "group",
+      });
+    } catch (error) {
+      await redis.del(callKey(signal.callId), inviteKey(signal.callId));
+      throw error;
+    }
+
+    return;
   }
 
-  await redis.publish(`user:${targetUserId}`, JSON.stringify({
-    ...signal,
-    senderId: userId,
-  }));
+  // ---------------------------------------------------------
+  // Existing call state
+  // ---------------------------------------------------------
+
+  const stateJson = await redis.get(callKey(signal.callId));
+
+  if (!stateJson) {
+    throw new Error("This call has ended or expired.");
+  }
+
+  let parsedState: CallState | null;
+
+  try {
+    parsedState = parseCallState(JSON.parse(stateJson));
+  } catch {
+    parsedState = null;
+  }
+
+  if (!parsedState) {
+    await redis.del(callKey(signal.callId));
+    throw new Error("Invalid call state.");
+  }
+
+  const state = parsedState;
+
+  if (state.conversationId !== signal.conversationId) {
+    throw new Error("You are not a participant in this call.");
+  }
+
+  // ---------------------------------------------------------
+  // Group call signaling
+  // ---------------------------------------------------------
+
+  if (
+    signal.type === "call:group-join" ||
+    signal.type === "call:group-leave" ||
+    signal.type === "call:group-offer" ||
+    signal.type === "call:group-answer" ||
+    signal.type === "call:group-ice"
+  ) {
+    if (!isGroupCallRecord(state)) {
+      throw new Error("This is not a group call.");
+    }
+
+    if (signal.type === "call:group-join") {
+      if (!(await areConversationMembers(signal.conversationId, [userId]))) {
+        throw new Error("You are no longer a member of this conversation.");
+      }
+
+      const result = await updateGroupCallAtomically(
+        signal.callId,
+        signal.conversationId,
+        (current) => {
+          const updated = joinGroupCall(current, userId);
+
+          return {
+            state: updated,
+            ended: false,
+            notifyIds: updated.participantIds.filter((id) => id !== userId),
+          };
+        },
+      );
+
+      if (!result.state) {
+        throw new Error("Group call has ended.");
+      }
+
+      await publishToUsers(result.notifyIds, {
+        ...signal,
+        senderId: userId,
+      });
+
+      return;
+    }
+
+    if (signal.type === "call:group-leave") {
+      const result = await updateGroupCallAtomically(
+        signal.callId,
+        signal.conversationId,
+        (current) => leaveGroupCall(current, userId),
+      );
+
+      await publishToUsers(result.notifyIds, {
+        ...signal,
+        senderId: userId,
+        ended: result.ended,
+      });
+
+      return;
+    }
+
+    const latestJson = await redis.get(callKey(signal.callId));
+
+    if (!latestJson) {
+      throw new Error("This call has ended or expired.");
+    }
+
+    let latestState: CallState | null;
+
+    try {
+      latestState = parseCallState(JSON.parse(latestJson));
+    } catch {
+      latestState = null;
+    }
+
+    if (
+      !latestState ||
+      !isGroupCallRecord(latestState) ||
+      latestState.conversationId !== signal.conversationId
+    ) {
+      throw new Error("Invalid or expired group call state.");
+    }
+
+    if (
+      !(await areConversationMembers(signal.conversationId, [
+        userId,
+        signal.peerId,
+      ]))
+    ) {
+      throw new Error("A call participant is no longer a member of this conversation.");
+    }
+
+    assertGroupMediaRoute(latestState, userId, signal.peerId);
+
+    await redis.expire(callKey(signal.callId), activeTtlSeconds);
+
+    await redis.publish(
+      `user:${signal.peerId}`,
+      JSON.stringify({
+        ...signal,
+        senderId: userId,
+      }),
+    );
+
+    return;
+  }
+
+  // ---------------------------------------------------------
+  // Direct call signaling
+  // ---------------------------------------------------------
+
+  if (isGroupCallRecord(state)) {
+    throw new Error("This is a group call, not a direct call.");
+  }
+
+  if (userId !== state.callerId && userId !== state.calleeId) {
+    throw new Error("You are not a participant in this call.");
+  }
+
+  const targetUserId =
+    userId === state.callerId ? state.calleeId : state.callerId;
+
+  if (signal.type === "call:answer") {
+  if (userId !== state.calleeId || state.status !== "ringing") {
+    throw new Error("This call cannot be answered.");
+  }
+
+  const updatedState: DirectCallState = {
+    ...state,
+    status: "active",
+  };
+
+  const saved = await redis.eval(
+    directCallCasScript,
+    2,
+    callKey(signal.callId),
+    inviteKey(signal.callId),
+    stateJson,
+    "set",
+    JSON.stringify(updatedState),
+    String(activeTtlSeconds),
+  );
+
+  if (Number(saved) !== 1) {
+    throw new Error("This call has changed or ended. Please try again.");
+  }
+} else if (signal.type === "call:ice") {
+  await redis.expire(
+    callKey(signal.callId),
+    state.status === "ringing"
+      ? ringingTtlSeconds
+      : activeTtlSeconds,
+  );
+} else if (signal.type === "call:reject") {
+  if (userId !== state.calleeId || state.status !== "ringing") {
+    throw new Error("This call cannot be declined.");
+  }
+
+  const deleted = await redis.eval(
+    directCallCasScript,
+    2,
+    callKey(signal.callId),
+    inviteKey(signal.callId),
+    stateJson,
+    "delete",
+    "",
+    "0",
+  );
+
+  if (Number(deleted) !== 1) {
+    throw new Error("This call has changed or ended. Please try again.");
+  }
+} else if (signal.type === "call:end") {
+  await redis.del(callKey(signal.callId), inviteKey(signal.callId));
+} else {
+  throw new Error("Unsupported direct call signal.");
 }
 
-export async function registerCallIceServerRoute(app: FastifyInstance) {
+  await redis.publish(
+    `user:${targetUserId}`,
+    JSON.stringify({
+      ...signal,
+      senderId: userId,
+    }),
+  );
+}
+
+export async function registerCallIceServerRoute(
+  app: FastifyInstance,
+) {
   app.get("/calls/ice-servers", async (request, reply) => {
     const session = await requireUser(request, reply);
     if (!session) return;
@@ -166,19 +637,110 @@ export async function registerCallIceServerRoute(app: FastifyInstance) {
       { urls: "stun:stun.l.google.com:19302" },
       { urls: "stun:stun1.l.google.com:19302" },
     ];
+
     if (env.TURN_URLS && env.TURN_SHARED_SECRET) {
       const expiry = Math.floor(Date.now() / 1000) + 60 * 60;
       const username = `${expiry}:${session.sub}`;
+
       const credential = createHmac("sha1", env.TURN_SHARED_SECRET)
         .update(username)
         .digest("base64");
+
       iceServers.push({
         urls: env.TURN_URLS.split(",").map((url) => url.trim()),
         username,
         credential,
       });
     }
+
     return { iceServers };
+  });
+
+  // ---------------------------------------------------------
+  // Fetch a ringing invitation.
+  // SDP is returned only to the authorized ringing recipient.
+  // ---------------------------------------------------------
+
+  app.get("/calls/:callId/invite", async (request, reply) => {
+    const session = await requireUser(request, reply);
+    if (!session) return;
+
+    const params = z.object({
+      callId: z.string().uuid(),
+    }).safeParse(request.params);
+
+    if (!params.success) {
+      return reply.code(400).send({
+        error: "Invalid call ID.",
+      });
+    }
+
+    const callId = params.data.callId;
+
+    const [stateJson, inviteJson] = await Promise.all([
+      redis.get(callKey(callId)),
+      redis.get(inviteKey(callId)),
+    ]);
+
+    let state: CallState | null = null;
+    let invite: StoredCallInvite | null = null;
+
+    try {
+      if (stateJson) {
+        state = parseCallState(JSON.parse(stateJson));
+      }
+
+      if (inviteJson) {
+        const parsedInvite: unknown = JSON.parse(inviteJson);
+
+        if (isStoredInvite(parsedInvite)) {
+          invite = parsedInvite;
+        }
+      }
+    } catch {
+      state = null;
+      invite = null;
+    }
+
+        if (!invite || invite.callId !== callId || !state) {
+      return reply.code(404).send({
+        error: "This call has ended.",
+      });
+    }
+
+    const isGroup = isGroupCallRecord(state);
+
+    if (
+      invite.senderId !== state.callerId ||
+      invite.scope !== (isGroup ? "group" : "direct") ||
+      invite.conversationId !== state.conversationId
+    ) {
+      return reply.code(404).send({
+        error: "This call has ended.",
+      });
+    }
+
+    if (
+      !(await areConversationMembers(state.conversationId, [session.sub]))
+    ) {
+      return reply.code(403).send({
+        error: "You are no longer a member of this conversation.",
+      });
+    }
+
+    const result = readRingingInvite({
+      userId: session.sub,
+      state,
+      invite,
+    });
+
+    if (!result.ok) {
+      return reply.code(result.status).send({
+        error: result.error,
+      });
+    }
+
+    return result.invite;
   });
 }
 
@@ -187,47 +749,73 @@ export function attachCallSignaling(
   userId: string,
 ) {
   let queue = Promise.resolve();
-  socket.on("message", (data: Buffer | ArrayBuffer | Buffer[], isBinary: boolean) => {
-    queue = queue.then(async () => {
-      if (isBinary) {
-        sendCallError(socket, "Call signaling must use text messages.");
-        return;
-      }
-      const raw = Buffer.isBuffer(data)
-        ? data.toString("utf8")
-        : Array.isArray(data)
-          ? Buffer.concat(data).toString("utf8")
-          : Buffer.from(data).toString("utf8");
-      if (Buffer.byteLength(raw, "utf8") > 96 * 1024) {
-        sendCallError(socket, "Call signaling message is too large.");
-        return;
-      }
-      let payload: unknown;
-      try {
-        payload = JSON.parse(raw);
-      } catch {
-        return;
-      }
-      if (
-        typeof payload !== "object" ||
-        payload === null ||
-        !("type" in payload) ||
-        typeof payload.type !== "string" ||
-        !payload.type.startsWith("call:")
-      ) {
-        return;
-      }
 
-      try {
-        await relayCallSignal(userId, payload);
-      } catch (error) {
-        sendCallError(
-          socket,
-          error instanceof Error ? error.message : "Call signaling failed.",
-        );
-      }
-    }).catch(() => {
-      sendCallError(socket, "Call signaling failed.");
-    });
-  });
+  socket.on(
+    "message",
+    (data: Buffer | ArrayBuffer | Buffer[], isBinary: boolean) => {
+      queue = queue.then(async () => {
+        if (isBinary) {
+          sendCallError(
+            socket,
+            "Call signaling must use text messages.",
+          );
+          return;
+        }
+
+        const raw = Buffer.isBuffer(data)
+          ? data.toString("utf8")
+          : Array.isArray(data)
+            ? Buffer.concat(data).toString("utf8")
+            : Buffer.from(data).toString("utf8");
+
+        if (Buffer.byteLength(raw, "utf8") > 96 * 1024) {
+          sendCallError(
+            socket,
+            "Call signaling message is too large.",
+          );
+          return;
+        }
+
+        let payload: unknown;
+
+        try {
+          payload = JSON.parse(raw);
+        } catch {
+          return;
+        }
+
+        if (
+          typeof payload !== "object" ||
+          payload === null ||
+          !("type" in payload) ||
+          typeof payload.type !== "string"
+        ) {
+          return;
+        }
+
+        // Group typing is ephemeral and contains no message text.
+        if (payload.type === "typing") {
+          await relayGroupTyping(userId, payload).catch(() => undefined);
+          return;
+        }
+
+        if (!payload.type.startsWith("call:")) {
+          return;
+        }
+
+        try {
+          await relayCallSignal(userId, payload);
+        } catch (error) {
+          sendCallError(
+            socket,
+            error instanceof Error
+              ? error.message
+              : "Call signaling failed.",
+          );
+        }
+      }).catch(() => {
+        sendCallError(socket, "Call signaling failed.");
+      });
+    },
+  );
 }

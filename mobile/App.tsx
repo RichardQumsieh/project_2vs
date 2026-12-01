@@ -1,9 +1,17 @@
 import { Ionicons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import * as Notifications from "expo-notifications";
+import {
+  clearPushBadge,
+  getConversationIdFromNotification,
+  registerPushNotifications,
+  unregisterPushNotifications,
+} from "./src/notifications";
 import {
   ActivityIndicator,
   Alert,
+  AppState,
   BackHandler,
   FlatList,
   KeyboardAvoidingView,
@@ -98,6 +106,13 @@ function AppContent() {
 
   const signOut = useCallback(async () => {
     const session = cookie;
+    if (session) {
+      await unregisterPushNotifications(session).catch(() => undefined);
+      await api.updateNotificationPresence(session, {
+          conversationId: null,
+          foreground: false,
+        }).catch(() => undefined);
+    }
     await lockDevice();
     setCookie(null); setProfile(null); setPage("today"); setActiveConversation(null);
     if (session) await api.logout(session).catch(() => undefined);
@@ -120,10 +135,116 @@ function AppContent() {
     if (TABS.some((tab) => tab.id === next)) setActiveTab(next as Tab);
   }
 
-  function openConversation(conversation: Conversation) {
+  const openConversation = useCallback((conversation: Conversation) => {
     setActiveConversation(conversation);
     setPage("chat");
-  }
+  }, []);
+
+  const lastHandledNotification = useRef<string | null>(null);
+
+  // Register this authenticated device and handle notification taps.
+  useEffect(() => {
+    if (!cookie || !profile) return;
+
+    let alive = true;
+
+    const handleNotificationResponse = async (
+      response: Notifications.NotificationResponse,
+    ) => {
+      const responseId = response.notification.request.identifier;
+
+      if (lastHandledNotification.current === responseId) return;
+      lastHandledNotification.current = responseId;
+
+      const conversationId = getConversationIdFromNotification(response);
+      if (!conversationId) return;
+
+      try {
+        const result = await api.conversations(cookie);
+        if (!alive) return;
+
+        const conversation = result.conversations.find(
+          (item) => item.id === conversationId,
+        );
+
+        if (conversation) {
+          openConversation(conversation);
+        }
+      } catch {
+        // A notification tap must never crash the app.
+      } finally {
+        await Notifications.clearLastNotificationResponseAsync().catch(
+          () => undefined,
+        );
+      }
+    };
+
+    const responseSubscription =
+      Notifications.addNotificationResponseReceivedListener(
+        handleNotificationResponse,
+      );
+
+    void registerPushNotifications(cookie).catch(() => {
+      // Registration is best-effort. Login and messaging must keep working.
+    });
+
+    void clearPushBadge(cookie).catch(() => undefined);
+
+    void Notifications.getLastNotificationResponseAsync()
+      .then((response) => {
+        if (alive && response) {
+          return handleNotificationResponse(response);
+        }
+      })
+      .catch(() => undefined);
+
+    return () => {
+      alive = false;
+      responseSubscription.remove();
+    };
+  }, [cookie, profile, openConversation]);
+
+  // Keep notification presence separate from peer-presence/WebSocket logic.
+  useEffect(() => {
+    if (!cookie || !profile) return;
+
+    let alive = true;
+
+    const sendPresence = async (
+      appState: string | null | undefined,
+    ) => {
+      if (!alive) return;
+
+      const foreground = appState === "active";
+      const conversationId =
+        foreground && page === "chat" ? activeConversation?.id ?? null : null;
+
+      await api.updateNotificationPresence(cookie, {
+        conversationId,
+        foreground,
+      }).catch(() => undefined);
+    };
+
+    void sendPresence(AppState.currentState);
+
+    const subscription = AppState.addEventListener("change", (nextState) => {
+      void sendPresence(nextState);
+
+      if (nextState === "active") {
+        void clearPushBadge(cookie).catch(() => undefined);
+      }
+    });
+
+    const heartbeat = setInterval(() => {
+      void sendPresence(AppState.currentState);
+    }, 25_000);
+
+    return () => {
+      alive = false;
+      clearInterval(heartbeat);
+      subscription.remove();
+    };
+  }, [cookie, profile, page, activeConversation?.id]);
 
   if (booting) return <Startup />;
   if (!cookie || !profile) return <Login onSignedIn={signIn} />;

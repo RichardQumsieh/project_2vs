@@ -2,6 +2,8 @@ import type { FastifyInstance } from "fastify";
 import { randomUUID } from "node:crypto";
 import { prisma } from "../db.js";
 import { requireUser } from "../auth.js";
+import { readCursorsFor, unreadCountsFor } from "../group-read.js";
+import { queueMessagePush } from "../notifications-dispatch.js";
 import {
   createDirectSchema,
   deleteMessageSchema,
@@ -15,7 +17,6 @@ import {
 import { b64ToBytes, bytesToB64, directKeyFor, publicUser } from "../util.js";
 import { redis } from "../redis.js";
 import { canListConversation } from "../conversation-visibility.js";
-import { unreadCountsFor } from "../group-read.js";
 import {
   canDeleteMessages,
   messageDeletionRecordIds,
@@ -95,9 +96,15 @@ export async function conversationRoutes(app: FastifyInstance) {
       .filter((conversation: { type: string }) => conversation.type === "GROUP")
       .map((conversation: { id: string }) => conversation.id);
     const unread = await unreadCountsFor(session.sub, groupIds);
+    const readCursors = await readCursorsFor(groupIds);
     return {
       conversations: visible.map((conversation: any) =>
-        serializeConversation(conversation, session.sub, unread.get(conversation.id) ?? 0),
+        serializeConversation(
+          conversation,
+          session.sub,
+          unread.get(conversation.id) ?? 0,
+          readCursors.get(conversation.id),
+        )
       ),
     };
   });
@@ -782,6 +789,36 @@ export async function conversationRoutes(app: FastifyInstance) {
     });
     await Promise.all(publications);
 
+    const recipientIds = new Set<string>();
+
+    for (const message of messages) {
+      const recipientId = message.recipientDevice?.userId;
+      if (recipientId && recipientId !== session.sub) {
+        recipientIds.add(recipientId);
+      }
+    }
+
+    if (recipientIds.size === 0) {
+      const members = legacyMembers.length > 0
+        ? legacyMembers
+        : await prisma.conversationMember.findMany({
+            where: { conversationId: id },
+            select: { userId: true },
+          });
+
+      for (const member of members) {
+        if (member.userId !== session.sub) {
+          recipientIds.add(member.userId);
+        }
+      }
+    }
+
+    void queueMessagePush({
+      conversationId: id,
+      senderUserId: session.sub,
+      recipientUserIds: [...recipientIds],
+    });
+
     return {
       logicalMessageId,
       createdAt: createdAt.toISOString(),
@@ -835,18 +872,28 @@ export function serializeConversation(
     id: string;
     type: "DIRECT" | "GROUP";
     title?: string | null;
+    createdAt?: Date;
     updatedAt: Date;
     members: {
       userId: string;
       role?: "ADMIN" | "MEMBER";
-      user: { id: string; username: string; displayName: string | null; avatarUrl: string | null };
+      user: {
+        id: string;
+        username: string;
+        displayName: string | null;
+        avatarUrl: string | null;
+      };
     }[];
     messages?: { createdAt: Date }[];
   },
   userId: string,
   unreadCount = 0,
+  readCursors?: ReadonlyMap<string, { blobId: string; createdAt: string }>,
 ) {
-  const peer = conversation.members.find((member) => member.userId !== userId)?.user;
+  const peer = conversation.members.find(
+    (member) => member.userId !== userId,
+  )?.user;
+
   return {
     id: conversation.id,
     type: conversation.type,
@@ -857,12 +904,17 @@ export function serializeConversation(
         userId: member.userId,
         username: member.user.username,
         displayName: member.user.displayName,
+        avatarUrl: member.user.avatarUrl,
         role: member.role ?? "MEMBER",
+        ...(conversation.type === "GROUP"
+          ? { readCursor: readCursors?.get(member.userId) ?? null }
+          : {}),
       }))
       .sort((left, right) => left.username.localeCompare(right.username)),
     updatedAt: conversation.updatedAt.toISOString(),
     peer: peer ? publicUser(peer) : null,
     lastMessageAt: conversation.messages?.[0]?.createdAt.toISOString() ?? null,
     unreadCount: conversation.type === "GROUP" ? unreadCount : 0,
+    ...(conversation.createdAt ? { createdAt: conversation.createdAt.toISOString() } : {}),
   };
 }

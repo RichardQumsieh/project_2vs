@@ -36,7 +36,9 @@ import { workspaceRoutes } from "./routes/workspaces.js";
 import { waitlistRoutes } from "./routes/waitlist.js";
 import { registerRealtime } from "./ws.js";
 import { avatarRoutes } from "./routes/avatars.js";
-
+import { isSophiaModelConfigured } from "./model-provider.js";
+import { themeRoutes } from "./routes/themes.js";
+import { notificationRoutes } from "./routes/notifications.js";
 
 const app = Fastify({
   logger: createLoggerOptions(),
@@ -92,6 +94,10 @@ app.addHook("onRequest", async (request, reply) => {
 
 app.get("/health", async (request) => ({
   ok: true,
+  sophiaModelConfigured: isSophiaModelConfigured({
+    apiKey: env.SOPHIA_MODEL_API_KEY,
+    baseUrl: env.SOPHIA_MODEL_BASE_URL,
+  }),
   // Public deploy probe. No secrets, proxy addresses, or message contents.
   cookieSecure: env.COOKIE_SECURE,
   cookieHttpOnly: true,
@@ -148,6 +154,8 @@ await app.register(dailyBriefRoutes);
 await app.register(workspaceRoutes);
 await app.register(waitlistRoutes);
 await app.register(billingWebhookRoutes);
+await app.register(themeRoutes);
+await app.register(notificationRoutes);
 startDailyBriefScheduler((fields) => {
   app.log.info(fields, "daily brief scheduler");
 });

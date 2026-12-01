@@ -190,4 +190,79 @@ export const api = {
       `/conversations/${encodeURIComponent(conversationId)}/media/${encodeURIComponent(mediaId)}/download`,
       { method: "POST" }
     ),
+      // Push notifications
+  notificationSettings: (cookie: string) =>
+    request<NotificationSettings>("/notifications/settings", {}, cookie),
+
+  updateNotificationSettings: (
+    cookie: string,
+    hidePreviews: boolean,
+  ) =>
+    request<{ ok: true }>(
+      "/notifications/settings",
+      {
+        method: "PUT",
+        body: JSON.stringify({ hidePreviews }),
+      },
+      cookie,
+    ),
+
+  registerNotificationDevice: (
+    cookie: string,
+    platform: NotificationPlatform,
+    token: string,
+  ) =>
+    request<unknown>(
+      "/notifications/devices",
+      {
+        method: "POST",
+        body: JSON.stringify({ platform, token }),
+      },
+      cookie,
+    ),
+
+  unregisterNotificationDevice: (cookie: string, token: string) =>
+    request<unknown>(
+      "/notifications/devices",
+      {
+        method: "DELETE",
+        body: JSON.stringify({ token }),
+      },
+      cookie,
+    ),
+
+  updateNotificationPresence: (
+    cookie: string,
+    presence: NotificationPresence,
+  ) =>
+    request<{ ok: true }>(
+      "/notifications/presence",
+      {
+        method: "PUT",
+        body: JSON.stringify(presence),
+      },
+      cookie,
+    ),
+
+  clearNotificationBadge: (cookie: string) =>
+    request<{ ok: true }>(
+      "/notifications/badge/clear",
+      { method: "POST" },
+      cookie,
+    ),
+};
+
+export type NotificationPlatform = "ios" | "android";
+
+export type NotificationSettings = {
+  hidePreviews: boolean;
+  badgeCount: number;
+  devices: number;
+  webPushConfigured: boolean;
+  vapidPublicKey: string | null;
+};
+
+export type NotificationPresence = {
+  conversationId: string | null;
+  foreground: boolean;
 };
