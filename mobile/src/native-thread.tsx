@@ -815,7 +815,7 @@ if (locked && !hasSession.current) return unlockView;
         contactId={conversation.peer.id}
         conversationId={conversation.id}
         isNew={!conversation.lastMessageAt}
-        size={conversation.lastMessageAt ? 64 : 150}
+        size={conversation.lastMessageAt ? 96 : 180}
       />
     ) : null}
     {conversation.type === "GROUP" ? (

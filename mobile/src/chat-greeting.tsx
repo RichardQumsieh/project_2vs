@@ -29,6 +29,8 @@ export function ChatGreeting({
   const prefs = useAvatarPrefs();
   const [entrance, setEntrance] = useState<Entrance | null>(null);
   const [visible, setVisible] = useState(true);
+  const [speechActive, setSpeechActive] = useState(false);
+  const [speechCue, setSpeechCue] = useState<{ charIndex: number; charLength: number; startedAt: number }>();
   const spoken = useRef(false);
   useEffect(() => {
     let cancel = false;
@@ -56,9 +58,29 @@ export function ChatGreeting({
   useEffect(() => {
     if (!entrance?.text || spoken.current || !prefs.speakGreetings) return;
     spoken.current = true;
-    Speech.speak(entrance.text, { rate: 1 });
+    setSpeechCue(undefined);
+    Speech.speak(entrance.text, {
+      rate: 0.94,
+      onStart: () => setSpeechActive(true),
+      onBoundary: ({ charIndex, charLength }: { charIndex: number; charLength: number }) => {
+        setSpeechCue({ charIndex, charLength, startedAt: Date.now() });
+      },
+      onDone: () => {
+        setSpeechActive(false);
+        setSpeechCue(undefined);
+      },
+      onStopped: () => {
+        setSpeechActive(false);
+        setSpeechCue(undefined);
+      },
+      onError: () => {
+        setSpeechActive(false);
+        setSpeechCue(undefined);
+      },
+    });
     return () => {
       Speech.stop();
+      setSpeechActive(false);
     };
   }, [entrance, prefs.speakGreetings]);
   if (!entrance || !visible) return null;
@@ -71,6 +93,9 @@ export function ChatGreeting({
         animation={entrance.live && !staticAvatars
           ? entrance.text ? "talk" : entrance.animation
           : "idle"}
+        speechText={entrance.text ?? undefined}
+        speechCue={speechCue}
+        speechActive={prefs.speakGreetings ? speechActive : undefined}
         playing={entrance.live && !staticAvatars}
       />
       {entrance.text ? (

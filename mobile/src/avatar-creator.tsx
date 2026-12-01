@@ -128,11 +128,13 @@ export function AvatarCreator({
       <View style={styles.preview}>
         <AvatarStage
           person={{ ...profile, avatarConfig: draft.current }}
-          size={220}
-          animation={preview ? animation : "idle"}
+          size={280}
+          animation={preview ? animation : "roam"}
           playing={!staticAvatars}
+          interactive
         />
       </View>
+      <Text style={styles.copy}>Your avatar wanders while idle. Drag to guide and turn them.</Text>
       {greeting.trim() && preview ? <Text style={styles.bubble}>{greeting.trim()}</Text> : null}
       <View style={styles.row}>
         <ActionButton title="Randomize" onPress={() => { setSaved(""); setDraft((current) => replaceDraft(current, randomAvatar())); }} secondary />
