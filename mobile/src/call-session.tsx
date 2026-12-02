@@ -50,6 +50,10 @@ function personName(person: { displayName?: string | null; username?: string }) 
   return person.displayName?.trim() || person.username || "Someone";
 }
 
+function isCallCurrent(callRef: { current: LiveCall | null }, callId: string) {
+  return callRef.current?.callId === callId;
+}
+
 function description(value: unknown): Description | null {
   if (!isRecord(value) || (value.type !== "offer" && value.type !== "answer") || typeof value.sdp !== "string") return null;
   return { type: value.type, sdp: value.sdp };
@@ -120,6 +124,8 @@ export function CallProvider({ cookie, userId, children }: { cookie: string; use
   const pendingRemoteRef = useRef(new Map<string, Ice[]>());
   const localReadyRef = useRef(new Set<string>());
   const incomingOfferRef = useRef<Description | null>(null);
+  const revokedGroupCallsRef = useRef(new Set<string>());
+  const departedGroupParticipantsRef = useRef(new Map<string, Set<string>>());
   const startedAtRef = useRef<number | null>(null);
   const connectedRef = useRef(false);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -134,7 +140,8 @@ export function CallProvider({ cookie, userId, children }: { cookie: string; use
     setError(message);
   }, []);
 
-  const sendSignal = useCallback(async (signal: Record<string, unknown>) => {
+  const sendSignal = useCallback(async (signal: Record<string, unknown>, expectedCallId?: string) => {
+    if (expectedCallId && !isCallCurrent(callRef, expectedCallId)) return;
     const socket = socketRef.current;
     if (!socket || socket.readyState === WebSocket.CLOSED || socket.readyState === WebSocket.CLOSING) {
       throw new Error("Call signaling is reconnecting. Please try again.");
@@ -151,6 +158,7 @@ export function CallProvider({ cookie, userId, children }: { cookie: string; use
         socket.addEventListener("error", () => done(false), { once: true });
       });
     }
+    if (expectedCallId && !isCallCurrent(callRef, expectedCallId)) return;
     if (socketRef.current?.readyState !== WebSocket.OPEN) {
       throw new Error("Call signaling is unavailable. Please try again.");
     }
@@ -207,7 +215,7 @@ export function CallProvider({ cookie, userId, children }: { cookie: string; use
         conversationId: current.conversationId,
         peerId,
         candidate,
-      });
+      }, current.callId);
       return;
     }
     await sendSignal({
@@ -215,12 +223,13 @@ export function CallProvider({ cookie, userId, children }: { cookie: string; use
       callId: current.callId,
       conversationId: current.conversationId,
       candidate,
-    });
+    }, current.callId);
   }, [sendSignal]);
 
   const attachPeer = useCallback((connection: RTCPeerConnection, current: LiveCall, peerId?: string) => {
     const key = peerId ?? "direct";
     connection.onicecandidate = (event) => {
+      if (callRef.current?.callId !== current.callId) return;
       const candidate = (event as { candidate?: RTCIceCandidate | null }).candidate?.toJSON();
       if (!candidate?.candidate) return;
       const ice = { candidate: candidate.candidate, sdpMid: candidate.sdpMid, sdpMLineIndex: candidate.sdpMLineIndex };
@@ -235,6 +244,7 @@ export function CallProvider({ cookie, userId, children }: { cookie: string; use
       });
     };
     connection.ontrack = (event) => {
+      if (callRef.current?.callId !== current.callId) return;
       const trackEvent = event as { streams?: MediaStream[]; track?: MediaStreamTrack | null };
       const remote = trackEvent.streams?.[0] ?? (trackEvent.track ? new MediaStream([trackEvent.track]) : null);
       if (!remote) return;
@@ -249,6 +259,7 @@ export function CallProvider({ cookie, userId, children }: { cookie: string; use
       }
     };
     connection.onconnectionstatechange = () => {
+      if (callRef.current?.callId !== current.callId) return;
       if (connection.connectionState === "connected") {
         connectedRef.current = true;
         if (!startedAtRef.current) startedAtRef.current = Date.now();
@@ -260,9 +271,19 @@ export function CallProvider({ cookie, userId, children }: { cookie: string; use
     };
   }, [publishIce, showError, updateCall]);
 
-  const openStream = useCallback(async (mode: Mode) => {
+  const openStream = useCallback(async (mode: Mode, callId: string) => {
+    if (callRef.current?.callId !== callId) {
+      throw new Error("The call has ended.");
+    }
     const { withExternalActivity } = await import("./app-lock");
+    if (callRef.current?.callId !== callId) {
+      throw new Error("The call has ended.");
+    }
     const stream = await withExternalActivity(() => mediaDevices.getUserMedia({ audio: true, video: mode === "video" }));
+    if (callRef.current?.callId !== callId) {
+      stream.getTracks().forEach((track) => track.stop());
+      throw new Error("The call has ended.");
+    }
     localStreamRef.current = stream;
     setLocalUrl(stream.toURL());
     const manager = inCallManager();
@@ -287,7 +308,14 @@ export function CallProvider({ cookie, userId, children }: { cookie: string; use
 
   const makePeer = useCallback(async (current: LiveCall, peerId?: string) => {
     const { iceServers } = await api.callIceServers();
-    const stream = localStreamRef.current ?? await openStream(current.mode);
+    if (callRef.current?.callId !== current.callId) {
+      throw new Error("The call has ended.");
+    }
+    const stream = localStreamRef.current ?? await openStream(current.mode, current.callId);
+    if (callRef.current?.callId !== current.callId) {
+      stream.getTracks().forEach((track) => track.stop());
+      throw new Error("The call has ended.");
+    }
     const connection = new RTCPeerConnection({ iceServers });
     stream.getTracks().forEach((track) => connection.addTrack(track, stream));
     attachPeer(connection, current, peerId);
@@ -301,11 +329,11 @@ export function CallProvider({ cookie, userId, children }: { cookie: string; use
     stopMedia();
   }, [stopMedia, writeLog]);
 
-  const scheduleMissed = useCallback(() => {
+  const scheduleMissed = useCallback((callId: string) => {
     if (timerRef.current) clearTimeout(timerRef.current);
     timerRef.current = setTimeout(() => {
       const latest = callRef.current;
-      if (!latest || latest.direction !== "incoming") return;
+      if (!latest || latest.callId !== callId || latest.direction !== "incoming") return;
       void sendSignal({
         type: latest.kind === "group" ? "call:group-leave" : "call:reject",
         callId: latest.callId,
@@ -323,8 +351,11 @@ export function CallProvider({ cookie, userId, children }: { cookie: string; use
       return;
     }
     const connection = await makePeer(current, remoteId);
+    if (callRef.current?.callId !== current.callId) return;
     const offer = await connection.createOffer({});
+    if (callRef.current?.callId !== current.callId) return;
     await connection.setLocalDescription(offer);
+    if (callRef.current?.callId !== current.callId) return;
     const local = connection.localDescription;
     if (!local?.sdp || local.type !== "offer") throw new Error("Could not create a group call offer.");
     assertDtlsSrtp(local.sdp);
@@ -334,7 +365,8 @@ export function CallProvider({ cookie, userId, children }: { cookie: string; use
       conversationId: current.conversationId,
       peerId: remoteId,
       offer: { type: "offer", sdp: local.sdp },
-    });
+    }, current.callId);
+    if (callRef.current?.callId !== current.callId) return;
     await flushLocal(current, remoteId);
   }, [flushLocal, makePeer, sendSignal, userId]);
 
@@ -345,6 +377,38 @@ export function CallProvider({ cookie, userId, children }: { cookie: string; use
       return;
     }
     const current = callRef.current;
+    if (value.type === "call:group-leave") {
+      if (typeof value.callId === "string" && typeof value.senderId === "string") {
+        const departures = departedGroupParticipantsRef.current;
+        let departed = departures.get(value.callId);
+        if (!departed) {
+          departed = new Set<string>();
+          departures.set(value.callId, departed);
+        }
+        departed.add(value.senderId);
+        if (departures.size > 64) {
+          const oldest = departures.keys().next().value;
+          if (oldest) departures.delete(oldest);
+        }
+      }
+      if (value.removed === true && typeof value.callId === "string") {
+        const revoked = revokedGroupCallsRef.current;
+        revoked.add(value.callId);
+        if (revoked.size > 64) {
+          const oldest = revoked.values().next().value;
+          if (oldest) revoked.delete(oldest);
+        }
+        if (
+          current?.kind === "group" &&
+          current.callId === value.callId &&
+          current.conversationId === value.conversationId
+        ) {
+          showError("You were removed from this group call.");
+          stopMedia();
+        }
+        return;
+      }
+    }
     if (value.type === "call:invite" && isRecord(value.peer) && typeof value.peer.id === "string") {
       const offer = description(value.offer);
       if (current || !offer || typeof value.callId !== "string" || typeof value.conversationId !== "string") {
@@ -366,16 +430,18 @@ export function CallProvider({ cookie, userId, children }: { cookie: string; use
         peerId: peer.id,
         participants: [peer],
       });
-      scheduleMissed();
+      scheduleMissed(value.callId);
       return;
     }
     if (value.type === "call:group-invite" && Array.isArray(value.participants)) {
       if (current || typeof value.callId !== "string" || typeof value.conversationId !== "string") return;
+      if (revokedGroupCallsRef.current.has(value.callId)) return;
+      const departed = departedGroupParticipantsRef.current.get(value.callId);
       const participants = value.participants.filter(isRecord).map((item) => ({
         id: String(item.id ?? ""),
         username: String(item.username ?? ""),
         displayName: typeof item.displayName === "string" ? item.displayName : null,
-      })).filter((item) => item.id);
+      })).filter((item) => item.id && !departed?.has(item.id));
       const caller = participants.find((item) => item.id === value.senderId);
       updateCall({
         callId: value.callId,
@@ -387,7 +453,7 @@ export function CallProvider({ cookie, userId, children }: { cookie: string; use
         title: caller ? personName(caller) : "Group call",
         participants,
       });
-      scheduleMissed();
+      scheduleMissed(value.callId);
       return;
     }
     if (!current || value.callId !== current.callId || value.conversationId !== current.conversationId) return;
@@ -396,11 +462,20 @@ export function CallProvider({ cookie, userId, children }: { cookie: string; use
       if (!answer || !directRef.current) return;
       if (timerRef.current) clearTimeout(timerRef.current);
       void directRef.current.setRemoteDescription(answer).then(async () => {
+        if (callRef.current?.callId !== current.callId) return;
         const queued = pendingRemoteRef.current.get("direct") ?? [];
         pendingRemoteRef.current.delete("direct");
-        for (const candidate of queued) await directRef.current?.addIceCandidate(new RTCIceCandidate(candidate));
+        for (const candidate of queued) {
+          if (callRef.current?.callId !== current.callId) return;
+          await directRef.current?.addIceCandidate(new RTCIceCandidate(candidate));
+        }
+        if (callRef.current?.callId !== current.callId) return;
         updateCall({ ...current, phase: "connecting" });
-      }).catch((cause: unknown) => showError(cause instanceof Error ? cause.message : "Could not connect the call."));
+      }).catch((cause: unknown) => {
+        if (callRef.current?.callId === current.callId) {
+          showError(cause instanceof Error ? cause.message : "Could not connect the call.");
+        }
+      });
       return;
     }
     if (value.type === "call:ice") {
@@ -421,26 +496,46 @@ export function CallProvider({ cookie, userId, children }: { cookie: string; use
       stopMedia();
       return;
     }
-    if (value.type === "call:group-join" && typeof value.senderId === "string" && value.senderId !== userId) {
+    if (
+      value.type === "call:group-join" &&
+      typeof value.senderId === "string" &&
+      value.senderId !== userId &&
+      current.kind === "group" &&
+      current.participants.some((participant) => participant.id === value.senderId)
+    ) {
       void negotiateGroup(value.senderId).catch((cause: unknown) => {
-        showError(cause instanceof Error ? cause.message : "Could not connect a group participant.");
+        if (callRef.current?.callId === current.callId) {
+          showError(cause instanceof Error ? cause.message : "Could not connect a group participant.");
+        }
       });
       return;
     }
     if ((value.type === "call:group-offer" || value.type === "call:group-answer") && typeof value.senderId === "string") {
       const remoteId = value.senderId;
+      if (
+        current.kind !== "group" ||
+        !current.participants.some((participant) => participant.id === remoteId)
+      ) return;
       const sdp = description(value.type === "call:group-offer" ? value.offer : value.answer);
       if (!sdp) return;
       void (async () => {
         let connection = peersRef.current.get(remoteId);
         if (!connection) connection = await makePeer(current, remoteId);
+        if (callRef.current?.callId !== current.callId) return;
         await connection.setRemoteDescription(sdp);
+        if (callRef.current?.callId !== current.callId) return;
         const queued = pendingRemoteRef.current.get(remoteId) ?? [];
         pendingRemoteRef.current.delete(remoteId);
-        for (const candidate of queued) await connection.addIceCandidate(new RTCIceCandidate(candidate));
+        for (const candidate of queued) {
+          if (callRef.current?.callId !== current.callId) return;
+          await connection.addIceCandidate(new RTCIceCandidate(candidate));
+        }
         if (value.type === "call:group-offer") {
+          if (callRef.current?.callId !== current.callId) return;
           const answer = await connection.createAnswer();
+          if (callRef.current?.callId !== current.callId) return;
           await connection.setLocalDescription(answer);
+          if (callRef.current?.callId !== current.callId) return;
           const local = connection.localDescription;
           if (!local?.sdp) throw new Error("Could not answer the group call.");
           assertDtlsSrtp(local.sdp);
@@ -450,13 +545,22 @@ export function CallProvider({ cookie, userId, children }: { cookie: string; use
             conversationId: current.conversationId,
             peerId: remoteId,
             answer: { type: "answer", sdp: local.sdp },
-          });
+          }, current.callId);
+          if (callRef.current?.callId !== current.callId) return;
           await flushLocal(current, remoteId);
         }
-      })().catch((cause: unknown) => showError(cause instanceof Error ? cause.message : "Could not connect the group call."));
+      })().catch((cause: unknown) => {
+        if (callRef.current?.callId === current.callId) {
+          showError(cause instanceof Error ? cause.message : "Could not connect the group call.");
+        }
+      });
       return;
     }
     if (value.type === "call:group-ice" && typeof value.senderId === "string") {
+      if (
+        current.kind !== "group" ||
+        !current.participants.some((participant) => participant.id === value.senderId)
+      ) return;
       const candidate = iceCandidate(value.candidate);
       if (!candidate) return;
       const connection = peersRef.current.get(value.senderId);
@@ -470,10 +574,15 @@ export function CallProvider({ cookie, userId, children }: { cookie: string; use
       return;
     }
     if (value.type === "call:group-leave") {
+      if (current.kind !== "group") return;
       if (typeof value.senderId === "string") {
         peersRef.current.get(value.senderId)?.close();
         peersRef.current.delete(value.senderId);
         setGroupTiles((tiles) => tiles.filter((tile) => tile.id !== value.senderId));
+        updateCall({
+          ...current,
+          participants: current.participants.filter((participant) => participant.id !== value.senderId),
+        });
       }
       if (value.ended === true) {
         showError("The group call ended.");
@@ -549,13 +658,17 @@ export function CallProvider({ cookie, userId, children }: { cookie: string; use
     };
     updateCall(next);
     try {
-      await openStream(mode);
+      await openStream(mode, next.callId);
+      if (!isCallCurrent(callRef, next.callId)) return;
       if (next.kind === "group") {
-        await sendSignal({ type: "call:group-invite", callId: next.callId, conversationId: next.conversationId, mode });
+        await sendSignal({ type: "call:group-invite", callId: next.callId, conversationId: next.conversationId, mode }, next.callId);
       } else {
         const connection = await makePeer(next);
+        if (!isCallCurrent(callRef, next.callId)) return;
         const offer = await connection.createOffer({});
+        if (!isCallCurrent(callRef, next.callId)) return;
         await connection.setLocalDescription(offer);
+        if (!isCallCurrent(callRef, next.callId)) return;
         const local = connection.localDescription;
         if (!local?.sdp || local.type !== "offer") throw new Error("Could not create a call offer.");
         assertDtlsSrtp(local.sdp);
@@ -565,9 +678,11 @@ export function CallProvider({ cookie, userId, children }: { cookie: string; use
           conversationId: next.conversationId,
           mode,
           offer: { type: "offer", sdp: local.sdp },
-        });
+        }, next.callId);
+        if (!isCallCurrent(callRef, next.callId)) return;
         await flushLocal(next);
       }
+      if (!isCallCurrent(callRef, next.callId)) return;
       updateCall({ ...next, phase: "ringing" });
       if (timerRef.current) clearTimeout(timerRef.current);
       timerRef.current = setTimeout(() => {
@@ -581,6 +696,7 @@ export function CallProvider({ cookie, userId, children }: { cookie: string; use
         finish(latest, "cancelled");
       }, 45_000);
     } catch (cause) {
+      if (!isCallCurrent(callRef, next.callId)) return;
       finish(null, null);
       showError(cause instanceof Error ? cause.message : "Could not start the call.");
     }
@@ -592,20 +708,27 @@ export function CallProvider({ cookie, userId, children }: { cookie: string; use
     if (timerRef.current) clearTimeout(timerRef.current);
     updateCall({ ...current, phase: "connecting" });
     try {
-      await openStream(current.mode);
+      await openStream(current.mode, current.callId);
+      if (callRef.current?.callId !== current.callId) return;
       if (current.kind === "group") {
-        await sendSignal({ type: "call:group-join", callId: current.callId, conversationId: current.conversationId });
+        await sendSignal({ type: "call:group-join", callId: current.callId, conversationId: current.conversationId }, current.callId);
+        if (callRef.current?.callId !== current.callId) return;
         for (const participant of current.participants) {
-          if (participant.id !== userId) await negotiateGroup(participant.id);
+          if (participant.id !== userId && callRef.current?.callId === current.callId) {
+            await negotiateGroup(participant.id);
+          }
         }
         return;
       }
       const offer = incomingOfferRef.current;
       if (!offer) throw new Error("The incoming call offer is missing.");
       const connection = await makePeer(current);
+      if (callRef.current?.callId !== current.callId) return;
       await connection.setRemoteDescription(offer);
       const answer = await connection.createAnswer();
+      if (callRef.current?.callId !== current.callId) return;
       await connection.setLocalDescription(answer);
+      if (callRef.current?.callId !== current.callId) return;
       const local = connection.localDescription;
       if (!local?.sdp) throw new Error("Could not create a call answer.");
       assertDtlsSrtp(local.sdp);
@@ -614,9 +737,11 @@ export function CallProvider({ cookie, userId, children }: { cookie: string; use
         callId: current.callId,
         conversationId: current.conversationId,
         answer: { type: "answer", sdp: local.sdp },
-      });
+      }, current.callId);
+      if (callRef.current?.callId !== current.callId) return;
       await flushLocal(current);
     } catch (cause) {
+      if (callRef.current?.callId !== current.callId) return;
       void sendSignal({
         type: current.kind === "group" ? "call:group-leave" : "call:reject",
         callId: current.callId,

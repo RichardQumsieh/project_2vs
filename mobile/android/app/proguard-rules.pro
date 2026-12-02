@@ -12,3 +12,7 @@
 -keep class com.facebook.react.turbomodule.** { *; }
 
 # Add any project specific keep options here:
+
+# Keep WebRTC's Java/JNI bridge and tolerate optional decoder bindings.
+-keep class org.webrtc.** { *; }
+-dontwarn org.webrtc.**

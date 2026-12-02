@@ -39,6 +39,8 @@ const signalRateLimits = new Map<
 
 const callKey = (callId: string) => `call:${callId}`;
 const inviteKey = (callId: string) => `call-invite:${callId}`;
+const groupCallIndexKey = (conversationId: string) =>
+  `group-call-index:${conversationId}`;
 
 function sendCallError(socket: WebSocket, message: string) {
   if (socket.readyState === socket.OPEN) {
@@ -59,8 +61,11 @@ const groupCallCasScript = `
 
   if ARGV[2] == "delete" then
     redis.call("DEL", KEYS[1], KEYS[2])
+    redis.call("SREM", KEYS[3], ARGV[5])
   else
     redis.call("SET", KEYS[1], ARGV[3], "EX", ARGV[4])
+    redis.call("SADD", KEYS[3], ARGV[5])
+    redis.call("EXPIRE", KEYS[3], ARGV[6])
   end
 
   return 1
@@ -146,13 +151,16 @@ async function updateGroupCallAtomically(
 
     const saved = await redis.eval(
       groupCallCasScript,
-      2,
+      3,
       key,
       invite,
+      groupCallIndexKey(conversationId),
       original,
       deleteState ? "delete" : "set",
       deleteState ? "" : JSON.stringify(result.state),
       String(ttl),
+      callId,
+      String(activeTtlSeconds),
     );
 
     if (Number(saved) === 1) {
@@ -343,7 +351,16 @@ export async function relayCallSignal(
       },
       select: {
         members: {
-          select: { userId: true },
+          select: {
+            userId: true,
+            user: {
+              select: {
+                id: true,
+                username: true,
+                displayName: true,
+              },
+            },
+          },
         },
       },
     });
@@ -356,12 +373,13 @@ export async function relayCallSignal(
       (member) => member.userId,
     );
 
-    const state = createGroupCall({
+    const initialState = createGroupCall({
       conversationId: signal.conversationId,
       callerId: userId,
       mode: signal.mode,
       memberIds,
     });
+    let state: GroupCallRecord | null = initialState;
 
     const created = await redis.set(
       callKey(signal.callId),
@@ -384,15 +402,57 @@ export async function relayCallSignal(
         scope: "group",
       });
 
+      const callIndexKey = groupCallIndexKey(signal.conversationId);
+      await redis.sadd(callIndexKey, signal.callId);
+      await redis.expire(callIndexKey, activeTtlSeconds);
+
+      const latestMembers = await prisma.conversationMember.findMany({
+        where: { conversationId: signal.conversationId },
+        select: {
+          userId: true,
+          user: {
+            select: {
+              id: true,
+              username: true,
+              displayName: true,
+            },
+          },
+        },
+      });
+      const latestMemberIds = new Set(
+        latestMembers.map((member) => member.userId),
+      );
+
+      for (const participantId of initialState.participantIds) {
+        if (latestMemberIds.has(participantId)) continue;
+        const result = await updateGroupCallAtomically(
+          signal.callId,
+          signal.conversationId,
+          (current) => current.participantIds.includes(participantId)
+            ? leaveGroupCall(current, participantId)
+            : { state: current, ended: false, notifyIds: [] },
+        );
+        state = result.state;
+        if (!state) break;
+      }
+
+      if (!state || !state.participantIds.includes(userId)) {
+        throw new Error("You are no longer a member of this group.");
+      }
+
       const recipientIds = state.participantIds.filter(
         (id) => id !== userId,
       );
+      const participants = latestMembers
+        .filter((member) => state?.participantIds.includes(member.userId))
+        .map((member) => member.user);
 
       await publishToUsers(
         recipientIds,
         {
           ...signal,
           senderId: userId,
+          participants,
         },
       );
 
@@ -406,6 +466,10 @@ export async function relayCallSignal(
       });
     } catch (error) {
       await redis.del(callKey(signal.callId), inviteKey(signal.callId));
+      await redis.srem(
+        groupCallIndexKey(signal.conversationId),
+        signal.callId,
+      );
       throw error;
     }
 
@@ -537,6 +601,14 @@ export async function relayCallSignal(
     assertGroupMediaRoute(latestState, userId, signal.peerId);
 
     await redis.expire(callKey(signal.callId), activeTtlSeconds);
+    await redis.sadd(
+      groupCallIndexKey(signal.conversationId),
+      signal.callId,
+    );
+    await redis.expire(
+      groupCallIndexKey(signal.conversationId),
+      activeTtlSeconds,
+    );
 
     await redis.publish(
       `user:${signal.peerId}`,
@@ -627,6 +699,67 @@ export async function relayCallSignal(
       senderId: userId,
     }),
   );
+}
+
+export async function revokeGroupCallMembership(
+  conversationId: string,
+  userId: string,
+) {
+  const indexKey = groupCallIndexKey(conversationId);
+  const callIds: string[] = await redis.smembers(indexKey);
+
+  for (const callId of callIds) {
+    const stateJson = await redis.get(callKey(callId));
+    if (!stateJson) {
+      await redis.srem(indexKey, callId);
+      continue;
+    }
+
+    let state: CallState | null;
+    try {
+      state = parseCallState(JSON.parse(stateJson));
+    } catch {
+      state = null;
+    }
+
+    if (
+      !state ||
+      !isGroupCallRecord(state) ||
+      state.conversationId !== conversationId
+    ) {
+      await redis.srem(indexKey, callId);
+      continue;
+    }
+    if (!state.participantIds.includes(userId)) continue;
+
+    let result: Awaited<ReturnType<typeof updateGroupCallAtomically>>;
+    try {
+      result = await updateGroupCallAtomically(
+        callId,
+        conversationId,
+        (current) => current.participantIds.includes(userId)
+          ? leaveGroupCall(current, userId)
+          : { state: current, ended: false, notifyIds: [] },
+      );
+    } catch (error) {
+      if (error instanceof Error && error.message === "This call has ended.") {
+        await redis.srem(indexKey, callId);
+        continue;
+      }
+      throw error;
+    }
+
+    const leaveSignal = {
+      type: "call:group-leave",
+      callId,
+      conversationId,
+      senderId: userId,
+      ended: result.ended,
+    };
+
+    await publishToUsers(result.notifyIds, leaveSignal);
+    await publishToUsers([userId], { ...leaveSignal, removed: true });
+  }
 }
 
 export async function registerCallIceServerRoute(

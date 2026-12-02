@@ -2,6 +2,7 @@ import type { FastifyInstance, FastifyReply } from "fastify";
 import { Prisma } from "@prisma/client";
 import { prisma } from "../db.js";
 import { requireUser } from "../auth.js";
+import { revokeGroupCallMembership } from "../call-signaling.js";
 import { groupE2eeEnabled } from "../env.js";
 import {
   admitGroupBlob,
@@ -208,9 +209,11 @@ export async function groupRoutes(app: FastifyInstance) {
     );
     if (!planned.ok) return deny(reply, planned);
 
+    await revokeGroupCallMembership(id, userId);
     await prisma.conversationMember.delete({
       where: { conversationId_userId: { conversationId: id, userId } },
     });
+    await revokeGroupCallMembership(id, userId);
     await notifyMembers([...planned.members.map((member) => member.userId), userId], id, "commit");
     return { ok: true, members: serializeMembers(planned.members) };
   });

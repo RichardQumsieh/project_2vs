@@ -34,6 +34,7 @@ test("group call membership stays inside the conversation", () => {
   const afterLeave = leaveGroupCall(joined, cara);
   assert.equal(afterLeave.ended, false);
   assert.equal(afterLeave.state?.participantIds.includes(cara), false);
+  assert.throws(() => joinGroupCall(afterLeave.state!, cara), /not a participant/);
   const ended = leaveGroupCall(afterLeave.state!, bob);
   assert.equal(ended.ended, true);
   assert.equal(ended.state, null);
