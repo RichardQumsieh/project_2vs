@@ -43,14 +43,17 @@ import { MobileThemeProvider } from "./src/theme-provider";
 import { ThemeStudio } from "./src/theme-studio";
 import { rememberQuickReply } from "../frontend/lib/notifications/reply-store";
 import { useColors } from "./src/theme";
-import { AvatarCreator } from "./src/avatar-creator";
 import { PersonBadge } from "./src/person-badge";
+import { AvatarStage } from "./src/avatar-stage";
+import { AvatarRoom } from "./src/avatar-room";
+import { avatarActionForPage, type AvatarAction } from "./src/avatar-director";
+import { LoadingExperience } from "./src/loading-experience";
 import { ActionButton, Avatar, C, Card, EmptyState, Eyebrow, FadeIn, Heading, Input, LoadingLine, Notice, RoundAction } from "./src/ui";
 
 const NativeWebView: any = WebView;
 
 type Tab = "today" | "inbox" | "plan" | "spaces" | "you";
-type Page = Tab | "assistant" | "chat" | "web" | "themes" | "notifications";
+type Page = Tab | "assistant" | "chat" | "web" | "themes" | "notifications" | "avatar";
 const TABS: { id: Tab; title: string; icon: keyof typeof Ionicons.glyphMap; selected: keyof typeof Ionicons.glyphMap }[] = [
   { id: "today", title: "Today", icon: "sunny-outline", selected: "sunny" },
   { id: "inbox", title: "Inbox", icon: "chatbubbles-outline", selected: "chatbubbles" },
@@ -101,6 +104,8 @@ function AppContent() {
   const [page, setPage] = useState<Page>("today");
   const [activeTab, setActiveTab] = useState<Tab>("today");
   const [activeConversation, setActiveConversation] = useState<Conversation | null>(null);
+  const [avatarAction, setAvatarAction] = useState<AvatarAction>("idle");
+  const [avatarAutomatic, setAvatarAutomatic] = useState(true);
   const colors = useColors();
 
   useEffect(() => {
@@ -178,9 +183,16 @@ const token = currentPushToken();
   }, [cookie, page, activeConversation?.id]);
 
   useEffect(() => {
+    if (!avatarAutomatic) return;
+    const timer = setTimeout(() => setAvatarAction(avatarActionForPage(page)), page === "avatar" ? 1400 : 950);
+    setAvatarAction("walking");
+    return () => clearTimeout(timer);
+  }, [page, activeConversation?.id, avatarAutomatic]);
+
+  useEffect(() => {
     if (Platform.OS !== "android") return;
     const sub = BackHandler.addEventListener("hardwareBackPress", () => {
-      if (page === "chat" || page === "assistant" || page === "web" || page === "themes" || page === "notifications") { setPage(page === "chat" ? "inbox" : "you"); return true; }
+      if (page === "chat" || page === "assistant" || page === "web" || page === "themes" || page === "notifications" || page === "avatar") { setPage(page === "chat" ? "inbox" : page === "assistant" ? "today" : "you"); return true; }
       if (page !== "today") { setPage("today"); setActiveTab("today"); return true; }
       return false;
     });
@@ -201,17 +213,28 @@ const token = currentPushToken();
   if (booting) return <Startup />;
   if (!cookie || !profile) return <Login onSignedIn={signIn} />;
 
-const isSubpage = page === "assistant" || page === "chat" || page === "web" || page === "themes" || page === "notifications";
+const isSubpage = page === "assistant" || page === "chat" || page === "web" || page === "themes" || page === "notifications" || page === "avatar";
   const themedChrome = page === "chat" || page === "inbox";
-  const title = page === "assistant" ? "Ask Sophia" : page === "themes" ? "Themes" : page === "notifications" ? "Notifications" : page === "web" ? "Connected tools" : page === "chat" ? activeConversation ? conversationName(activeConversation) : "Conversation" : null;
+  const avatarRoom = page === "avatar";
+  const title = page === "assistant" ? "Ask Sophia" : page === "themes" ? "Themes" : page === "notifications" ? "Notifications" : page === "web" ? "Connected tools" : page === "chat" ? activeConversation ? conversationName(activeConversation) : "Conversation" : avatarRoom ? "Avatar room" : null;
   return <MobileThemeProvider cookie={cookie}><CallProvider cookie={cookie} userId={profile.id}><SafeAreaView style={[styles.safe, themedChrome && { backgroundColor: colors.bg }]}>
     <StatusBar barStyle={themedChrome ? colors.statusBar : "dark-content"} />
-    <View style={[styles.appHeader, themedChrome && { backgroundColor: colors.bg, borderBottomColor: colors.line }]}>
-      {isSubpage ? <RoundAction icon="chevron-back" accessibilityLabel="Go back" onPress={() => navigate(page === "chat" ? "inbox" : page === "assistant" ? "today" : "you")} /> : <Brand />}
-      {isSubpage ? <Text numberOfLines={1} style={[styles.subpageTitle, themedChrome && { color: colors.ink }]}>{title}</Text> : <Text style={styles.headerWordmark}>sophia</Text>}
-      {page === "chat" && activeConversation ? <ChatHeaderActions conversation={activeConversation} /> :
-        <Pressable accessibilityRole="button" accessibilityLabel="Open your profile" onPress={() => navigate("you")} style={styles.profileButton}>
-          <PersonBadge person={profile} size={36} />
+    <View style={[styles.appHeader, themedChrome && { backgroundColor: colors.bg, borderBottomColor: colors.line }, avatarRoom && styles.avatarRoomHeader]}>
+      <View style={styles.headerRow}>
+        {isSubpage ? <RoundAction icon="chevron-back" accessibilityLabel="Go back" onPress={() => navigate(page === "chat" ? "inbox" : page === "assistant" ? "today" : "you")} /> : <Brand />}
+        {isSubpage ? <Text numberOfLines={1} style={[styles.subpageTitle, themedChrome && { color: colors.ink }]}>{title}</Text> : <Text style={styles.headerWordmark}>sophia</Text>}
+        {page === "chat" && activeConversation ? <ChatHeaderActions conversation={activeConversation} /> : null}
+        {!avatarRoom && <View style={styles.avatarHeaderSlot} />}
+      </View>
+      {avatarRoom
+        ? <AvatarStage person={profile} size={280} action={avatarAction} />
+        : <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Open Avatar Room"
+          onPress={() => navigate("avatar")}
+          style={styles.avatarHeaderStage}
+        >
+          <AvatarStage person={profile} size={44} action={avatarAction} />
         </Pressable>}
     </View>
 
@@ -220,12 +243,18 @@ const isSubpage = page === "assistant" || page === "chat" || page === "web" || p
       {page === "inbox" && <Inbox cookie={cookie} onOpen={openConversation} />}
       {page === "plan" && <Plan cookie={cookie} />}
       {page === "spaces" && <Spaces cookie={cookie} myUserId={profile.id} onOpenConversation={openConversation} />}
-{page === "you" && cookie && <You profile={profile} cookie={cookie} onProfile={setProfile} onSignOut={signOut} onAsk={() => navigate("assistant")} onTools={() => navigate("web")} onThemes={() => navigate("themes")} onNotifications={() => navigate("notifications")} />}
+{page === "you" && cookie && <You profile={profile} cookie={cookie} onSignOut={signOut} onAsk={() => navigate("assistant")} onTools={() => navigate("web")} onThemes={() => navigate("themes")} onNotifications={() => navigate("notifications")} onAvatar={() => navigate("avatar")} />}
       {page === "assistant" && <AskSophia cookie={cookie} />}
       {page === "themes" && <ThemeStudio cookie={cookie} />}
       {page === "notifications" && <NotificationSettings cookie={cookie} />}
       {page === "chat" && activeConversation && <NativeChat conversation={activeConversation} cookie={cookie} />}
       {page === "web" && <NativeWebPage path="/settings/integrations" />}
+      {avatarRoom && <AvatarRoom
+        action={avatarAction}
+        automatic={avatarAutomatic}
+        onAction={(next) => { setAvatarAutomatic(false); setAvatarAction(next); }}
+        onAutomaticChange={setAvatarAutomatic}
+      />}
     </KeyboardAvoidingView>
 
     {!isSubpage && <View style={styles.tabBar} accessibilityRole="tablist">
@@ -241,7 +270,7 @@ const isSubpage = page === "assistant" || page === "chat" || page === "web" || p
 }
 
 function Startup() {
-  return <SafeAreaView style={[styles.safe, styles.center]}><StatusBar barStyle="dark-content" /><Brand large /><ActivityIndicator color={C.purple} style={{ marginTop: 26 }} /><Text style={styles.startupLabel}>Preparing your space</Text></SafeAreaView>;
+  return <><StatusBar barStyle="dark-content" /><LoadingExperience /></>;
 }
 
 function ChatHeaderActions({ conversation }: { conversation: Conversation }) {
@@ -851,9 +880,8 @@ function Spaces({ cookie, myUserId, onOpenConversation }: { cookie: string; myUs
   </ScrollPage>;
 }
 
-function You({ profile, cookie, onProfile, onSignOut, onAsk, onTools, onThemes, onNotifications }: { profile: SessionUser; cookie: string; onProfile: (user: SessionUser) => void; onSignOut: () => void; onAsk: () => void; onTools: () => void; onThemes: () => void; onNotifications: () => void }) {
+function You({ profile, cookie, onSignOut, onAsk, onTools, onThemes, onNotifications, onAvatar }: { profile: SessionUser; cookie: string; onSignOut: () => void; onAsk: () => void; onTools: () => void; onThemes: () => void; onNotifications: () => void; onAvatar: () => void }) {
   const [busy, setBusy] = useState(false);
-  const [editingAvatar, setEditingAvatar] = useState(false);
   async function signOut() {
     setBusy(true);
     try { await onSignOut(); } finally { setBusy(false); }
@@ -864,14 +892,9 @@ function You({ profile, cookie, onProfile, onSignOut, onAsk, onTools, onThemes, 
         <View style={{ flex: 1 }}><Text style={styles.profileName}>{profile.displayName || profile.username}</Text><Text style={styles.profileHandle}>@{profile.username}</Text></View>
         <View style={styles.verifiedMark}><Ionicons name="shield-checkmark" size={17} color={C.green} /></View>
       </Card>
-      <Pressable style={styles.settingRow} onPress={() => setEditingAvatar(true)}><View style={[styles.settingIcon,{backgroundColor:C.lilac}]}><Ionicons name="person-circle-outline" size={18} color={C.purple} /></View><View style={{flex:1}}><Text style={styles.settingTitle}>3D avatar</Text><Text style={styles.settingMeta}>Portrait, greeting, and motion</Text></View><Ionicons name="chevron-forward" size={17} color={C.faint} /></Pressable>
-      <Modal visible={editingAvatar} animationType="slide" onRequestClose={() => setEditingAvatar(false)}>
-        <SafeAreaView style={{ flex: 1, backgroundColor: C.bg }}>
-          <AvatarCreator cookie={cookie} profile={profile} onSaved={onProfile} onClose={() => setEditingAvatar(false)} />
-        </SafeAreaView>
-      </Modal>
       <Eyebrow>YOUR SOPHIA</Eyebrow>
       <Pressable style={styles.settingRow} onPress={onAsk}><View style={[styles.settingIcon,{backgroundColor:C.lilac}]}><Ionicons name="sparkles-outline" size={18} color={C.purple} /></View><View style={{flex:1}}><Text style={styles.settingTitle}>Cloud Sophia</Text><Text style={styles.settingMeta}>Consent and personal context</Text></View><Ionicons name="chevron-forward" size={17} color={C.faint} /></Pressable>
+      <Pressable accessibilityRole="button" style={styles.settingRow} onPress={onAvatar}><View style={[styles.settingIcon,{backgroundColor:C.lilac}]}><Ionicons name="body-outline" size={18} color={C.purple} /></View><View style={{flex:1}}><Text style={styles.settingTitle}>Avatar Room</Text><Text style={styles.settingMeta}>Choose movements and automatic mode</Text></View><Ionicons name="chevron-forward" size={17} color={C.faint} /></Pressable>
       <Pressable style={styles.settingRow} onPress={() => Alert.alert("Your privacy", "Sophia stores encrypted message content. Your message text stays on your devices; the server routes encrypted envelopes.")}><View style={[styles.settingIcon,{backgroundColor:C.greenWash}]}><Ionicons name="lock-closed-outline" size={18} color={C.green} /></View><View style={{flex:1}}><Text style={styles.settingTitle}>Privacy & security</Text><Text style={styles.settingMeta}>End-to-end encrypted conversations</Text></View><Ionicons name="chevron-forward" size={17} color={C.faint} /></Pressable>
 <Pressable style={styles.settingRow} onPress={onThemes}><View style={[styles.settingIcon,{backgroundColor:C.lilac}]}><Ionicons name="color-palette-outline" size={18} color={C.purple} /></View><View style={{flex:1}}><Text style={styles.settingTitle}>Themes</Text><Text style={styles.settingMeta}>Generate a palette and wallpaper</Text></View><Ionicons name="chevron-forward" size={17} color={C.faint} /></Pressable>
       <Pressable style={styles.settingRow} onPress={onNotifications}><View style={[styles.settingIcon,{backgroundColor:C.greenWash}]}><Ionicons name="notifications-outline" size={18} color={C.green} /></View><View style={{flex:1}}><Text style={styles.settingTitle}>Notifications</Text><Text style={styles.settingMeta}>Alerts without message text</Text></View><Ionicons name="chevron-forward" size={17} color={C.faint} /></Pressable>
@@ -982,8 +1005,12 @@ function NativeWebPage({ path }: { path: string }) {
 const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: C.bg }, center: { alignItems: "center", justifyContent: "center" }, fill: { flex: 1 }, main: { flex: 1 },
   authScrollContent: { flexGrow: 1 }, authenticatorCard: { gap: 12, padding: 14 }, authenticatorTitle: { color: C.ink, fontSize: 14, fontWeight: "700" }, authenticatorCopy: { color: C.muted, fontSize: 12, lineHeight: 18 }, authenticatorSecret: { color: C.purple, backgroundColor: C.lilac, borderRadius: 12, padding: 13, textAlign: "center", fontFamily: Platform.OS === "ios" ? "Menlo" : "monospace", fontWeight: "700", letterSpacing: 1 }, recoveryCodesCard: { gap: 14, padding: 15 }, recoveryCodes: { color: C.ink, fontFamily: Platform.OS === "ios" ? "Menlo" : "monospace", fontSize: 13, lineHeight: 24, textAlign: "center" }, recoverySavedRow: { flexDirection: "row", alignItems: "center", gap: 10, paddingVertical: 4 }, recoverySavedText: { color: C.ink, fontSize: 12, lineHeight: 18, flex: 1 },
-  appHeader: { minHeight: 59, paddingHorizontal: 20, flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 12, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: C.line },
-  brandRow: { flexDirection: "row", alignItems: "center", gap: 12 }, brandMark: { width: 30, height: 30, borderRadius: 11, backgroundColor: C.purple, alignItems: "center", justifyContent: "center" }, brandLetter: { color: "white", fontFamily: "Georgia", fontStyle: "italic", fontSize: 22, marginTop: -2 }, brandLarge: { color: C.ink, fontFamily: "Georgia", fontSize: 25, letterSpacing: -0.6 }, headerWordmark: { color: C.ink, fontFamily: "Georgia", fontSize: 20, letterSpacing: -0.5, marginLeft: 1, marginRight: "auto" }, profileButton: { marginLeft: "auto", padding: 3 }, profileImage: { width: 36, height: 36, borderRadius: 13 }, subpageTitle: { color: C.ink, fontSize: 15, fontWeight: "700", flex: 1, textAlign: "center" },
+  appHeader: { minHeight: 59, paddingHorizontal: 20, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: C.line, position: "relative" },
+  headerRow: { width: "100%", minHeight: 58, flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 12 },
+  avatarHeaderSlot: { width: 44, height: 48 },
+  avatarHeaderStage: { position: "absolute", right: 20, top: 7, width: 44, height: 44 },
+  avatarRoomHeader: { height: 350, minHeight: 350, alignItems: "center", paddingHorizontal: 20 },
+  brandRow: { flexDirection: "row", alignItems: "center", gap: 12 }, brandMark: { width: 30, height: 30, borderRadius: 11, backgroundColor: C.purple, alignItems: "center", justifyContent: "center" }, brandLetter: { color: "white", fontFamily: "Georgia", fontStyle: "italic", fontSize: 22, marginTop: -2 }, brandLarge: { color: C.ink, fontFamily: "Georgia", fontSize: 25, letterSpacing: -0.6 }, headerWordmark: { color: C.ink, fontFamily: "Georgia", fontSize: 20, letterSpacing: -0.5, marginLeft: 1, marginRight: "auto" }, profileImage: { width: 36, height: 36, borderRadius: 13 }, subpageTitle: { color: C.ink, fontSize: 15, fontWeight: "700", flex: 1, textAlign: "center" },
   securePill: { flexDirection: "row", alignItems: "center", gap: 4, backgroundColor: C.greenWash, paddingHorizontal: 9, minHeight: 32, borderRadius: 20 }, securePillText: { color: C.green, fontSize: 10, fontWeight: "700" },
   headerActions: { flexDirection: "row", alignItems: "center", gap: 2 },
   headerIcon: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },

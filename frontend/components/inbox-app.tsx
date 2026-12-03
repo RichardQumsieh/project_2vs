@@ -8,7 +8,6 @@ import { useParams, useRouter } from "next/navigation";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useForm, useWatch } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { ChatPresence } from "@/components/avatar/chat-presence";
 import { PersonAvatar } from "@/components/avatar/person-avatar";
 import { ExperimentalBadge } from "@/components/experimental-badge";
 import { outgoingTextDestination } from "@/lib/ai/chat-route";
@@ -3543,15 +3542,7 @@ function ThreadConversation({
           >
             <ArrowLeft aria-hidden="true" className="size-4 rtl-flip" />
           </Button>
-          {conversation.peer && conversation.lastMessageAt ? (
-            <ChatPresence
-              person={conversation.peer}
-              contactId={conversation.peer.id}
-              conversationId={conversation.id}
-              isNew={false}
-              size={40}
-            />
-          ) : conversation.peer ? (
+          {conversation.peer ? (
             <PersonAvatar person={conversation.peer} size={40} />
           ) : null}
           <div className="min-w-0">
@@ -4380,17 +4371,6 @@ function ThreadConversation({
           <p className="py-2 text-center text-xs text-white/30">
             Beginning of conversation
           </p>
-        ) : null}
-        {conversation.peer && !conversation.lastMessageAt ? (
-          <div className="flex justify-center py-8">
-            <ChatPresence
-              person={conversation.peer}
-              contactId={conversation.peer.id}
-              conversationId={conversation.id}
-              isNew
-              size={148}
-            />
-          </div>
         ) : null}
         {activitySheet ? null : (
           <ThreadMessageList

@@ -1,0 +1,2 @@
+Character model and animation clips: user-provided Meshy GLBs, combined into a single optimized GLB.
+Usage rights for inclusion in the Sophia app were confirmed by the user.

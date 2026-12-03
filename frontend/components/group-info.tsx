@@ -1,7 +1,6 @@
 "use client";
 
 import { useState, type FormEvent } from "react";
-import { ChatPresence } from "@/components/avatar/chat-presence";
 import { PersonAvatar } from "@/components/avatar/person-avatar";
 import { GroupMessageBody } from "@/components/group-message-body";
 import { Button } from "@/components/ui/button";
@@ -106,9 +105,8 @@ export function GroupInfo({
           <h3 className="text-xs font-medium uppercase tracking-wide text-white/45">{t("group.members")}</h3>
           {focusedId ? (
             <div className="mt-4 flex justify-center">
-              <ChatPresence
+              <PersonAvatar
                 person={members.find((member) => member.userId === focusedId)}
-                contactId={focusedId}
                 size={140}
               />
             </div>

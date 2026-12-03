@@ -13,6 +13,9 @@
 
 # Add any project specific keep options here:
 
+# Preserve Expo GL native bindings in release builds.
+-keep class expo.modules.gl.** { *; }
+
 # Keep WebRTC's Java/JNI bridge and tolerate optional decoder bindings.
 -keep class org.webrtc.** { *; }
 -dontwarn org.webrtc.**

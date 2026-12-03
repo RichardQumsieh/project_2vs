@@ -1,209 +1,241 @@
 import { GLView, type ExpoWebGLRenderingContext } from "expo-gl";
-import React, { useEffect, useMemo, useRef, useState } from "react";
-import { AppState, PanResponder, View } from "react-native";
-import { avatarForPerson, type AvatarConfig, type AvatarPerson } from "../../frontend/lib/avatar/config";
-import { prefersStaticAvatars, presentationMode } from "../../frontend/lib/avatar/greeting";
+import React, { useEffect, useRef, useState } from "react";
+import { AppState, View } from "react-native";
+import { loadAsync, Renderer, THREE } from "expo-three";
 import {
-  blendMobileAvatarPoses,
-  mobileAvatarPoseAt,
-  type MobileAvatarAnimation,
-  type MobileAvatarPose,
-  type MobileSpeechCue,
-} from "./avatar-motion";
-import { buildMobileAvatar } from "./avatar-model";
-import { createMobileAvatarRenderer } from "./avatar-renderer";
-import { useAvatarPrefs } from "./avatar-prefs";
+  AnimationAction,
+  AnimationClip,
+  AnimationMixer,
+  Clock,
+  Group,
+  Mesh,
+  PerspectiveCamera,
+  Scene,
+  Vector3,
+} from "three";
+import { avatarClipForAction, type AvatarAction } from "./avatar-director";
 import { PersonBadge } from "./person-badge";
+import type { AvatarPerson } from "../../frontend/lib/avatar/config";
 
-function AvatarGl({
-  config,
-  animation,
-  speechText,
-  speechCue,
-  speechActive,
-  playing,
-  size,
-  explore,
-  onFail,
-}: {
-  config: AvatarConfig;
-  animation: MobileAvatarAnimation;
-  speechText?: string;
-  speechCue?: { charIndex: number; charLength: number; startedAt: number };
-  speechActive?: boolean;
-  playing: boolean;
-  size: number;
-  explore: { yaw: number; x: number; z: number };
-  onFail: () => void;
-}) {
-  const stop = useRef<(() => void) | null>(null);
-  const animationRef = useRef(animation);
-  const playingRef = useRef(playing);
-  const speechTextRef = useRef(speechText);
-  const speechCueRef = useRef(speechCue);
-  const speechActiveRef = useRef(speechActive);
-  const exploreRef = useRef(explore);
-  const lastAnimation = useRef(animation);
-  const lastPlaying = useRef(playing);
-  const started = useRef(0);
-  const transitionFrom = useRef<MobileAvatarPose | null>(null);
-  const transitionStarted = useRef<number | null>(null);
-  const currentPose = useRef<MobileAvatarPose | null>(null);
-  animationRef.current = animation;
-  playingRef.current = playing;
-  speechTextRef.current = speechText;
-  speechCueRef.current = speechCue;
-  speechActiveRef.current = speechActive;
-  exploreRef.current = explore;
-  useEffect(() => () => stop.current?.(), []);
-  return (
-    <GLView
-      style={{ width: size, height: size }}
-      onContextCreate={(gl: ExpoWebGLRenderingContext) => {
-        try {
-          const renderer = createMobileAvatarRenderer(gl, buildMobileAvatar(config));
-          let frame = 0;
-          started.current = Date.now();
-          let alive = true;
-          const loop = () => {
-            if (!alive) return;
-            frame = requestAnimationFrame(loop);
-            const now = Date.now();
-            if (lastAnimation.current !== animationRef.current || lastPlaying.current !== playingRef.current) {
-              transitionFrom.current = currentPose.current;
-              transitionStarted.current = now;
-              lastAnimation.current = animationRef.current;
-              lastPlaying.current = playingRef.current;
-              started.current = now;
-            }
-            const target = mobileAvatarPoseAt(
-              animationRef.current,
-              now - started.current,
-              playingRef.current,
-              speechTextRef.current,
-              createSpeechCue(speechTextRef.current, speechCueRef.current, now),
-              speechActiveRef.current,
-            );
-            let pose = target;
-            if (transitionFrom.current && transitionStarted.current !== null) {
-              const progress = Math.min(1, (now - transitionStarted.current) / 180);
-              pose = blendMobileAvatarPoses(transitionFrom.current, target, progress);
-              if (progress === 1) {
-                transitionFrom.current = null;
-                transitionStarted.current = null;
-              }
-            }
-            currentPose.current = pose;
-            try {
-              renderer.draw(
-                pose,
-                gl.drawingBufferWidth,
-                gl.drawingBufferHeight,
-                exploreRef.current.yaw,
-                exploreRef.current.x,
-                exploreRef.current.z,
-              );
-              gl.endFrameEXP();
-            } catch (error) {
-              console.warn("Could not render the mobile avatar.", error);
-              alive = false;
-              cancelAnimationFrame(frame);
-              renderer.dispose();
-              onFail();
-            }
-          };
-          loop();
-          stop.current = () => {
-            alive = false;
-            cancelAnimationFrame(frame);
-            renderer.dispose();
-          };
-        } catch (error) {
-          console.warn("Could not initialize the mobile avatar.", error);
-          onFail();
-        }
-      }}
-    />
-  );
+const MODEL_ASSET = require("../assets/avatars/companion.glb");
+const TARGET_FPS = 24;
+const ACTION_FADE_SECONDS = 0.28;
+
+type LoadedAvatar = {
+  scene: Group;
+  animations: AnimationClip[];
+};
+
+function isLoadedAvatar(value: unknown): value is LoadedAvatar {
+  if (typeof value !== "object" || value === null || !("scene" in value) || !("animations" in value)) {
+    return false;
+  }
+  return value.scene instanceof Group &&
+    Array.isArray(value.animations) &&
+    value.animations.every((animation) => animation instanceof AnimationClip);
 }
 
-function createSpeechCue(
-  text: string | undefined,
-  cue: { charIndex: number; charLength: number; startedAt: number } | undefined,
-  now: number,
-): MobileSpeechCue | undefined {
-  if (!text || !cue || cue.charIndex < 0 || cue.charLength <= 0) return undefined;
-  const word = text.slice(cue.charIndex, cue.charIndex + cue.charLength).trim();
-  return word ? { word, elapsedMs: Math.max(0, now - cue.startedAt) } : undefined;
+function configureCamera(model: Group, camera: PerspectiveCamera, width: number, height: number, compact: boolean) {
+  const box = new THREE.Box3().setFromObject(model);
+  const size = box.getSize(new Vector3());
+  if (!Number.isFinite(size.y) || size.y <= 0) {
+    throw new Error("The avatar model has no measurable height.");
+  }
+  model.scale.setScalar(1.75 / size.y);
+  model.updateMatrixWorld(true);
+  const scaledBox = new THREE.Box3().setFromObject(model);
+  const center = scaledBox.getCenter(new Vector3());
+  model.position.x -= center.x;
+  model.position.y -= scaledBox.min.y;
+  model.position.z -= center.z;
+  camera.aspect = width / Math.max(1, height);
+  camera.fov = compact ? 42 : 35;
+  camera.position.set(0, compact ? 1.32 : 0.98, compact ? 1.75 : 3.8);
+  camera.lookAt(0, compact ? 1.3 : 0.9, 0);
+  camera.updateProjectionMatrix();
+}
+
+function disposeAvatar(model: Group, mixer: AnimationMixer | null, renderer: Renderer | null) {
+  mixer?.stopAllAction();
+  model.traverse((object) => {
+    if (!(object instanceof Mesh)) return;
+    object.geometry.dispose();
+    const materials = Array.isArray(object.material) ? object.material : [object.material];
+    for (const material of materials) {
+      for (const value of Object.values(material)) {
+        if (value instanceof THREE.Texture) value.dispose();
+      }
+      material.dispose();
+    }
+  });
+  renderer?.dispose();
 }
 
 export function AvatarStage({
   person,
   size,
-  animation = "roam",
-  speechText,
-  speechCue,
-  speechActive,
-  playing = true,
-  interactive = false,
+  action,
+  active = true,
 }: {
   person?: AvatarPerson | null;
   size: number;
-  animation?: MobileAvatarAnimation;
-  speechText?: string;
-  speechCue?: { charIndex: number; charLength: number; startedAt: number };
-  speechActive?: boolean;
-  playing?: boolean;
-  interactive?: boolean;
+  action: AvatarAction;
+  active?: boolean;
 }) {
-  const prefs = useAvatarPrefs();
-  const config = avatarForPerson(person);
-  const [appActive, setAppActive] = useState(AppState.currentState === "active");
-  const [glFailed, setGlFailed] = useState(false);
-  const [explore, setExplore] = useState({ yaw: 0, x: 0, z: 0 });
-  const exploreRef = useRef(explore);
-  const dragStart = useRef(explore);
-  exploreRef.current = explore;
-  const panResponder = useMemo(() => PanResponder.create({
-    onMoveShouldSetPanResponder: (_event, gesture) =>
-      interactive && Math.max(Math.abs(gesture.dx), Math.abs(gesture.dy)) > 4,
-    onPanResponderGrant: () => {
-      dragStart.current = exploreRef.current;
-    },
-    onPanResponderMove: (_event, gesture) => {
-      setExplore({
-        yaw: Math.max(-1.25, Math.min(1.25, dragStart.current.yaw + gesture.dx / Math.max(1, size) * 2.4)),
-        x: Math.max(-0.45, Math.min(0.45, dragStart.current.x + gesture.dx / Math.max(1, size) * 0.45)),
-        z: Math.max(-0.2, Math.min(0.2, dragStart.current.z - gesture.dy / Math.max(1, size) * 0.4)),
-      });
-    },
-  }), [interactive, size]);
+  const stop = useRef<(() => void) | null>(null);
+  const actionRef = useRef(action);
+  const activeRef = useRef(active);
+  const [failed, setFailed] = useState(false);
+  actionRef.current = action;
+  activeRef.current = active && AppState.currentState !== "background" && AppState.currentState !== "inactive";
+
   useEffect(() => {
-    const subscription = AppState.addEventListener("change", (state) => setAppActive(state === "active"));
+    const subscription = AppState.addEventListener("change", (state) => {
+      activeRef.current = active && state !== "background" && state !== "inactive";
+    });
     return () => subscription.remove();
-  }, []);
-  const mode = presentationMode({
-    focused: appActive,
-    staticAvatars: prefersStaticAvatars(prefs, false),
-    glFailed,
-  });
-  if (!config || mode === "still") return <PersonBadge person={person} size={size} />;
+  }, [active]);
+
+  useEffect(() => () => stop.current?.(), []);
+
+  if (failed) return <PersonBadge person={person} size={size} />;
+
   return (
     <View
-      {...(interactive ? panResponder.panHandlers : {})}
-      style={{ width: size, height: size, borderRadius: size / 2, overflow: "hidden", backgroundColor: "#E8E4EF" }}
+      style={{
+        width: size,
+        height: size,
+        overflow: "hidden",
+        borderRadius: size < 100 ? size / 2 : 18,
+      }}
     >
-      <AvatarGl
-        key={JSON.stringify(config)}
-        config={config}
-        animation={animation}
-        speechText={speechText}
-        speechCue={speechCue}
-        speechActive={speechActive}
-        playing={playing}
-        size={size}
-        explore={explore}
-        onFail={() => setGlFailed(true)}
+      <GLView
+        pointerEvents="none"
+        style={{ width: size, height: size }}
+        onContextCreate={(gl: ExpoWebGLRenderingContext) => {
+          let alive = true;
+          let frame = 0;
+          let renderer: Renderer | null = null;
+          let model: Group | null = null;
+          let mixer: AnimationMixer | null = null;
+          const cleanup = () => {
+            if (!alive) return;
+            alive = false;
+            cancelAnimationFrame(frame);
+            if (model) disposeAvatar(model, mixer, renderer);
+            else renderer?.dispose();
+          };
+          stop.current?.();
+          stop.current = cleanup;
+          setFailed(false);
+
+          void (async () => {
+            try {
+              const loaded: unknown = await loadAsync(MODEL_ASSET);
+              if (!alive || !isLoadedAvatar(loaded)) {
+                if (alive) throw new Error("The bundled avatar GLB could not be parsed.");
+                return;
+              }
+
+              model = loaded.scene;
+              const scene = new Scene();
+              scene.add(model);
+              mixer = new AnimationMixer(model);
+              scene.add(new THREE.HemisphereLight(0xffffff, 0x4b3b58, 2.1));
+              const keyLight = new THREE.DirectionalLight(0xffead5, 2.4);
+              keyLight.position.set(-2.2, 3.4, 4);
+              scene.add(keyLight);
+              const fillLight = new THREE.DirectionalLight(0x9eb7ff, 1.1);
+              fillLight.position.set(2.4, 1.8, -2.5);
+              scene.add(fillLight);
+
+              const width = Math.max(1, gl.drawingBufferWidth);
+              const height = Math.max(1, gl.drawingBufferHeight);
+              const camera = new PerspectiveCamera(35, width / height, 0.1, 50);
+              configureCamera(model, camera, width, height, size < 100);
+
+              renderer = new Renderer({
+                gl,
+                alpha: true,
+                antialias: false,
+                powerPreference: "low-power",
+              });
+              renderer.setSize(width, height);
+              renderer.setClearColor(0x000000, 0);
+              renderer.outputColorSpace = THREE.SRGBColorSpace;
+              renderer.toneMapping = THREE.ACESFilmicToneMapping;
+              renderer.toneMappingExposure = 1.1;
+              let lastWidth = width;
+              let lastHeight = height;
+
+              const clips = new Map(loaded.animations.map((clip) => [clip.name, clip]));
+              const actions = new Map<string, AnimationAction>();
+              for (const [name, clip] of clips) actions.set(name, mixer.clipAction(clip));
+
+              let currentAction: AnimationAction | null = null;
+              let currentName = "";
+              function play(name: string) {
+                if (name === currentName) return;
+                const clipName = clips.has(name) ? name : "Idle_9";
+                const next = actions.get(clipName);
+                if (!next) throw new Error(`The avatar is missing the ${clipName} animation.`);
+                const looping = clipName === "Idle_9" ||
+                  clipName === "Walking" ||
+                  clipName === "Listening_Gesture" ||
+                  clipName === "Long_Breathe_and_Look_Around" ||
+                  clipName === "Running" ||
+                  clipName === "Shake_It_Off_Dance";
+                next.reset();
+                next.setLoop(looping ? THREE.LoopRepeat : THREE.LoopOnce, looping ? Infinity : 1);
+                next.clampWhenFinished = !looping;
+                next.fadeIn(ACTION_FADE_SECONDS).play();
+                currentAction?.fadeOut(ACTION_FADE_SECONDS);
+                currentAction = next;
+                currentName = clipName;
+              }
+
+              mixer.addEventListener("finished", (event) => {
+                if (event.action === currentAction && currentName !== "Idle_9") play("Idle_9");
+              });
+              play(avatarClipForAction(actionRef.current));
+              const clock = new Clock();
+              let lastDraw = 0;
+              const draw = (timestamp: number) => {
+                if (!alive || !renderer || !mixer || !model) return;
+                frame = requestAnimationFrame(draw);
+                try {
+                  const delta = Math.min(clock.getDelta(), 0.05);
+                  if (!activeRef.current) return;
+                  play(avatarClipForAction(actionRef.current));
+                  mixer.update(delta);
+                  const resizedWidth = Math.max(1, gl.drawingBufferWidth);
+                  const resizedHeight = Math.max(1, gl.drawingBufferHeight);
+                  if (resizedWidth !== lastWidth || resizedHeight !== lastHeight) {
+                    lastWidth = resizedWidth;
+                    lastHeight = resizedHeight;
+                    renderer.setSize(resizedWidth, resizedHeight);
+                    camera.aspect = resizedWidth / resizedHeight;
+                    camera.updateProjectionMatrix();
+                  }
+                  if (timestamp - lastDraw < 1000 / TARGET_FPS) return;
+                  lastDraw = timestamp;
+                  renderer.render(scene, camera);
+                  gl.endFrameEXP();
+                } catch (error) {
+                  console.warn("Could not render the animated avatar; showing the profile fallback.", error);
+                  cleanup();
+                  setFailed(true);
+                }
+              };
+              frame = requestAnimationFrame(draw);
+            } catch (error) {
+              if (!alive) return;
+              console.warn("Could not initialize the animated avatar; showing the profile fallback.", error);
+              cleanup();
+              setFailed(true);
+            }
+          })();
+        }}
       />
     </View>
   );
