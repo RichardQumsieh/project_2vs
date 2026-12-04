@@ -884,9 +884,12 @@ if (locked && !hasSession.current) return unlockView;
           setAwayFromLatest(false);
           awayRef.current = false;
           listRef.current?.scrollToOffset({ offset: 0, animated: true });
-        }} style={[styles.jump, { backgroundColor: colors.paper, borderColor: colors.line }]}>
-          <Ionicons name="chevron-down" size={18} color={colors.purple} />
-          {unreadBelow > 0 ? <View style={[styles.jumpBadge, { backgroundColor: colors.purple }]}><Text style={styles.jumpBadgeText}>{unreadBelow > 99 ? "99+" : unreadBelow}</Text></View> : null}
+        }} hitSlop={8} style={({ pressed }) => [styles.jump, pressed && styles.jumpPressed]}>
+          <View style={styles.jumpGlass}>
+            <BlurView pointerEvents="none" intensity={36} tint={colors.scheme === "dark" ? "dark" : "light"} style={StyleSheet.absoluteFill} />
+            <Ionicons name="chevron-down" size={18} color={colors.ink} />
+          </View>
+          {unreadBelow > 0 ? <View style={styles.jumpBadge}><Text style={styles.jumpBadgeText}>{unreadBelow > 99 ? "99+" : unreadBelow}</Text></View> : null}
         </Pressable>
       ) : null}
     </View>
@@ -1033,8 +1036,33 @@ function makeStyles(C: Palette) {
     borderColor: withAlpha(C.scheme === "dark" ? "#FFFFFF" : C.ink, C.scheme === "dark" ? 0.16 : 0.08),
   },
   dateText: { color: C.muted, fontSize: 11, lineHeight: 16, fontWeight: "600", letterSpacing: 0.3 },
-  jump: { position: "absolute", end: 16, bottom: 12, width: 44, height: 44, borderRadius: 22, borderWidth: 1, alignItems: "center", justifyContent: "center" },
-  jumpBadge: { position: "absolute", top: -4, end: -4, minWidth: 18, height: 18, borderRadius: 9, alignItems: "center", justifyContent: "center", paddingHorizontal: 4 },
+  // Small glass FAB tucked into the corner above the composer: blurred and translucent,
+  // so any text under it stays readable, with a soft shadow instead of a hard disc.
+  jump: {
+    position: "absolute",
+    end: 12,
+    bottom: 16,
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    shadowColor: "#000000",
+    shadowOpacity: 0.16,
+    shadowRadius: 10,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 3,
+  },
+  jumpPressed: { transform: [{ scale: 0.94 }], opacity: 0.85 },
+  jumpGlass: {
+    flex: 1,
+    borderRadius: 20,
+    overflow: "hidden",
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: withAlpha(C.scheme === "dark" ? "#FFFFFF" : C.paper, C.scheme === "dark" ? 0.12 : 0.6),
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: withAlpha(C.scheme === "dark" ? "#FFFFFF" : C.ink, C.scheme === "dark" ? 0.2 : 0.1),
+  },
+  jumpBadge: { position: "absolute", top: -6, end: -4, minWidth: 18, height: 18, borderRadius: 9, alignItems: "center", justifyContent: "center", paddingHorizontal: 4, backgroundColor: C.mine },
   jumpBadgeText: { color: C.mineInk, fontSize: 10, fontWeight: "700" },
   lockOverlay: { ...StyleSheet.absoluteFill },
   scrim: { flex: 1 },
