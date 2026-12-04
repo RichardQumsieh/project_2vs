@@ -19,6 +19,7 @@ import { saveLockDelayMs } from "./app-lock-store";
 import { directiveFromSentiment, parseSophiaActions, type SophiaActionDirective } from "./avatar-motion";
 import { avatarChromeFrame, confirmationCopy, directiveFromAvatarTool, parseAvatarTools, searchLocalLines, type AvatarToolCall, type LocalSophiaLine } from "./avatar-tools";
 import { useCallControls } from "./call-session";
+import { avatarRoomFrame, type AvatarFrame } from "./avatar-framing";
 import { useMobileTheme } from "./theme-provider";
 import { C } from "./ui";
 
@@ -31,6 +32,7 @@ const CHIPS: Array<{ label: string; directive: SophiaActionDirective }> = [
 ];
 
 export function AvatarRoom({
+  onFrame,
   cookie,
   automatic,
   onAutomaticChange,
@@ -39,6 +41,8 @@ export function AvatarRoom({
   onOpenChat,
   onExit,
 }: {
+  /** Reports the band left for her face between the top bar and the panel. */
+  onFrame?: (frame: AvatarFrame) => void;
   cookie: string;
   automatic: boolean;
   onAutomaticChange: (enabled: boolean) => void;

@@ -283,6 +283,18 @@ export type AvatarBackdrop = {
   muted: string;
 };
 
+/** Room colours from the active palette (theme tokens, floating neon, light or dark). */
+export function avatarBackdropFor(colors: { scheme: "light" | "dark"; bg: string; lilac: string; purple: string; ink: string; muted: string }): AvatarBackdrop {
+  return {
+    top: colors.bg,
+    bottom: colors.lilac,
+    glow: colors.scheme === "dark" ? colors.purple : "#FFFFFF",
+    accent: colors.purple,
+    ink: colors.ink,
+    muted: colors.muted,
+  };
+}
+
 const DEFAULT_BACKDROP: AvatarBackdrop = {
   top: "#ECE8F8",
   bottom: "#D9E4F3",

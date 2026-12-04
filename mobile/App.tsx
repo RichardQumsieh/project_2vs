@@ -46,7 +46,8 @@ import { FloatingBackdrop, useCalmMotion } from "./src/floating-backdrop";
 import { useChromeTheme, useColors } from "./src/theme";
 import { saveChromeTheme, type ChromeTheme } from "./src/theme-preference";
 import { PersonBadge } from "./src/person-badge";
-import { AvatarStage } from "./src/avatar-stage";
+import { AvatarStage, avatarBackdropFor, preloadAvatar } from "./src/avatar-stage";
+import { DEFAULT_FILL_FRAME, type AvatarFrame } from "./src/avatar-framing";
 import { AvatarRoom } from "./src/avatar-room";
 import { avatarActionForPage, type AvatarAction } from "./src/avatar-director";
 import type { SophiaActionDirective } from "./src/avatar-motion";
@@ -114,6 +115,7 @@ function AppContent() {
   const [avatarAutomatic, setAvatarAutomatic] = useState(true);
   const [avatarDirectives, setAvatarDirectives] = useState<SophiaActionDirective[]>([]);
   const [avatarSpeech, setAvatarSpeech] = useState<{ text: string; startedAt: number } | null>(null);
+  const [avatarFrame, setAvatarFrame] = useState<AvatarFrame>(DEFAULT_FILL_FRAME);
   const colors = useColors();
   const chrome = useChromeTheme();
   const calmMotion = useCalmMotion();
@@ -145,6 +147,8 @@ function AppContent() {
 
   useEffect(() => {
     void loadLockDelayMs().catch(() => undefined);
+    // Warm Sophia's model and colours during boot so the Avatar Room opens straight to her.
+    preloadAvatar();
   }, []);
 
   const signOut = useCallback(async () => {
@@ -228,10 +232,20 @@ const token = currentPushToken();
   if (!cookie || !profile) return <Login onSignedIn={signIn} />;
   if (page === "avatar") {
     return <MobileThemeProvider cookie={cookie}><CallProvider cookie={cookie} userId={profile.id}>
-      <View style={{ flex: 1, backgroundColor: "#d7e3f2" }}>
-        <StatusBar barStyle="dark-content" />
-        <AvatarStage fill person={profile} action={avatarAction} directives={avatarDirectives} speechText={avatarSpeech?.text ?? ""} speechStartedAt={avatarSpeech?.startedAt ?? null} />
+      <View style={{ flex: 1, backgroundColor: colors.bg }}>
+        <StatusBar barStyle={colors.statusBar} />
+        <AvatarStage
+          fill
+          person={profile}
+          action={avatarAction}
+          directives={avatarDirectives}
+          speechText={avatarSpeech?.text ?? ""}
+          speechStartedAt={avatarSpeech?.startedAt ?? null}
+          frame={avatarFrame}
+          backdrop={avatarBackdropFor(colors)}
+        />
         <AvatarRoom
+          onFrame={setAvatarFrame}
           cookie={cookie}
           automatic={avatarAutomatic}
           onAutomaticChange={setAvatarAutomatic}
