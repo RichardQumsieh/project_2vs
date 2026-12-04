@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useColorScheme } from "react-native";
 import type { GeneratedTheme } from "../../frontend/lib/themes/tokens";
 import { readGeneratedTheme, subscribeGeneratedTheme } from "./generated-theme-store";
@@ -139,4 +139,15 @@ export function useColors() {
   const generated = readGeneratedTheme();
   const base = preference === "floating" && !generated ? floatingPalette : scheme === "dark" ? darkPalette : lightPalette;
   return generated ? paintPalette(base, generated, scheme) : base;
+}
+
+/**
+ * Build a StyleSheet from the active palette. Memoised on the palette's values,
+ * so a repainted (AI-generated) palette rebuilds styles only when a colour changes.
+ */
+export function useThemedStyles<T>(factory: (colors: Palette) => T): T {
+  const colors = useColors();
+  const signature = JSON.stringify(colors);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  return useMemo(() => factory(colors), [signature]);
 }

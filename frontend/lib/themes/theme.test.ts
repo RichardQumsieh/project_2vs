@@ -104,3 +104,29 @@ describe("notification and call presentation", () => {
     })).toMatchObject({ notify: true, title: "Incoming call", body: "Incoming call" });
   });
 });
+
+describe("generated theme contrast clamping", () => {
+  it("lifts failing AI colours to WCAG AA and leaves passing ones alone", async () => {
+    const { parseGeneratedTheme } = await import("./tokens");
+    const washed = {
+      primary: "#b9a7e8", secondary: "#c7d2fe", accent: "#e9e3fb", background: "#f3efff", surface: "#ffffff",
+      bubbleMine: "#c4b5fd", bubbleTheirs: "#ede9fe", text: "#a39bb8", textMuted: "#d4cde6", textOnMine: "#ffffff", textOnTheirs: "#cfc8e2",
+    };
+    const theme = parseGeneratedTheme({
+      name: "Lavender haze", emoji: "💜", fontWeight: "medium", cornerRadius: 18, iconAccent: "#7c3aed",
+      light: washed, dark: { ...washed, background: "#0b0614", surface: "#140c24", text: "#f5f3ff", textMuted: "#c4b5fd", textOnMine: "#ffffff", bubbleMine: "#4c1d95", bubbleTheirs: "#1e1433", textOnTheirs: "#ede9fe", accent: "#a78bfa" },
+      wallpaper: { motif: "gradient", angle: 120, colors: ["#f3efff", "#e9e3fb"] },
+    });
+    expect(theme).not.toBeNull();
+    const light = theme!.light;
+    expect(contrastRatio(light.text, light.background)).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(light.text, light.surface)).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(light.textMuted, light.background)).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(light.textOnMine, light.bubbleMine)).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(light.textOnTheirs, light.bubbleTheirs)).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(light.accent, light.background)).toBeGreaterThanOrEqual(3);
+    expect(theme!.dark.text).toBe("#f5f3ff");
+    expect(theme!.dark.textOnMine).toBe("#ffffff");
+  });
+});
+

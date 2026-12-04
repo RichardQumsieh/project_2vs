@@ -142,7 +142,7 @@ export function SwipeableMessage({
   return (
     <View
       collapsable={false}
-      style={[styles.clip, { marginBottom: clusterSpacing(cluster), backgroundColor: colors.bg }]}
+      style={[styles.clip, { marginBottom: clusterSpacing(cluster) }]}
     >
       <Animated.View
         pointerEvents="none"
@@ -163,7 +163,7 @@ export function SwipeableMessage({
         </View>
       </Animated.View>
       <GestureDetector gesture={gesture}>
-        <Animated.View style={[styles.foreground, { backgroundColor: colors.bg }, travelStyle]}>
+        <Animated.View style={[styles.foreground, travelStyle]}>
           <Pressable
             accessibilityRole={selecting ? "checkbox" : "button"}
             accessibilityState={selecting ? { checked: selected } : undefined}
@@ -218,7 +218,9 @@ export function SwipeableMessage({
 
 const styles = StyleSheet.create({
   clip: { width: "100%", overflow: "hidden" },
-  reveal: { position: "absolute", top: 0, bottom: 0, width: 0, opacity: 0, overflow: "hidden", justifyContent: "center" },
+  // Rows are transparent so the chat wallpaper and theme show through; the swipe
+  // actions are inset pills revealed only while the row travels.
+  reveal: { position: "absolute", top: 2, bottom: 2, width: 0, opacity: 0, overflow: "hidden", justifyContent: "center", borderRadius: 16 },
   revealStart: { left: 0 },
   revealEnd: { right: 0 },
   action: { width: ACTION, flex: 1, alignItems: "center", justifyContent: "center", gap: 4 },

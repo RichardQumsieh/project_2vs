@@ -1,3 +1,4 @@
+import { BlurView } from "expo-blur";
 import { Ionicons } from "@expo/vector-icons";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { KeyboardStickyView, useKeyboardState } from "react-native-keyboard-controller";
@@ -68,8 +69,9 @@ import { encodeSystemPayload, encodeWaitingPayload, isSystemPlaintext, isWaiting
 import { addReplyTarget, removeReplyTarget, toggleReplyTarget } from "./reply-selection";
 import { SwipeableMessage } from "./swipeable-message";
 import { buildThreadRows, type ThreadRow } from "./thread-rows";
-import { useColors } from "./theme";
-import { ActionButton, C, Input, Notice } from "./ui";
+import { withAlpha } from "./color";
+import { useColors, useThemedStyles, type Palette } from "./theme";
+import { ActionButton, Input, Notice } from "./ui";
 
 type Props = { conversation: Conversation; cookie: string };
 
@@ -112,6 +114,7 @@ function mergeMessages(current: LocalMessage[], next: LocalMessage[]) {
 
 export function NativeThread({ conversation, cookie }: Props) {
   const colors = useColors();
+  const styles = useThemedStyles(makeStyles);
   const mobileTheme = useMobileTheme();
   const screen = screenColors(mobileTheme.theme, mobileTheme.scheme);
   const wallpaper = mobileTheme.wallpaperFor(conversation.id);
@@ -760,7 +763,7 @@ export function NativeThread({ conversation, cookie }: Props) {
 
   const unlockView = (
     <View style={[styles.unlockRoot, { backgroundColor: colors.bg }]}>
-      <View style={styles.unlockIcon}><Ionicons name="lock-closed" size={23} color={C.green} /></View>
+      <View style={styles.unlockIcon}><Ionicons name="lock-closed" size={23} color={colors.green} /></View>
       <Text style={[styles.unlockTitle, { color: colors.ink }]}>Unlock your encrypted chats</Text>
       <Text style={[styles.unlockCopy, { color: colors.muted }]}>Enter your Sophia messaging vault password. This device will join your secure account and restore the history available to you.</Text>
       <Input
@@ -801,14 +804,14 @@ if (locked && !hasSession.current) return unlockView;
   return <View style={[styles.root, { backgroundColor: screen?.backgroundColor ?? colors.bg }]}>
     {wallpaper ? <ThemeWallpaper wallpaper={wallpaper} scrim={screen?.backgroundColor ?? colors.bg} /> : null}
     {!!recoveryCode && <View style={styles.recoveryCard}>
-      <View style={styles.recoveryTitleRow}><Ionicons name="key-outline" size={17} color={C.amber} /><Text style={styles.recoveryTitle}>Save your history recovery code</Text></View>
+      <View style={styles.recoveryTitleRow}><Ionicons name="key-outline" size={17} color={colors.amber} /><Text style={styles.recoveryTitle}>Save your history recovery code</Text></View>
       <Text style={styles.recoveryCopy}>Keep this code somewhere private. It can restore your encrypted chat history if you forget your messaging vault password. Press and hold the code to copy it.</Text>
       <Text selectable style={styles.recoveryCode}>{recoveryCode}</Text>
       <ActionButton title="I've saved it" icon="checkmark" onPress={() => {
         void acknowledgeArchiveRecoveryCode().then(() => setRecoveryCode("")).catch((error) => setHistoryError(friendlyError(error)));
       }} secondary />
     </View>}
-    {historyBusy && <View style={styles.syncBanner}><ActivityIndicator color={C.purple} size="small" /><Text style={styles.syncBannerText}>Restoring encrypted history for this device…</Text></View>}
+    {historyBusy && <View style={styles.syncBanner}><ActivityIndicator color={colors.purple} size="small" /><Text style={styles.syncBannerText}>Restoring encrypted history for this device…</Text></View>}
     {!!historyError && <View style={styles.inlineNotice}><Notice text={`Some history could not be restored: ${historyError}`} tone="info" />{!!unlockDiagnostic && <Text selectable style={styles.unlockDiagnostic}>{unlockDiagnostic}</Text>}</View>}
     {!!syncError && <View style={styles.inlineNotice}><Notice text={syncError} tone="info" />{!!unlockDiagnostic && <Text selectable style={styles.unlockDiagnostic}>{unlockDiagnostic}</Text>}</View>}
     {conversation.type === "GROUP" && groupStatus && !groupStatus.joined && <View style={styles.inlineNotice}><Notice text="This device is waiting for an existing group member to add it securely. Group history already available to your account can still be restored." tone="info" /></View>}
@@ -851,11 +854,11 @@ if (locked && !hasSession.current) return unlockView;
         ListEmptyComponent={<View style={styles.emptyMessages}><View style={[styles.emptyIcon, { backgroundColor: colors.lilac }]}><Ionicons name="chatbubble-ellipses-outline" size={21} color={colors.purple} /></View><Text style={[styles.emptyTitle, { color: colors.ink }]}>{t("emptyTitle")}</Text><Text style={[styles.emptyCopy, { color: colors.muted }]}>{t("emptyCopy")}</Text></View>}
         renderItem={({ item }) => item.kind === "date" ? (
           <View style={styles.dateRow} accessibilityRole="header">
-            <View style={[styles.datePill, { backgroundColor: colors.lilac }]}><Text style={[styles.dateText, { color: colors.muted }]}>{item.label}</Text></View>
+            <View style={styles.datePill}><BlurView pointerEvents="none" intensity={24} tint={colors.scheme === "dark" ? "dark" : "light"} style={StyleSheet.absoluteFill} /><Text style={styles.dateText}>{item.label}</Text></View>
           </View>
         ) : isSystemPlaintext(item.message.plaintext) ? (
           <View style={styles.dateRow} accessibilityRole="text">
-            <View style={[styles.datePill, { backgroundColor: colors.lilac }]}><Text style={[styles.dateText, { color: colors.muted }]}>{messagePreviewText(item.message.plaintext)}</Text></View>
+            <View style={styles.datePill}><BlurView pointerEvents="none" intensity={24} tint={colors.scheme === "dark" ? "dark" : "light"} style={StyleSheet.absoluteFill} /><Text style={styles.dateText}>{messagePreviewText(item.message.plaintext)}</Text></View>
           </View>
         ) : (
           <SwipeableMessage
@@ -982,7 +985,8 @@ if (locked && !hasSession.current) return unlockView;
   </View>;
 }
 
-const styles = StyleSheet.create({
+function makeStyles(C: Palette) {
+  return StyleSheet.create({
   root: { flex: 1, backgroundColor: C.bg },
   unlockRoot: { flex: 1, justifyContent: "center", paddingHorizontal: 24, paddingBottom: 28, gap: 15 },
   unlockIcon: { width: 52, height: 52, borderRadius: 18, alignItems: "center", justifyContent: "center", backgroundColor: C.greenWash },
@@ -993,11 +997,11 @@ const styles = StyleSheet.create({
   syncBanner: { minHeight: 38, paddingHorizontal: 18, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 9, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: C.line, backgroundColor: C.paper },
   syncBannerText: { color: C.muted, fontSize: 12 },
   inlineNotice: { paddingHorizontal: 12, paddingTop: 8 },
-  recoveryCard: { marginHorizontal: 12, marginTop: 10, padding: 13, gap: 9, borderRadius: 16, backgroundColor: C.amberWash, borderWidth: 1, borderColor: "#EEDDC4" },
+  recoveryCard: { marginHorizontal: 12, marginTop: 10, padding: 13, gap: 9, borderRadius: 16, backgroundColor: C.amberWash, borderWidth: 1, borderColor: withAlpha(C.amber, 0.3) },
   recoveryTitleRow: { flexDirection: "row", alignItems: "center", gap: 7 },
-  recoveryTitle: { color: "#8C652E", fontSize: 12, fontWeight: "700" },
-  recoveryCopy: { color: "#8C652E", fontSize: 10, lineHeight: 15 },
-  recoveryCode: { padding: 10, borderRadius: 10, backgroundColor: "rgba(255,255,255,0.72)", color: C.ink, fontFamily: Platform.OS === "ios" ? "Menlo" : "monospace", fontSize: 12, textAlign: "center" },
+  recoveryTitle: { color: C.amber, fontSize: 12, fontWeight: "700" },
+  recoveryCopy: { color: C.ink, fontSize: 10, lineHeight: 15 },
+  recoveryCode: { padding: 10, borderRadius: 10, backgroundColor: C.paper, color: C.ink, fontFamily: Platform.OS === "ios" ? "Menlo" : "monospace", fontSize: 12, textAlign: "center" },
   callBar: { flexDirection: "row", justifyContent: "flex-end", gap: 8, paddingHorizontal: 12, paddingTop: 8 },
   callButton: { minHeight: 34, paddingHorizontal: 12, borderRadius: 999, borderWidth: 1, borderColor: C.line, backgroundColor: C.paper, flexDirection: "row", alignItems: "center", gap: 6 },
   callText: { color: C.ink, fontSize: 12, fontWeight: "700" },
@@ -1007,9 +1011,9 @@ const styles = StyleSheet.create({
   deleteChoice: { minHeight: 34, paddingHorizontal: 10, borderRadius: 999, backgroundColor: C.bg, justifyContent: "center" },
   deleteChoiceText: { color: "#B42318", fontSize: 12, fontWeight: "700" },
   deleteCancel: { color: C.muted, fontSize: 12, fontWeight: "700" },
-  undoBar: { marginHorizontal: 12, marginTop: 8, minHeight: 40, borderRadius: 14, backgroundColor: "#241C33", paddingHorizontal: 12, flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
+  undoBar: { marginHorizontal: 12, marginTop: 8, minHeight: 40, borderRadius: 14, backgroundColor: C.scheme === "dark" ? C.lilac2 : "#241C33", paddingHorizontal: 12, flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
   undoText: { color: "#FFFFFF", fontSize: 12 },
-  undoAction: { color: "#E4D7FF", fontSize: 12, fontWeight: "800" },
+  undoAction: { color: C.scheme === "dark" ? C.purple : "#E4D7FF", fontSize: 12, fontWeight: "800" },
   listWrap: { flex: 1 },
   list: { flex: 1 },
   listContent: { flexGrow: 1, paddingHorizontal: 12, paddingTop: 8, paddingBottom: 12 },
@@ -1019,11 +1023,19 @@ const styles = StyleSheet.create({
   groupHeaderText: { flex: 1 },
   groupTitle: { fontSize: 16, fontWeight: "700" },
   dateRow: { alignItems: "center", marginVertical: 10 },
-  datePill: { borderRadius: 999, paddingHorizontal: 10, paddingVertical: 4 },
-  dateText: { fontSize: 12, fontWeight: "700" },
+  datePill: {
+    overflow: "hidden",
+    borderRadius: 999,
+    paddingHorizontal: 12,
+    paddingVertical: 4,
+    backgroundColor: withAlpha(C.scheme === "dark" ? "#FFFFFF" : C.paper, C.scheme === "dark" ? 0.1 : 0.55),
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: withAlpha(C.scheme === "dark" ? "#FFFFFF" : C.ink, C.scheme === "dark" ? 0.16 : 0.08),
+  },
+  dateText: { color: C.muted, fontSize: 11, lineHeight: 16, fontWeight: "600", letterSpacing: 0.3 },
   jump: { position: "absolute", end: 16, bottom: 12, width: 44, height: 44, borderRadius: 22, borderWidth: 1, alignItems: "center", justifyContent: "center" },
   jumpBadge: { position: "absolute", top: -4, end: -4, minWidth: 18, height: 18, borderRadius: 9, alignItems: "center", justifyContent: "center", paddingHorizontal: 4 },
-  jumpBadgeText: { color: "#FFFFFF", fontSize: 10, fontWeight: "700" },
+  jumpBadgeText: { color: C.mineInk, fontSize: 10, fontWeight: "700" },
   lockOverlay: { ...StyleSheet.absoluteFill },
   scrim: { flex: 1 },
   sheet: { borderTopStartRadius: 22, borderTopEndRadius: 22, paddingHorizontal: 16, paddingTop: 8, paddingBottom: 24 },
@@ -1044,12 +1056,13 @@ const styles = StyleSheet.create({
   messageRowMine: { justifyContent: "flex-end" },
   messageRowPeer: { justifyContent: "flex-start" },
   messageBubble: { maxWidth: "84%", minWidth: 84, borderRadius: 19, paddingHorizontal: 13, paddingTop: 10, paddingBottom: 7 },
-  messageBubbleMine: { backgroundColor: C.purple, borderBottomRightRadius: 6 },
+  messageBubbleMine: { backgroundColor: C.mine, borderBottomRightRadius: 6 },
   messageBubblePeer: { backgroundColor: C.paper, borderWidth: 1, borderColor: C.line, borderBottomLeftRadius: 6 },
   senderName: { color: C.purple, fontSize: 11, fontWeight: "700", marginBottom: 4 },
   messageText: { color: C.ink, fontSize: 15, lineHeight: 21 },
-  messageTextMine: { color: "#FFFFFF" },
+  messageTextMine: { color: C.mineInk },
   messageMeta: { flexDirection: "row", justifyContent: "flex-end", alignItems: "center", gap: 4, marginTop: 4 },
   messageTime: { color: C.faint, fontSize: 10 },
-  messageTimeMine: { color: "#DDD5EB" },
+  messageTimeMine: { color: withAlpha(C.mineInk, 0.78) },
 });
+}

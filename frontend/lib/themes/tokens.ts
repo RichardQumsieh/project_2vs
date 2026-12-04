@@ -1,3 +1,4 @@
+import { TEXT_CONTRAST, UI_CONTRAST, contrastRatio, mixHex } from "../appearance/contrast";
 export const THEME_FONT_WEIGHTS = ["regular", "medium", "semibold", "bold"] as const;
 export const THEME_MOTIFS = ["gradient", "dots", "waves", "grid", "rings", "rays", "diagonal"] as const;
 export const THEME_BUBBLE_STYLES = ["rounded", "soft", "square", "cloud"] as const;
@@ -76,8 +77,10 @@ export function parseGeneratedTheme(value: unknown): GeneratedTheme | null {
     }
     return next;
   };
-  const light = palette(record.light);
-  const dark = palette(record.dark);
+  const lightRaw = palette(record.light);
+  const darkRaw = palette(record.dark);
+  const light = lightRaw ? ensureReadablePalette(lightRaw) : null;
+  const dark = darkRaw ? ensureReadablePalette(darkRaw) : null;
   const wallpaper = record.wallpaper;
   if (!light || !dark || !wallpaper || typeof wallpaper !== "object") return null;
   const paper = wallpaper as Record<string, unknown>;
@@ -141,6 +144,37 @@ export function parseGeneratedTheme(value: unknown): GeneratedTheme | null {
     wallpaper: parsedWallpaper,
     gradient,
     finish: readFinish(record.finish),
+  };
+}
+
+/**
+ * Move `foreground` toward black or white (whichever the background allows)
+ * until it reaches `minimum` contrast. Colours that already pass are untouched.
+ */
+export function ensureContrast(foreground: string, background: string, minimum: number = TEXT_CONTRAST): string {
+  if (contrastRatio(foreground, background) >= minimum) return foreground;
+  const target = contrastRatio("#000000", background) >= contrastRatio("#ffffff", background) ? "#000000" : "#ffffff";
+  for (let step = 1; step <= 20; step += 1) {
+    const candidate = mixHex(foreground, target, step / 20);
+    if (contrastRatio(candidate, background) >= minimum) return candidate;
+  }
+  return target;
+}
+
+/**
+ * WCAG AA for every text/surface pair a theme paints, including AI-generated
+ * themes: body and muted text on the background and surface, bubble text on
+ * both bubbles (4.5:1), and the accent as a UI colour on the background (3:1).
+ */
+export function ensureReadablePalette(palette: ThemePalette): ThemePalette {
+  const onBoth = (color: string) => ensureContrast(ensureContrast(color, palette.background), palette.surface);
+  return {
+    ...palette,
+    text: onBoth(palette.text),
+    textMuted: onBoth(palette.textMuted),
+    textOnMine: ensureContrast(palette.textOnMine, palette.bubbleMine),
+    textOnTheirs: ensureContrast(palette.textOnTheirs, palette.bubbleTheirs),
+    accent: ensureContrast(palette.accent, palette.background, UI_CONTRAST),
   };
 }
 
