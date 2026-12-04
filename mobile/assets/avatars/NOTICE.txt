@@ -1,2 +1,2 @@
-Character model and animation clips: user-provided Meshy GLBs, combined into a single optimized GLB.
+Character model and animation clips: user-provided Meshy GLBs, combined into one optimized GLB with bundled texture sidecars for Expo's native texture loader.
 Usage rights for inclusion in the Sophia app were confirmed by the user.

@@ -1,7 +1,9 @@
 import { GLView, type ExpoWebGLRenderingContext } from "expo-gl";
+import { Asset } from "expo-asset";
+import { File } from "expo-file-system";
 import React, { useEffect, useRef, useState } from "react";
 import { AppState, View } from "react-native";
-import { loadAsync, Renderer, THREE } from "expo-three";
+import { Renderer, TextureLoader as ExpoTextureLoader, THREE } from "expo-three";
 import {
   AnimationAction,
   AnimationClip,
@@ -12,14 +14,44 @@ import {
   PerspectiveCamera,
   Scene,
   Vector3,
+  type TextureLoader as ThreeTextureLoader,
 } from "three";
-import { avatarClipForAction, type AvatarAction } from "./avatar-director";
+import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import { avatarClipForAction, avatarTextureFilename, type AvatarAction, type AvatarTextureFilename } from "./avatar-director";
 import { PersonBadge } from "./person-badge";
 import type { AvatarPerson } from "../../frontend/lib/avatar/config";
 
 const MODEL_ASSET = require("../assets/avatars/companion.glb");
+const TEXTURE_ASSETS: Record<AvatarTextureFilename, number> = {
+  "companion-normal.png": require("../assets/avatars/companion-normal.png"),
+  "companion-albedo.jpg": require("../assets/avatars/companion-albedo.jpg"),
+  "companion-metallic-roughness.png": require("../assets/avatars/companion-metallic-roughness.png"),
+};
 const TARGET_FPS = 24;
 const ACTION_FADE_SECONDS = 0.28;
+let avatarTextureLoaderInstalled = false;
+
+function installAvatarTextureLoader() {
+  if (avatarTextureLoaderInstalled) return;
+  const loadTexture = THREE.TextureLoader.prototype.load;
+  THREE.TextureLoader.prototype.load = function (
+    this: ThreeTextureLoader,
+    uri: string,
+    onLoad?: (texture: THREE.Texture) => void,
+    onProgress?: (event: ProgressEvent) => void,
+    onError?: (event: unknown) => void,
+  ) {
+    const filename = avatarTextureFilename(uri);
+    if (!filename) return loadTexture.call(this, uri, onLoad, onProgress, onError);
+    return new ExpoTextureLoader(this.manager).load(
+      TEXTURE_ASSETS[filename],
+      onLoad,
+      onProgress,
+      onError,
+    );
+  };
+  avatarTextureLoaderInstalled = true;
+}
 
 type LoadedAvatar = {
   scene: Group;
@@ -53,6 +85,15 @@ function configureCamera(model: Group, camera: PerspectiveCamera, width: number,
   camera.position.set(0, compact ? 1.32 : 0.98, compact ? 1.75 : 3.8);
   camera.lookAt(0, compact ? 1.3 : 0.9, 0);
   camera.updateProjectionMatrix();
+}
+
+async function loadAvatarModel(): Promise<LoadedAvatar> {
+  const asset = await Asset.fromModule(MODEL_ASSET).downloadAsync();
+  if (!asset.localUri) throw new Error("The bundled avatar asset has no local file.");
+  const data = await new File(asset.localUri).arrayBuffer();
+  return new Promise((resolve, reject) => {
+    new GLTFLoader().parse(data, "", resolve, reject);
+  });
 }
 
 function disposeAvatar(model: Group, mixer: AnimationMixer | null, renderer: Renderer | null) {
@@ -131,7 +172,8 @@ export function AvatarStage({
 
           void (async () => {
             try {
-              const loaded: unknown = await loadAsync(MODEL_ASSET);
+              installAvatarTextureLoader();
+              const loaded: unknown = await loadAvatarModel();
               if (!alive || !isLoadedAvatar(loaded)) {
                 if (alive) throw new Error("The bundled avatar GLB could not be parsed.");
                 return;

@@ -10,6 +10,17 @@ export type AvatarAction =
   | "calm"
   | "running";
 
+export type AvatarTextureFilename =
+  | "companion-normal.png"
+  | "companion-albedo.jpg"
+  | "companion-metallic-roughness.png";
+
+const AVATAR_TEXTURE_FILENAMES: AvatarTextureFilename[] = [
+  "companion-normal.png",
+  "companion-albedo.jpg",
+  "companion-metallic-roughness.png",
+];
+
 const ACTION_CLIPS: Record<AvatarAction, string> = {
   idle: "Idle_9",
   walking: "Walking",
@@ -25,6 +36,10 @@ const ACTION_CLIPS: Record<AvatarAction, string> = {
 
 export function avatarClipForAction(action: AvatarAction): string {
   return ACTION_CLIPS[action];
+}
+
+export function avatarTextureFilename(uri: string): AvatarTextureFilename | undefined {
+  return AVATAR_TEXTURE_FILENAMES.find((candidate) => uri.endsWith(candidate));
 }
 
 export function avatarActionForPage(page: string): AvatarAction {

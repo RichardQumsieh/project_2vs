@@ -15,6 +15,11 @@ DEFAULT_SOURCE = pathlib.Path(__file__).resolve().parents[1] / (
     "Meshy_AI_RiggedGameCharacter_20261203_animated_mixamo"
 )
 DEFAULT_OUTPUT = pathlib.Path(__file__).resolve().parents[1] / "assets" / "avatars" / "companion.glb"
+TEXTURE_FILES = (
+    "companion-normal.png",
+    "companion-albedo.jpg",
+    "companion-metallic-roughness.png",
+)
 
 
 def read_glb(path):
@@ -142,21 +147,27 @@ def build_model(source_dir, output_path):
     image_views = {image["bufferView"] for image in model.get("images", [])}
     optimized_images = {}
     for image_index, image in enumerate(model.get("images", [])):
-        optimized_images[image["bufferView"]], image["mimeType"] = encode_texture(
+        texture_bytes, _ = encode_texture(
             view_bytes(model, base_binary, image["bufferView"]),
             image_index,
         )
+        texture_path = output_path.parent / TEXTURE_FILES[image_index]
+        texture_path.write_bytes(texture_bytes)
+        optimized_images[image["bufferView"]] = texture_path
+        image.pop("bufferView")
+        image.pop("mimeType", None)
+        image["uri"] = texture_path.name
 
     base_view_map = {}
     for index in range(len(model["bufferViews"])):
-        replacement = optimized_images.get(index)
+        if index in image_views:
+            continue
         base_view_map[index] = append_view(
             model,
             base_binary,
             index,
             output_binary,
             output_views,
-            replacement,
         )
     model["bufferViews"] = output_views
     model["accessors"] = [
@@ -214,7 +225,7 @@ def build_model(source_dir, output_path):
 
     print(f"Built {output_path} ({output_path.stat().st_size / 1048576:.1f} MiB)")
     print("Clips: " + ", ".join(animation["name"] for animation in animations))
-    print(f"Textures: {len(optimized_images)} optimized PNG/JPEG images")
+    print(f"Textures: {len(optimized_images)} optimized external PNG/JPEG images")
 
 
 def main():
