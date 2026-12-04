@@ -1,6 +1,10 @@
 import { Ionicons } from "@expo/vector-icons";
+import { BlurView } from "expo-blur";
+import * as Haptics from "expo-haptics";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
+  type LayoutChangeEvent,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -20,16 +24,19 @@ import { directiveFromSentiment, parseSophiaActions, type SophiaActionDirective 
 import { avatarChromeFrame, confirmationCopy, directiveFromAvatarTool, parseAvatarTools, searchLocalLines, type AvatarToolCall, type LocalSophiaLine } from "./avatar-tools";
 import { useCallControls } from "./call-session";
 import { avatarRoomFrame, type AvatarFrame } from "./avatar-framing";
+import { withAlpha } from "./color";
+import { useColors, type Palette } from "./theme";
 import { useMobileTheme } from "./theme-provider";
-import { C } from "./ui";
 
 type Line = { id: string; role: "user" | "sophia"; text: string };
 
-const CHIPS: Array<{ label: string; directive: SophiaActionDirective }> = [
-  { label: "Wave", directive: directiveFromSentiment("wave hello") },
-  { label: "Dance", directive: directiveFromSentiment("dance") },
-  { label: "Listen", directive: directiveFromSentiment("yes, I'm listening") },
+const CHIPS: Array<{ label: string; icon: keyof typeof Ionicons.glyphMap; directive: SophiaActionDirective }> = [
+  { label: "Wave", icon: "hand-left-outline", directive: directiveFromSentiment("wave hello") },
+  { label: "Dance", icon: "musical-notes-outline", directive: directiveFromSentiment("dance") },
+  { label: "Listen", icon: "ear-outline", directive: directiveFromSentiment("yes, I'm listening") },
 ];
+
+const tap = () => void Haptics.selectionAsync().catch(() => undefined);
 
 export function AvatarRoom({
   onFrame,
@@ -55,6 +62,8 @@ export function AvatarRoom({
   const { height } = useWindowDimensions();
   const calls = useCallControls();
   const themes = useMobileTheme();
+  const colors = useColors();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
   const keyboardHeight = useKeyboardState((state) => state.height);
   const messagesRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
   const [draft, setDraft] = useState("");
@@ -72,6 +81,19 @@ export function AvatarRoom({
     () => avatarChromeFrame({ screenHeight: height, keyboardHeight, insetTop: insets.top, insetBottom: insets.bottom }),
     [height, insets.bottom, insets.top, keyboardHeight],
   );
+  const reportedFrame = useRef("");
+  function onPanelLayout(event: LayoutChangeEvent) {
+    const frame = avatarRoomFrame({
+      screenHeight: height,
+      topBarBottom: chrome.topBarBottom,
+      panelHeight: event.nativeEvent.layout.height + chrome.bottom,
+    });
+    const key = `${frame.top.toFixed(3)}:${frame.bottom.toFixed(3)}`;
+    if (key === reportedFrame.current) return;
+    reportedFrame.current = key;
+    onFrame?.(frame);
+  }
+
   const localLines = useMemo<LocalSophiaLine[]>(
     () => lines.map((line) => ({ id: line.id, text: line.text, source: "sophia" as const })),
     [lines],
@@ -195,74 +217,122 @@ export function AvatarRoom({
     }
   }
 
+  const tint = colors.scheme === "dark" ? "dark" : "light";
+  const status = busy ? "Thinking…" : pending || themeOffer ? "Waiting for you" : automatic ? "Moving on her own" : "Listening";
   return (
     <View pointerEvents="box-none" style={StyleSheet.absoluteFill}>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel="Go back"
-        onPress={onExit}
-        style={[styles.back, { top: chrome.backTop }]}
+      <View pointerEvents="box-none" style={[styles.topBar, { top: chrome.topBarTop }]}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Go back"
+          hitSlop={8}
+          onPress={() => { tap(); onExit(); }}
+          style={({ pressed }) => [styles.iconButton, pressed && styles.pressed]}
+        >
+          <BlurView pointerEvents="none" intensity={40} tint={tint} style={StyleSheet.absoluteFill} />
+          <Ionicons name="chevron-back" size={22} color={colors.ink} />
+        </Pressable>
+        <View style={styles.titleBlock}>
+          <Text accessibilityRole="header" style={styles.title}>Sophia</Text>
+          <View style={styles.statusRow}>
+            <View style={[styles.statusDot, busy && { backgroundColor: colors.amber }]} />
+            <Text numberOfLines={1} style={styles.statusText}>{status}</Text>
+          </View>
+        </View>
+        <View style={styles.autoPill}>
+          <BlurView pointerEvents="none" intensity={40} tint={tint} style={StyleSheet.absoluteFill} />
+          <Text style={styles.autoLabel}>Auto</Text>
+          <Switch
+            accessibilityLabel="Let Sophia move on her own"
+            value={automatic}
+            onValueChange={(value) => { tap(); onAutomaticChange(value); }}
+            trackColor={{ false: withAlpha(colors.muted, 0.35), true: withAlpha(colors.purple, 0.55) }}
+            thumbColor={automatic ? colors.purple : Platform.OS === "android" ? "#F4F4F5" : undefined}
+            style={styles.switch}
+          />
+        </View>
+      </View>
+      <View
+        onLayout={onPanelLayout}
+        style={[styles.panel, { bottom: chrome.bottom, maxHeight: chrome.maxHeight }]}
       >
-        <Ionicons name="chevron-back" size={22} color={C.ink} />
-      </Pressable>
-      <View pointerEvents="box-none" style={[styles.panel, { top: chrome.top, bottom: chrome.bottom }]}>
-        <View style={styles.glass}>
-          <View style={styles.panelHead}>
-            <Text style={styles.kicker}>Sophia</Text>
-            <View style={styles.autoRow}>
-              <Text style={styles.autoLabel}>Auto</Text>
-              <Switch value={automatic} onValueChange={onAutomaticChange} />
+        <BlurView pointerEvents="none" intensity={50} tint={tint} style={StyleSheet.absoluteFill} />
+        <View pointerEvents="none" style={styles.neonEdge} />
+        <ScrollView
+          ref={messagesRef}
+          style={styles.messages}
+          contentContainerStyle={styles.messageContent}
+          keyboardShouldPersistTaps="handled"
+          onContentSizeChange={() => messagesRef.current?.scrollToEnd({ animated: true })}
+        >
+          {lines.length === 0 ? <Text style={styles.empty}>Say hello, ask her to dance, or ask for a new look for the app.</Text> : null}
+          {lines.map((line) => (
+            <View key={line.id} style={[styles.bubble, line.role === "user" ? styles.mine : styles.hers]}>
+              <Text style={[styles.bubbleText, line.role === "user" && styles.mineText]}>{line.text}</Text>
             </View>
-          </View>
-          <ScrollView ref={messagesRef} style={styles.messages} contentContainerStyle={styles.messageContent} keyboardShouldPersistTaps="handled">
-            {lines.length === 0 ? <Text style={styles.empty}>Talk to Sophia. She stands here with you, and the controls stay below her face.</Text> : null}
-            {lines.map((line) => (
-              <View key={line.id} style={[styles.bubble, line.role === "user" ? styles.mine : styles.hers]}>
-                <Text style={[styles.bubbleText, line.role === "user" && styles.mineText]}>{line.text}</Text>
-              </View>
-            ))}
-          </ScrollView>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips}>
-            {CHIPS.map((chip) => (
-              <Pressable key={chip.label} accessibilityRole="button" onPress={() => onDirectives([chip.directive])} style={styles.chip}>
-                <Text style={styles.chipText}>{chip.label}</Text>
-              </Pressable>
-            ))}
-          </ScrollView>
-          {pending ? (
-            <View style={styles.confirm}>
-              <Text style={styles.confirmText}>{confirmationCopy(pending)}</Text>
-              <View style={styles.confirmRow}>
-                <Pressable accessibilityRole="button" onPress={() => setPending(null)} style={styles.confirmNo}><Text style={styles.confirmNoText}>Not now</Text></Pressable>
-                <Pressable accessibilityRole="button" onPress={() => { const tool = pending; setPending(null); void execute(tool, ""); }} style={styles.confirmYes}><Text style={styles.confirmYesText}>Confirm</Text></Pressable>
-              </View>
-            </View>
-          ) : null}
-          {themeOffer ? (
-            <View style={styles.confirm}>
-              <Text style={styles.confirmText}>Apply this theme on your account?</Text>
-              <View style={styles.confirmRow}>
-                <Pressable accessibilityRole="button" onPress={() => { themes.setPreview(null); setThemeOffer(null); }} style={styles.confirmNo}><Text style={styles.confirmNoText}>Keep preview</Text></Pressable>
-                <Pressable accessibilityRole="button" onPress={() => void applyTheme()} style={styles.confirmYes}><Text style={styles.confirmYesText}>Apply</Text></Pressable>
-              </View>
-            </View>
-          ) : null}
-          {notice ? <Text style={styles.notice}>{notice}</Text> : null}
-          <View style={styles.composer}>
-            <TextInput
-              value={draft}
-              onChangeText={setDraft}
-              placeholder="Talk to Sophia"
-              placeholderTextColor={C.faint}
-              style={styles.input}
-              maxLength={4000}
-              editable={!busy}
-              onSubmitEditing={() => void send()}
-            />
-            <Pressable accessibilityRole="button" accessibilityLabel="Send to Sophia" onPress={() => void send()} style={styles.send}>
-              <Ionicons name={busy ? "ellipsis-horizontal" : "arrow-up"} size={18} color="white" />
+          ))}
+        </ScrollView>
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          style={styles.chipRow}
+          contentContainerStyle={styles.chips}
+          keyboardShouldPersistTaps="handled"
+        >
+          {CHIPS.map((chip) => (
+            <Pressable
+              key={chip.label}
+              accessibilityRole="button"
+              accessibilityLabel={`Ask Sophia to ${chip.label.toLowerCase()}`}
+              onPress={() => { tap(); onDirectives([chip.directive]); }}
+              style={({ pressed }) => [styles.chip, pressed && styles.chipPressed]}
+            >
+              <Ionicons name={chip.icon} size={14} color={colors.purple} />
+              <Text style={styles.chipText}>{chip.label}</Text>
             </Pressable>
+          ))}
+        </ScrollView>
+        {pending ? (
+          <View style={styles.confirm}>
+            <Text style={styles.confirmText}>{confirmationCopy(pending)}</Text>
+            <View style={styles.confirmRow}>
+              <Pressable accessibilityRole="button" onPress={() => setPending(null)} style={({ pressed }) => [styles.confirmNo, pressed && styles.pressed]}><Text style={styles.confirmNoText}>Not now</Text></Pressable>
+              <Pressable accessibilityRole="button" onPress={() => { const tool = pending; setPending(null); void execute(tool, ""); }} style={({ pressed }) => [styles.confirmYes, pressed && styles.pressed]}><Text style={styles.confirmYesText}>Confirm</Text></Pressable>
+            </View>
           </View>
+        ) : null}
+        {themeOffer ? (
+          <View style={styles.confirm}>
+            <Text style={styles.confirmText}>Apply this theme on your account?</Text>
+            <View style={styles.confirmRow}>
+              <Pressable accessibilityRole="button" onPress={() => { themes.setPreview(null); setThemeOffer(null); }} style={({ pressed }) => [styles.confirmNo, pressed && styles.pressed]}><Text style={styles.confirmNoText}>Keep preview</Text></Pressable>
+              <Pressable accessibilityRole="button" onPress={() => void applyTheme()} style={({ pressed }) => [styles.confirmYes, pressed && styles.pressed]}><Text style={styles.confirmYesText}>Apply</Text></Pressable>
+            </View>
+          </View>
+        ) : null}
+        {notice ? <Text style={styles.notice}>{notice}</Text> : null}
+        <View style={styles.composer}>
+          <TextInput
+            value={draft}
+            onChangeText={setDraft}
+            placeholder="Talk to Sophia"
+            placeholderTextColor={colors.muted}
+            selectionColor={colors.purple}
+            style={styles.input}
+            maxLength={4000}
+            editable={!busy}
+            returnKeyType="send"
+            onSubmitEditing={() => void send()}
+          />
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Send to Sophia"
+            disabled={busy || !draft.trim()}
+            onPress={() => { tap(); void send(); }}
+            style={({ pressed }) => [styles.send, (busy || !draft.trim()) && styles.sendIdle, pressed && styles.pressed]}
+          >
+            <Ionicons name={busy ? "ellipsis-horizontal" : "arrow-up"} size={18} color={colors.mineInk} />
+          </Pressable>
         </View>
       </View>
     </View>
@@ -273,59 +343,112 @@ function lockDelay(value: string | number | boolean | null): LockDelayMs | null 
   return value === 0 || value === 30_000 || value === 60_000 ? value : null;
 }
 
-const styles = StyleSheet.create({
-  back: {
-    position: "absolute",
-    left: 12,
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: "rgba(255,252,248,0.72)",
-    borderWidth: 1,
-    borderColor: "rgba(255,255,255,0.7)",
-  },
-  panel: { position: "absolute", left: 12, right: 12 },
-  glass: {
-    flex: 1,
-    borderRadius: 24,
-    padding: 12,
-    backgroundColor: "rgba(255,252,248,0.78)",
-    borderWidth: 1,
-    borderColor: "rgba(255,255,255,0.66)",
-  },
-  panelHead: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
-  kicker: { color: C.ink, fontFamily: "Georgia", fontSize: 18 },
-  autoRow: { flexDirection: "row", alignItems: "center", gap: 6 },
-  autoLabel: { color: C.muted, fontSize: 12 },
-  messages: { flex: 1, marginTop: 8 },
-  messageContent: { gap: 8, paddingBottom: 4 },
-  empty: { color: C.muted, fontSize: 13, lineHeight: 18 },
-  bubble: { maxWidth: "88%", borderRadius: 16, paddingHorizontal: 12, paddingVertical: 8 },
-  hers: { alignSelf: "flex-start", backgroundColor: "rgba(255,255,255,0.55)" },
-  mine: { alignSelf: "flex-end", backgroundColor: "rgba(109,85,165,0.82)" },
-  bubbleText: { color: C.ink, fontSize: 14, lineHeight: 19 },
-  mineText: { color: "white" },
-  chips: { gap: 8, paddingVertical: 8 },
-  chip: { borderRadius: 16, paddingHorizontal: 12, paddingVertical: 6, backgroundColor: "rgba(255,255,255,0.55)" },
-  chipText: { color: C.ink, fontSize: 12, fontWeight: "700" },
-  confirm: { gap: 8, padding: 10, borderRadius: 16, backgroundColor: "rgba(255,255,255,0.62)" },
-  confirmText: { color: C.ink, fontSize: 13, lineHeight: 18 },
-  confirmRow: { flexDirection: "row", justifyContent: "flex-end", gap: 8 },
-  confirmNo: { paddingHorizontal: 12, paddingVertical: 8 },
-  confirmNoText: { color: C.muted, fontWeight: "700" },
-  confirmYes: { backgroundColor: C.purple, borderRadius: 14, paddingHorizontal: 12, paddingVertical: 8 },
-  confirmYesText: { color: "white", fontWeight: "700" },
-  notice: { color: C.muted, fontSize: 11, lineHeight: 15 },
-  composer: { flexDirection: "row", alignItems: "center", gap: 8, marginTop: 8 },
-  input: {
-    flex: 1,
-    minHeight: 42,
-    borderRadius: 16,
-    paddingHorizontal: 12,
-    backgroundColor: "rgba(255,255,255,0.7)",
-    color: C.ink,
-  },
-  send: { width: 42, height: 42, borderRadius: 16, alignItems: "center", justifyContent: "center", backgroundColor: C.purple },
-});
+function makeStyles(colors: Palette) {
+  const glassFill = withAlpha(colors.scheme === "dark" ? "#0B1020" : "#FFFFFF", colors.scheme === "dark" ? 0.55 : 0.62);
+  const glassLine = withAlpha(colors.scheme === "dark" ? "#FFFFFF" : colors.ink, colors.scheme === "dark" ? 0.14 : 0.08);
+  const field = withAlpha(colors.scheme === "dark" ? "#FFFFFF" : colors.ink, colors.scheme === "dark" ? 0.08 : 0.05);
+  return StyleSheet.create({
+    topBar: { position: "absolute", left: 16, right: 16, height: 48, flexDirection: "row", alignItems: "center", gap: 12 },
+    iconButton: {
+      width: 44,
+      height: 44,
+      borderRadius: 22,
+      overflow: "hidden",
+      alignItems: "center",
+      justifyContent: "center",
+      backgroundColor: glassFill,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: glassLine,
+    },
+    titleBlock: { flex: 1, minWidth: 0 },
+    title: { color: colors.ink, fontSize: 17, lineHeight: 22, fontWeight: "700", letterSpacing: 0.2 },
+    statusRow: { flexDirection: "row", alignItems: "center", gap: 6 },
+    statusDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: colors.green },
+    statusText: { color: colors.muted, fontSize: 12, lineHeight: 16 },
+    autoPill: {
+      height: 36,
+      borderRadius: 18,
+      overflow: "hidden",
+      paddingLeft: 12,
+      paddingRight: 4,
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 4,
+      backgroundColor: glassFill,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: glassLine,
+    },
+    autoLabel: { color: colors.ink, fontSize: 13, fontWeight: "600" },
+    switch: Platform.OS === "ios" ? { transform: [{ scale: 0.8 }] } : {},
+    panel: {
+      position: "absolute",
+      left: 12,
+      right: 12,
+      overflow: "hidden",
+      borderRadius: 24,
+      paddingHorizontal: 12,
+      paddingTop: 12,
+      paddingBottom: 12,
+      backgroundColor: glassFill,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: glassLine,
+    },
+    neonEdge: {
+      position: "absolute",
+      top: 0,
+      left: 24,
+      right: 24,
+      height: 2,
+      borderRadius: 1,
+      backgroundColor: withAlpha(colors.purple, 0.7),
+      shadowColor: colors.purple,
+      shadowOpacity: 0.8,
+      shadowRadius: 8,
+      shadowOffset: { width: 0, height: 0 },
+    },
+    messages: { flexGrow: 0, flexShrink: 1 },
+    messageContent: { gap: 8, paddingBottom: 4 },
+    empty: { color: colors.muted, fontSize: 13, lineHeight: 18 },
+    bubble: { maxWidth: "86%", borderRadius: 16, paddingHorizontal: 12, paddingVertical: 8 },
+    hers: { alignSelf: "flex-start", backgroundColor: field },
+    mine: { alignSelf: "flex-end", backgroundColor: colors.mine },
+    bubbleText: { color: colors.ink, fontSize: 15, lineHeight: 20 },
+    mineText: { color: colors.mineInk },
+    chipRow: { flexGrow: 0, flexShrink: 0, marginTop: 8 },
+    chips: { gap: 8, alignItems: "center" },
+    chip: {
+      height: 32,
+      borderRadius: 16,
+      paddingHorizontal: 12,
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 6,
+      backgroundColor: withAlpha(colors.purple, 0.12),
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: withAlpha(colors.purple, 0.35),
+    },
+    chipPressed: { backgroundColor: withAlpha(colors.purple, 0.24), transform: [{ scale: 0.97 }] },
+    chipText: { color: colors.ink, fontSize: 13, fontWeight: "600" },
+    confirm: { gap: 8, padding: 12, marginTop: 8, borderRadius: 16, backgroundColor: field },
+    confirmText: { color: colors.ink, fontSize: 13, lineHeight: 18 },
+    confirmRow: { flexDirection: "row", justifyContent: "flex-end", gap: 8 },
+    confirmNo: { minHeight: 36, justifyContent: "center", paddingHorizontal: 12 },
+    confirmNoText: { color: colors.muted, fontWeight: "700" },
+    confirmYes: { minHeight: 36, justifyContent: "center", backgroundColor: colors.purple, borderRadius: 18, paddingHorizontal: 16 },
+    confirmYesText: { color: colors.mineInk, fontWeight: "700" },
+    notice: { color: colors.muted, fontSize: 11, lineHeight: 16, marginTop: 8 },
+    composer: { flexDirection: "row", alignItems: "center", gap: 8, marginTop: 8 },
+    input: {
+      flex: 1,
+      minHeight: 44,
+      borderRadius: 22,
+      paddingHorizontal: 16,
+      fontSize: 15,
+      backgroundColor: field,
+      color: colors.ink,
+    },
+    send: { width: 44, height: 44, borderRadius: 22, alignItems: "center", justifyContent: "center", backgroundColor: colors.mine },
+    sendIdle: { opacity: 0.45 },
+    pressed: { opacity: 0.75 },
+  });
+}

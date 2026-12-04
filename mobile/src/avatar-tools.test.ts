@@ -27,14 +27,17 @@ describe("avatar tools and chrome", () => {
     expect(searchLocalLines("a", [{ id: "1", text: "a secret", source: "sophia" }])).toEqual([]);
   });
 
-  it("keeps the glass column below the face when the keyboard is open", () => {
-    const idle = avatarChromeFrame({ screenHeight: 844, keyboardHeight: 0, insetTop: 47, insetBottom: 34 });
-    const typing = avatarChromeFrame({ screenHeight: 844, keyboardHeight: 320, insetTop: 47, insetBottom: 34 });
-    expect(idle.top).toBeGreaterThanOrEqual(844 * FACE_CLEAR_RATIO);
-    expect(typing.top).toBeGreaterThanOrEqual(844 * FACE_CLEAR_RATIO);
-    expect(idle.coversFace).toBe(false);
-    expect(typing.coversFace).toBe(false);
-    expect(typing.inputAboveKeyboard).toBe(true);
-    expect(typing.bottom).toBeGreaterThan(idle.bottom);
+  it("hugs content under a 46% cap and stays above the keyboard and below the top bar", () => {
+    for (const [screenHeight, insetTop, insetBottom] of [[844, 47, 34], [740, 24, 16]] as const) {
+      const idle = avatarChromeFrame({ screenHeight, keyboardHeight: 0, insetTop, insetBottom });
+      const typing = avatarChromeFrame({ screenHeight, keyboardHeight: 320, insetTop, insetBottom });
+      expect(idle.maxHeight).toBeLessThanOrEqual(screenHeight * 0.46);
+      expect(idle.coversFace).toBe(false);
+      expect(idle.topBarTop).toBeGreaterThanOrEqual(insetTop);
+      expect(typing.inputAboveKeyboard).toBe(true);
+      expect(typing.bottom).toBeGreaterThan(idle.bottom);
+      expect(screenHeight - typing.bottom - typing.maxHeight).toBeGreaterThanOrEqual(typing.topBarBottom);
+    }
+    expect(FACE_CLEAR_RATIO).toBeGreaterThan(0);
   });
 });
