@@ -156,6 +156,7 @@ model User {
   invitesCreated       WorkspaceInvite[] @relation("InviteCreator")
   invitesRedeemed      WorkspaceInvite[] @relation("InviteRedeemer")
   sophiaAgentPreference SophiaAgentPreference?
+  sophiaMemories        SophiaMemory[]
   themes                 ThemeRecord[]
   themeLikes             ThemeLike[]
   themeReports           ThemeReport[]
@@ -504,6 +505,20 @@ model SophiaAgentPreference {
   updatedAt          DateTime        @updatedAt
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+/// Notes Sophia learned from messages this user typed to her.
+/// Ciphertext is AES-GCM at rest. Friend-chat plaintext is never stored here.
+model SophiaMemory {
+  id         String   @id @default(uuid())
+  userId     String
+  kind       String
+  ciphertext String
+  createdAt  DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
 }
 
 /// Explicit cloud-Sophia grant. Off until the person checks the purpose.
