@@ -37,7 +37,7 @@ import { assertOutgoingLinksSafe } from "./url-safety";
 import { applyMention, memberLabel, mentionQuery, mentionSuggestions, type MentionMember } from "../../frontend/lib/group-presentation";
 import { sendGroupTyping } from "../../frontend/lib/group-typing-client";
 import { encodeMultiQuote } from "./reply-selection";
-import { NativeVoiceRecorder, VoiceRecordingBar } from "./voice-recorder";
+import { NativeVoiceRecorder, VoiceRecordingBar, type RecordedVoiceNote } from "./voice-recorder";
 import { C } from "./ui";
 
 const COMPOSER_EMOJIS = [
@@ -396,6 +396,30 @@ export function NativeMediaComposer({
     }
   }
 
+  async function sendRecordedVoice(note: RecordedVoiceNote) {
+    setSending(true);
+    setError("");
+    try {
+      const plaintext = await prepareNativeChatMediaPlaintext(conversationId, {
+        kind: "voice",
+        asset: note.asset,
+        duration: note.duration,
+        wave: note.wave,
+        caption: draft.trim(),
+      });
+      await onSendPlaintext(plaintext);
+      setDraft("");
+      clearAttachments();
+      onSelectingChange(false);
+      selectedReplyIds.forEach((id) => onRemoveReply(id));
+    } catch (cause) {
+      setVoice(note);
+      setError(cause instanceof Error ? cause.message : "Could not send the voice note.");
+    } finally {
+      setSending(false);
+    }
+  }
+
   return (
     <View style={styles.wrap}>
       {selectingReplies ? (
@@ -505,11 +529,8 @@ export function NativeMediaComposer({
           <Ionicons name="attach" size={20} color={C.muted} />
         </Pressable>
         <NativeVoiceRecorder
-          disabled={busy || hasAttachment}
-          onRecorded={(note) => {
-            clearAttachments();
-            setVoice(note);
-          }}
+          disabled={disabled || sending || preparingFile || !joined || hasAttachment || selectedReplyIds.length > 0}
+          onRecorded={(note) => { void sendRecordedVoice(note); }}
           onError={setError}
           onRecordingChange={setRecording}
           onPreview={setRecordingPreview}

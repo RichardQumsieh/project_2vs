@@ -39,6 +39,9 @@ export function NativeVoiceRecorder({ disabled, onRecorded, onError, onRecording
   const levelsRef = useRef<number[]>([]);
   const cancelRef = useRef(false);
   const activeRef = useRef(false);
+  const startPendingRef = useRef(false);
+  const gestureActiveRef = useRef(false);
+  const releaseAfterStartRef = useRef<boolean | null>(null);
   const startedAt = useRef(0);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const [holding, setHolding] = useState(false);
@@ -58,20 +61,33 @@ export function NativeVoiceRecorder({ disabled, onRecorded, onError, onRecording
   }
 
   async function start() {
-    if (disabled || holdingRef.current) return;
+    if (disabled || holdingRef.current || startPendingRef.current) return;
+    startPendingRef.current = true;
+    gestureActiveRef.current = true;
+    releaseAfterStartRef.current = null;
+    holdingRef.current = true;
+    setHolding(true);
+    onRecordingChange?.(true);
+    levelsRef.current = [];
+    cancelRef.current = false;
+    startedAt.current = Date.now();
+    publish(false);
     try {
       const permission = await withExternalActivity(() => requestRecordingPermissionsAsync());
       if (!permission.granted) throw new Error("Microphone permission is required for voice notes.");
+      if (!gestureActiveRef.current) return;
       await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
+      if (!gestureActiveRef.current) {
+        await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true });
+        return;
+      }
       await recorder.prepareToRecordAsync(voiceNoteOptions);
+      if (!gestureActiveRef.current) {
+        await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true });
+        return;
+      }
       recorder.record();
       activeRef.current = true;
-      levelsRef.current = [];
-      cancelRef.current = false;
-      startedAt.current = Date.now();
-      holdingRef.current = true;
-      setHolding(true);
-      onRecordingChange?.(true);
       publish(false);
       timerRef.current = setInterval(() => {
         const status = recorder.getStatus();
@@ -80,15 +96,35 @@ export function NativeVoiceRecorder({ disabled, onRecorded, onError, onRecording
         publish(cancelRef.current);
       }, 120);
     } catch (cause) {
+      gestureActiveRef.current = false;
       holdingRef.current = false;
       setHolding(false);
       onRecordingChange?.(false);
       onPreview?.(null);
       onError(cause instanceof Error ? cause.message : "Could not start recording.");
+    } finally {
+      startPendingRef.current = false;
+      if (!gestureActiveRef.current) {
+        const cancelled = releaseAfterStartRef.current ?? true;
+        releaseAfterStartRef.current = null;
+        if (activeRef.current) {
+          void finish(cancelled);
+        } else {
+          holdingRef.current = false;
+          setHolding(false);
+          onRecordingChange?.(false);
+          onPreview?.(null);
+        }
+      }
     }
   }
 
   async function finish(cancelled: boolean) {
+    gestureActiveRef.current = false;
+    if (startPendingRef.current) {
+      releaseAfterStartRef.current = cancelled;
+      return;
+    }
     if (timerRef.current) clearInterval(timerRef.current);
     timerRef.current = null;
     const active = activeRef.current;

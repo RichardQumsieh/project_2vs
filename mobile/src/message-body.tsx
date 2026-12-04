@@ -36,6 +36,8 @@ function MediaFrame({
   label,
   onRetry,
   fromMe,
+  width,
+  aspectRatio,
   children,
 }: {
   loading: boolean;
@@ -43,12 +45,14 @@ function MediaFrame({
   label: string;
   onRetry: () => void;
   fromMe: boolean;
+  width?: number;
+  aspectRatio?: number;
   children?: React.ReactNode;
 }) {
   const colors = useColors();
   if (!loading && !failed) return <>{children}</>;
   return (
-    <View style={[styles.frame, { backgroundColor: fromMe ? "rgba(255,255,255,0.14)" : colors.lilac }]} accessibilityLabel={loading ? t("loading") : t("mediaUnavailable")}>
+    <View style={[styles.frame, width ? { width } : null, aspectRatio ? { aspectRatio, minHeight: 0 } : null, { backgroundColor: fromMe ? "rgba(255,255,255,0.14)" : colors.lilac }]} accessibilityLabel={loading ? t("loading") : t("mediaUnavailable")}>
       {loading ? <ActivityIndicator color={fromMe ? "#FFFFFF" : colors.purple} /> : <Ionicons name="image-outline" size={22} color={fromMe ? "#FFFFFF" : colors.purple} />}
       <Text style={[styles.frameLabel, { color: fromMe ? "#FFFFFF" : colors.ink }]}>{loading ? t("loading") : t("mediaUnavailable")}</Text>
       {failed ? (
@@ -101,7 +105,8 @@ function Caption({ text, fromMe }: { text?: string; fromMe: boolean }) {
   return <Text style={[styles.caption, { color: fromMe ? "#FFFFFF" : colors.ink }]}>{value}</Text>;
 }
 
-function EncryptedPhotoView({ conversationId, payload, fromMe }: { conversationId: string; payload: ImageChatPayload; fromMe: boolean }) {
+function EncryptedPhotoView({ conversationId, payload, fromMe, displayWidth, showCaption = true }: { conversationId: string; payload: ImageChatPayload; fromMe: boolean; displayWidth: number; showCaption?: boolean }) {
+  const aspectRatio = Math.max(0.56, Math.min(1.78, (payload.w ?? 1) / (payload.h ?? 1)));
   const file = usePlainFile({
     conversationId,
     mediaId: payload.id,
@@ -114,23 +119,24 @@ function EncryptedPhotoView({ conversationId, payload, fromMe }: { conversationI
   const [open, setOpen] = useState(false);
   return (
     <View style={styles.mediaBlock}>
-      <MediaFrame loading={file.phase === "loading"} failed={file.phase === "failed"} label={t("photo")} onRetry={file.retry} fromMe={fromMe}>
+      <MediaFrame loading={file.phase === "loading"} failed={file.phase === "failed"} label={t("photo")} onRetry={file.retry} fromMe={fromMe} width={displayWidth} aspectRatio={aspectRatio}>
         <Pressable accessibilityRole="image" accessibilityLabel={payload.caption?.trim() || t("photo")} onPress={() => setOpen(true)}>
-          <Image source={{ uri: file.uri ?? undefined }} style={styles.photo} contentFit="cover" />
+          <Image source={{ uri: file.uri ?? undefined }} style={[styles.photo, { width: displayWidth, aspectRatio }]} contentFit="cover" />
         </Pressable>
       </MediaFrame>
-      <Caption text={payload.caption} fromMe={fromMe} />
+      {showCaption ? <Caption text={payload.caption} fromMe={fromMe} /> : null}
       <ImageViewer uri={open ? file.uri : null} mime={payload.mime} onClose={() => setOpen(false)} />
     </View>
   );
 }
 
-function EncryptedAlbumView({ conversationId, payload, fromMe }: { conversationId: string; payload: AlbumChatPayload; fromMe: boolean }) {
+function EncryptedAlbumView({ conversationId, payload, fromMe, mediaWidth }: { conversationId: string; payload: AlbumChatPayload; fromMe: boolean; mediaWidth: number }) {
+  const itemWidth = Math.max(48, (mediaWidth - 6) / 2);
   return (
     <View style={styles.mediaBlock}>
-      <View style={styles.albumGrid}>
+      <View style={[styles.albumGrid, { width: mediaWidth }]}>
         {payload.items.map((item) => (
-          <EncryptedPhotoView key={item.id} conversationId={conversationId} payload={{ type: "image", ...item }} fromMe={fromMe} />
+          <EncryptedPhotoView key={item.id} conversationId={conversationId} payload={{ type: "image", ...item }} fromMe={fromMe} displayWidth={itemWidth} showCaption={false} />
         ))}
       </View>
       <Caption text={payload.caption} fromMe={fromMe} />
@@ -138,15 +144,15 @@ function EncryptedAlbumView({ conversationId, payload, fromMe }: { conversationI
   );
 }
 
-function ChatVideo({ uri }: { uri: string }) {
+function ChatVideo({ uri, width }: { uri: string; width: number }) {
   const player = useVideoPlayer(uri, (next) => {
     next.loop = false;
     next.play();
   });
-  return <VideoView player={player} style={styles.video} nativeControls contentFit="contain" />;
+  return <VideoView player={player} style={[styles.video, { width, height: width * 9 / 16 }]} nativeControls contentFit="contain" />;
 }
 
-function EncryptedVideoView({ conversationId, payload, fromMe }: { conversationId: string; payload: VideoChatPayload; fromMe: boolean }) {
+function EncryptedVideoView({ conversationId, payload, fromMe, mediaWidth }: { conversationId: string; payload: VideoChatPayload; fromMe: boolean; mediaWidth: number }) {
   const file = usePlainFile({
     conversationId,
     mediaId: payload.id,
@@ -172,11 +178,11 @@ function EncryptedVideoView({ conversationId, payload, fromMe }: { conversationI
   }, [file.uri]);
   return (
     <View style={styles.mediaBlock}>
-      <MediaFrame loading={file.phase === "loading"} failed={file.phase === "failed"} label={t("video")} onRetry={file.retry} fromMe={fromMe}>
+      <MediaFrame loading={file.phase === "loading"} failed={file.phase === "failed"} label={t("video")} onRetry={file.retry} fromMe={fromMe} width={mediaWidth} aspectRatio={16 / 9}>
         {playing && file.uri ? (
-          <ChatVideo uri={file.uri} />
+          <ChatVideo uri={file.uri} width={mediaWidth} />
         ) : (
-          <Pressable accessibilityRole="button" accessibilityLabel={t("video")} onPress={() => setPlaying(true)} style={styles.video}>
+          <Pressable accessibilityRole="button" accessibilityLabel={t("video")} onPress={() => setPlaying(true)} style={[styles.video, { width: mediaWidth, height: mediaWidth * 9 / 16 }]}>
             {poster ? <Image source={{ uri: poster }} style={StyleSheet.absoluteFill} contentFit="cover" /> : null}
             <View style={styles.playBadge}><Ionicons name="play" size={18} color="#FFFFFF" /></View>
           </Pressable>
@@ -187,7 +193,7 @@ function EncryptedVideoView({ conversationId, payload, fromMe }: { conversationI
   );
 }
 
-function EncryptedVoiceView({ conversationId, payload, fromMe }: { conversationId: string; payload: VoiceChatPayload; fromMe: boolean }) {
+function EncryptedVoiceView({ conversationId, payload, fromMe, mediaWidth }: { conversationId: string; payload: VoiceChatPayload; fromMe: boolean; mediaWidth: number }) {
   const colors = useColors();
   const file = usePlainFile({
     conversationId,
@@ -231,8 +237,8 @@ function EncryptedVoiceView({ conversationId, payload, fromMe }: { conversationI
 
   return (
     <View style={styles.mediaBlock}>
-      <MediaFrame loading={file.phase === "loading"} failed={file.phase === "failed"} label={t("voiceNote")} onRetry={file.retry} fromMe={fromMe}>
-        <Pressable accessibilityRole="button" accessibilityLabel={playing ? t("voiceNote") : t("voiceNote")} onPress={() => void toggle()} style={[styles.voiceBtn, { backgroundColor: fromMe ? "rgba(255,255,255,0.16)" : colors.lilac }]}>
+      <MediaFrame loading={file.phase === "loading"} failed={file.phase === "failed"} label={t("voiceNote")} onRetry={file.retry} fromMe={fromMe} width={mediaWidth}>
+        <Pressable accessibilityRole="button" accessibilityLabel={playing ? t("voiceNote") : t("voiceNote")} onPress={() => void toggle()} style={[styles.voiceBtn, { width: mediaWidth, backgroundColor: fromMe ? "rgba(255,255,255,0.16)" : colors.lilac }]}>
           <Ionicons name={playing ? "pause" : "play"} size={16} color={fromMe ? "#FFFFFF" : colors.purple} />
           <View style={styles.waveRow}>
             {(payload.wave?.length ? payload.wave : [0.3, 0.6, 0.4, 0.8, 0.5, 0.7, 0.35]).slice(0, 32).map((level, index) => (
@@ -247,7 +253,7 @@ function EncryptedVoiceView({ conversationId, payload, fromMe }: { conversationI
   );
 }
 
-function EncryptedFileView({ conversationId, payload, fromMe }: { conversationId: string; payload: FileChatPayload; fromMe: boolean }) {
+function EncryptedFileView({ conversationId, payload, fromMe, mediaWidth }: { conversationId: string; payload: FileChatPayload; fromMe: boolean; mediaWidth: number }) {
   const colors = useColors();
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -276,7 +282,7 @@ function EncryptedFileView({ conversationId, payload, fromMe }: { conversationId
 
   return (
     <View style={styles.mediaBlock}>
-      <Pressable accessibilityRole="button" accessibilityLabel={payload.name} onPress={() => void open()} style={[styles.fileBtn, { backgroundColor: fromMe ? "rgba(255,255,255,0.16)" : colors.lilac }]}>
+      <Pressable accessibilityRole="button" accessibilityLabel={payload.name} onPress={() => void open()} style={[styles.fileBtn, { width: mediaWidth, backgroundColor: fromMe ? "rgba(255,255,255,0.16)" : colors.lilac }]}>
         {busy ? <ActivityIndicator color={fromMe ? "#FFFFFF" : colors.purple} /> : <Ionicons name="document-text-outline" size={18} color={fromMe ? "#FFFFFF" : colors.purple} />}
         <Text style={[styles.voiceLabel, { color: fromMe ? "#FFFFFF" : colors.ink }]} numberOfLines={2}>{payload.name}</Text>
       </Pressable>
@@ -323,20 +329,22 @@ export function NativeMessageBody({
   fromMe,
   onRetry,
   color,
+  mediaWidth = 220,
 }: {
   conversationId: string;
   plaintext: string;
   fromMe: boolean;
   onRetry?: () => void;
   color?: string;
+  mediaWidth?: number;
 }) {
   const colors = useColors();
   const payload = parseChatPayload(plaintext);
-  if (payload.type === "image") return <EncryptedPhotoView conversationId={conversationId} payload={payload} fromMe={fromMe} />;
-  if (payload.type === "album") return <EncryptedAlbumView conversationId={conversationId} payload={payload} fromMe={fromMe} />;
-  if (payload.type === "video") return <EncryptedVideoView conversationId={conversationId} payload={payload} fromMe={fromMe} />;
-  if (payload.type === "voice") return <EncryptedVoiceView conversationId={conversationId} payload={payload} fromMe={fromMe} />;
-  if (payload.type === "file") return <EncryptedFileView conversationId={conversationId} payload={payload} fromMe={fromMe} />;
+  if (payload.type === "image") return <EncryptedPhotoView conversationId={conversationId} payload={payload} fromMe={fromMe} displayWidth={mediaWidth} />;
+  if (payload.type === "album") return <EncryptedAlbumView conversationId={conversationId} payload={payload} fromMe={fromMe} mediaWidth={mediaWidth} />;
+  if (payload.type === "video") return <EncryptedVideoView conversationId={conversationId} payload={payload} fromMe={fromMe} mediaWidth={mediaWidth} />;
+  if (payload.type === "voice") return <EncryptedVoiceView conversationId={conversationId} payload={payload} fromMe={fromMe} mediaWidth={mediaWidth} />;
+  if (payload.type === "file") return <EncryptedFileView conversationId={conversationId} payload={payload} fromMe={fromMe} mediaWidth={mediaWidth} />;
   if (payload.type === "reply") return <ReplyView payload={payload} fromMe={fromMe} />;
   if (payload.type === "call") return <CallView payload={payload} fromMe={fromMe} />;
   if (payload.type === "system") return null;
@@ -361,14 +369,14 @@ const ink = color ?? (fromMe ? "#FFFFFF" : colors.ink);
 
 const styles = StyleSheet.create({
   mediaBlock: { gap: 6 },
-  frame: { width: 220, minHeight: 132, borderRadius: 14, alignItems: "center", justifyContent: "center", gap: 8, padding: 12 },
+  frame: { minHeight: 132, borderRadius: 14, alignItems: "center", justifyContent: "center", gap: 8, padding: 12 },
   frameLabel: { fontSize: 13, fontWeight: "600", textAlign: "center" },
   retry: { minHeight: 44, paddingHorizontal: 12, alignItems: "center", justifyContent: "center" },
   retryText: { fontSize: 13, fontWeight: "700" },
   srOnly: { height: 0, width: 0, opacity: 0 },
-  photo: { width: 220, height: 220, borderRadius: 14, backgroundColor: "#1A1F2C" },
-  albumGrid: { flexDirection: "row", flexWrap: "wrap", gap: 6, maxWidth: 230 },
-  video: { width: 230, height: 160, borderRadius: 14, backgroundColor: "#11141C", overflow: "hidden", alignItems: "center", justifyContent: "center" },
+  photo: { borderRadius: 14, backgroundColor: "#1A1F2C" },
+  albumGrid: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
+  video: { borderRadius: 14, backgroundColor: "#11141C", overflow: "hidden", alignItems: "center", justifyContent: "center" },
   playBadge: { width: 44, height: 44, borderRadius: 22, backgroundColor: "rgba(0,0,0,0.45)", alignItems: "center", justifyContent: "center" },
   waveRow: { flex: 1, height: 22, flexDirection: "row", alignItems: "center", gap: 2 },
   waveBar: { width: 3, borderRadius: 2 },

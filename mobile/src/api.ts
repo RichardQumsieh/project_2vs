@@ -198,6 +198,7 @@ export const api = {
     }>(`/conversations/${encodeURIComponent(conversationId)}/media`, {
       method: "POST",
       body: JSON.stringify({ byteSize, kind }),
+      headers: { "X-Sophia-Client": "native-mobile" },
     }),
   mediaDownload: async (conversationId: string, mediaId: string) => {
     const result = await request<{ downloadUrl: string }>(
