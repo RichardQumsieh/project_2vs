@@ -15,10 +15,12 @@ DEFAULT_SOURCE = pathlib.Path(__file__).resolve().parents[1] / (
     "Meshy_AI_RiggedGameCharacter_20261203_animated_mixamo"
 )
 DEFAULT_OUTPUT = pathlib.Path(__file__).resolve().parents[1] / "assets" / "avatars" / "companion.glb"
+# Raw `.bin` PNG sidecars: Android release builds would turn `.jpg`/`.png` assets into
+# drawables that expo-asset cannot read back as files (see src/avatar-textures.ts).
 TEXTURE_FILES = (
-    "companion-normal.png",
-    "companion-albedo.jpg",
-    "companion-metallic-roughness.png",
+    "companion-normal-png.bin",
+    "companion-albedo-png.bin",
+    "companion-metallic-roughness-png.bin",
 )
 
 
@@ -63,16 +65,13 @@ def view_bytes(document, binary, view_index):
 def encode_texture(raw, index):
     with Image.open(io.BytesIO(raw)) as image:
         image = image.convert("RGB")
-        limit = 1024 if index == 2 else 2048
+        # Albedo keeps 2048 px for the face; normal and metal/roughness maps use 1024 px.
+        # PNG decodes about twice as fast as JPEG in Hermes, which has no JIT.
+        limit = 2048 if index == 1 else 1024
         image.thumbnail((limit, limit), Image.Resampling.LANCZOS)
         target = io.BytesIO()
-        if index == 1:
-            image.save(target, format="JPEG", quality=92, subsampling=0, optimize=True)
-            mime_type = "image/jpeg"
-        else:
-            image.save(target, format="PNG", optimize=True, compress_level=9)
-            mime_type = "image/png"
-        return target.getvalue(), mime_type
+        image.save(target, format="PNG", optimize=True, compress_level=9)
+        return target.getvalue(), "image/png"
 
 
 def append_view(document, binary, view_index, output_binary, output_views, replacement=None):

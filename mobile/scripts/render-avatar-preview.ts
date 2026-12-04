@@ -3,7 +3,7 @@ import { encode as encodePng } from "fast-png";
 import { decodeAvatarImage } from "../src/avatar-textures";
 
 const glbPath = new URL("../assets/avatars/companion.glb", import.meta.url);
-const albedoPath = new URL("../assets/avatars/companion-albedo.jpg", import.meta.url);
+const albedoPath = new URL("../assets/avatars/companion-albedo-png.bin", import.meta.url);
 const outDir = "/opt/cursor/artifacts";
 const width = 540;
 const height = 960;
@@ -83,7 +83,7 @@ const positions = floats(glb.json, glb.binary, mesh.attributes.POSITION, 3);
 const normals = floats(glb.json, glb.binary, mesh.attributes.NORMAL, 3);
 const uvs = floats(glb.json, glb.binary, mesh.attributes.TEXCOORD_0, 2);
 const index = indices(glb.json, glb.binary, mesh.indices);
-const albedo = decodeAvatarImage("companion-albedo.jpg", readFileSync(albedoPath));
+const albedo = decodeAvatarImage("companion-albedo-png.bin", readFileSync(albedoPath));
 
 let minX = Infinity;
 let minY = Infinity;

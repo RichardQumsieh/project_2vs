@@ -15,8 +15,10 @@ config.resolver.blockList = [
   ...(config.resolver.blockList || []),
   new RegExp(`^${sourceModels}[\\\\/].*`),
 ];
-if (!config.resolver.assetExts.includes("glb")) {
-  config.resolver.assetExts.push("glb");
+// The avatar ships as a GLB plus raw `.bin` texture sidecars. Both must be assets so
+// Android release builds keep them byte-for-byte in res/raw (see avatar-textures.ts).
+for (const extension of ["glb", "bin"]) {
+  if (!config.resolver.assetExts.includes(extension)) config.resolver.assetExts.push(extension);
 }
 config.resolver.nodeModulesPaths = [
   path.join(projectRoot, "node_modules"),
