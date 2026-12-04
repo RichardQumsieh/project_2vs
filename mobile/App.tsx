@@ -47,13 +47,15 @@ import { PersonBadge } from "./src/person-badge";
 import { AvatarStage } from "./src/avatar-stage";
 import { AvatarRoom } from "./src/avatar-room";
 import { avatarActionForPage, type AvatarAction } from "./src/avatar-director";
+import type { SophiaActionDirective } from "./src/avatar-motion";
+import { SophiaMemoryScreen } from "./src/sophia-memory-screen";
 import { LoadingExperience } from "./src/loading-experience";
 import { ActionButton, Avatar, C, Card, EmptyState, Eyebrow, FadeIn, Heading, Input, LoadingLine, Notice, RoundAction } from "./src/ui";
 
 const NativeWebView: any = WebView;
 
 type Tab = "today" | "inbox" | "plan" | "spaces" | "you";
-type Page = Tab | "assistant" | "chat" | "web" | "themes" | "notifications" | "avatar";
+type Page = Tab | "assistant" | "chat" | "web" | "themes" | "notifications" | "avatar" | "sophia-memory";
 const TABS: { id: Tab; title: string; icon: keyof typeof Ionicons.glyphMap; selected: keyof typeof Ionicons.glyphMap }[] = [
   { id: "today", title: "Today", icon: "sunny-outline", selected: "sunny" },
   { id: "inbox", title: "Inbox", icon: "chatbubbles-outline", selected: "chatbubbles" },
@@ -106,6 +108,8 @@ function AppContent() {
   const [activeConversation, setActiveConversation] = useState<Conversation | null>(null);
   const [avatarAction, setAvatarAction] = useState<AvatarAction>("idle");
   const [avatarAutomatic, setAvatarAutomatic] = useState(true);
+  const [avatarDirectives, setAvatarDirectives] = useState<SophiaActionDirective[]>([]);
+  const [avatarSpeech, setAvatarSpeech] = useState<{ text: string; startedAt: number } | null>(null);
   const colors = useColors();
 
   useEffect(() => {
@@ -183,6 +187,10 @@ const token = currentPushToken();
   }, [cookie, page, activeConversation?.id]);
 
   useEffect(() => {
+    if (page !== "avatar") {
+      setAvatarDirectives((current) => current.length > 0 ? [] : current);
+      setAvatarSpeech((current) => current ? null : current);
+    }
     if (!avatarAutomatic) return;
     const timer = setTimeout(() => setAvatarAction(avatarActionForPage(page)), page === "avatar" ? 1400 : 950);
     setAvatarAction("walking");
@@ -192,7 +200,7 @@ const token = currentPushToken();
   useEffect(() => {
     if (Platform.OS !== "android") return;
     const sub = BackHandler.addEventListener("hardwareBackPress", () => {
-      if (page === "chat" || page === "assistant" || page === "web" || page === "themes" || page === "notifications" || page === "avatar") { setPage(page === "chat" ? "inbox" : page === "assistant" ? "today" : "you"); return true; }
+      if (page === "chat" || page === "assistant" || page === "web" || page === "themes" || page === "notifications" || page === "avatar" || page === "sophia-memory") { setPage(page === "chat" ? "inbox" : page === "assistant" ? "today" : "you"); return true; }
       if (page !== "today") { setPage("today"); setActiveTab("today"); return true; }
       return false;
     });
@@ -212,30 +220,44 @@ const token = currentPushToken();
 
   if (booting) return <Startup />;
   if (!cookie || !profile) return <Login onSignedIn={signIn} />;
+  if (page === "avatar") {
+    return <MobileThemeProvider cookie={cookie}><CallProvider cookie={cookie} userId={profile.id}>
+      <View style={{ flex: 1, backgroundColor: "#d7e3f2" }}>
+        <StatusBar barStyle="dark-content" />
+        <AvatarStage fill person={profile} action={avatarAction} directives={avatarDirectives} speechText={avatarSpeech?.text ?? ""} speechStartedAt={avatarSpeech?.startedAt ?? null} />
+        <AvatarRoom
+          cookie={cookie}
+          automatic={avatarAutomatic}
+          onAutomaticChange={setAvatarAutomatic}
+          onDirectives={setAvatarDirectives}
+          onSpeech={setAvatarSpeech}
+          onOpenChat={openConversation}
+          onExit={() => navigate("you")}
+        />
+      </View>
+    </CallProvider></MobileThemeProvider>;
+  }
 
-const isSubpage = page === "assistant" || page === "chat" || page === "web" || page === "themes" || page === "notifications" || page === "avatar";
+const isSubpage = page === "assistant" || page === "chat" || page === "web" || page === "themes" || page === "notifications" || page === "sophia-memory";
   const themedChrome = page === "chat" || page === "inbox";
-  const avatarRoom = page === "avatar";
-  const title = page === "assistant" ? "Ask Sophia" : page === "themes" ? "Themes" : page === "notifications" ? "Notifications" : page === "web" ? "Connected tools" : page === "chat" ? activeConversation ? conversationName(activeConversation) : "Conversation" : avatarRoom ? "Avatar room" : null;
+  const title = page === "assistant" ? "Ask Sophia" : page === "themes" ? "Themes" : page === "notifications" ? "Notifications" : page === "sophia-memory" ? "What Sophia remembers" : page === "web" ? "Connected tools" : page === "chat" ? activeConversation ? conversationName(activeConversation) : "Conversation" : null;
   return <MobileThemeProvider cookie={cookie}><CallProvider cookie={cookie} userId={profile.id}><SafeAreaView style={[styles.safe, themedChrome && { backgroundColor: colors.bg }]}>
     <StatusBar barStyle={themedChrome ? colors.statusBar : "dark-content"} />
-    <View style={[styles.appHeader, themedChrome && { backgroundColor: colors.bg, borderBottomColor: colors.line }, avatarRoom && styles.avatarRoomHeader]}>
+    <View style={[styles.appHeader, themedChrome && { backgroundColor: colors.bg, borderBottomColor: colors.line }]}>
       <View style={styles.headerRow}>
         {isSubpage ? <RoundAction icon="chevron-back" accessibilityLabel="Go back" onPress={() => navigate(page === "chat" ? "inbox" : page === "assistant" ? "today" : "you")} /> : <Brand />}
         {isSubpage ? <Text numberOfLines={1} style={[styles.subpageTitle, themedChrome && { color: colors.ink }]}>{title}</Text> : <Text style={styles.headerWordmark}>sophia</Text>}
         {page === "chat" && activeConversation ? <ChatHeaderActions conversation={activeConversation} /> : null}
-        {!avatarRoom && <View style={styles.avatarHeaderSlot} />}
+        <View style={styles.avatarHeaderSlot} />
       </View>
-      {avatarRoom
-        ? <AvatarStage person={profile} size={280} action={avatarAction} />
-        : <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Open Avatar Room"
-          onPress={() => navigate("avatar")}
-          style={styles.avatarHeaderStage}
-        >
-          <AvatarStage person={profile} size={44} action={avatarAction} />
-        </Pressable>}
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="Open Avatar Room"
+        onPress={() => navigate("avatar")}
+        style={styles.avatarHeaderStage}
+      >
+        <AvatarStage person={profile} size={44} action={avatarAction} />
+      </Pressable>
     </View>
 
     <KeyboardAvoidingView style={[styles.main, themedChrome && { backgroundColor: colors.bg }]} behavior={Platform.OS === "ios" ? "padding" : undefined} keyboardVerticalOffset={Platform.OS === "ios" ? 8 : 0}>
@@ -243,18 +265,13 @@ const isSubpage = page === "assistant" || page === "chat" || page === "web" || p
       {page === "inbox" && <Inbox cookie={cookie} onOpen={openConversation} />}
       {page === "plan" && <Plan cookie={cookie} />}
       {page === "spaces" && <Spaces cookie={cookie} myUserId={profile.id} onOpenConversation={openConversation} />}
-{page === "you" && cookie && <You profile={profile} cookie={cookie} onSignOut={signOut} onAsk={() => navigate("assistant")} onTools={() => navigate("web")} onThemes={() => navigate("themes")} onNotifications={() => navigate("notifications")} onAvatar={() => navigate("avatar")} />}
+{page === "you" && cookie && <You profile={profile} cookie={cookie} onSignOut={signOut} onAsk={() => navigate("assistant")} onTools={() => navigate("web")} onThemes={() => navigate("themes")} onNotifications={() => navigate("notifications")} onAvatar={() => navigate("avatar")} onMemory={() => navigate("sophia-memory")} />}
       {page === "assistant" && <AskSophia cookie={cookie} />}
       {page === "themes" && <ThemeStudio cookie={cookie} />}
       {page === "notifications" && <NotificationSettings cookie={cookie} />}
+      {page === "sophia-memory" && <SophiaMemoryScreen cookie={cookie} />}
       {page === "chat" && activeConversation && <NativeChat conversation={activeConversation} cookie={cookie} />}
       {page === "web" && <NativeWebPage path="/settings/integrations" />}
-      {avatarRoom && <AvatarRoom
-        action={avatarAction}
-        automatic={avatarAutomatic}
-        onAction={(next) => { setAvatarAutomatic(false); setAvatarAction(next); }}
-        onAutomaticChange={setAvatarAutomatic}
-      />}
     </KeyboardAvoidingView>
 
     {!isSubpage && <View style={styles.tabBar} accessibilityRole="tablist">
@@ -880,7 +897,7 @@ function Spaces({ cookie, myUserId, onOpenConversation }: { cookie: string; myUs
   </ScrollPage>;
 }
 
-function You({ profile, cookie, onSignOut, onAsk, onTools, onThemes, onNotifications, onAvatar }: { profile: SessionUser; cookie: string; onSignOut: () => void; onAsk: () => void; onTools: () => void; onThemes: () => void; onNotifications: () => void; onAvatar: () => void }) {
+function You({ profile, cookie, onSignOut, onAsk, onTools, onThemes, onNotifications, onAvatar, onMemory }: { profile: SessionUser; cookie: string; onSignOut: () => void; onAsk: () => void; onTools: () => void; onThemes: () => void; onNotifications: () => void; onAvatar: () => void; onMemory: () => void }) {
   const [busy, setBusy] = useState(false);
   async function signOut() {
     setBusy(true);
@@ -894,7 +911,8 @@ function You({ profile, cookie, onSignOut, onAsk, onTools, onThemes, onNotificat
       </Card>
       <Eyebrow>YOUR SOPHIA</Eyebrow>
       <Pressable style={styles.settingRow} onPress={onAsk}><View style={[styles.settingIcon,{backgroundColor:C.lilac}]}><Ionicons name="sparkles-outline" size={18} color={C.purple} /></View><View style={{flex:1}}><Text style={styles.settingTitle}>Cloud Sophia</Text><Text style={styles.settingMeta}>Consent and personal context</Text></View><Ionicons name="chevron-forward" size={17} color={C.faint} /></Pressable>
-      <Pressable accessibilityRole="button" style={styles.settingRow} onPress={onAvatar}><View style={[styles.settingIcon,{backgroundColor:C.lilac}]}><Ionicons name="body-outline" size={18} color={C.purple} /></View><View style={{flex:1}}><Text style={styles.settingTitle}>Avatar Room</Text><Text style={styles.settingMeta}>Choose movements and automatic mode</Text></View><Ionicons name="chevron-forward" size={17} color={C.faint} /></Pressable>
+      <Pressable accessibilityRole="button" style={styles.settingRow} onPress={onAvatar}><View style={[styles.settingIcon,{backgroundColor:C.lilac}]}><Ionicons name="body-outline" size={18} color={C.purple} /></View><View style={{flex:1}}><Text style={styles.settingTitle}>Talk with Sophia</Text><Text style={styles.settingMeta}>Full-length avatar, face to face</Text></View><Ionicons name="chevron-forward" size={17} color={C.faint} /></Pressable>
+      <Pressable accessibilityRole="button" style={styles.settingRow} onPress={onMemory}><View style={[styles.settingIcon,{backgroundColor:C.lilac}]}><Ionicons name="book-outline" size={18} color={C.purple} /></View><View style={{flex:1}}><Text style={styles.settingTitle}>What Sophia remembers</Text><Text style={styles.settingMeta}>View or delete notes from your talks with her</Text></View><Ionicons name="chevron-forward" size={17} color={C.faint} /></Pressable>
       <Pressable style={styles.settingRow} onPress={() => Alert.alert("Your privacy", "Sophia stores encrypted message content. Your message text stays on your devices; the server routes encrypted envelopes.")}><View style={[styles.settingIcon,{backgroundColor:C.greenWash}]}><Ionicons name="lock-closed-outline" size={18} color={C.green} /></View><View style={{flex:1}}><Text style={styles.settingTitle}>Privacy & security</Text><Text style={styles.settingMeta}>End-to-end encrypted conversations</Text></View><Ionicons name="chevron-forward" size={17} color={C.faint} /></Pressable>
 <Pressable style={styles.settingRow} onPress={onThemes}><View style={[styles.settingIcon,{backgroundColor:C.lilac}]}><Ionicons name="color-palette-outline" size={18} color={C.purple} /></View><View style={{flex:1}}><Text style={styles.settingTitle}>Themes</Text><Text style={styles.settingMeta}>Generate a palette and wallpaper</Text></View><Ionicons name="chevron-forward" size={17} color={C.faint} /></Pressable>
       <Pressable style={styles.settingRow} onPress={onNotifications}><View style={[styles.settingIcon,{backgroundColor:C.greenWash}]}><Ionicons name="notifications-outline" size={18} color={C.green} /></View><View style={{flex:1}}><Text style={styles.settingTitle}>Notifications</Text><Text style={styles.settingMeta}>Alerts without message text</Text></View><Ionicons name="chevron-forward" size={17} color={C.faint} /></Pressable>
