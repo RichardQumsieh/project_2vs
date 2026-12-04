@@ -13,11 +13,15 @@
         "NSCameraUsageDescription": "Sophia uses the camera so you can take photos, record videos, and join encrypted video calls.",
         "NSMicrophoneUsageDescription": "Sophia uses the microphone so you can record voice messages and join encrypted voice and video calls.",
         "NSPhotoLibraryUsageDescription": "Sophia uses your photo library so you can send encrypted photos and videos.",
-        "NSPhotoLibraryAddUsageDescription": "Sophia can save media you choose to keep on this device."
+        "NSPhotoLibraryAddUsageDescription": "Sophia can save media you choose to keep on this device.",
+        "NSLocationWhenInUseUsageDescription": "Sophia uses your location only when you choose to share it in a chat.",
+        "NSContactsUsageDescription": "Sophia uses your contacts only when you choose to share one in a chat."
       }
     },
     "android": {
       "package": "com.sophia.messenger",
+      "softwareKeyboardLayoutMode": "resize",
+      "edgeToEdgeEnabled": true,
       "permissions": [
         "android.permission.CAMERA",
         "android.permission.RECORD_AUDIO",
@@ -76,6 +80,18 @@
       "expo-asset",
       "expo-image",
       "expo-sharing",
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "Sophia uses your location only when you choose to share it in a chat."
+        }
+      ],
+      [
+        "expo-contacts",
+        {
+          "contactsPermission": "Sophia uses your contacts only when you choose to share one in a chat."
+        }
+      ],
       [
         "expo-media-library",
         {

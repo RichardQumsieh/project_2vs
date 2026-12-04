@@ -12,6 +12,7 @@ import {
   type SavedTheme,
 } from "@/lib/themes/tokens";
 import { useGeneratedTheme } from "@/components/generated-theme-provider";
+import { useThemePreference } from "@/components/theme-provider";
 
 function message(error: unknown, t: (key: MessageKey) => string) {
   if (error instanceof ApiError && error.code === "theme_storage") return t("themes.storage");
@@ -74,6 +75,7 @@ function Preview({ theme }: { theme: GeneratedTheme }) {
 export function ThemeStudio() {
   const { t } = useI18n();
   const themes = useGeneratedTheme();
+  const { setTheme } = useThemePreference();
   const [prompt, setPrompt] = useState("Spider-Man, Tom Holland");
   const [tweak, setTweak] = useState("");
   const [draft, setDraft] = useState<GeneratedTheme | null>(null);
@@ -130,6 +132,19 @@ export function ThemeStudio() {
       setError(message(cause, t));
     } finally {
       setBusy("");
+    }
+  }
+
+  async function restoreDefault() {
+    setTheme("floating");
+    themes.setPreview(null);
+    setError("");
+    try {
+      await api.clearAppliedTheme({ scope: "app" });
+      await themes.refresh();
+      setNotice(t("settings.themeRestore"));
+    } catch (cause) {
+      setError(message(cause, t));
     }
   }
 
@@ -204,6 +219,7 @@ export function ThemeStudio() {
             {t("themes.save")}
           </button>
           {draft ? <button type="button" className="rounded-full border border-white/20 px-4 py-2 text-sm" onClick={() => themes.setPreview(null)}>{t("themes.dismissPreview")}</button> : null}
+          <button type="button" className="theme-restore" onClick={() => void restoreDefault()}>{t("settings.themeRestore")}</button>
         </div>
         {source ? <p className="text-xs text-white/55">{source === "mock" ? t("themes.mock") : source === "fallback" ? t("themes.fallback") : t("themes.model")} {adjustments > 0 ? t("themes.adjusted") : ""}</p> : null}
         {modelNotice ? <p className="text-sm text-amber-100">{t(modelNotice)}</p> : null}

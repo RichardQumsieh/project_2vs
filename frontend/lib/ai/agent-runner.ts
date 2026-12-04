@@ -14,6 +14,7 @@ import {
   type Autonomy,
   type ProvenanceSource,
 } from "./agent-control";
+import { AGENT_MOCK_NOTICE, AGENT_STREAM_INCOMPLETE, consumeAgentSse } from "./agent-stream";
 
 export type AgentRunnerMode = "live" | "preview";
 
@@ -64,6 +65,7 @@ export function useAgentRunner(options: {
       setReadChatsPurpose(status.readChatsPurpose);
       setStopped(status.halted);
       if (!status.enabled) setNotice("Sophia is switched off for this server.");
+      else if (status.model === "mock") setNotice(AGENT_MOCK_NOTICE);
     }).catch(() => {
       if (!cancelled) setNotice("");
     });
@@ -258,31 +260,24 @@ function serverModel(): AgentModel {
       let buffer = "";
       let content: string | null = null;
       let toolCalls: Array<{ id: string; name: string; arguments: unknown }> = [];
+      let finished = false;
       while (true) {
         const chunk = await reader.read();
         if (chunk.done) break;
         buffer += decoder.decode(chunk.value, { stream: true });
-        const parts = buffer.split("\n\n");
-        buffer = parts.pop() ?? "";
-        for (const part of parts) {
-          const lines = part.split("\n");
-          const event = lines.find((line) => line.startsWith("event:"))?.slice(6).trim();
-          const data = lines.find((line) => line.startsWith("data:"))?.slice(5).trim();
-          if (!data) continue;
-          const json = JSON.parse(data) as {
-            text?: string;
-            content?: string | null;
-            toolCalls?: Array<{ id: string; name: string; arguments: unknown }>;
-            error?: string;
-          };
-          if (event === "delta" && json.text) onDelta?.(json.text);
-          if (event === "error") throw new Error(json.error || "Sophia could not answer.");
-          if (event === "done") {
-            content = json.content ?? null;
-            toolCalls = json.toolCalls ?? [];
+        const parsed = consumeAgentSse(buffer);
+        buffer = parsed.rest;
+        for (const event of parsed.events) {
+          if (event.kind === "delta") onDelta?.(event.text);
+          if (event.kind === "error") throw new Error(event.error);
+          if (event.kind === "done") {
+            finished = true;
+            content = event.content;
+            toolCalls = event.toolCalls;
           }
         }
       }
+      if (!finished) throw new Error(AGENT_STREAM_INCOMPLETE);
       return { content, toolCalls };
     },
   };

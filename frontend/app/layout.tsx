@@ -46,7 +46,7 @@ export default async function RootLayout({
           nonce={nonce}
           dangerouslySetInnerHTML={{
             __html:
-              'try{var t=localStorage.getItem("private-app-theme");document.documentElement.dataset.theme=t==="light"||t==="dark"||t==="system"?t:"system"}catch{document.documentElement.dataset.theme="system"}',
+              'try{var t=localStorage.getItem("private-app-theme");document.documentElement.dataset.theme=t==="light"||t==="dark"||t==="system"||t==="floating"?t:"floating"}catch(e){document.documentElement.dataset.theme="floating"}',
           }}
         />
         <script

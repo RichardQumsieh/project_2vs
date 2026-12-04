@@ -95,6 +95,20 @@ export const gradientSchema = z.object({
   colors: z.array(hex).min(2).max(4),
 }).strict();
 
+export const finishSchema = z.object({
+  glass: z.number().min(0).max(100),
+  blur: z.number().int().min(0).max(40),
+  neon: z.number().min(0).max(100),
+  glow: hex,
+}).strict();
+
+export const DEFAULT_THEME_FINISH = {
+  glass: 58,
+  blur: 18,
+  neon: 46,
+  glow: "#67e8f9",
+} as const;
+
 export const generatedThemeSchema = z.object({
   name: z.string().trim().min(1).max(32),
   emoji: z.string().trim().min(1).max(8),
@@ -106,9 +120,11 @@ export const generatedThemeSchema = z.object({
   dark: paletteSchema,
   wallpaper: wallpaperSchema,
   gradient: gradientSchema,
+  finish: finishSchema,
 }).strict();
 
 export type ThemePalette = z.infer<typeof paletteSchema>;
+export type ThemeFinish = z.infer<typeof finishSchema>;
 export type GeneratedTheme = z.infer<typeof generatedThemeSchema>;
 
 export type ContrastAdjustment = {
@@ -302,7 +318,25 @@ export function normalizeThemeInput(value: unknown): { ok: true; value: unknown 
       dark: coercePalette(record.dark),
       wallpaper,
       gradient,
+      finish: coerceFinish(record.finish, typeof record.iconAccent === "string" ? record.iconAccent : DEFAULT_THEME_FINISH.glow),
     },
+  };
+}
+
+function clampNumber(value: unknown, min: number, max: number, fallback: number): number {
+  const parsed = typeof value === "number" ? value : typeof value === "string" && value.trim() ? Number(value) : Number.NaN;
+  if (!Number.isFinite(parsed)) return fallback;
+  return Math.min(max, Math.max(min, parsed));
+}
+
+function coerceFinish(value: unknown, glowFallback: string): ThemeFinish {
+  const record = value && typeof value === "object" ? value as Record<string, unknown> : {};
+  const glow = coerceHex(record.glow, glowFallback);
+  return {
+    glass: Math.round(clampNumber(record.glass, 0, 100, DEFAULT_THEME_FINISH.glass)),
+    blur: Math.round(clampNumber(record.blur, 0, 40, DEFAULT_THEME_FINISH.blur)),
+    neon: Math.round(clampNumber(record.neon, 0, 100, DEFAULT_THEME_FINISH.neon)),
+    glow: HEX.test(glow) ? glow.toLowerCase() : DEFAULT_THEME_FINISH.glow,
   };
 }
 
@@ -328,6 +362,10 @@ export function acceptTheme(value: unknown): { ok: true; theme: GeneratedTheme; 
     gradient: {
       angle: parsed.data.gradient.angle,
       colors: parsed.data.gradient.colors.map(normalizeHex),
+    },
+    finish: {
+      ...parsed.data.finish,
+      glow: normalizeHex(parsed.data.finish.glow),
     },
   };
   const adjustments: ContrastAdjustment[] = [];
@@ -386,7 +424,7 @@ const paletteJsonSchema = {
 export const THEME_RESPONSE_SCHEMA = {
   type: "object",
   additionalProperties: false,
-  required: ["name", "emoji", "fontWeight", "cornerRadius", "iconAccent", "bubbleStyle", "light", "dark", "wallpaper", "gradient"],
+  required: ["name", "emoji", "fontWeight", "cornerRadius", "iconAccent", "bubbleStyle", "light", "dark", "wallpaper", "gradient", "finish"],
   properties: {
     name: { type: "string", minLength: 1, maxLength: 32 },
     emoji: { type: "string", minLength: 1, maxLength: 8 },
@@ -423,6 +461,17 @@ export const THEME_RESPONSE_SCHEMA = {
           maxItems: 4,
           items: { type: "string", pattern: "^#[0-9A-Fa-f]{6}$" },
         },
+      },
+    },
+    finish: {
+      type: "object",
+      additionalProperties: false,
+      required: ["glass", "blur", "neon", "glow"],
+      properties: {
+        glass: { type: "number", minimum: 0, maximum: 100 },
+        blur: { type: "integer", minimum: 0, maximum: 40 },
+        neon: { type: "number", minimum: 0, maximum: 100 },
+        glow: { type: "string", pattern: "^#[0-9A-Fa-f]{6}$" },
       },
     },
   },

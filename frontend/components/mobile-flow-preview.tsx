@@ -256,7 +256,7 @@ function ChatSurface() {
           onCancelDelete={() => {}}
         />
       </div>
-      <form className="composer-bar flex min-w-0 items-center gap-2 border-t border-white/10 p-3">
+      <form className="composer-bar flex min-w-0 items-center gap-2 border-t border-white/10 p-3" onSubmit={(event) => event.preventDefault()}>
         <input
           dir="auto"
           className="h-11 min-w-0 flex-1 rounded-2xl border border-white/10 bg-white/[0.04] px-3 text-base"
@@ -264,7 +264,7 @@ function ChatSurface() {
           aria-label={t("chat.write")}
           defaultValue="تمام, Wednesday evening يمشي"
         />
-        <button type="button" className="inline-flex min-h-11 items-center rounded-full bg-white px-4 text-sm text-black">
+        <button type="submit" className="inline-flex min-h-11 items-center rounded-full px-4 text-sm">
           {t("chat.send")}
         </button>
       </form>

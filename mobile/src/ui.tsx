@@ -1,6 +1,13 @@
 import { Ionicons } from "@expo/vector-icons";
+import { BlurView } from "expo-blur";
 import React, { useEffect, useRef } from "react";
 import { ActivityIndicator, Animated, Pressable, StyleSheet, Text, TextInput, View, type TextInputProps, type ViewStyle } from "react-native";
+import { useColors } from "./theme";
+
+function useFloatingChrome() {
+  const colors = useColors();
+  return { colors, floating: colors.bg === "#070914" };
+}
 
 export const C = {
   bg: "#F7F6F2", paper: "#FFFFFF", ink: "#272433", muted: "#898592", faint: "#ABA7B1",
@@ -20,29 +27,40 @@ export function FadeIn({ children, style }: { children: React.ReactNode; style?:
   return <Animated.View style={[style, { opacity, transform: [{ translateY: y }] }]}>{children}</Animated.View>;
 }
 
-export function Eyebrow({ children, color = C.muted }: { children: React.ReactNode; color?: string }) {
-  return <Text style={[styles.eyebrow, { color }]}>{children}</Text>;
+export function Eyebrow({ children, color }: { children: React.ReactNode; color?: string }) {
+  const { colors, floating } = useFloatingChrome();
+  return <Text style={[styles.eyebrow, { color: color ?? (floating ? colors.muted : C.muted) }]}>{children}</Text>;
 }
 
 export function Heading({ title, subtitle, right }: { title: string; subtitle?: string; right?: React.ReactNode }) {
+  const { colors, floating } = useFloatingChrome();
   return <View style={styles.heading}>
-    <View style={{ flex: 1 }}><Text style={styles.title}>{title}</Text>{subtitle ? <Text style={styles.subtitle}>{subtitle}</Text> : null}</View>
+    <View style={{ flex: 1 }}>
+      <Text style={[styles.title, floating && { color: colors.ink }]}>{title}</Text>
+      {subtitle ? <Text style={[styles.subtitle, floating && { color: colors.muted }]}>{subtitle}</Text> : null}
+    </View>
     {right}
   </View>;
 }
 
 export function Card({ children, style }: { children: React.ReactNode; style?: ViewStyle }) {
-  return <View style={[styles.card, style]}>{children}</View>;
+  const { floating } = useFloatingChrome();
+  return <View style={[styles.card, floating && styles.cardGlass, style]}>
+    {floating ? <BlurView pointerEvents="none" intensity={28} tint="light" style={StyleSheet.absoluteFill} /> : null}
+    {children}
+  </View>;
 }
 
 export function ActionButton({ title, onPress, icon, disabled, busy, secondary }: {
   title: string; onPress: () => void; icon?: keyof typeof Ionicons.glyphMap; disabled?: boolean; busy?: boolean; secondary?: boolean;
 }) {
+  const { floating } = useFloatingChrome();
+  const iconColor = secondary ? C.purple : floating ? "#071018" : "white";
   return <Pressable accessibilityRole="button" onPress={onPress} disabled={disabled || busy}
-    style={({ pressed }) => [styles.button, secondary && styles.buttonSecondary, pressed && !disabled && styles.buttonPressed, (disabled || busy) && styles.buttonDisabled]}>
-    {busy ? <ActivityIndicator color={secondary ? C.purple : "white"} size="small" /> : <>
-      {icon ? <Ionicons name={icon} size={17} color={secondary ? C.purple : "white"} /> : null}
-      <Text style={[styles.buttonText, secondary && styles.buttonTextSecondary]}>{title}</Text>
+    style={({ pressed }) => [styles.button, floating && !secondary && styles.buttonNeon, secondary && styles.buttonSecondary, pressed && !disabled && styles.buttonPressed, (disabled || busy) && styles.buttonDisabled]}>
+    {busy ? <ActivityIndicator color={iconColor} size="small" /> : <>
+      {icon ? <Ionicons name={icon} size={17} color={iconColor} /> : null}
+      <Text style={[styles.buttonText, floating && !secondary && styles.buttonTextNeon, secondary && styles.buttonTextSecondary]}>{title}</Text>
     </>}
   </Pressable>;
 }
@@ -77,9 +95,11 @@ export function LoadingLine({ label = "Loading your space" }: { label?: string }
 }
 
 export function EmptyState({ icon, title, detail, action }: { icon: keyof typeof Ionicons.glyphMap; title: string; detail: string; action?: React.ReactNode }) {
+  const { colors, floating } = useFloatingChrome();
   return <View style={styles.empty}>
-    <View style={styles.emptyIcon}><Ionicons name={icon} size={22} color={C.purple} /></View>
-    <Text style={styles.emptyTitle}>{title}</Text><Text style={styles.emptyDetail}>{detail}</Text>{action}
+    <View style={styles.emptyIcon}><Ionicons name={icon} size={22} color={floating ? colors.purple : C.purple} /></View>
+    <Text style={[styles.emptyTitle, floating && { color: colors.ink }]}>{title}</Text>
+    <Text style={[styles.emptyDetail, floating && { color: colors.muted }]}>{detail}</Text>{action}
   </View>;
 }
 
@@ -95,12 +115,32 @@ const styles = StyleSheet.create({
   heading: { flexDirection: "row", alignItems: "center", gap: 16, marginBottom: 22 },
   title: { color: C.ink, fontFamily: "Georgia", fontSize: 29, lineHeight: 35, letterSpacing: -0.6 },
   subtitle: { color: C.muted, fontSize: 13, lineHeight: 19, marginTop: 5 },
-  card: { backgroundColor: C.paper, borderRadius: 22, padding: 18, borderWidth: 1, borderColor: C.line },
+  card: { backgroundColor: C.paper, borderRadius: 22, padding: 18, borderWidth: 1, borderColor: C.line, overflow: "hidden" },
+  cardGlass: {
+    backgroundColor: "rgba(255,255,255,0.9)",
+    borderColor: "rgba(186, 230, 253, 0.7)",
+    shadowColor: "#22D3EE",
+    shadowOpacity: 0.28,
+    shadowRadius: 18,
+    shadowOffset: { width: 0, height: 0 },
+    elevation: 4,
+  },
   button: { minHeight: 49, paddingHorizontal: 18, borderRadius: 15, backgroundColor: C.purple, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 9 },
+  buttonNeon: {
+    backgroundColor: "#67E8F9",
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.55)",
+    shadowColor: "#22D3EE",
+    shadowOpacity: 0.55,
+    shadowRadius: 14,
+    shadowOffset: { width: 0, height: 0 },
+    elevation: 6,
+  },
   buttonSecondary: { backgroundColor: C.lilac },
   buttonPressed: { backgroundColor: C.purpleDark },
   buttonDisabled: { opacity: 0.55 },
   buttonText: { color: "white", fontSize: 14, fontWeight: "700" },
+  buttonTextNeon: { color: "#071018" },
   buttonTextSecondary: { color: C.purple },
   roundAction: { width: 44, height: 44, borderRadius: 15, alignItems: "center", justifyContent: "center", backgroundColor: "white", borderWidth: 1, borderColor: C.line },
   roundActionActive: { backgroundColor: C.lilac, borderColor: C.lilac2 },

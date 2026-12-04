@@ -2,6 +2,10 @@ export function voiceCancelArmed(translationX: number, rtl: boolean, threshold =
   return rtl ? translationX > threshold : translationX < -threshold;
 }
 
+export function voiceLockArmed(translationY: number, threshold = 72) {
+  return translationY < -threshold;
+}
+
 export function meteringToLevel(db: number | null | undefined) {
   if (db == null || !Number.isFinite(db)) return 0.2;
   const clamped = Math.min(0, Math.max(-50, db));

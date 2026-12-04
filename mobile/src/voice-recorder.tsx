@@ -1,5 +1,6 @@
 import { Ionicons } from "@expo/vector-icons";
 import { RecordingPresets, requestRecordingPermissionsAsync, setAudioModeAsync, useAudioRecorder } from "expo-audio";
+import * as Haptics from "expo-haptics";
 import React, { useEffect, useRef, useState } from "react";
 import { I18nManager, Pressable, StyleSheet, Text, View } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
@@ -7,7 +8,7 @@ import { withExternalActivity } from "./app-lock";
 import { readUriBytes } from "./media-io";
 import type { NativeMediaAsset } from "./prepare-chat-media";
 import { C } from "./ui";
-import { compactWave, formatDuration, meteringToLevel, voiceCancelArmed } from "./voice-gesture";
+import { compactWave, formatDuration, meteringToLevel, voiceCancelArmed, voiceLockArmed } from "./voice-gesture";
 
 export type RecordedVoiceNote = {
   asset: NativeMediaAsset;
@@ -19,6 +20,7 @@ type Preview = {
   duration: number;
   levels: number[];
   cancelArmed: boolean;
+  locked: boolean;
 };
 
 const voiceNoteOptions = {
@@ -38,6 +40,8 @@ export function NativeVoiceRecorder({ disabled, onRecorded, onError, onRecording
   const recorder = useAudioRecorder(voiceNoteOptions);
   const levelsRef = useRef<number[]>([]);
   const cancelRef = useRef(false);
+  const lockedRef = useRef(false);
+  const [locked, setLocked] = useState(false);
   const activeRef = useRef(false);
   const startPendingRef = useRef(false);
   const gestureActiveRef = useRef(false);
@@ -52,11 +56,12 @@ export function NativeVoiceRecorder({ disabled, onRecorded, onError, onRecording
     if (recorder.getStatus().isRecording) void recorder.stop().catch(() => undefined);
   }, [recorder]);
 
-  function publish(cancelArmed: boolean) {
+  function publish(cancelArmed: boolean, isLocked = lockedRef.current) {
     onPreview?.({
       duration: Math.max(0, (Date.now() - startedAt.current) / 1000),
       levels: levelsRef.current.slice(-32),
-      cancelArmed,
+      cancelArmed: isLocked ? false : cancelArmed,
+      locked: isLocked,
     });
   }
 
@@ -70,7 +75,10 @@ export function NativeVoiceRecorder({ disabled, onRecorded, onError, onRecording
     onRecordingChange?.(true);
     levelsRef.current = [];
     cancelRef.current = false;
+    lockedRef.current = false;
+    setLocked(false);
     startedAt.current = Date.now();
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => undefined);
     publish(false);
     try {
       const permission = await withExternalActivity(() => requestRecordingPermissionsAsync());
@@ -137,6 +145,7 @@ export function NativeVoiceRecorder({ disabled, onRecorded, onError, onRecording
     try {
       await recorder.stop();
       await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true });
+      void Haptics.notificationAsync(cancelled ? Haptics.NotificationFeedbackType.Warning : Haptics.NotificationFeedbackType.Success).catch(() => undefined);
       if (cancelled) return;
       const uri = recorder.uri;
       if (!uri) throw new Error("The voice note could not be saved.");
@@ -158,16 +167,38 @@ export function NativeVoiceRecorder({ disabled, onRecorded, onError, onRecording
     .minDistance(0)
     .onBegin(() => { void start(); })
     .onUpdate((event) => {
-      cancelRef.current = voiceCancelArmed(event.translationX, I18nManager.isRTL);
+      if (!lockedRef.current && voiceLockArmed(event.translationY)) {
+        lockedRef.current = true;
+        cancelRef.current = false;
+        setLocked(true);
+        void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy).catch(() => undefined);
+      }
+      if (!lockedRef.current) cancelRef.current = voiceCancelArmed(event.translationX, I18nManager.isRTL);
       publish(cancelRef.current);
     })
-    .onFinalize(() => { void finish(cancelRef.current); });
+    .onFinalize(() => {
+      if (lockedRef.current) return;
+      void finish(cancelRef.current);
+    });
+
+  if (locked) {
+    return (
+      <View style={styles.controls}>
+        <Pressable accessibilityRole="button" accessibilityLabel="Discard the locked recording" onPress={() => void finish(true)} style={styles.button}>
+          <Ionicons name="trash-outline" size={18} color={C.red} />
+        </Pressable>
+        <Pressable accessibilityRole="button" accessibilityLabel="Send the locked voice note" onPress={() => void finish(false)} style={[styles.button, styles.recording]}>
+          <Ionicons name="send" size={18} color="#FFFFFF" />
+        </Pressable>
+      </View>
+    );
+  }
 
   return (
     <GestureDetector gesture={gesture}>
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={holding ? "Release to send the voice note. Slide to cancel." : "Hold to record a voice note"}
+        accessibilityLabel={holding ? "Release to send the voice note. Slide to cancel or slide up to lock." : "Hold to record a voice note"}
         disabled={disabled}
         style={[styles.button, holding && styles.recording, disabled && styles.disabled]}
       >
@@ -177,7 +208,7 @@ export function NativeVoiceRecorder({ disabled, onRecorded, onError, onRecording
   );
 }
 
-export function VoiceRecordingBar({ preview }: { preview: { duration: number; levels: number[]; cancelArmed: boolean } }) {
+export function VoiceRecordingBar({ preview }: { preview: { duration: number; levels: number[]; cancelArmed: boolean; locked?: boolean } }) {
   return (
     <View style={[styles.bar, preview.cancelArmed && styles.barCancel]} accessibilityLabel="Recording voice note">
       <View style={styles.wave}>
@@ -186,12 +217,13 @@ export function VoiceRecordingBar({ preview }: { preview: { duration: number; le
         ))}
       </View>
       <Text style={styles.time}>{formatDuration(preview.duration)}</Text>
-      <Text style={styles.cancel}>{preview.cancelArmed ? "Release to cancel" : "Slide to cancel"}</Text>
+      <Text style={styles.cancel}>{preview.locked ? "Locked · tap send" : preview.cancelArmed ? "Release to cancel" : "Slide to cancel · slide up to lock"}</Text>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
+  controls: { flexDirection: "row", alignItems: "center" },
   button: {
     minWidth: 44,
     height: 44,

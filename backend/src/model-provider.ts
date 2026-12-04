@@ -192,6 +192,19 @@ async function completeReal(input: {
   throw lastError ?? new Error("Model request failed.");
 }
 
+/** Join string content and provider content-part arrays into one reply. */
+export function readModelText(content: unknown): string {
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return "";
+  return content.map((part) => {
+    if (typeof part === "string") return part;
+    if (part && typeof part === "object" && "text" in part && typeof (part as { text?: unknown }).text === "string") {
+      return (part as { text: string }).text;
+    }
+    return "";
+  }).join("");
+}
+
 export function readCompletion(payload: unknown, onDelta?: (text: string) => void): Omit<ModelCompletion, "mode" | "estimatedInputTokens"> {
   if (!payload || typeof payload !== "object") {
     throw new Error("Model response was empty.");
@@ -201,7 +214,8 @@ export function readCompletion(payload: unknown, onDelta?: (text: string) => voi
   const message = (choice as { message?: unknown }).message;
   if (!message || typeof message !== "object") throw new Error("Model response had no message.");
   const content = (message as { content?: unknown }).content;
-  const text = typeof content === "string" && content.trim() ? content.trim() : null;
+  const joined = readModelText(content).trim();
+  const text = joined ? joined : null;
   if (text) onDelta?.(text);
   const calls = (message as { tool_calls?: unknown }).tool_calls;
   return { content: text, toolCalls: readToolCalls(calls) };
@@ -260,8 +274,8 @@ function absorbDelta(
   if (!choice || typeof choice !== "object") return;
   const delta = (choice as { delta?: unknown }).delta;
   if (!delta || typeof delta !== "object") return;
-  const text = (delta as { content?: unknown }).content;
-  if (typeof text === "string" && text) onText(text);
+  const text = readModelText((delta as { content?: unknown }).content);
+  if (text) onText(text);
   const toolCalls = (delta as { tool_calls?: unknown }).tool_calls;
   if (!Array.isArray(toolCalls)) return;
   for (const call of toolCalls) {
@@ -372,6 +386,12 @@ export function publicModelProviderFailure(error: unknown) {
     return {
       error: "The configured Grok model or API endpoint was not found. Check SOPHIA_MODEL_NAME and SOPHIA_MODEL_BASE_URL.",
       code: "agent_model_not_found",
+    };
+  }
+  if (error.status === 402) {
+    return {
+      error: "xAI requires an active billing method or available API credits to run Sophia. Check the xAI Console billing and prepaid credits for the team that owns SOPHIA_MODEL_API_KEY.",
+      code: "agent_provider_payment_required",
     };
   }
   if (error.status === 429) {
