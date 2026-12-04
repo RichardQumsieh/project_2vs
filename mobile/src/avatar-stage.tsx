@@ -2,7 +2,7 @@ import { GLView, type ExpoWebGLRenderingContext } from "expo-gl";
 import { Asset } from "expo-asset";
 import { File } from "expo-file-system";
 import React, { useEffect, useRef, useState } from "react";
-import { AppState, View } from "react-native";
+import { AppState, Platform, View } from "react-native";
 import { Renderer, TextureLoader as ExpoTextureLoader, THREE } from "expo-three";
 import {
   AnimationAction,
@@ -27,7 +27,6 @@ const TEXTURE_ASSETS: Record<AvatarTextureFilename, number> = {
   "companion-albedo.jpg": require("../assets/avatars/companion-albedo.jpg"),
   "companion-metallic-roughness.png": require("../assets/avatars/companion-metallic-roughness.png"),
 };
-const TARGET_FPS = 24;
 const ACTION_FADE_SECONDS = 0.28;
 let avatarTextureLoaderInstalled = false;
 
@@ -43,12 +42,34 @@ function installAvatarTextureLoader() {
   ) {
     const filename = avatarTextureFilename(uri);
     if (!filename) return loadTexture.call(this, uri, onLoad, onProgress, onError);
-    return new ExpoTextureLoader(this.manager).load(
-      TEXTURE_ASSETS[filename],
-      onLoad,
-      onProgress,
-      onError,
-    );
+    if (Platform.OS === "web") {
+      return new ExpoTextureLoader(this.manager).load(
+        TEXTURE_ASSETS[filename],
+        onLoad,
+        onProgress,
+        onError,
+      );
+    }
+
+    const texture = new THREE.Texture();
+    void Asset.fromModule(TEXTURE_ASSETS[filename])
+      .downloadAsync()
+      .then((asset) => {
+        if (!asset.localUri?.startsWith("file://")) {
+          throw new Error(`The bundled avatar texture ${filename} has no local file.`);
+        }
+        texture.image = asset;
+        texture.needsUpdate = true;
+        onLoad?.(texture);
+      })
+      .catch((error: unknown) => {
+        if (onError) {
+          onError(error);
+        } else {
+          console.warn(`Could not load the bundled avatar texture ${filename}.`, error);
+        }
+      });
+    return texture;
   };
   avatarTextureLoaderInstalled = true;
 }
@@ -242,7 +263,7 @@ export function AvatarStage({
               play(avatarClipForAction(actionRef.current));
               const clock = new Clock();
               let lastDraw = 0;
-              const draw = (timestamp: number) => {
+              const draw = () => {
                 if (!alive || !renderer || !mixer || !model) return;
                 frame = requestAnimationFrame(draw);
                 try {
@@ -259,8 +280,6 @@ export function AvatarStage({
                     camera.aspect = resizedWidth / resizedHeight;
                     camera.updateProjectionMatrix();
                   }
-                  if (timestamp - lastDraw < 1000 / TARGET_FPS) return;
-                  lastDraw = timestamp;
                   renderer.render(scene, camera);
                   gl.endFrameEXP();
                 } catch (error) {
