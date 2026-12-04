@@ -7,8 +7,9 @@ import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import { withExternalActivity } from "./app-lock";
 import { readUriBytes } from "./media-io";
 import type { NativeMediaAsset } from "./prepare-chat-media";
-import { C } from "./ui";
-import { compactWave, formatDuration, meteringToLevel, voiceCancelArmed, voiceLockArmed } from "./voice-gesture";
+import { withAlpha } from "./color";
+import { useColors, useThemedStyles, type Palette } from "./theme";
+import { compactWave, formatDuration, meteringToLevel, nextVoicePhase, voiceCancelArmed, voiceLockArmed, type VoiceEvent, type VoicePhase } from "./voice-gesture";
 
 export type RecordedVoiceNote = {
   asset: NativeMediaAsset;
@@ -38,18 +39,35 @@ type Props = {
 
 export function NativeVoiceRecorder({ disabled, onRecorded, onError, onRecordingChange, onPreview }: Props) {
   const recorder = useAudioRecorder(voiceNoteOptions);
+  const colors = useColors();
+  const styles = useThemedStyles(makeStyles);
+  const [phase, setPhase] = useState<VoicePhase>("idle");
+  const move = (event: VoiceEvent) => setPhase((current) => nextVoicePhase(current, event));
   const levelsRef = useRef<number[]>([]);
   const cancelRef = useRef(false);
   const lockedRef = useRef(false);
-  const [locked, setLocked] = useState(false);
   const activeRef = useRef(false);
   const startPendingRef = useRef(false);
   const gestureActiveRef = useRef(false);
   const releaseAfterStartRef = useRef<boolean | null>(null);
   const startedAt = useRef(0);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
-  const [holding, setHolding] = useState(false);
   const holdingRef = useRef(false);
+  const locked = phase === "locked";
+  const holding = phase !== "idle";
+
+  /** Clear timers, refs and the parent's preview so the composer is back to attach, emoji, input and mic. */
+  function resetToIdle(event: VoiceEvent) {
+    if (timerRef.current) clearInterval(timerRef.current);
+    timerRef.current = null;
+    holdingRef.current = false;
+    lockedRef.current = false;
+    cancelRef.current = false;
+    levelsRef.current = [];
+    move(event);
+    onRecordingChange?.(false);
+    onPreview?.(null);
+  }
 
   useEffect(() => () => {
     if (timerRef.current) clearInterval(timerRef.current);
@@ -71,12 +89,11 @@ export function NativeVoiceRecorder({ disabled, onRecorded, onError, onRecording
     gestureActiveRef.current = true;
     releaseAfterStartRef.current = null;
     holdingRef.current = true;
-    setHolding(true);
+    move("start");
     onRecordingChange?.(true);
     levelsRef.current = [];
     cancelRef.current = false;
     lockedRef.current = false;
-    setLocked(false);
     startedAt.current = Date.now();
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => undefined);
     publish(false);
@@ -105,10 +122,7 @@ export function NativeVoiceRecorder({ disabled, onRecorded, onError, onRecording
       }, 120);
     } catch (cause) {
       gestureActiveRef.current = false;
-      holdingRef.current = false;
-      setHolding(false);
-      onRecordingChange?.(false);
-      onPreview?.(null);
+      resetToIdle("error");
       onError(cause instanceof Error ? cause.message : "Could not start recording.");
     } finally {
       startPendingRef.current = false;
@@ -118,10 +132,7 @@ export function NativeVoiceRecorder({ disabled, onRecorded, onError, onRecording
         if (activeRef.current) {
           void finish(cancelled);
         } else {
-          holdingRef.current = false;
-          setHolding(false);
-          onRecordingChange?.(false);
-          onPreview?.(null);
+          resetToIdle("cancel");
         }
       }
     }
@@ -133,14 +144,10 @@ export function NativeVoiceRecorder({ disabled, onRecorded, onError, onRecording
       releaseAfterStartRef.current = cancelled;
       return;
     }
-    if (timerRef.current) clearInterval(timerRef.current);
-    timerRef.current = null;
+    const levels = levelsRef.current;
     const active = activeRef.current;
     activeRef.current = false;
-    holdingRef.current = false;
-    setHolding(false);
-    onRecordingChange?.(false);
-    onPreview?.(null);
+    resetToIdle(cancelled ? "discard" : "send");
     if (!active) return;
     try {
       await recorder.stop();
@@ -153,10 +160,11 @@ export function NativeVoiceRecorder({ disabled, onRecorded, onError, onRecording
       const bytes = await readUriBytes(uri);
       onRecorded({
         duration,
-        wave: compactWave(levelsRef.current),
+        wave: compactWave(levels),
         asset: { uri, bytes, mime: "audio/mp4", fileName: "voice-note.m4a", duration },
       });
     } catch (cause) {
+      await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => undefined);
       onError(cause instanceof Error ? cause.message : "Could not finish the voice note.");
     }
   }
@@ -170,7 +178,7 @@ export function NativeVoiceRecorder({ disabled, onRecorded, onError, onRecording
       if (!lockedRef.current && voiceLockArmed(event.translationY)) {
         lockedRef.current = true;
         cancelRef.current = false;
-        setLocked(true);
+        move("lock");
         void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy).catch(() => undefined);
       }
       if (!lockedRef.current) cancelRef.current = voiceCancelArmed(event.translationX, I18nManager.isRTL);
@@ -185,10 +193,10 @@ export function NativeVoiceRecorder({ disabled, onRecorded, onError, onRecording
     return (
       <View style={styles.controls}>
         <Pressable accessibilityRole="button" accessibilityLabel="Discard the locked recording" onPress={() => void finish(true)} style={styles.button}>
-          <Ionicons name="trash-outline" size={18} color={C.red} />
+          <Ionicons name="trash-outline" size={18} color={colors.muted} />
         </Pressable>
         <Pressable accessibilityRole="button" accessibilityLabel="Send the locked voice note" onPress={() => void finish(false)} style={[styles.button, styles.recording]}>
-          <Ionicons name="send" size={18} color="#FFFFFF" />
+          <Ionicons name="send" size={18} color={colors.mineInk} />
         </Pressable>
       </View>
     );
@@ -202,13 +210,14 @@ export function NativeVoiceRecorder({ disabled, onRecorded, onError, onRecording
         disabled={disabled}
         style={[styles.button, holding && styles.recording, disabled && styles.disabled]}
       >
-        <Ionicons name="mic" size={18} color={holding ? "#FFFFFF" : C.muted} />
+        <Ionicons name="mic" size={18} color={holding ? colors.mineInk : colors.muted} />
       </Pressable>
     </GestureDetector>
   );
 }
 
 export function VoiceRecordingBar({ preview }: { preview: { duration: number; levels: number[]; cancelArmed: boolean; locked?: boolean } }) {
+  const styles = useThemedStyles(makeStyles);
   return (
     <View style={[styles.bar, preview.cancelArmed && styles.barCancel]} accessibilityLabel="Recording voice note">
       <View style={styles.wave}>
@@ -222,36 +231,35 @@ export function VoiceRecordingBar({ preview }: { preview: { duration: number; le
   );
 }
 
-const styles = StyleSheet.create({
-  controls: { flexDirection: "row", alignItems: "center" },
-  button: {
-    minWidth: 44,
-    height: 44,
-    borderRadius: 13,
-    marginBottom: 5,
-    paddingHorizontal: 8,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: C.bg,
-    borderWidth: 1,
-    borderColor: C.line,
-  },
-  recording: { backgroundColor: "#C45B5B", borderColor: "#C45B5B" },
-  disabled: { opacity: 0.42 },
-  bar: {
-    minHeight: 48,
-    borderRadius: 16,
-    borderWidth: 1,
-    borderColor: "#E7C7C7",
-    backgroundColor: "#FBF4F4",
-    paddingHorizontal: 12,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-  },
-  barCancel: { backgroundColor: "#F4F4F5", borderColor: C.line },
-  wave: { flex: 1, height: 32, flexDirection: "row", alignItems: "center", gap: 2 },
-  barLine: { width: 3, borderRadius: 2, backgroundColor: "#C45B5B" },
-  time: { color: C.ink, fontSize: 12, fontVariant: ["tabular-nums"], fontWeight: "700" },
-  cancel: { color: C.muted, fontSize: 11 },
-});
+function makeStyles(C: Palette) {
+  return StyleSheet.create({
+    controls: { flexDirection: "row", alignItems: "center", gap: 4 },
+    button: {
+      minWidth: 44,
+      height: 44,
+      borderRadius: 22,
+      paddingHorizontal: 8,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    // Theme accent, not alarm red: recording is a normal state.
+    recording: { backgroundColor: C.mine },
+    disabled: { opacity: 0.42 },
+    bar: {
+      minHeight: 48,
+      borderRadius: 24,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: withAlpha(C.purple, 0.35),
+      backgroundColor: withAlpha(C.purple, 0.1),
+      paddingHorizontal: 16,
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 8,
+    },
+    barCancel: { backgroundColor: withAlpha(C.muted, 0.12), borderColor: C.line },
+    wave: { flex: 1, height: 32, flexDirection: "row", alignItems: "center", gap: 2 },
+    barLine: { width: 3, borderRadius: 2, backgroundColor: C.purple },
+    time: { color: C.ink, fontSize: 13, fontVariant: ["tabular-nums"], fontWeight: "700" },
+    cancel: { color: C.muted, fontSize: 11 },
+  });
+}

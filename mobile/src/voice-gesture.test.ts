@@ -19,3 +19,17 @@ describe("voice note gestures", () => {
     expect(wave.every((level) => level >= 0 && level <= 1)).toBe(true);
   });
 });
+
+describe("voice recorder phases", () => {
+  it("returns to idle after send, trash, slide-to-cancel and errors, including from a locked recording", async () => {
+    const { nextVoicePhase } = await import("./voice-gesture");
+    for (const exit of ["send", "discard", "cancel", "error"] as const) {
+      expect(nextVoicePhase("locked", exit)).toBe("idle");
+      expect(nextVoicePhase("holding", exit)).toBe("idle");
+    }
+    expect(nextVoicePhase("idle", "start")).toBe("holding");
+    expect(nextVoicePhase("holding", "lock")).toBe("locked");
+    expect(nextVoicePhase("locked", "release")).toBe("locked");
+    expect(nextVoicePhase("holding", "release")).toBe("idle");
+  });
+});

@@ -31,3 +31,18 @@ export function formatDuration(seconds: number) {
   const remain = total % 60;
   return `${minutes}:${String(remain).padStart(2, "0")}`;
 }
+
+export type VoicePhase = "idle" | "holding" | "locked";
+export type VoiceEvent = "start" | "lock" | "release" | "send" | "discard" | "cancel" | "error";
+
+/**
+ * The recorder's whole UI state. Every way out of a recording (send, trash,
+ * slide-to-cancel, a failed start) lands on "idle", which is what brings back
+ * the attachment, emoji and mic buttons. Only a release while locked stays put.
+ */
+export function nextVoicePhase(phase: VoicePhase, event: VoiceEvent): VoicePhase {
+  if (event === "start") return phase === "idle" ? "holding" : phase;
+  if (event === "lock") return phase === "holding" ? "locked" : phase;
+  if (event === "release") return phase === "locked" ? "locked" : "idle";
+  return "idle";
+}
