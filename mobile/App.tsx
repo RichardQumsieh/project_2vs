@@ -11,7 +11,6 @@ import {
   BackHandler,
   FlatList,
   I18nManager,
-  KeyboardAvoidingView,
   Linking,
   Modal,
   Platform,
@@ -26,6 +25,7 @@ import {
   View,
 } from "react-native";
 import { WebView } from "react-native-webview";
+import { KeyboardAvoidingView, KeyboardAwareScrollView, KeyboardProvider } from "react-native-keyboard-controller";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import { messagePreviewText } from "../frontend/lib/chat-payload";
 import { conversationPlaintext, isUnlocked, lockDevice } from "../frontend/lib/session";
@@ -39,10 +39,12 @@ import { NativeThread } from "./src/native-thread";
 import { NotificationSettings } from "./src/notification-settings";
 import { registerBackgroundNotifications } from "./src/notification-task";
 import { currentPushToken, registerPushIfGranted } from "./src/push-registration";
-import { MobileThemeProvider } from "./src/theme-provider";
+import { MobileThemeProvider, useMobileTheme } from "./src/theme-provider";
 import { ThemeStudio } from "./src/theme-studio";
 import { rememberQuickReply } from "../frontend/lib/notifications/reply-store";
-import { useColors } from "./src/theme";
+import { FloatingBackdrop, useCalmMotion } from "./src/floating-backdrop";
+import { useChromeTheme, useColors } from "./src/theme";
+import { saveChromeTheme, type ChromeTheme } from "./src/theme-preference";
 import { PersonBadge } from "./src/person-badge";
 import { AvatarStage } from "./src/avatar-stage";
 import { AvatarRoom } from "./src/avatar-room";
@@ -94,7 +96,9 @@ export default function App() {
   }, []);
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
-      <SafeAreaProvider><AppContent /></SafeAreaProvider>
+      <KeyboardProvider statusBarTranslucent navigationBarTranslucent>
+        <SafeAreaProvider><AppContent /></SafeAreaProvider>
+      </KeyboardProvider>
     </GestureHandlerRootView>
   );
 }
@@ -111,6 +115,8 @@ function AppContent() {
   const [avatarDirectives, setAvatarDirectives] = useState<SophiaActionDirective[]>([]);
   const [avatarSpeech, setAvatarSpeech] = useState<{ text: string; startedAt: number } | null>(null);
   const colors = useColors();
+  const chrome = useChromeTheme();
+  const calmMotion = useCalmMotion();
 
   useEffect(() => {
     let alive = true;
@@ -241,12 +247,13 @@ const token = currentPushToken();
 const isSubpage = page === "assistant" || page === "chat" || page === "web" || page === "themes" || page === "notifications" || page === "sophia-memory";
   const themedChrome = page === "chat" || page === "inbox";
   const title = page === "assistant" ? "Ask Sophia" : page === "themes" ? "Themes" : page === "notifications" ? "Notifications" : page === "sophia-memory" ? "What Sophia remembers" : page === "web" ? "Connected tools" : page === "chat" ? activeConversation ? conversationName(activeConversation) : "Conversation" : null;
-  return <MobileThemeProvider cookie={cookie}><CallProvider cookie={cookie} userId={profile.id}><SafeAreaView style={[styles.safe, themedChrome && { backgroundColor: colors.bg }]}>
-    <StatusBar barStyle={themedChrome ? colors.statusBar : "dark-content"} />
+  return <MobileThemeProvider cookie={cookie}><CallProvider cookie={cookie} userId={profile.id}><SafeAreaView style={[styles.safe, { backgroundColor: colors.bg }]}>
+    {chrome === "floating" ? <FloatingBackdrop calm={calmMotion} /> : null}
+    <StatusBar barStyle={colors.statusBar} />
     <View style={[styles.appHeader, themedChrome && { backgroundColor: colors.bg, borderBottomColor: colors.line }]}>
       <View style={styles.headerRow}>
         {isSubpage ? <RoundAction icon="chevron-back" accessibilityLabel="Go back" onPress={() => navigate(page === "chat" ? "inbox" : page === "assistant" ? "today" : "you")} /> : <Brand />}
-        {isSubpage ? <Text numberOfLines={1} style={[styles.subpageTitle, themedChrome && { color: colors.ink }]}>{title}</Text> : <Text style={styles.headerWordmark}>sophia</Text>}
+        {isSubpage ? <Text numberOfLines={1} style={[styles.subpageTitle, { color: colors.ink }]}>{title}</Text> : <Text style={[styles.headerWordmark, { color: colors.ink }]}>sophia</Text>}
         {page === "chat" && activeConversation ? <ChatHeaderActions conversation={activeConversation} /> : null}
         <View style={styles.avatarHeaderSlot} />
       </View>
@@ -260,7 +267,7 @@ const isSubpage = page === "assistant" || page === "chat" || page === "web" || p
       </Pressable>
     </View>
 
-    <KeyboardAvoidingView style={[styles.main, themedChrome && { backgroundColor: colors.bg }]} behavior={Platform.OS === "ios" ? "padding" : undefined} keyboardVerticalOffset={Platform.OS === "ios" ? 8 : 0}>
+    <View style={[styles.main, { backgroundColor: chrome === "floating" ? "transparent" : colors.bg }]}>
       {page === "today" && <Today cookie={cookie} profile={profile} onAsk={() => navigate("assistant")} onPlan={() => navigate("plan")} />}
       {page === "inbox" && <Inbox cookie={cookie} onOpen={openConversation} />}
       {page === "plan" && <Plan cookie={cookie} />}
@@ -272,14 +279,14 @@ const isSubpage = page === "assistant" || page === "chat" || page === "web" || p
       {page === "sophia-memory" && <SophiaMemoryScreen cookie={cookie} />}
       {page === "chat" && activeConversation && <NativeChat conversation={activeConversation} cookie={cookie} />}
       {page === "web" && <NativeWebPage path="/settings/integrations" />}
-    </KeyboardAvoidingView>
+    </View>
 
-    {!isSubpage && <View style={styles.tabBar} accessibilityRole="tablist">
+    {!isSubpage && <View style={[styles.tabBar, chrome === "floating" && { backgroundColor: "rgba(8,12,24,0.92)", borderTopColor: "rgba(186,230,253,0.28)" }]} accessibilityRole="tablist">
       {TABS.map((tab) => {
         const selected = activeTab === tab.id;
         return <Pressable key={tab.id} accessibilityRole="tab" accessibilityState={{ selected }} onPress={() => navigate(tab.id)} style={styles.tab}>
           <View style={[styles.tabIcon, selected && styles.tabIconActive]}><Ionicons name={selected ? tab.selected : tab.icon} size={20} color={selected ? colors.purple : colors.muted} /></View>
-          <Text style={[styles.tabText, selected && styles.tabTextActive]}>{tab.title}</Text>
+          <Text style={[styles.tabText, selected && styles.tabTextActive, chrome === "floating" && { color: selected ? "#67E8F9" : colors.muted }]}>{tab.title}</Text>
         </Pressable>;
       })}
     </View>}
@@ -305,10 +312,15 @@ function ChatHeaderActions({ conversation }: { conversation: Conversation }) {
 }
 
 function Brand({ large = false }: { large?: boolean }) {
-  return <View style={styles.brandRow}><View style={[styles.brandMark, large && { width: 58, height: 58, borderRadius: 20 }]}><Text style={[styles.brandLetter, large && { fontSize: 37 }]}>s</Text></View>{large && <Text style={styles.brandLarge}>sophia</Text>}</View>;
+  const colors = useColors();
+  const lightInk = colors.bg === "#070914";
+  return <View style={styles.brandRow}><View style={[styles.brandMark, large && { width: 58, height: 58, borderRadius: 20 }, lightInk && { backgroundColor: "#67E8F9" }]}><Text style={[styles.brandLetter, large && { fontSize: 37 }, lightInk && { color: "#071018" }]}>s</Text></View>{large && <Text style={[styles.brandLarge, lightInk && { color: colors.ink }]}>sophia</Text>}</View>;
 }
 
 function Login({ onSignedIn }: { onSignedIn: (cookie: string) => Promise<void> }) {
+  const colors = useColors();
+  const calmMotion = useCalmMotion();
+  const floating = colors.bg === "#070914";
   const [email, setEmail] = useState("");
   const [username, setUsername] = useState("");
   const [displayName, setDisplayName] = useState("");
@@ -394,12 +406,13 @@ function Login({ onSignedIn }: { onSignedIn: (cookie: string) => Promise<void> }
     setError("");
   }
 
-  return <SafeAreaView style={styles.safe}>
-    <StatusBar barStyle="dark-content" />
-    <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.authScrollContent}>
-      <KeyboardAvoidingView style={styles.loginScreen} behavior={Platform.OS === "ios" ? "padding" : undefined}>
+  return <SafeAreaView style={[styles.safe, floating && { backgroundColor: colors.bg }]}>
+    {floating ? <FloatingBackdrop calm={calmMotion} /> : null}
+    <StatusBar barStyle={floating ? "light-content" : "dark-content"} />
+    <KeyboardAwareScrollView keyboardShouldPersistTaps="handled" bottomOffset={24} contentContainerStyle={styles.authScrollContent}>
+      <View style={styles.loginScreen}>
       <Brand large />
-      <View style={{ marginTop: 32 }}><Eyebrow color={C.purple}>{step === "authenticator" ? "SECURE YOUR ACCOUNT" : step === "recoveryCodes" ? "SAVE THESE ONCE" : "YOUR DAY, IN GOOD HANDS"}</Eyebrow><Text style={styles.loginTitle}>{step === "authenticator" ? "Add your authenticator." : step === "recoveryCodes" ? "Keep a way back in." : signup ? "Make room for Sophia." : <>A little more{`\n`}room to think.</>}</Text><Text style={styles.loginCopy}>{step === "authenticator" ? "Add Sophia to an authenticator app, then enter the 6-digit code it shows." : step === "recoveryCodes" ? "These one-time codes can recover your account if you lose your authenticator. Save them somewhere private." : signup ? "Create your Sophia account and secure it with two-step verification." : "Your conversations and chief of staff, together in one calm space."}</Text></View>
+      <View style={{ marginTop: 32 }}><Eyebrow color={floating ? "#C4B5FD" : C.purple}>{step === "authenticator" ? "SECURE YOUR ACCOUNT" : step === "recoveryCodes" ? "SAVE THESE ONCE" : "YOUR DAY, IN GOOD HANDS"}</Eyebrow><Text style={[styles.loginTitle, floating && { color: colors.ink }]}>{step === "authenticator" ? "Add your authenticator." : step === "recoveryCodes" ? "Keep a way back in." : signup ? "Make room for Sophia." : <>A little more{`\n`}room to think.</>}</Text><Text style={[styles.loginCopy, floating && { color: colors.muted }]}>{step === "authenticator" ? "Add Sophia to an authenticator app, then enter the 6-digit code it shows." : step === "recoveryCodes" ? "These one-time codes can recover your account if you lose your authenticator. Save them somewhere private." : signup ? "Create your Sophia account and secure it with two-step verification." : "Your conversations and chief of staff, together in one calm space."}</Text></View>
       <View style={styles.loginForm}>
         {step === "credentials" && signup && <Input label="YOUR NAME" value={displayName} onChangeText={setDisplayName} placeholder="How people know you" autoComplete="name" editable={!busy} returnKeyType="next" />}
         {step === "credentials" && signup && <Input label="USERNAME" value={username} onChangeText={(value) => setUsername(value.replace(/[^a-zA-Z0-9_]/g, "").slice(0, 24))} placeholder="3–24 letters, numbers, or _" autoCapitalize="none" autoCorrect={false} editable={!busy} returnKeyType="next" />}
@@ -411,18 +424,18 @@ function Login({ onSignedIn }: { onSignedIn: (cookie: string) => Promise<void> }
         {step === "recoveryCodes" && <Card style={styles.recoveryCodesCard}><Text selectable style={styles.recoveryCodes}>{recoveryCodes.join("\n")}</Text><Pressable accessibilityRole="checkbox" accessibilityState={{ checked: codesSaved }} onPress={() => setCodesSaved((saved) => !saved)} style={styles.recoverySavedRow}><View style={[styles.consentCheck, codesSaved && styles.consentCheckOn]}>{codesSaved && <Ionicons name="checkmark" size={15} color="white" />}</View><Text style={styles.recoverySavedText}>I saved these recovery codes somewhere private.</Text></Pressable></Card>}
         {!!error && <Notice text={error} />}
         <ActionButton title={step === "authenticator" ? "Verify authenticator" : step === "recoveryCodes" ? "Continue to Sophia" : mfa ? "Verify and sign in" : signup ? "Create account" : "Sign in"} icon="arrow-forward" onPress={submit} busy={busy} disabled={step === "recoveryCodes" && !codesSaved} />
-        {step === "credentials" && mfa && <Pressable onPress={() => { setMfa(false); setCode(""); setError(""); }} style={styles.textAction}><Text style={styles.textActionLabel}>Use a different account</Text></Pressable>}
-        {step === "credentials" && !mfa && <Pressable disabled={busy} onPress={() => changeMode(!signup)} style={styles.textAction}><Text style={styles.textActionLabel}>{signup ? "Already have an account? Sign in" : "New to Sophia? Create an account"}</Text></Pressable>}
+        {step === "credentials" && mfa && <Pressable onPress={() => { setMfa(false); setCode(""); setError(""); }} style={styles.textAction}><Text style={[styles.textActionLabel, floating && { color: "#67E8F9" }]}>Use a different account</Text></Pressable>}
+        {step === "credentials" && !mfa && <Pressable disabled={busy} onPress={() => changeMode(!signup)} style={styles.textAction}><Text style={[styles.textActionLabel, floating && { color: "#67E8F9" }]}>{signup ? "Already have an account? Sign in" : "New to Sophia? Create an account"}</Text></Pressable>}
         {step === "authenticator" && <Pressable disabled={busy} onPress={() => { setStep("credentials"); setTotpSetup(null); setCode(""); setError(signup ? "Your account is not active yet. Sign up again when you’re ready to finish setup." : "Sign in again when you’re ready to finish authenticator setup."); }} style={styles.textAction}><Text style={styles.textActionLabel}>{signup ? "Cancel account setup" : "Back to sign in"}</Text></Pressable>}
       </View>
-      {step === "credentials" && <View style={styles.loginFoot}><Ionicons name="lock-closed-outline" size={15} color={C.green} /><Text style={styles.loginFootText}>Your account is protected with two-step verification.</Text></View>}
-      </KeyboardAvoidingView>
-    </ScrollView>
+      {step === "credentials" && <View style={styles.loginFoot}><Ionicons name="lock-closed-outline" size={15} color={floating ? "#86EFAC" : C.green} /><Text style={[styles.loginFootText, floating && { color: colors.muted }]}>Your account is protected with two-step verification.</Text></View>}
+      </View>
+    </KeyboardAwareScrollView>
   </SafeAreaView>;
 }
 
 function ScrollPage({ children, refreshing, onRefresh, contentStyle }: { children: React.ReactNode; refreshing?: boolean; onRefresh?: () => void; contentStyle?: object }) {
-  return <ScrollView contentContainerStyle={[styles.pageContent, contentStyle]} keyboardShouldPersistTaps="handled" refreshControl={onRefresh ? <RefreshControl refreshing={!!refreshing} onRefresh={onRefresh} tintColor={C.purple} colors={[C.purple]} /> : undefined}>{children}</ScrollView>;
+  return <KeyboardAwareScrollView bottomOffset={28} contentContainerStyle={[styles.pageContent, contentStyle]} keyboardShouldPersistTaps="handled" refreshControl={onRefresh ? <RefreshControl refreshing={!!refreshing} onRefresh={onRefresh} tintColor={C.purple} colors={[C.purple]} /> : undefined}>{children}</KeyboardAwareScrollView>;
 }
 
 function Today({ cookie, profile, onAsk, onPlan }: { cookie: string; profile: SessionUser; onAsk: () => void; onPlan: () => void }) {
@@ -627,7 +640,7 @@ function PeopleSheet({ visible, cookie, onClose, onOpen }: { visible: boolean; c
     finally { setStarting(""); }
   }
   return <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
-    <View style={styles.sheetScrim}><Pressable style={StyleSheet.absoluteFill} onPress={onClose} accessibilityLabel="Close" /><View style={styles.sheet}>
+    <KeyboardAvoidingView behavior="padding" style={styles.sheetScrim}><Pressable style={StyleSheet.absoluteFill} onPress={onClose} accessibilityLabel="Close" /><View style={styles.sheet}>
       <View style={styles.sheetHandle} /><View style={styles.sheetHeader}><View><Eyebrow>MAKE A CONNECTION</Eyebrow><Text style={styles.sheetTitle}>Find your people</Text></View><RoundAction icon="close" accessibilityLabel="Close search" onPress={onClose} /></View>
       <View style={styles.groupModeRow}>{(["direct", "group"] as const).map((choice) => <Pressable key={choice} onPress={() => { setMode(choice); setError(""); }} style={[styles.groupModeButton, mode === choice && styles.groupModeButtonActive]}><Ionicons name={choice === "direct" ? "person-outline" : "people-outline"} size={15} color={mode === choice ? C.purple : C.muted} /><Text style={[styles.groupModeText, mode === choice && styles.groupModeTextActive]}>{choice === "direct" ? "One to one" : "Group chat"}</Text></Pressable>)}</View>
       {mode === "group" && <Input value={groupTitle} onChangeText={setGroupTitle} placeholder="Group name (optional)" maxLength={80} />}
@@ -641,7 +654,7 @@ function PeopleSheet({ visible, cookie, onClose, onOpen }: { visible: boolean; c
         }) : <Text style={styles.searchHint}>No one found yet. Check the spelling and try again.</Text>}
       </View>
       {mode === "group" && <View style={styles.groupCreateFooter}><Text style={styles.selectedCount}>{selectedPeople.length}/7 people selected</Text><ActionButton title="Create encrypted group" icon="arrow-forward" onPress={() => void createGroup()} busy={starting === "group"} disabled={selectedPeople.length < 2} /></View>}
-    </View></View>
+    </View></KeyboardAvoidingView>
   </Modal>;
 }
 
@@ -897,7 +910,31 @@ function Spaces({ cookie, myUserId, onOpenConversation }: { cookie: string; myUs
   </ScrollPage>;
 }
 
+function ChromeThemeRow({ cookie }: { cookie: string }) {
+  const colors = useColors();
+  const chrome = useChromeTheme();
+  const themes = useMobileTheme();
+  const label = chrome === "floating" ? "AI floating colours" : chrome === "light" ? "Light" : chrome === "dark" ? "Dark" : "System";
+  function choose(next: ChromeTheme) {
+    void saveChromeTheme(next).catch(() => undefined);
+  }
+  function restore() {
+    void saveChromeTheme("floating");
+    themes.setPreview(null);
+    void api.clearAppliedTheme({ scope: "app" }, cookie).then(() => themes.refresh()).catch(() => undefined);
+  }
+  return <Pressable accessibilityRole="button" accessibilityLabel="App theme" style={styles.settingRow} onPress={() => Alert.alert("App theme", "AI floating colours is Sophia’s default. You can switch away and come back in one tap.", [
+    { text: "AI floating colours", onPress: () => choose("floating") },
+    { text: "System", onPress: () => choose("system") },
+    { text: "Light", onPress: () => choose("light") },
+    { text: "Dark", onPress: () => choose("dark") },
+    { text: "Restore Sophia default", onPress: restore },
+    { text: "Cancel", style: "cancel" },
+  ])}><View style={[styles.settingIcon, { backgroundColor: C.lilac }]}><Ionicons name="color-wand-outline" size={18} color={C.purple} /></View><View style={{ flex: 1 }}><Text style={[styles.settingTitle, colors.bg === "#070914" && { color: colors.ink }]}>App theme</Text><Text style={[styles.settingMeta, colors.bg === "#070914" && { color: colors.muted }]}>{label}</Text></View><Ionicons name="chevron-forward" size={17} color={C.faint} /></Pressable>;
+}
+
 function You({ profile, cookie, onSignOut, onAsk, onTools, onThemes, onNotifications, onAvatar, onMemory }: { profile: SessionUser; cookie: string; onSignOut: () => void; onAsk: () => void; onTools: () => void; onThemes: () => void; onNotifications: () => void; onAvatar: () => void; onMemory: () => void }) {
+  const colors = useColors();
   const [busy, setBusy] = useState(false);
   async function signOut() {
     setBusy(true);
@@ -910,14 +947,15 @@ function You({ profile, cookie, onSignOut, onAsk, onTools, onThemes, onNotificat
         <View style={styles.verifiedMark}><Ionicons name="shield-checkmark" size={17} color={C.green} /></View>
       </Card>
       <Eyebrow>YOUR SOPHIA</Eyebrow>
-      <Pressable style={styles.settingRow} onPress={onAsk}><View style={[styles.settingIcon,{backgroundColor:C.lilac}]}><Ionicons name="sparkles-outline" size={18} color={C.purple} /></View><View style={{flex:1}}><Text style={styles.settingTitle}>Cloud Sophia</Text><Text style={styles.settingMeta}>Consent and personal context</Text></View><Ionicons name="chevron-forward" size={17} color={C.faint} /></Pressable>
-      <Pressable accessibilityRole="button" style={styles.settingRow} onPress={onAvatar}><View style={[styles.settingIcon,{backgroundColor:C.lilac}]}><Ionicons name="body-outline" size={18} color={C.purple} /></View><View style={{flex:1}}><Text style={styles.settingTitle}>Talk with Sophia</Text><Text style={styles.settingMeta}>Full-length avatar, face to face</Text></View><Ionicons name="chevron-forward" size={17} color={C.faint} /></Pressable>
-      <Pressable accessibilityRole="button" style={styles.settingRow} onPress={onMemory}><View style={[styles.settingIcon,{backgroundColor:C.lilac}]}><Ionicons name="book-outline" size={18} color={C.purple} /></View><View style={{flex:1}}><Text style={styles.settingTitle}>What Sophia remembers</Text><Text style={styles.settingMeta}>View or delete notes from your talks with her</Text></View><Ionicons name="chevron-forward" size={17} color={C.faint} /></Pressable>
-      <Pressable style={styles.settingRow} onPress={() => Alert.alert("Your privacy", "Sophia stores encrypted message content. Your message text stays on your devices; the server routes encrypted envelopes.")}><View style={[styles.settingIcon,{backgroundColor:C.greenWash}]}><Ionicons name="lock-closed-outline" size={18} color={C.green} /></View><View style={{flex:1}}><Text style={styles.settingTitle}>Privacy & security</Text><Text style={styles.settingMeta}>End-to-end encrypted conversations</Text></View><Ionicons name="chevron-forward" size={17} color={C.faint} /></Pressable>
-<Pressable style={styles.settingRow} onPress={onThemes}><View style={[styles.settingIcon,{backgroundColor:C.lilac}]}><Ionicons name="color-palette-outline" size={18} color={C.purple} /></View><View style={{flex:1}}><Text style={styles.settingTitle}>Themes</Text><Text style={styles.settingMeta}>Generate a palette and wallpaper</Text></View><Ionicons name="chevron-forward" size={17} color={C.faint} /></Pressable>
-      <Pressable style={styles.settingRow} onPress={onNotifications}><View style={[styles.settingIcon,{backgroundColor:C.greenWash}]}><Ionicons name="notifications-outline" size={18} color={C.green} /></View><View style={{flex:1}}><Text style={styles.settingTitle}>Notifications</Text><Text style={styles.settingMeta}>Alerts without message text</Text></View><Ionicons name="chevron-forward" size={17} color={C.faint} /></Pressable>
+      <Pressable style={styles.settingRow} onPress={onAsk}><View style={[styles.settingIcon,{backgroundColor:C.lilac}]}><Ionicons name="sparkles-outline" size={18} color={C.purple} /></View><View style={{flex:1}}><Text style={[styles.settingTitle, colors.bg === "#070914" && { color: colors.ink }]}>Cloud Sophia</Text><Text style={[styles.settingMeta, colors.bg === "#070914" && { color: colors.muted }]}>Consent and personal context</Text></View><Ionicons name="chevron-forward" size={17} color={C.faint} /></Pressable>
+      <Pressable accessibilityRole="button" style={styles.settingRow} onPress={onAvatar}><View style={[styles.settingIcon,{backgroundColor:C.lilac}]}><Ionicons name="body-outline" size={18} color={C.purple} /></View><View style={{flex:1}}><Text style={[styles.settingTitle, colors.bg === "#070914" && { color: colors.ink }]}>Talk with Sophia</Text><Text style={[styles.settingMeta, colors.bg === "#070914" && { color: colors.muted }]}>Full-length avatar, face to face</Text></View><Ionicons name="chevron-forward" size={17} color={C.faint} /></Pressable>
+      <Pressable accessibilityRole="button" style={styles.settingRow} onPress={onMemory}><View style={[styles.settingIcon,{backgroundColor:C.lilac}]}><Ionicons name="book-outline" size={18} color={C.purple} /></View><View style={{flex:1}}><Text style={[styles.settingTitle, colors.bg === "#070914" && { color: colors.ink }]}>What Sophia remembers</Text><Text style={[styles.settingMeta, colors.bg === "#070914" && { color: colors.muted }]}>View or delete notes from your talks with her</Text></View><Ionicons name="chevron-forward" size={17} color={C.faint} /></Pressable>
+      <Pressable style={styles.settingRow} onPress={() => Alert.alert("Your privacy", "Sophia stores encrypted message content. Your message text stays on your devices; the server routes encrypted envelopes.")}><View style={[styles.settingIcon,{backgroundColor:C.greenWash}]}><Ionicons name="lock-closed-outline" size={18} color={C.green} /></View><View style={{flex:1}}><Text style={[styles.settingTitle, colors.bg === "#070914" && { color: colors.ink }]}>Privacy & security</Text><Text style={[styles.settingMeta, colors.bg === "#070914" && { color: colors.muted }]}>End-to-end encrypted conversations</Text></View><Ionicons name="chevron-forward" size={17} color={C.faint} /></Pressable>
+      <ChromeThemeRow cookie={cookie} />
+      <Pressable style={styles.settingRow} onPress={onThemes}><View style={[styles.settingIcon,{backgroundColor:C.lilac}]}><Ionicons name="color-palette-outline" size={18} color={C.purple} /></View><View style={{flex:1}}><Text style={[styles.settingTitle, colors.bg === "#070914" && { color: colors.ink }]}>Themes</Text><Text style={[styles.settingMeta, colors.bg === "#070914" && { color: colors.muted }]}>Generate a palette and wallpaper</Text></View><Ionicons name="chevron-forward" size={17} color={C.faint} /></Pressable>
+      <Pressable style={styles.settingRow} onPress={onNotifications}><View style={[styles.settingIcon,{backgroundColor:C.greenWash}]}><Ionicons name="notifications-outline" size={18} color={C.green} /></View><View style={{flex:1}}><Text style={[styles.settingTitle, colors.bg === "#070914" && { color: colors.ink }]}>Notifications</Text><Text style={[styles.settingMeta, colors.bg === "#070914" && { color: colors.muted }]}>Alerts without message text</Text></View><Ionicons name="chevron-forward" size={17} color={C.faint} /></Pressable>
       <LockDelayRow />
-      <Pressable style={styles.settingRow} onPress={onTools}><View style={[styles.settingIcon,{backgroundColor:C.amberWash}]}><Ionicons name="link-outline" size={18} color={C.amber} /></View><View style={{flex:1}}><Text style={styles.settingTitle}>Connected tools</Text><Text style={styles.settingMeta}>Calendar, email, work apps</Text></View><Ionicons name="chevron-forward" size={17} color={C.faint} /></Pressable>
+      <Pressable style={styles.settingRow} onPress={onTools}><View style={[styles.settingIcon,{backgroundColor:C.amberWash}]}><Ionicons name="link-outline" size={18} color={C.amber} /></View><View style={{flex:1}}><Text style={[styles.settingTitle, colors.bg === "#070914" && { color: colors.ink }]}>Connected tools</Text><Text style={[styles.settingMeta, colors.bg === "#070914" && { color: colors.muted }]}>Calendar, email, work apps</Text></View><Ionicons name="chevron-forward" size={17} color={C.faint} /></Pressable>
       <Card style={styles.deviceInfo}><Ionicons name="phone-portrait-outline" size={17} color={C.muted} /><Text style={styles.deviceInfoText}>This app is signed in with a protected session. Message keys are set up separately on this device when you open a conversation.</Text></Card>
       <ActionButton title="Sign out" icon="log-out-outline" onPress={() => void signOut()} busy={busy} secondary />
       <Text style={styles.versionText}>Sophia Mobile · Connected to Sophia securely</Text>
@@ -926,6 +964,7 @@ function You({ profile, cookie, onSignOut, onAsk, onTools, onThemes, onNotificat
 }
 
 function LockDelayRow() {
+  const colors = useColors();
   const [delay, setDelay] = useState<LockDelayMs>(currentLockDelayMs());
   useEffect(() => {
     void loadLockDelayMs().then(setDelay).catch(() => undefined);
@@ -940,7 +979,7 @@ function LockDelayRow() {
     { text: t("lock30"), onPress: () => choose(30_000) },
     { text: t("lock60"), onPress: () => choose(60_000) },
     { text: t("cancel"), style: "cancel" },
-  ])}><View style={[styles.settingIcon, { backgroundColor: C.lilac }]}><Ionicons name="time-outline" size={18} color={C.purple} /></View><View style={{ flex: 1 }}><Text style={styles.settingTitle}>{t("lockTitle")}</Text><Text style={styles.settingMeta}>{label}</Text></View><Ionicons name="chevron-forward" size={17} color={C.faint} /></Pressable>;
+  ])}><View style={[styles.settingIcon, { backgroundColor: C.lilac }]}><Ionicons name="time-outline" size={18} color={C.purple} /></View><View style={{ flex: 1 }}><Text style={[styles.settingTitle, colors.bg === "#070914" && { color: colors.ink }]}>{t("lockTitle")}</Text><Text style={[styles.settingMeta, colors.bg === "#070914" && { color: colors.muted }]}>{label}</Text></View><Ionicons name="chevron-forward" size={17} color={C.faint} /></Pressable>;
 }
 
 function AskSophia({ cookie }: { cookie: string }) {
@@ -976,8 +1015,8 @@ function AskSophia({ cookie }: { cookie: string }) {
     <View style={styles.assistantHero}><View style={styles.assistantOrb}><Ionicons name="sparkles" size={24} color={C.purple} /></View><Eyebrow color={C.purple}>YOUR PERSONAL CHIEF OF STAFF</Eyebrow><Text style={styles.assistantTitle}>Let’s think it through.</Text><Text style={styles.assistantIntro}>A place to untangle the day, plan your next move, or find a little clarity.</Text></View>
     {loading ? <Card><LoadingLine label="Checking your privacy settings" /></Card> : active ? <>
       <View style={styles.cloudNotice}><Ionicons name="cloud-outline" size={17} color={C.purple} /><Text style={styles.cloudNoticeText}>Your prompt and connected calendar, mail, and work metadata may be sent to Sophia’s cloud model. Encrypted chat history is not automatically included; text you paste into a prompt is sent.</Text></View>
-      <Card style={styles.askForm}><Input label="WHAT’S ON YOUR MIND?" value={prompt} onChangeText={setPrompt} placeholder="I have a busy day tomorrow. Help me find a good place to start…" multiline textAlignVertical="top" style={styles.promptInput} maxLength={7000} />
-        <View style={styles.askFormBottom}><Text style={styles.charCount}>{prompt.length}/7000</Text><ActionButton title="Ask Sophia" icon="arrow-up" onPress={ask} busy={busy} disabled={!prompt.trim()} /></View>
+      <Card style={styles.askForm}><Input label="WHAT’S ON YOUR MIND?" value={prompt} onChangeText={setPrompt} placeholder="I have a busy day tomorrow. Help me find a good place to start…" multiline textAlignVertical="top" style={styles.promptInput} maxLength={2000} />
+        <View style={styles.askFormBottom}><Text style={styles.charCount}>{prompt.length}/2000</Text><ActionButton title="Ask Sophia" icon="arrow-up" onPress={ask} busy={busy} disabled={!prompt.trim()} /></View>
       </Card>
       {!!reply && <Card style={styles.replyCard}><View style={styles.replyTitleRow}><View style={styles.replyIcon}><Ionicons name="sparkles" size={14} color={C.purple} /></View><Text style={styles.replyTitle}>A thought from Sophia</Text></View><Text style={styles.replyText}>{reply}</Text></Card>}
     </> : <Card style={styles.consentCard}>

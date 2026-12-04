@@ -1,12 +1,17 @@
 import { Ionicons } from "@expo/vector-icons";
 import { requestRecordingPermissionsAsync } from "expo-audio";
+import { BlurView } from "expo-blur";
+import * as Contacts from "expo-contacts";
 import * as DocumentPicker from "expo-document-picker";
+import * as Haptics from "expo-haptics";
 import * as ImagePicker from "expo-image-picker";
+import * as Location from "expo-location";
 import * as VideoThumbnails from "expo-video-thumbnails";
 import React, { useEffect, useMemo, useState } from "react";
 import {
   ActivityIndicator,
   Image,
+  Modal,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -14,7 +19,9 @@ import {
   TextInput,
   View,
 } from "react-native";
+import Animated, { ZoomIn, ZoomOut } from "react-native-reanimated";
 import {
+  encodeLocationPayload,
   maxAlbumPhotos,
   maxReplyRefs,
   messagePreviewText,
@@ -37,6 +44,8 @@ import { assertOutgoingLinksSafe } from "./url-safety";
 import { applyMention, memberLabel, mentionQuery, mentionSuggestions, type MentionMember } from "../../frontend/lib/group-presentation";
 import { sendGroupTyping } from "../../frontend/lib/group-typing-client";
 import { encodeMultiQuote } from "./reply-selection";
+import { readGeneratedTheme } from "./generated-theme-store";
+import { useChromeTheme } from "./theme";
 import { NativeVoiceRecorder, VoiceRecordingBar, type RecordedVoiceNote } from "./voice-recorder";
 import { C } from "./ui";
 
@@ -94,7 +103,7 @@ export function NativeMediaComposer({
   const [video, setVideo] = useState<NativeMediaAsset | null>(null);
   const [voice, setVoice] = useState<{ asset: NativeMediaAsset; duration: number; wave: number[] } | null>(null);
   const [videoPoster, setVideoPoster] = useState<string | null>(null);
-  const [recordingPreview, setRecordingPreview] = useState<{ duration: number; levels: number[]; cancelArmed: boolean } | null>(null);
+  const [recordingPreview, setRecordingPreview] = useState<{ duration: number; levels: number[]; cancelArmed: boolean; locked?: boolean } | null>(null);
   const [file, setFile] = useState<EncryptedFileAttachment | null>(null);
   const [editorOpen, setEditorOpen] = useState(false);
   const [recording, setRecording] = useState(false);
@@ -420,8 +429,66 @@ export function NativeMediaComposer({
     }
   }
 
+  const chrome = useChromeTheme();
+  const glass = chrome === "floating" && !readGeneratedTheme();
+
+  async function shareLocation() {
+    setMenuOpen(false);
+    setError("");
+    try {
+      const permission = await Location.requestForegroundPermissionsAsync();
+      if (!permission.granted) throw new Error("Location permission is required to share where you are.");
+      const position = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
+      const plaintext = encodeLocationPayload({
+        lat: position.coords.latitude,
+        lon: position.coords.longitude,
+        ...(position.coords.accuracy ? { accuracy: position.coords.accuracy } : {}),
+        ...(position.coords.altitude != null ? { altitude: position.coords.altitude } : {}),
+        name: "Shared location",
+        sharedAt: new Date().toISOString(),
+      });
+      setSending(true);
+      await onSendPlaintext(plaintext);
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => undefined);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not share your location.");
+    } finally {
+      setSending(false);
+    }
+  }
+
+  async function shareContact() {
+    setMenuOpen(false);
+    setError("");
+    try {
+      const permission = await Contacts.requestPermissionsAsync();
+      if (!permission.granted) throw new Error("Contacts permission is required to share a contact.");
+      const contact = await Contacts.Contact.presentPicker();
+      if (!contact) return;
+      const details = await contact.getDetails([
+        Contacts.ContactField.FULL_NAME,
+        Contacts.ContactField.GIVEN_NAME,
+        Contacts.ContactField.FAMILY_NAME,
+        Contacts.ContactField.PHONES,
+        Contacts.ContactField.EMAILS,
+      ]);
+      const name = details.fullName?.trim() || [details.givenName, details.familyName].filter(Boolean).join(" ") || "Contact";
+      const phone = details.phones?.find((item) => item.number)?.number;
+      const email = details.emails?.find((item) => item.address)?.address;
+      const lines = ["Contact", name, phone, email].filter((line): line is string => Boolean(line && line.trim()));
+      setSending(true);
+      await onSendPlaintext(lines.join("\n"));
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => undefined);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not share that contact.");
+    } finally {
+      setSending(false);
+    }
+  }
+
   return (
-    <View style={styles.wrap}>
+    <View style={[styles.wrap, glass && styles.glassWrap]}>
+      {glass ? <BlurView pointerEvents="none" intensity={36} tint="dark" style={StyleSheet.absoluteFill} /> : null}
       {selectingReplies ? (
         <View style={styles.replyBanner}>
           <Text style={styles.replyBannerText}>
@@ -494,25 +561,18 @@ export function NativeMediaComposer({
         </View>
       ) : null}
 
-      {menuOpen ? (
-        <View style={styles.menu} accessibilityLabel="Choose attachment type">
-          <Pressable accessibilityRole="button" accessibilityLabel="Take a photo" onPress={() => void capturePhoto()} style={styles.menuItem}>
-            <Text style={styles.menuText}>Take photo</Text>
-          </Pressable>
-          <Pressable accessibilityRole="button" accessibilityLabel="Choose photos" onPress={() => void pickPhotos()} style={styles.menuItem}>
-            <Text style={styles.menuText}>Photos (1–{maxAlbumPhotos}, with editor)</Text>
-          </Pressable>
-          <Pressable accessibilityRole="button" accessibilityLabel="Record a video" onPress={() => void recordVideo()} style={styles.menuItem}>
-            <Text style={styles.menuText}>Record video</Text>
-          </Pressable>
-          <Pressable accessibilityRole="button" accessibilityLabel="Choose a video" onPress={() => void pickVideo()} style={styles.menuItem}>
-            <Text style={styles.menuText}>Video (up to {maxVideoDurationSeconds}s)</Text>
-          </Pressable>
-          <Pressable accessibilityRole="button" onPress={() => void pickDocument()} style={styles.menuItem}>
-            <Text style={styles.menuText}>Document (up to 450 MB)</Text>
-          </Pressable>
-        </View>
-      ) : null}
+      <AttachmentSheet
+        open={menuOpen}
+        onClose={() => setMenuOpen(false)}
+        actions={[
+          { icon: "camera", label: "Camera", color: "#4C1D95", onPress: () => void capturePhoto() },
+          { icon: "images", label: "Gallery", color: "#155E75", onPress: () => void pickPhotos() },
+          { icon: "videocam", label: "Video", color: "#9D174D", onPress: () => void recordVideo() },
+          { icon: "document-text", label: "File", color: "#92400E", onPress: () => void pickDocument() },
+          { icon: "location", label: "Location", color: "#065F46", onPress: () => void shareLocation() },
+          { icon: "person", label: "Contact", color: "#5B21B6", onPress: () => void shareContact() },
+        ]}
+      />
 
       {recordingPreview ? <VoiceRecordingBar preview={recordingPreview} /> : null}
       <View style={styles.composer}>
@@ -523,18 +583,23 @@ export function NativeMediaComposer({
           onPress={() => {
             setEmojiOpen(false);
             setMenuOpen((open) => !open);
+            void Haptics.selectionAsync().catch(() => undefined);
           }}
           style={[styles.iconBtn, (busy || hasAttachment) && styles.disabled]}
         >
           <Ionicons name="attach" size={20} color={C.muted} />
         </Pressable>
-        <NativeVoiceRecorder
-          disabled={disabled || sending || preparingFile || !joined || hasAttachment || selectedReplyIds.length > 0}
-          onRecorded={(note) => { void sendRecordedVoice(note); }}
-          onError={setError}
-          onRecordingChange={setRecording}
-          onPreview={setRecordingPreview}
-        />
+        {canSend ? null : (
+          <Animated.View entering={ZoomIn.duration(160)} exiting={ZoomOut.duration(120)}>
+            <NativeVoiceRecorder
+              disabled={disabled || sending || preparingFile || !joined || hasAttachment || selectedReplyIds.length > 0}
+              onRecorded={(note) => { void sendRecordedVoice(note); }}
+              onError={setError}
+              onRecordingChange={setRecording}
+              onPreview={setRecordingPreview}
+            />
+          </Animated.View>
+        )}
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={emojiOpen ? "Close emoji picker" : "Open emoji picker"}
@@ -587,23 +652,30 @@ export function NativeMediaComposer({
                 ? `Reply to ${selectedReplyIds.length}…`
                 : placeholder
           }
-          placeholderTextColor={C.faint}
+          placeholderTextColor={glass ? "#C5D0EA" : C.faint}
           multiline
           maxLength={8000}
           editable={!sending && joined}
           textAlignVertical="center"
-          style={styles.input}
+          style={[styles.input, glass && { color: "#F4F7FF" }]}
           accessibilityLabel="Message"
         />
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={selectedReplyIds.length ? "Send reply" : "Send message"}
-          disabled={busy || !canSend}
-          onPress={() => void submit()}
-          style={[styles.sendButton, (busy || !canSend) && styles.sendDisabled]}
-        >
-          {sending ? <ActivityIndicator color="white" size="small" /> : <Ionicons name="arrow-up" size={20} color="white" />}
-        </Pressable>
+        {canSend ? (
+          <Animated.View entering={ZoomIn.duration(160)} exiting={ZoomOut.duration(120)}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={selectedReplyIds.length ? "Send reply" : "Send message"}
+              disabled={busy}
+              onPress={() => {
+                void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => undefined);
+                void submit();
+              }}
+              style={[styles.sendButton, busy && styles.sendDisabled]}
+            >
+              {sending ? <ActivityIndicator color="#071018" size="small" /> : <Ionicons name="arrow-up" size={20} color="#071018" />}
+            </Pressable>
+          </Animated.View>
+        ) : null}
       </View>
 
       {selectingReplies ? (
@@ -665,6 +737,11 @@ const styles = StyleSheet.create({
     borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: C.line,
     gap: 8,
+  },
+  glassWrap: {
+    overflow: "hidden",
+    backgroundColor: "rgba(8, 12, 24, 0.72)",
+    borderTopColor: "rgba(186, 230, 253, 0.28)",
   },
   toolbar: { flexDirection: "row", alignItems: "center", gap: 10 },
   chip: {
@@ -761,7 +838,21 @@ const styles = StyleSheet.create({
   iconBtn: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
   disabled: { opacity: 0.42 },
   input: { flex: 1, minHeight: 44, maxHeight: 120, paddingTop: 12, paddingBottom: 11, color: C.ink, fontSize: 15, lineHeight: 20 },
-  sendButton: { width: 44, height: 44, borderRadius: 15, backgroundColor: C.purple, alignItems: "center", justifyContent: "center" },
+  sendButton: {
+    width: 44,
+    height: 44,
+    borderRadius: 15,
+    backgroundColor: "#67E8F9",
+    alignItems: "center",
+    justifyContent: "center",
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.45)",
+    shadowColor: "#22D3EE",
+    shadowOpacity: 0.55,
+    shadowRadius: 12,
+    shadowOffset: { width: 0, height: 0 },
+    elevation: 6,
+  },
   sendDisabled: { opacity: 0.42 },
   replyList: { maxHeight: 160, borderRadius: 14, borderWidth: 1, borderColor: C.line, backgroundColor: C.bg },
   replyRow: { flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 10, paddingVertical: 10, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: C.line },
@@ -778,4 +869,65 @@ const styles = StyleSheet.create({
   mentionRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 12, paddingVertical: 10, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: C.line },
   mentionName: { color: C.ink, fontSize: 14, fontWeight: "600" },
   mentionUser: { color: C.muted, fontSize: 12 },
+});
+
+type SheetAction = {
+  icon: React.ComponentProps<typeof Ionicons>["name"];
+  label: string;
+  color: string;
+  onPress: () => void;
+};
+
+function AttachmentSheet({ open, onClose, actions }: { open: boolean; onClose: () => void; actions: SheetAction[] }) {
+  return (
+    <Modal visible={open} transparent animationType="slide" onRequestClose={onClose}>
+      <Pressable style={sheetStyles.scrim} onPress={onClose} accessibilityLabel="Close attachments" />
+      <View style={sheetStyles.sheet}>
+        <BlurView pointerEvents="none" intensity={48} tint="dark" style={StyleSheet.absoluteFill} />
+        <View style={sheetStyles.handle} />
+        <Text style={sheetStyles.title}>Attach</Text>
+        <View style={sheetStyles.grid}>
+          {actions.map((action) => (
+            <Pressable key={action.label} accessibilityRole="button" accessibilityLabel={action.label} onPress={action.onPress} style={sheetStyles.cell}>
+              <View style={[sheetStyles.icon, { backgroundColor: action.color, shadowColor: action.color }]}>
+                <Ionicons name={action.icon} size={22} color="#F8FAFC" />
+              </View>
+              <Text style={sheetStyles.label}>{action.label}</Text>
+            </Pressable>
+          ))}
+        </View>
+      </View>
+    </Modal>
+  );
+}
+
+const sheetStyles = StyleSheet.create({
+  scrim: { flex: 1, backgroundColor: "rgba(4, 6, 16, 0.46)" },
+  sheet: {
+    overflow: "hidden",
+    borderTopLeftRadius: 28,
+    borderTopRightRadius: 28,
+    paddingHorizontal: 20,
+    paddingTop: 12,
+    paddingBottom: 28,
+    backgroundColor: "rgba(10, 14, 28, 0.92)",
+    borderTopWidth: 1,
+    borderColor: "rgba(186, 230, 253, 0.28)",
+  },
+  handle: { alignSelf: "center", width: 42, height: 4, borderRadius: 99, backgroundColor: "rgba(244,247,255,0.35)", marginBottom: 14 },
+  title: { color: "#F4F7FF", fontSize: 16, fontWeight: "700", marginBottom: 16 },
+  grid: { flexDirection: "row", flexWrap: "wrap" },
+  cell: { width: "33.33%", alignItems: "center", gap: 8, paddingVertical: 10 },
+  icon: {
+    width: 56,
+    height: 56,
+    borderRadius: 18,
+    alignItems: "center",
+    justifyContent: "center",
+    shadowOpacity: 0.45,
+    shadowRadius: 12,
+    shadowOffset: { width: 0, height: 0 },
+    elevation: 4,
+  },
+  label: { color: "#F4F7FF", fontSize: 12, fontWeight: "600" },
 });

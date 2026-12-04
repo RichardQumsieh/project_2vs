@@ -1,5 +1,6 @@
 import { Ionicons } from "@expo/vector-icons";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { KeyboardStickyView, useKeyboardState } from "react-native-keyboard-controller";
 import {
   ActivityIndicator,
   AppState,
@@ -725,6 +726,11 @@ export function NativeThread({ conversation, cookie }: Props) {
     [displayMessages],
   );
 
+  const keyboardPad = useKeyboardState((state) => state.height);
+  useEffect(() => {
+    if (keyboardPad > 0 && !awayRef.current) listRef.current?.scrollToOffset({ offset: 0, animated: true });
+  }, [keyboardPad]);
+
   useEffect(() => {
     const newest = displayMessages[displayMessages.length - 1];
     if (!newest) return;
@@ -825,7 +831,7 @@ if (locked && !hasSession.current) return unlockView;
         ref={listRef}
         inverted
         style={styles.list}
-        contentContainerStyle={styles.listContent}
+        contentContainerStyle={[styles.listContent, keyboardPad ? { paddingTop: keyboardPad } : null]}
         data={rows}
         keyExtractor={(item) => item.id}
         keyboardShouldPersistTaps="handled"
@@ -890,6 +896,7 @@ if (locked && !hasSession.current) return unlockView;
       </View>
     ) : null}
     {conversation.type === "GROUP" && groupStatus && !groupStatus.joined ? null : (
+      <KeyboardStickyView offset={{ closed: 0, opened: 8 }}>
       <NativeMediaComposer
         key={conversation.id}
         conversationId={conversation.id}
@@ -907,6 +914,7 @@ if (locked && !hasSession.current) return unlockView;
         members={conversation.members}
         conversationType={conversation.type}
       />
+      </KeyboardStickyView>
     )}
     {conversation.type === "GROUP" ? (
       <GroupInfoScreen

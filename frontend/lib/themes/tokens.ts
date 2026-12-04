@@ -6,6 +6,14 @@ export type ThemeFontWeight = (typeof THEME_FONT_WEIGHTS)[number];
 export type ThemeMotif = (typeof THEME_MOTIFS)[number];
 export type ThemeBubbleStyle = (typeof THEME_BUBBLE_STYLES)[number];
 export type ThemeGradient = { angle: number; colors: string[] };
+export type ThemeFinish = { glass: number; blur: number; neon: number; glow: string };
+
+export const DEFAULT_THEME_FINISH: ThemeFinish = {
+  glass: 58,
+  blur: 18,
+  neon: 46,
+  glow: "#67e8f9",
+};
 
 export type ThemePalette = {
   primary: string;
@@ -38,6 +46,7 @@ export type GeneratedTheme = {
   dark: ThemePalette;
   wallpaper: ThemeWallpaper;
   gradient: ThemeGradient;
+  finish: ThemeFinish;
 };
 
 export function bubbleRadius(theme: Pick<GeneratedTheme, "cornerRadius" | "bubbleStyle">): number {
@@ -131,6 +140,24 @@ export function parseGeneratedTheme(value: unknown): GeneratedTheme | null {
     dark,
     wallpaper: parsedWallpaper,
     gradient,
+    finish: readFinish(record.finish),
+  };
+}
+
+function readFinish(value: unknown): ThemeFinish {
+  if (!value || typeof value !== "object") return { ...DEFAULT_THEME_FINISH };
+  const record = value as Record<string, unknown>;
+  const numberIn = (input: unknown, min: number, max: number, fallback: number) => {
+    const parsed = typeof input === "number" ? input : Number.NaN;
+    if (!Number.isFinite(parsed)) return fallback;
+    return Math.min(max, Math.max(min, parsed));
+  };
+  const glow = typeof record.glow === "string" && isHex(record.glow) ? record.glow.toLowerCase() : DEFAULT_THEME_FINISH.glow;
+  return {
+    glass: numberIn(record.glass, 0, 100, DEFAULT_THEME_FINISH.glass),
+    blur: Math.round(numberIn(record.blur, 0, 40, DEFAULT_THEME_FINISH.blur)),
+    neon: numberIn(record.neon, 0, 100, DEFAULT_THEME_FINISH.neon),
+    glow,
   };
 }
 
@@ -168,6 +195,10 @@ export function themeCssVariables(theme: GeneratedTheme, mode: "light" | "dark")
     "--theme-gradient-from": theme.gradient.colors[0] ?? palette.accent,
     "--theme-gradient-to": theme.gradient.colors[theme.gradient.colors.length - 1] ?? palette.background,
     "--bubble-style": theme.bubbleStyle,
+    "--glass-alpha": String(Math.min(0.86, 0.38 + theme.finish.glass / 200)),
+    "--glass-blur": `${theme.finish.blur}px`,
+    "--neon": String(theme.finish.neon / 100),
+    "--glow": theme.finish.glow,
   };
 }
 

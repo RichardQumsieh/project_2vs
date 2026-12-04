@@ -8,7 +8,14 @@ import {
   acceptTheme,
   type ContrastAdjustment,
   type GeneratedTheme,
+  type ThemeFinish,
 } from "./theme-tokens.js";
+import {
+  harmonyHues,
+  matchPreset,
+  promptColorHits,
+  type HarmonyName,
+} from "./theme-presets.js";
 
 export const THEME_GENERATE_LIMIT = 8;
 export const THEME_GENERATE_WINDOW_MS = 60 * 60 * 1000;
@@ -24,6 +31,7 @@ const SYSTEM_PROMPT = [
   "Include a gradient (angle plus 2 to 4 hex colors) and a wallpaper motif.",
   "Wallpaper is a geometric motif (gradient, dots, waves, grid, rings, rays, or diagonal) and 2 to 4 hex colors.",
   "bubbleStyle is rounded, soft, square, or cloud.",
+  "Include finish: glass and neon from 0 to 100, blur from 0 to 40, and a glow hex. Neon prompts use high glass and neon. Calm paper prompts stay quieter.",
   "Do not include logos, trademarked artwork, celebrity likenesses, photographs, SVG, URLs, or image data.",
   "A character or person named in the request is inspiration for color and motif only. Do not copy a logo or costume art.",
   "Light and dark palettes must both be readable: text on backgrounds and bubble fills at least WCAG AA (4.5:1), and accents at least 3:1.",
@@ -42,25 +50,7 @@ export type GenerateThemeResult =
     }
   | { ok: false; status: number; error: string };
 
-type CatalogEntry = {
-  keys: string[];
-  name: string;
-  emoji: string;
-  motif: GeneratedTheme["wallpaper"]["motif"];
-  bubbleStyle: GeneratedTheme["bubbleStyle"];
-  hue: number;
-  accent: string;
-  secondary: string;
-};
-
-const CATALOG: CatalogEntry[] = [
-  { keys: ["spider-man", "spiderman", "spider man", "tom holland", "peter parker"], name: "Spider-Man", emoji: "🕷️", motif: "grid", bubbleStyle: "rounded", hue: 354, accent: "#c8102e", secondary: "#1d4e89" },
-  { keys: ["batman", "gotham", "dark knight", "bruce wayne"], name: "Gotham", emoji: "🦇", motif: "rays", bubbleStyle: "square", hue: 48, accent: "#f5c518", secondary: "#1c1c1c" },
-  { keys: ["ocean", "sea", "harbor", "beach", "marine"], name: "Ocean", emoji: "🌊", motif: "waves", bubbleStyle: "soft", hue: 196, accent: "#0e7490", secondary: "#155e75" },
-  { keys: ["sunset", "sunrise", "dusk", "golden hour"], name: "Sunset", emoji: "🌅", motif: "gradient", bubbleStyle: "cloud", hue: 18, accent: "#c2410c", secondary: "#9d174d" },
-  { keys: ["forest", "jungle", "woodland", "nature"], name: "Forest", emoji: "🌿", motif: "diagonal", bubbleStyle: "soft", hue: 140, accent: "#166534", secondary: "#3f6212" },
-  { keys: ["midnight", "night sky", "aurora"], name: "Midnight", emoji: "🌙", motif: "dots", bubbleStyle: "rounded", hue: 252, accent: "#6d28d9", secondary: "#312e81" },
-];
+const HARMONIES: HarmonyName[] = ["analogous", "complement", "triad", "split"];
 
 function hashString(input: string): number {
   let hash = 2166136261;
@@ -88,21 +78,6 @@ const MOTIFS = ["gradient", "dots", "waves", "grid", "rings", "rays", "diagonal"
 const WEIGHTS = ["regular", "medium", "semibold", "bold"] as const;
 const BUBBLES = ["rounded", "soft", "square", "cloud"] as const;
 
-function catalogFor(prompt: string): CatalogEntry | null {
-  const lower = prompt.toLowerCase();
-  let best: { entry: CatalogEntry; index: number; length: number } | null = null;
-  for (const entry of CATALOG) {
-    for (const key of entry.keys) {
-      const index = lower.indexOf(key);
-      if (index < 0) continue;
-      if (!best || index < best.index || (index === best.index && key.length > best.length)) {
-        best = { entry, index, length: key.length };
-      }
-    }
-  }
-  return best?.entry ?? null;
-}
-
 function channel(hex: string, start: number): number {
   return Number.parseInt(hex.slice(start, start + 2), 16);
 }
@@ -128,13 +103,50 @@ export function isYellowHex(hex: string): boolean {
   return r > 180 && g > 140 && b < 90;
 }
 
+function finishFor(prompt: string, preset: ReturnType<typeof matchPreset>, accent: string, seed: number): ThemeFinish {
+  const lower = prompt.toLowerCase();
+  let glass = preset?.glass ?? 48 + (seed % 18);
+  let neon = preset?.neon ?? 32 + (seed % 24);
+  let blur = preset?.blur ?? 14 + (seed % 10);
+  if (/neon|cyber|electric|laser|synth|glow|arcade/.test(lower)) {
+    glass = Math.max(glass, 64);
+    neon = Math.max(neon, 78);
+    blur = Math.max(blur, 18);
+  }
+  if (/paper|linen|calm|quiet|ink|cozy|hearth/.test(lower)) {
+    glass = Math.min(glass, 34);
+    neon = Math.min(neon, 16);
+    blur = Math.min(blur, 12);
+  }
+  return {
+    glass: Math.max(0, Math.min(100, glass)),
+    blur: Math.max(0, Math.min(40, Math.round(blur))),
+    neon: Math.max(0, Math.min(100, neon)),
+    glow: preset?.glow ?? accent,
+  };
+}
+
+function motifFor(prompt: string, preset: ReturnType<typeof matchPreset>, seed: number): GeneratedTheme["wallpaper"]["motif"] {
+  const lower = prompt.toLowerCase();
+  if (/wave|ocean|sea|tide/.test(lower)) return "waves";
+  if (/grid|city|cyber|pixel/.test(lower)) return "grid";
+  if (/dot|star|night|blossom/.test(lower)) return "dots";
+  if (/ring|halo|orbit/.test(lower)) return "rings";
+  if (/ray|sun|burst/.test(lower)) return "rays";
+  if (/stripe|diagonal/.test(lower)) return "diagonal";
+  return preset?.motif ?? MOTIFS[seed % MOTIFS.length]!;
+}
+
 export function mockTheme(prompt: string, tweak?: string, previous?: GeneratedTheme): GeneratedTheme {
-  const catalog = catalogFor(prompt);
+  const preset = matchPreset(prompt);
+  const colors = promptColorHits(prompt);
   const seed = hashString(`${prompt}:${previous && !tweak ? "again" : ""}`);
   const lower = tweak?.toLowerCase() ?? "";
   const vary = Boolean(previous) && !lower;
   const hueShift = lower.includes("warmer") ? -24 : lower.includes("cooler") ? 28 : vary ? 37 : lower.includes("darker") || lower.includes("lighter") ? 0 : (tweak ? hashString(tweak) % 36 : 0);
-  const hue = ((catalog?.hue ?? seed) + hueShift) % 360;
+  const baseHue = colors[0]?.hue ?? preset?.hue ?? (seed % 360);
+  const hue = (baseHue + hueShift) % 360;
+  const harmony = harmonyHues(hue, HARMONIES[seed % HARMONIES.length]!);
   let lightL = 94;
   let darkL = 10;
   if (lower.includes("darker")) {
@@ -144,17 +156,18 @@ export function mockTheme(prompt: string, tweak?: string, previous?: GeneratedTh
     lightL = 97;
     darkL = 18;
   }
-  const accent = catalog?.accent ?? hslToHex(hue, 62, 42);
-  const secondary = catalog?.secondary ?? hslToHex((hue + 28) % 360, 48, 36);
+  const accent = preset && colors.length === 0 ? preset.accent : colors[0]?.hex ?? preset?.accent ?? hslToHex(hue, 72, 46);
+  const secondary = colors[1]?.hex ?? preset?.secondary ?? hslToHex(harmony[1], 62, 40);
+  const tertiary = colors[2]?.hex ?? preset?.tertiary ?? hslToHex(harmony[2], 68, 62);
   const rounder = lower.includes("round");
   const sharper = lower.includes("sharp") || lower.includes("square");
   const light = {
     primary: accent,
     secondary,
     accent,
-    background: hslToHex(hue, 28, lightL),
-    surface: hslToHex(hue, 22, Math.min(99, lightL + 3)),
-    bubbleMine: hslToHex(hue, 58, 32),
+    background: hslToHex(hue, 32, lightL),
+    surface: hslToHex(hue, 24, Math.min(99, lightL + 3)),
+    bubbleMine: hslToHex(hue, 62, 32),
     bubbleTheirs: "#ffffff",
     text: "#1a1a1a",
     textMuted: "#3a3a3a",
@@ -162,38 +175,41 @@ export function mockTheme(prompt: string, tweak?: string, previous?: GeneratedTh
     textOnTheirs: "#1a1a1a",
   };
   const dark = {
-    primary: hslToHex(hue, 70, 72),
-    secondary: hslToHex((hue + 28) % 360, 55, 68),
-    accent: hslToHex(hue, 70, 72),
-    background: hslToHex(hue, 24, darkL),
-    surface: hslToHex(hue, 18, Math.min(24, darkL + 6)),
-    bubbleMine: hslToHex(hue, 55, 46),
-    bubbleTheirs: hslToHex(hue, 16, 18),
+    primary: hslToHex(hue, 78, 74),
+    secondary: hslToHex(harmony[1], 64, 70),
+    accent: hslToHex(hue, 78, 74),
+    background: hslToHex(hue, 32, darkL),
+    surface: hslToHex(hue, 24, Math.min(24, darkL + 6)),
+    bubbleMine: hslToHex(hue, 58, 46),
+    bubbleTheirs: hslToHex(hue, 18, 18),
     text: "#f7f7f5",
     textMuted: "#d5d5d2",
     textOnMine: "#111111",
     textOnTheirs: "#f7f7f5",
   };
-  const words = prompt.split(/\s+/).slice(0, 3).join(" ").slice(0, 32);
-  const wallpaperColors = [accent, secondary, light.background];
+  const words = prompt.split(/\s+/).filter(Boolean).slice(0, 3).map((word) => word.slice(0, 12)).join(" ").slice(0, 32);
+  const angle = (seed % 12) * 30;
+  const gradientColors = [accent, secondary, tertiary, hslToHex(harmony[2], 70, 58)].slice(0, 4);
+  const wallpaperColors = [accent, secondary, tertiary].slice(0, 4);
   const accepted = acceptTheme({
-    name: catalog?.name ?? (words || "Custom theme"),
-    emoji: catalog?.emoji ?? EMOJI[seed % EMOJI.length],
+    name: preset?.name ?? (words || "Custom theme"),
+    emoji: preset?.emoji ?? EMOJI[seed % EMOJI.length],
     fontWeight: WEIGHTS[seed % WEIGHTS.length],
-    cornerRadius: sharper ? 8 : rounder ? 28 : 12 + (seed % 4) * 4,
+    cornerRadius: sharper ? 8 : rounder ? 28 : 16 + (seed % 3) * 4,
     iconAccent: accent,
-    bubbleStyle: sharper ? "square" : rounder ? "soft" : catalog?.bubbleStyle ?? BUBBLES[seed % BUBBLES.length],
+    bubbleStyle: sharper ? "square" : rounder ? "soft" : preset?.bubbleStyle ?? BUBBLES[seed % BUBBLES.length],
     light,
     dark,
     wallpaper: {
-      motif: catalog?.motif ?? MOTIFS[seed % MOTIFS.length],
-      angle: (seed % 12) * 30,
+      motif: motifFor(prompt, preset, seed),
+      angle,
       colors: wallpaperColors,
     },
     gradient: {
-      angle: (seed % 12) * 30,
-      colors: wallpaperColors,
+      angle: (angle + 30) % 360,
+      colors: gradientColors,
     },
+    finish: finishFor(prompt, preset, accent, seed),
   });
   if (!accepted.ok) {
     throw new Error(accepted.error);
@@ -286,6 +302,7 @@ function mergeModelTheme(base: GeneratedTheme, parsed: unknown): unknown {
     dark: overlayPalette(base.dark, record.dark),
     wallpaper,
     gradient: record.gradient ?? base.gradient,
+    finish: record.finish ?? base.finish,
   };
 }
 

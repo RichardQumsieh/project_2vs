@@ -5,6 +5,7 @@ import { TEXT_CONTRAST, contrastRatio } from "../src/contrast.js";
 import { isSophiaModelConfigured } from "../src/model-provider.js";
 import { screenThemeText } from "../src/theme-content.js";
 import { backgroundLuminance, generateThemeForUser, isBlueHex, isRedHex, isYellowHex, mockTheme, noticeForThemeFailure, parseModelJson, themeSystemPrompt } from "../src/theme-generate.js";
+import { THEME_PRESETS } from "../src/theme-presets.js";
 import { acceptTheme, paletteMeetsContrast, type GeneratedTheme } from "../src/theme-tokens.js";
 
 const whiteOnWhite: GeneratedTheme = {
@@ -42,6 +43,7 @@ const whiteOnWhite: GeneratedTheme = {
   wallpaper: { motif: "dots", angle: 0, colors: ["#ffffff", "#000000"] },
   bubbleStyle: "rounded",
   gradient: { angle: 0, colors: ["#ffffff", "#000000"] },
+  finish: { glass: 20, blur: 8, neon: 10, glow: "#67e8f9" },
 };
 
 describe("theme generation", () => {
@@ -213,6 +215,29 @@ describe("theme generation", () => {
     assert.equal(mockTheme("sunset").emoji, "🌅");
     const again = mockTheme("sunset", undefined, spider);
     assert.notEqual(again.light.background, mockTheme("sunset").light.background);
+  });
+
+  it("builds rich glass and neon palettes from keywords, colours, and harmony", () => {
+    assert.ok(THEME_PRESETS.length >= 40);
+    const neon = mockTheme("cyber neon tokyo rain");
+    assert.ok(neon.finish.neon >= 70);
+    assert.ok(neon.finish.glass >= 60);
+    assert.ok(neon.gradient.colors.length >= 3);
+    assert.equal(paletteMeetsContrast(neon.light), true);
+    assert.equal(paletteMeetsContrast(neon.dark), true);
+    const gilded = mockTheme("crimson and gold evening");
+    assert.ok(gilded.wallpaper.colors.some((color) => isRedHex(color)));
+    assert.ok(gilded.wallpaper.colors.some((color) => isYellowHex(color)));
+    const library = mockTheme("quiet library rain");
+    const market = mockTheme("citrus market");
+    assert.notEqual(library.light.accent, market.light.accent);
+    assert.ok(library.finish.neon <= 40);
+    const hexed = mockTheme("lagoon #00aa88 glass");
+    assert.ok(hexed.gradient.colors.some((color) => color.toLowerCase() === "#00aa88") || hexed.wallpaper.colors.some((color) => color.toLowerCase() === "#00aa88"));
+    const plain = mockTheme("weekday notes");
+    assert.ok(plain.gradient.colors.length >= 3);
+    assert.equal(typeof plain.finish.blur, "number");
+    assert.equal(paletteMeetsContrast(plain.light), true);
   });
 
   it("retries once and then falls back when the model keeps failing", async () => {

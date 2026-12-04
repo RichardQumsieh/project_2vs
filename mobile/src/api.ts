@@ -256,6 +256,8 @@ export const api = {
     request<{ app: { wallpaperOnly: boolean; theme: Record<string, unknown> } | null; chats: { conversationId: string; wallpaperOnly: boolean; theme: Record<string, unknown> }[] }>("/themes/applied", {}, cookie),
   applyTheme: (body: { themeId: string; scope: "app" | "chat"; conversationId?: string; wallpaperOnly?: boolean }, cookie?: string | null) =>
     request<{ ok: true }>("/themes/applied", { method: "PUT", body: JSON.stringify(body) }, cookie),
+  clearAppliedTheme: (body: { scope: "app" | "chat"; conversationId?: string }, cookie?: string | null) =>
+    request<{ ok: true }>("/themes/applied", { method: "DELETE", body: JSON.stringify(body) }, cookie),
   notificationSettings: (cookie?: string | null) =>
     request<{ hidePreviews: boolean; badgeCount: number }>("/notifications/settings", {}, cookie),
   saveNotificationSettings: (hidePreviews: boolean, cookie?: string | null) =>

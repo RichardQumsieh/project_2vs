@@ -1,8 +1,6 @@
 import { Ionicons } from "@expo/vector-icons";
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
-  Keyboard,
-  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -12,6 +10,7 @@ import {
   View,
   useWindowDimensions,
 } from "react-native";
+import { useKeyboardState } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { parseGeneratedTheme } from "../../frontend/lib/themes/tokens";
 import { api, type Conversation } from "./api";
@@ -52,7 +51,8 @@ export function AvatarRoom({
   const { height } = useWindowDimensions();
   const calls = useCallControls();
   const themes = useMobileTheme();
-  const [keyboardHeight, setKeyboardHeight] = useState(0);
+  const keyboardHeight = useKeyboardState((state) => state.height);
+  const messagesRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
   const [draft, setDraft] = useState("");
   const [lines, setLines] = useState<Line[]>([]);
   const [busy, setBusy] = useState(false);
@@ -61,15 +61,8 @@ export function AvatarRoom({
   const [themeOffer, setThemeOffer] = useState<{ prompt: string; theme: unknown } | null>(null);
 
   useEffect(() => {
-    const show = Keyboard.addListener(Platform.OS === "ios" ? "keyboardWillShow" : "keyboardDidShow", (event) => {
-      setKeyboardHeight(event.endCoordinates.height);
-    });
-    const hide = Keyboard.addListener(Platform.OS === "ios" ? "keyboardWillHide" : "keyboardDidHide", () => setKeyboardHeight(0));
-    return () => {
-      show.remove();
-      hide.remove();
-    };
-  }, []);
+    if (keyboardHeight > 0) messagesRef.current?.scrollToEnd({ animated: true });
+  }, [keyboardHeight, lines.length]);
 
   const chrome = useMemo(
     () => avatarChromeFrame({ screenHeight: height, keyboardHeight, insetTop: insets.top, insetBottom: insets.bottom }),
@@ -217,7 +210,7 @@ export function AvatarRoom({
               <Switch value={automatic} onValueChange={onAutomaticChange} />
             </View>
           </View>
-          <ScrollView style={styles.messages} contentContainerStyle={styles.messageContent}>
+          <ScrollView ref={messagesRef} style={styles.messages} contentContainerStyle={styles.messageContent} keyboardShouldPersistTaps="handled">
             {lines.length === 0 ? <Text style={styles.empty}>Talk to Sophia. She stands here with you, and the controls stay below her face.</Text> : null}
             {lines.map((line) => (
               <View key={line.id} style={[styles.bubble, line.role === "user" ? styles.mine : styles.hers]}>

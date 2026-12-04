@@ -1,8 +1,10 @@
 import React, { useEffect, useState } from "react";
-import { Pressable, ScrollView, Text, TextInput, View } from "react-native";
+import { Pressable, Text, TextInput, View } from "react-native";
+import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
 import { ApiError, api } from "./api";
 import { parseGeneratedTheme, readSavedTheme, type GeneratedTheme, type SavedTheme } from "../../frontend/lib/themes/tokens";
 import { useMobileTheme } from "./theme-provider";
+import { saveChromeTheme } from "./theme-preference";
 import { ActionButton, Card, Notice } from "./ui";
 
 function message(error: unknown) {
@@ -94,8 +96,20 @@ export function ThemeStudio({ cookie }: { cookie: string }) {
     }
   }
 
+  async function restoreDefault() {
+    await saveChromeTheme("floating");
+    themes.setPreview(null);
+    try {
+      await api.clearAppliedTheme({ scope: "app" }, cookie);
+      await themes.refresh();
+      setNotice("Restored Sophia’s floating colours.");
+    } catch (cause) {
+      setError(message(cause));
+    }
+  }
+
   const preview = draft?.light;
-  return <ScrollView contentContainerStyle={{ padding: 16, gap: 12 }}>
+  return <KeyboardAwareScrollView bottomOffset={24} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, gap: 12 }}>
     <Text style={{ fontSize: 22 }}>Themes</Text>
     <Text>Describe a look. Sophia builds colors and a pattern, not a logo or a photo.</Text>
     <TextInput value={prompt} onChangeText={setPrompt} maxLength={180} style={{ borderWidth: 1, borderRadius: 12, padding: 10, minHeight: 72 }} />
@@ -104,6 +118,7 @@ export function ThemeStudio({ cookie }: { cookie: string }) {
       {TWEAKS.map((value) => <Pressable key={value} onPress={() => setTweak(value)} style={{ borderWidth: 1, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 6 }}><Text>{value}</Text></Pressable>)}
     </View>
     <ActionButton title={draft ? "Regenerate" : "Generate"} onPress={() => void generate()} busy={busy} />
+    <ActionButton title="Restore Sophia default" onPress={() => void restoreDefault()} secondary />
     <ActionButton title="Save to My Themes" onPress={() => void save()} disabled={!draft} secondary />
     {draft ? <ActionButton title="Dismiss preview" onPress={() => themes.setPreview(null)} secondary /> : null}
     {source === "mock" ? <Text>Preview built on this server without a model key.</Text> : null}
@@ -132,5 +147,5 @@ export function ThemeStudio({ cookie }: { cookie: string }) {
       <ActionButton title="Like" onPress={() => void api.likeTheme(theme.id, cookie)} secondary />
       <ActionButton title="Report" onPress={() => void api.reportTheme(theme.id, cookie).then(() => setNotice("Reported."))} secondary />
     </Card>)}
-  </ScrollView>;
+  </KeyboardAwareScrollView>;
 }

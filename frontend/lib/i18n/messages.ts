@@ -194,9 +194,11 @@ export const en = {
   "settings.appearanceBody":
     "Theme and language are saved in this browser. Arabic uses a right-to-left layout. The inbox keeps a single look and does not carry a light/dark toggle.",
   "settings.theme": "Theme",
+  "settings.themeFloating": "AI floating colours",
   "settings.themeSystem": "System",
   "settings.themeLight": "Light",
   "settings.themeDark": "Dark",
+  "settings.themeRestore": "Restore Sophia default",
   "settings.themeSaveFailed": "Could not save preference",
   "settings.driveTitle": "Encrypted Google Drive backup",
   "settings.driveBody":
@@ -1225,9 +1227,11 @@ export const ar: Record<MessageKey, string> = {
   "settings.appearanceBody":
     "يُحفظ المظهر واللغة في هذا المتصفح. العربية تستخدم تخطيطًا من اليمين إلى اليسار. الوارد يبقي مظهرًا واحدًا بلا مبدّل فاتح/داكن.",
   "settings.theme": "السمة",
+  "settings.themeFloating": "ألوان عائمة",
   "settings.themeSystem": "النظام",
   "settings.themeLight": "فاتح",
   "settings.themeDark": "داكن",
+  "settings.themeRestore": "استعادة مظهر صوفيا",
   "settings.themeSaveFailed": "تعذّر حفظ التفضيل",
   "settings.driveTitle": "نسخة Google Drive المشفّرة",
   "settings.driveBody": "انسخ مفتاح الأرشيف المشفّر من هنا. لم يعد الوارد يعرض هذا التحكم. Google يستلم النص المشفّر فقط.",

@@ -11,6 +11,7 @@ import {
   TextInput,
   View,
 } from "react-native";
+import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import Svg, { Polyline } from "react-native-svg";
 import { captureRef } from "react-native-view-shot";
@@ -128,7 +129,7 @@ export function NativePhotoEditor({ asset, onCancel, onSave }: Props) {
   const visible = draftStroke ? [...strokes, draftStroke] : strokes;
   return (
     <Modal visible animationType="slide" presentationStyle="fullScreen" onRequestClose={onCancel}>
-      <View style={styles.root}>
+      <KeyboardAvoidingView behavior="padding" style={styles.root} keyboardVerticalOffset={8}>
         <View style={styles.header}>
           <Pressable accessibilityRole="button" accessibilityLabel="Cancel photo edit" onPress={onCancel} style={styles.headerBtn}>
             <Text style={styles.headerBtnText}>Cancel</Text>
@@ -203,7 +204,7 @@ export function NativePhotoEditor({ asset, onCancel, onSave }: Props) {
         />
         <Text style={styles.hint}>Rotate and crop reset drawings. Edits stay on this device until you send the encrypted photo.</Text>
         {!!error && <Text style={styles.error}>{error}</Text>}
-      </View>
+      </KeyboardAvoidingView>
     </Modal>
   );
 }

@@ -48,10 +48,11 @@ function applyVariables(theme: GeneratedTheme | null) {
       "--surface", "--primary", "--secondary", "--bubble-mine", "--bubble-mine-text",
       "--bubble-theirs", "--bubble-theirs-text", "--theme-radius", "--theme-font-weight", "--icon-accent",
       "--theme-gradient-angle", "--theme-gradient-from", "--theme-gradient-to", "--bubble-style",
+      "--glass-alpha", "--glass-blur", "--neon", "--glow",
     ]) root.style.removeProperty(key);
     return;
   }
-  const mode = root.dataset.theme === "light" ? "light" : root.dataset.theme === "dark" ? "dark" : prefersDark() ? "dark" : "light";
+  const mode = root.dataset.theme === "light" ? "light" : root.dataset.theme === "dark" || root.dataset.theme === "floating" ? "dark" : prefersDark() ? "dark" : "light";
   const variables = themeCssVariables(theme, mode);
   root.dataset.generatedTheme = "on";
   for (const [key, value] of Object.entries(variables)) root.style.setProperty(key, value);

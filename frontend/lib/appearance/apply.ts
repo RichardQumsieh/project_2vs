@@ -57,14 +57,14 @@ function hexChannels(hex: string): string {
 }
 
 function savedTheme(): string {
-  if (typeof window === "undefined") return "system";
+  if (typeof window === "undefined") return "floating";
   try {
     const saved = window.localStorage.getItem("private-app-theme");
-    if (saved === "light" || saved === "dark" || saved === "system") return saved;
+    if (saved === "floating" || saved === "light" || saved === "dark" || saved === "system") return saved;
   } catch {
-    // Keep the stylesheet default when storage is blocked.
+    // Keep the floating default when storage is blocked.
   }
-  return "system";
+  return "floating";
 }
 
 function prefersDarkScheme(): boolean {

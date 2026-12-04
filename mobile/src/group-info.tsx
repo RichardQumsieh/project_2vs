@@ -1,6 +1,7 @@
 import { Ionicons } from "@expo/vector-icons";
 import React, { useEffect, useState } from "react";
-import { Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { Modal, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
+import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
 import { mediaMessages, memberColor, memberInitials, memberLabel } from "../../frontend/lib/group-presentation";
 import type { LocalMessage } from "../../frontend/lib/crypto/types";
 import { PersonBadge } from "./person-badge";
@@ -93,7 +94,7 @@ export function GroupInfoScreen({
           </Pressable>
           <Text style={[styles.title, { color: colors.ink }]}>{t("groupInfo")}</Text>
         </View>
-        <ScrollView contentContainerStyle={styles.content}>
+        <KeyboardAwareScrollView bottomOffset={24} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
           <View style={styles.hero}>
             <View style={[styles.avatar, { backgroundColor: memberColor(conversation.id) }]}>
               <Text style={styles.avatarText}>{memberInitials(heading)}</Text>
@@ -162,7 +163,7 @@ export function GroupInfoScreen({
           <Pressable accessibilityRole="button" accessibilityLabel={t("leaveGroup")} onPress={() => void onLeave(me?.displayName?.trim() || me?.username || "A member")} style={styles.leave}>
             <Text style={styles.danger}>{t("leaveGroup")}</Text>
           </Pressable>
-        </ScrollView>
+        </KeyboardAwareScrollView>
       </View>
     </Modal>
   );
