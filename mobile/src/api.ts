@@ -274,6 +274,27 @@ export const api = {
     request<{ muted: boolean }>(`/notifications/mutes/${conversationId}`, { method: "PUT", body: JSON.stringify({ muted, mutedUntil: null }) }, cookie),
   callInvite: (callId: string, cookie?: string | null) =>
     request<{ invite: { callId: string; conversationId: string; senderId: string; mode: "audio" | "video"; scope: "direct" | "group"; offer?: { type: "offer"; sdp: string } } }>(`/calls/${callId}/invite`, {}, cookie),
+  avatarTurn: (cookie: string, text: string) =>
+    request<AvatarTurnResponse>("/sophia/avatar/turn", { method: "POST", body: JSON.stringify({ text }) }, cookie),
+  sophiaMemory: (cookie: string) => request<{ memories: SophiaMemoryItem[] }>("/sophia/memory", {}, cookie),
+  deleteSophiaMemory: (cookie: string, id?: string) =>
+    request<{ deleted: number }>(id ? `/sophia/memory/${encodeURIComponent(id)}` : "/sophia/memory", { method: "DELETE" }, cookie),
+};
+
+export type SophiaMemoryItem = {
+  id: string;
+  kind: "fact" | "preference" | "tone" | "interest";
+  text: string;
+  createdAt: string;
+};
+
+export type AvatarTurnResponse = {
+  reply: string;
+  actions: unknown[];
+  tools: unknown[];
+  mode: "model" | "rules";
+  reason: "consent" | "unconfigured" | "model_error" | null;
+  learned: number;
 };
 
 export function wsUrl() {
