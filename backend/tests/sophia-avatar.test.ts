@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { composeAvatarTurn, parseAvatarModelJson, ruleReply, screenAvatarRequest, sentimentActions, avatarSystemPrompt } from "../src/sophia-avatar.js";
+import { normalizeCameraCues, normalizeGestureTrack, normalizePerformance } from "../src/sophia-performance.js";
 import { decryptMemoryText, encryptMemoryText, extractMemory } from "../src/sophia-memory.js";
 
 const KEY = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
@@ -70,5 +71,43 @@ describe("sophia avatar turn", () => {
     assert.equal(sealed.includes("likes jazz"), false);
     assert.equal(decryptMemoryText(sealed, KEY), "likes jazz");
     assert.throws(() => decryptMemoryText(sealed, "ff".repeat(32)));
+  });
+
+  it("passes a validated gesture track and camera cues through to the app", () => {
+    const turn = composeAvatarTurn({
+      userText: "give me three tips",
+      memory: [],
+      modelText: JSON.stringify({
+        reply: "First, sleep well. Second, drink water. Third, move every day!",
+        actions: [{ emotion: "happy" }],
+        performance: {
+          gestures: [
+            { atWord: 0, gesture: "count", count: 1, intensity: 0.7 },
+            { atWord: 3, gesture: "count-on-fingers", count: 9 },
+            { atWord: 99, gesture: "celebrate" },
+            { atMs: 400, gesture: "moonwalk" },
+            { gesture: "wave" },
+          ],
+          camera: [{ atWord: 9, move: "whip", intensity: 2 }, { move: "barrel-roll" }],
+        },
+      }),
+      reason: null,
+    });
+    assert.deepEqual(turn.performance.gestures.map((cue) => cue.gesture), ["count", "count", "celebrate"]);
+    assert.equal(turn.performance.gestures[1]?.count, 5, "count is clamped to five fingers");
+    assert.equal(turn.performance.gestures[2]?.atWord, 9, "atWord is clamped to the last word");
+    assert.deepEqual(turn.performance.camera, [{ atWord: 9, move: "whip-pan", intensity: 1 }]);
+  });
+
+  it("returns an empty performance for rules replies and model replies without one", () => {
+    const rules = composeAvatarTurn({ userText: "hi", memory: [], modelText: null, reason: "unconfigured" });
+    assert.deepEqual(rules.performance, { gestures: [], camera: [] });
+    const bare = composeAvatarTurn({ userText: "hi", memory: [], modelText: "{\"reply\":\"Hello!\"}", reason: null });
+    assert.deepEqual(bare.performance, { gestures: [], camera: [] });
+    assert.deepEqual(normalizeGestureTrack("nope", "x"), []);
+    assert.deepEqual(normalizeCameraCues([{ move: "zoomIn", atMs: 90_000, direction: -3 }], "a b"), [{ atMs: 60_000, move: "push-in", intensity: 0.6, direction: -1 }]);
+    const loose = normalizePerformance({ gestures: [{ atWord: 1, gesture: "openPalms" }] }, "well you see");
+    assert.equal(loose.gestures[0]?.gesture, "open-palms");
+    assert.match(avatarSystemPrompt([]), /whip-pan/);
   });
 });

@@ -88,6 +88,7 @@ export async function sophiaAvatarRoutes(app: FastifyInstance) {
         reply: turn.reply,
         actions: turn.actions,
         tools: turn.tools,
+        performance: turn.performance,
         mode: turn.mode,
         reason: turn.reason,
         learned: turn.learned.length,

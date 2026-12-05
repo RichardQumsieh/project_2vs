@@ -42,6 +42,8 @@ export type ProceduralContext = {
   durationMs: number;
   intensity: number;
   phase: number;
+  /** count only: fingers to tick off. */
+  count?: number;
 };
 
 export type ProceduralHandler = (context: ProceduralContext) => BoneOffset[];
@@ -59,6 +61,23 @@ export type MotionFrame = {
   jaw: number;
   speaking: boolean;
   ignoredProcedural: string[];
+};
+
+/** A timed gesture from the performance track, already placed on the speech clock. */
+export type MotionBeat = {
+  gesture: string;
+  /** 0..1 progress through the gesture. */
+  phase: number;
+  intensity: number;
+  count?: number;
+};
+
+/** Live speech energy from the speech clock (overrides the text estimate). */
+export type SpeechDrive = {
+  /** 0..1 mouth/head energy right now. */
+  amplitude: number;
+  /** 0..1 pulse on stressed words, for emphasis nods. */
+  emphasis: number;
 };
 
 export type MotionState = {
@@ -94,18 +113,32 @@ const ONE_SHOT_HOLD_MS = 2600;
 const MOVE_LIMIT = 0.55;
 const extraProcedural = new Map<string, ProceduralHandler>();
 
-const BONES = {
-  head: "mixamorig:Head",
-  neck: "mixamorig:Neck",
-  spine: "mixamorig:Spine1",
-  spine2: "mixamorig:Spine2",
-  hips: "mixamorig:Hips",
-  leftShoulder: "mixamorig:LeftShoulder",
-  rightShoulder: "mixamorig:RightShoulder",
-  rightArm: "mixamorig:RightArm",
-  rightForeArm: "mixamorig:RightForeArm",
+/**
+ * Bone names exactly as three's GLTFLoader exposes them: it strips the ":" from
+ * Mixamo names ("mixamorig:Head" loads as "mixamorigHead"). The stage also
+ * matches bones by a canonical key, so either spelling resolves.
+ */
+export const BONES = {
+  head: "mixamorigHead",
+  neck: "mixamorigNeck",
+  spine: "mixamorigSpine1",
+  spine2: "mixamorigSpine2",
+  hips: "mixamorigHips",
+  leftShoulder: "mixamorigLeftShoulder",
+  rightShoulder: "mixamorigRightShoulder",
+  leftArm: "mixamorigLeftArm",
+  leftForeArm: "mixamorigLeftForeArm",
+  leftHand: "mixamorigLeftHand",
+  rightArm: "mixamorigRightArm",
+  rightForeArm: "mixamorigRightForeArm",
+  rightHand: "mixamorigRightHand",
   headFront: "headfront",
 };
+
+/** Lower-case letters and digits only, so "mixamorig:Head" and "mixamorigHead" match. */
+export function canonicalBoneName(name: string) {
+  return name.replace(/[^a-z0-9]/gi, "").toLowerCase();
+}
 
 export function registerProceduralAction(kind: string, handler: ProceduralHandler) {
   if (!/^[a-z][a-z0-9-]{0,31}$/.test(kind)) {
@@ -218,6 +251,10 @@ export function stepMotion(state: MotionState, input: {
   nowMs: number;
   speechText?: string;
   speechStartedAt?: number | null;
+  /** Live speech from the conductor; when set, speechText timing is ignored. */
+  speech?: SpeechDrive | null;
+  /** Gestures from the reply's performance track that are playing now. */
+  beats?: readonly MotionBeat[];
 }): { state: MotionState; frame: MotionFrame } {
   const active = state.queue[0] ?? directiveFromLegacyAction("idle");
   const info = CLIP_LIBRARY[active.clip];
@@ -246,12 +283,17 @@ export function stepMotion(state: MotionState, input: {
   }
   const speechText = input.speechText ?? "";
   const speechStart = input.speechStartedAt ?? null;
-  const jaw = speechStart === null ? 0 : speechAmplitude(speechText, input.nowMs - speechStart);
-  const speaking = jaw > 0.08;
+  const jaw = input.speech
+    ? clamp(input.speech.amplitude, 0, 1)
+    : speechStart === null ? 0 : speechAmplitude(speechText, input.nowMs - speechStart);
+  const speaking = input.speech ? input.speech.amplitude > 0.02 : jaw > 0.08;
+  const beats = (input.beats ?? []).filter((beat) => beat.phase > 0 && beat.phase < 1 && resolveBeat(beat.gesture));
+  const armBeat = beats.some((beat) => ARM_GESTURES.has(beat.gesture));
   const performance = new Set<SophiaClip>(["dance", "jump", "hop", "run", "walk", "walkBack", "sit", "stand", "sad", "wave"]);
   let clip = current.clip;
   if (moving) clip = current.intensity > 0.8 ? "run" : "walk";
-  else if (speaking && !performance.has(current.clip)) clip = "talk";
+  // Arm gestures read cleanly on the calm idle base; the talk clip would fight them.
+  else if (speaking && !performance.has(current.clip)) clip = armBeat ? "idle" : "talk";
   else if (!currentInfo.loop && input.nowMs - startedMs > ONE_SHOT_HOLD_MS) clip = "idle";
   const playback = CLIP_LIBRARY[clip];
   let nextBlinkMs = state.nextBlinkMs;
@@ -273,6 +315,11 @@ export function stepMotion(state: MotionState, input: {
     intensity: current.intensity * gestureScale,
     jaw,
     lookAt: current.lookAt,
+    beats,
+    emphasis: input.speech?.emphasis ?? 0,
+    speaking,
+    // Performance beats should read even during a dance, just smaller.
+    beatScale: performance.has(clip) ? 0.4 : 1,
   });
   return {
     state: {
@@ -309,6 +356,10 @@ function composeOffsets(input: {
   intensity: number;
   jaw: number;
   lookAt: LookTarget;
+  beats?: readonly MotionBeat[];
+  emphasis?: number;
+  speaking?: boolean;
+  beatScale?: number;
 }): BoneOffset[] {
   const offsets: BoneOffset[] = [];
   const breath = Math.sin(input.nowMs / 900) * (0.02 + input.intensity * 0.012);
@@ -341,9 +392,30 @@ function composeOffsets(input: {
       phase: Math.min(1, elapsedMs / durationMs),
     }));
   }
+  for (const beat of input.beats ?? []) {
+    const handler = resolveBeat(beat.gesture);
+    if (!handler) continue;
+    offsets.push(...handler({
+      elapsedMs: 0,
+      durationMs: 1,
+      intensity: clamp(beat.intensity, 0, 1) * (input.beatScale ?? 1),
+      phase: clamp(beat.phase, 0, 1),
+      count: beat.count,
+    }));
+  }
   if (input.jaw > 0) {
+    // No jaw bone or visemes on this rig: speech reads through the head and neck.
     offsets.push({ bone: BONES.headFront, pitch: input.jaw * 0.1, yaw: 0, roll: 0 });
     offsets.push({ bone: BONES.neck, pitch: input.jaw * 0.03, yaw: 0, roll: 0 });
+  }
+  if (input.speaking) {
+    // Conversational head life: slow sway plus a small nod on stressed words.
+    const sway = Math.sin(input.nowMs / 820) * 0.035 + Math.sin(input.nowMs / 1930) * 0.02;
+    const tilt = Math.sin(input.nowMs / 1370) * 0.025;
+    const beat = (input.emphasis ?? 0) * 0.09;
+    offsets.push({ bone: BONES.head, pitch: beat + input.jaw * 0.025, yaw: sway, roll: tilt });
+    offsets.push({ bone: BONES.neck, pitch: beat * 0.4, yaw: sway * 0.4, roll: 0 });
+    offsets.push({ bone: BONES.spine2, pitch: beat * 0.15, yaw: sway * 0.2, roll: 0 });
   }
   return foldOffsets(offsets);
 }
@@ -392,8 +464,102 @@ const builtinProcedural: Record<Exclude<SophiaGesture, "none">, ProceduralHandle
   },
 };
 
+/** Rise over the first quarter, hold, settle over the last third. */
+function gestureEnvelope(phase: number) {
+  if (phase <= 0 || phase >= 1) return 0;
+  const smooth = (x: number) => x * x * x * (x * (x * 6 - 15) + 10);
+  if (phase < 0.25) return smooth(phase / 0.25);
+  if (phase > 0.68) return smooth((1 - phase) / 0.32);
+  return 1;
+}
+
+export const ARM_GESTURES = new Set(["wave", "point", "open-palms", "think", "celebrate", "count", "shrug"]);
+
+/**
+ * Performance-track gestures approximated from the bones this rig has (arms,
+ * forearms, hands, spine, neck, head; no fingers, jaw or eye bones).
+ */
+export const performanceProcedural: Record<string, ProceduralHandler> = {
+  nod: (context) => builtinProcedural.nod(context),
+  shake: (context) => builtinProcedural.shake(context),
+  shrug: (context) => builtinProcedural.shrug(context),
+  point: (context) => builtinProcedural.point(context),
+  wave: ({ phase, intensity }) => {
+    const e = gestureEnvelope(phase);
+    const flap = Math.sin(phase * Math.PI * 6) * 0.32 * intensity * e;
+    return [
+      { bone: BONES.rightArm, pitch: -1.15 * intensity * e, yaw: 0, roll: 0.2 * intensity * e },
+      { bone: BONES.rightForeArm, pitch: -0.35 * intensity * e, yaw: 0, roll: flap },
+      { bone: BONES.head, pitch: 0, yaw: 0, roll: 0.05 * intensity * e },
+    ];
+  },
+  "open-palms": ({ phase, intensity }) => {
+    const e = gestureEnvelope(phase) * intensity;
+    const breathe = Math.sin(phase * Math.PI * 2) * 0.06 * e;
+    return [
+      { bone: BONES.leftArm, pitch: -0.35 * e, yaw: 0.25 * e, roll: 0 },
+      { bone: BONES.rightArm, pitch: -0.35 * e, yaw: -0.25 * e, roll: 0 },
+      { bone: BONES.leftForeArm, pitch: -0.45 * e, yaw: 0, roll: -0.7 * e + breathe },
+      { bone: BONES.rightForeArm, pitch: -0.45 * e, yaw: 0, roll: 0.7 * e - breathe },
+      { bone: BONES.leftHand, pitch: 0.25 * e, yaw: 0, roll: 0 },
+      { bone: BONES.rightHand, pitch: 0.25 * e, yaw: 0, roll: 0 },
+      { bone: BONES.spine2, pitch: 0.04 * e, yaw: 0, roll: 0 },
+    ];
+  },
+  think: ({ phase, intensity }) => {
+    const e = gestureEnvelope(phase) * intensity;
+    const tap = Math.max(0, Math.sin(phase * Math.PI * 5)) * 0.06 * e;
+    return [
+      { bone: BONES.rightArm, pitch: -0.75 * e, yaw: -0.35 * e, roll: 0 },
+      { bone: BONES.rightForeArm, pitch: -1.45 * e, yaw: 0, roll: 0 },
+      { bone: BONES.rightHand, pitch: -0.2 * e + tap, yaw: 0, roll: 0 },
+      { bone: BONES.head, pitch: 0.08 * e, yaw: 0.16 * e, roll: 0.09 * e },
+    ];
+  },
+  celebrate: ({ phase, intensity }) => {
+    const e = gestureEnvelope(phase) * intensity;
+    const pump = Math.abs(Math.sin(phase * Math.PI * 4)) * 0.18 * e;
+    return [
+      { bone: BONES.leftArm, pitch: -1.35 * e - pump, yaw: 0, roll: -0.15 * e },
+      { bone: BONES.rightArm, pitch: -1.35 * e - pump, yaw: 0, roll: 0.15 * e },
+      { bone: BONES.leftForeArm, pitch: -0.3 * e, yaw: 0, roll: 0 },
+      { bone: BONES.rightForeArm, pitch: -0.3 * e, yaw: 0, roll: 0 },
+      { bone: BONES.spine2, pitch: -0.06 * e, yaw: 0, roll: 0 },
+      { bone: BONES.head, pitch: -0.08 * e, yaw: 0, roll: 0 },
+    ];
+  },
+  "lean-in": ({ phase, intensity }) => {
+    const e = gestureEnvelope(phase) * intensity;
+    return [
+      { bone: BONES.spine, pitch: 0.1 * e, yaw: 0, roll: 0 },
+      { bone: BONES.spine2, pitch: 0.07 * e, yaw: 0, roll: 0 },
+      // Eyes stay on the person: the head counter-rotates the lean.
+      { bone: BONES.head, pitch: -0.1 * e, yaw: 0, roll: 0.05 * e },
+    ];
+  },
+  count: ({ phase, intensity, count = 3 }) => {
+    const e = gestureEnvelope(phase) * intensity;
+    const ticks = Math.max(1, Math.min(5, count));
+    const tick = Math.max(0, Math.sin(phase * Math.PI * 2 * ticks)) * e;
+    return [
+      { bone: BONES.leftArm, pitch: -0.75 * e, yaw: 0.35 * e, roll: 0 },
+      { bone: BONES.leftForeArm, pitch: -1.05 * e, yaw: 0, roll: -0.35 * e },
+      { bone: BONES.rightArm, pitch: -0.55 * e, yaw: -0.3 * e, roll: 0 },
+      { bone: BONES.rightForeArm, pitch: -0.95 * e - tick * 0.18, yaw: 0, roll: 0 },
+      { bone: BONES.rightHand, pitch: tick * 0.25, yaw: 0, roll: 0 },
+      { bone: BONES.head, pitch: 0.07 * e + tick * 0.04, yaw: 0.06 * e, roll: 0 },
+    ];
+  },
+};
+
+function resolveBeat(gesture: string): ProceduralHandler | undefined {
+  return performanceProcedural[gesture] ?? extraProcedural.get(gesture);
+}
+
 function resolveProcedural(kind: string): ProceduralHandler | undefined {
-  return extraProcedural.get(kind) ?? (kind in builtinProcedural ? builtinProcedural[kind as Exclude<SophiaGesture, "none">] : undefined);
+  return extraProcedural.get(kind)
+    ?? (kind in builtinProcedural ? builtinProcedural[kind as Exclude<SophiaGesture, "none">] : undefined)
+    ?? performanceProcedural[kind];
 }
 
 function ignoredProcedural(directive: SophiaActionDirective) {

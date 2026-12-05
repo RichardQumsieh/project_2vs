@@ -5,6 +5,7 @@ import {
   mergeMemory,
   type MemoryNote,
 } from "./sophia-memory.js";
+import { normalizePerformance, PERFORMANCE_PROMPT, type AvatarPerformance } from "./sophia-performance.js";
 
 const EMOTIONS = new Set(["neutral", "happy", "calm", "curious", "thinking", "sad"]);
 const GESTURES = new Set(["none", "nod", "shake", "shrug", "point", "wave"]);
@@ -44,6 +45,8 @@ export type AvatarTurn = {
   mode: "model" | "rules";
   reason: "consent" | "unconfigured" | "model_error" | null;
   learned: MemoryNote[];
+  /** Timed gesture track and camera cues for the spoken reply; empty lets the app choose. */
+  performance: AvatarPerformance;
 };
 
 export function screenAvatarRequest(body: unknown): { ok: true; text: string } | { ok: false; error: string } {
@@ -77,6 +80,7 @@ export function avatarSystemPrompt(memory: MemoryNote[]) {
     "Shape: {\"reply\":\"string\",\"actions\":[{\"emotion\":\"neutral|happy|calm|curious|thinking|sad\",\"gesture\":\"none|nod|shake|shrug|point|wave\",\"clip\":\"idle|walk|walkBack|run|listen|dance|jump|hop|talk|think|breathe|sit|stand|sad|wave\",\"lookAt\":\"user|camera|away|down\",\"moveTo\":null,\"intensity\":0.5,\"procedural\":[{\"kind\":\"nod\",\"intensity\":0.6,\"durationMs\":1600}]}],\"memory\":[{\"kind\":\"fact|preference|tone|interest\",\"text\":\"short note\"}],\"tools\":[{\"name\":\"generate_theme|open_chat|start_call|change_settings|edit_avatar|search_messages\",\"arguments\":{}}]}",
     "Use procedural for bone gestures that are not one of the named clips. Unknown procedural kinds are ignored.",
     "Tools that send, delete, or call someone are confirmed by the person before they run.",
+    PERFORMANCE_PROMPT,
     "Do not ask them to opt into model training.",
     notes ? `Memory notes:\n${notes}` : "Memory notes: none yet.",
   ].join("\n");
@@ -141,6 +145,7 @@ export function composeAvatarTurn(input: {
         reply,
         actions: actions.length > 0 ? actions : sentimentActions(input.userText),
         tools: normalizeTools(record.tools),
+        performance: normalizePerformance(record, reply),
         mode: "model",
         reason: null,
         learned: mergeMemory(input.memory, [...modelNotes, ...fallbackLearned]),
@@ -153,6 +158,7 @@ export function composeAvatarTurn(input: {
     reply: ruleReply(input.userText, input.memory),
     actions: sentimentActions(input.userText),
     tools: [],
+    performance: { gestures: [], camera: [] },
     mode: "rules",
     reason: input.reason,
     learned: mergeMemory(input.memory, fallbackLearned),

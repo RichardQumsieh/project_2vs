@@ -292,6 +292,8 @@ export type AvatarTurnResponse = {
   reply: string;
   actions: unknown[];
   tools: unknown[];
+  /** Timed gesture track and camera cues (newer servers); parsed by sophia-performance.ts. */
+  performance?: unknown;
   mode: "model" | "rules";
   reason: "consent" | "unconfigured" | "model_error" | null;
   learned: number;

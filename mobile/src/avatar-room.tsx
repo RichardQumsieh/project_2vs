@@ -3,6 +3,8 @@ import { BlurView } from "expo-blur";
 import * as Haptics from "expo-haptics";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
+  AccessibilityInfo,
+  AppState,
   type LayoutChangeEvent,
   Platform,
   Pressable,
@@ -15,6 +17,17 @@ import {
   useWindowDimensions,
 } from "react-native";
 import { useKeyboardState } from "react-native-keyboard-controller";
+import Animated, {
+  Easing as MotionEasing,
+  Keyframe,
+  ReduceMotion,
+  useAnimatedStyle,
+  useSharedValue,
+  withDelay,
+  withSequence,
+  withSpring,
+  withTiming,
+} from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { parseGeneratedTheme } from "../../frontend/lib/themes/tokens";
 import { api, type Conversation } from "./api";
@@ -27,8 +40,23 @@ import { avatarRoomFrame, type AvatarFrame } from "./avatar-framing";
 import { withAlpha } from "./color";
 import { useColors, type Palette } from "./theme";
 import { useMobileTheme } from "./theme-provider";
+import { RevealText } from "./reveal-text";
+import type { CameraShot } from "./camera-director";
+import type { SophiaConductor } from "./sophia-conductor";
+import { parsePerformance, type CameraCue, type GestureCue } from "./sophia-performance";
+import { loadVoiceMuted, saveVoiceMuted, SOPHIA_RATE, speechEngine } from "./sophia-voice";
 
-type Line = { id: string; role: "user" | "sophia"; text: string };
+type Line = { id: string; role: "user" | "sophia"; text: string; performanceId?: number };
+
+/** Her replies zoom up into place; yours swipe in from the composer side. */
+const SOPHIA_ENTER = new Keyframe({
+  0: { opacity: 0, transform: [{ translateY: 10 }, { scale: 0.92 }] },
+  100: { opacity: 1, transform: [{ translateY: 0 }, { scale: 1 }], easing: MotionEasing.out(MotionEasing.cubic) },
+}).duration(360).reduceMotion(ReduceMotion.System);
+const USER_ENTER = new Keyframe({
+  0: { opacity: 0, transform: [{ translateX: 40 }] },
+  100: { opacity: 1, transform: [{ translateX: 0 }], easing: MotionEasing.out(MotionEasing.exp) },
+}).duration(300).reduceMotion(ReduceMotion.System);
 
 const CHIPS: Array<{ label: string; icon: keyof typeof Ionicons.glyphMap; directive: SophiaActionDirective }> = [
   { label: "Wave", icon: "hand-left-outline", directive: directiveFromSentiment("wave hello") },
@@ -44,9 +72,9 @@ export function AvatarRoom({
   automatic,
   onAutomaticChange,
   onDirectives,
-  onSpeech,
   onOpenChat,
   onExit,
+  conductor,
 }: {
   /** Reports the band left for her face between the top bar and the panel. */
   onFrame?: (frame: AvatarFrame) => void;
@@ -54,7 +82,8 @@ export function AvatarRoom({
   automatic: boolean;
   onAutomaticChange: (enabled: boolean) => void;
   onDirectives: (directives: SophiaActionDirective[]) => void;
-  onSpeech: (speech: { text: string; startedAt: number } | null) => void;
+  /** Shared with the 3D stage: voice, word timing, gesture track and camera cues. */
+  conductor: SophiaConductor;
   onOpenChat: (conversation: Conversation) => void;
   onExit: () => void;
 }) {
@@ -72,6 +101,108 @@ export function AvatarRoom({
   const [notice, setNotice] = useState("");
   const [pending, setPending] = useState<AvatarToolCall | null>(null);
   const [themeOffer, setThemeOffer] = useState<{ prompt: string; theme: unknown } | null>(null);
+  const [muted, setMuted] = useState(false);
+  const mutedRef = useRef(false);
+  const [reduceMotion, setReduceMotion] = useState(false);
+  const [speaking, setSpeaking] = useState(false);
+  const panelX = useSharedValue(0);
+  const panelMotion = useAnimatedStyle(() => ({ transform: [{ translateX: panelX.value }] }));
+
+  useEffect(() => {
+    let live = true;
+    void loadVoiceMuted().then((value) => {
+      if (!live) return;
+      mutedRef.current = value;
+      setMuted(value);
+    });
+    void AccessibilityInfo.isReduceMotionEnabled().then((value) => {
+      if (!live) return;
+      setReduceMotion(value);
+      conductor.reduceMotion = value;
+    }).catch(() => undefined);
+    const motion = AccessibilityInfo.addEventListener("reduceMotionChanged", (value) => {
+      setReduceMotion(value);
+      conductor.reduceMotion = value;
+    });
+    const app = AppState.addEventListener("change", (state) => {
+      if (state !== "active") interrupt();
+    });
+    return () => {
+      live = false;
+      motion.remove();
+      app.remove();
+      // Leaving the room: she stops mid-word and the camera goes home.
+      speechEngine().stop();
+      conductor.stop();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [conductor]);
+
+  // The send button turns into a stop button while she talks.
+  useEffect(() => {
+    if (!speaking) return;
+    const timer = setInterval(() => {
+      if (!conductor.isSpeaking(performance.now())) setSpeaking(false);
+    }, 250);
+    return () => clearInterval(timer);
+  }, [conductor, speaking]);
+
+  /** Starts the spoken performance for a reply and returns its id for the text reveal. */
+  function perform(reply: string, emotion: string | undefined, cues: { gestures: GestureCue[]; camera: CameraCue[] }) {
+    const engine = speechEngine();
+    engine.stop();
+    const plan = conductor.begin({ text: reply, emotion, gestures: cues.gestures, camera: cues.camera, rate: SOPHIA_RATE }, performance.now());
+    kickPanel(plan.shots);
+    setSpeaking(true);
+    if (!mutedRef.current) {
+      const id = plan.id;
+      const mine = () => conductor.current?.id === id;
+      engine.speak({
+        text: reply,
+        rate: SOPHIA_RATE,
+        onStart: () => { if (mine()) conductor.audioStarted(performance.now()); },
+        onBoundary: (charIndex) => { if (mine()) conductor.boundary(charIndex, performance.now()); },
+        onDone: () => { if (mine()) conductor.finish(performance.now()); },
+        // No voice on this phone: the silent performance carries on with the estimate.
+        onError: () => undefined,
+      });
+    }
+    return plan.id;
+  }
+
+  /** Stop talking now (typing, a new message, leaving); text completes, camera settles home. */
+  function interrupt() {
+    speechEngine().stop();
+    conductor.finish(performance.now());
+    setSpeaking(false);
+  }
+
+  /** The glass panel answers the camera: a small whip on whip pans and swipes. */
+  function kickPanel(shots: readonly CameraShot[]) {
+    if (reduceMotion) return;
+    const kick = shots.find((shot) => shot.move === "whip-pan" || shot.move === "swipe");
+    if (!kick) return;
+    const distance = -kick.direction * (kick.move === "swipe" ? 16 : 10);
+    panelX.value = withDelay(kick.atMs + kick.durationMs * 0.2, withSequence(
+      withTiming(distance, { duration: 150, easing: MotionEasing.out(MotionEasing.quad), reduceMotion: ReduceMotion.System }),
+      withSpring(0, { damping: 16, stiffness: 200, reduceMotion: ReduceMotion.System }),
+    ));
+  }
+
+  function toggleMute() {
+    tap();
+    const next = !mutedRef.current;
+    mutedRef.current = next;
+    setMuted(next);
+    void saveVoiceMuted(next);
+    // Muting mid-reply silences her; the words, gestures and camera keep going.
+    if (next) speechEngine().stop();
+  }
+
+  function onDraftChange(value: string) {
+    setDraft(value);
+    if (value.length > 0 && conductor.isSpeaking(performance.now())) interrupt();
+  }
 
   useEffect(() => {
     if (keyboardHeight > 0) messagesRef.current?.scrollToEnd({ animated: true });
@@ -105,6 +236,7 @@ export function AvatarRoom({
     setDraft("");
     setNotice("");
     setPending(null);
+    interrupt();
     const id = `${Date.now()}`;
     setLines((current) => [...current, { id, role: "user", text } satisfies Line].slice(-12));
     onDirectives([directiveFromSentiment(text)]);
@@ -113,8 +245,8 @@ export function AvatarRoom({
       const turn = await api.avatarTurn(cookie, text);
       const actions = parseSophiaActions(turn.actions);
       onDirectives(actions.length > 0 ? actions : [directiveFromSentiment(text)]);
-      onSpeech({ text: turn.reply, startedAt: Date.now() });
-      setLines((current) => [...current, { id: `${id}-sophia`, role: "sophia", text: turn.reply } satisfies Line].slice(-12));
+      const performanceId = perform(turn.reply, actions[0]?.emotion, parsePerformance(turn));
+      setLines((current) => [...current, { id: `${id}-sophia`, role: "sophia", text: turn.reply, performanceId } satisfies Line].slice(-12));
       if (turn.mode === "rules") {
         setNotice(turn.reason === "consent"
           ? "Cloud Sophia is off, so this reply stays on a simple reaction. What you type here can still be remembered."
@@ -123,9 +255,10 @@ export function AvatarRoom({
       await runTools(parseAvatarTools(turn.tools), text);
     } catch (error) {
       const reply = "I couldn't reach Sophia just now. I'm still here.";
-      onDirectives([directiveFromSentiment(text)]);
-      onSpeech({ text: reply, startedAt: Date.now() });
-      setLines((current) => [...current, { id: `${id}-sophia`, role: "sophia", text: reply } satisfies Line].slice(-12));
+      const fallback = directiveFromSentiment(text);
+      onDirectives([fallback]);
+      const performanceId = perform(reply, fallback.emotion, { gestures: [], camera: [] });
+      setLines((current) => [...current, { id: `${id}-sophia`, role: "sophia", text: reply, performanceId } satisfies Line].slice(-12));
       setNotice(error instanceof Error ? error.message : "Sophia could not reply.");
     } finally {
       setBusy(false);
@@ -218,7 +351,7 @@ export function AvatarRoom({
   }
 
   const tint = colors.scheme === "dark" ? "dark" : "light";
-  const status = busy ? "Thinking…" : pending || themeOffer ? "Waiting for you" : automatic ? "Moving on her own" : "Listening";
+  const status = busy ? "Thinking…" : speaking ? (muted ? "Speaking (muted)" : "Speaking") : pending || themeOffer ? "Waiting for you" : automatic ? "Moving on her own" : "Listening";
   return (
     <View pointerEvents="box-none" style={StyleSheet.absoluteFill}>
       <View pointerEvents="box-none" style={[styles.topBar, { top: chrome.topBarTop }]}>
@@ -239,6 +372,17 @@ export function AvatarRoom({
             <Text numberOfLines={1} style={styles.statusText}>{status}</Text>
           </View>
         </View>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={muted ? "Unmute Sophia's voice" : "Mute Sophia's voice"}
+          accessibilityState={{ selected: !muted }}
+          hitSlop={8}
+          onPress={toggleMute}
+          style={({ pressed }) => [styles.iconButton, styles.voiceButton, !muted && styles.voiceOn, pressed && styles.pressed]}
+        >
+          <BlurView pointerEvents="none" intensity={40} tint={tint} style={StyleSheet.absoluteFill} />
+          <Ionicons name={muted ? "volume-mute-outline" : "volume-high-outline"} size={18} color={muted ? colors.muted : colors.purple} />
+        </Pressable>
         <View style={styles.autoPill}>
           <BlurView pointerEvents="none" intensity={40} tint={tint} style={StyleSheet.absoluteFill} />
           <Text style={styles.autoLabel}>Auto</Text>
@@ -252,9 +396,9 @@ export function AvatarRoom({
           />
         </View>
       </View>
-      <View
+      <Animated.View
         onLayout={onPanelLayout}
-        style={[styles.panel, { bottom: chrome.bottom, maxHeight: chrome.maxHeight }]}
+        style={[styles.panel, { bottom: chrome.bottom, maxHeight: chrome.maxHeight }, panelMotion]}
       >
         <BlurView pointerEvents="none" intensity={50} tint={tint} style={StyleSheet.absoluteFill} />
         <View pointerEvents="none" style={styles.neonEdge} />
@@ -267,9 +411,24 @@ export function AvatarRoom({
         >
           {lines.length === 0 ? <Text style={styles.empty}>Say hello, ask her to dance, or ask for a new look for the app.</Text> : null}
           {lines.map((line) => (
-            <View key={line.id} style={[styles.bubble, line.role === "user" ? styles.mine : styles.hers]}>
-              <Text style={[styles.bubbleText, line.role === "user" && styles.mineText]}>{line.text}</Text>
-            </View>
+            <Animated.View
+              key={line.id}
+              entering={line.role === "user" ? USER_ENTER : SOPHIA_ENTER}
+              style={[styles.bubble, line.role === "user" ? styles.mine : styles.hers]}
+            >
+              {line.role === "sophia" && line.performanceId !== undefined ? (
+                <RevealText
+                  text={line.text}
+                  conductor={conductor}
+                  performanceId={line.performanceId}
+                  reduceMotion={reduceMotion}
+                  style={styles.bubbleText}
+                  glow={withAlpha(colors.purple, 0.55)}
+                />
+              ) : (
+                <Text style={[styles.bubbleText, line.role === "user" && styles.mineText]}>{line.text}</Text>
+              )}
+            </Animated.View>
           ))}
         </ScrollView>
         <ScrollView
@@ -314,7 +473,7 @@ export function AvatarRoom({
         <View style={styles.composer}>
           <TextInput
             value={draft}
-            onChangeText={setDraft}
+            onChangeText={onDraftChange}
             placeholder="Talk to Sophia"
             placeholderTextColor={colors.muted}
             selectionColor={colors.purple}
@@ -324,17 +483,28 @@ export function AvatarRoom({
             returnKeyType="send"
             onSubmitEditing={() => void send()}
           />
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Send to Sophia"
-            disabled={busy || !draft.trim()}
-            onPress={() => { tap(); void send(); }}
-            style={({ pressed }) => [styles.send, (busy || !draft.trim()) && styles.sendIdle, pressed && styles.pressed]}
-          >
-            <Ionicons name={busy ? "ellipsis-horizontal" : "arrow-up"} size={18} color={colors.mineInk} />
-          </Pressable>
+          {speaking && !draft.trim() && !busy ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Stop Sophia speaking"
+              onPress={() => { tap(); interrupt(); }}
+              style={({ pressed }) => [styles.send, styles.stop, pressed && styles.pressed]}
+            >
+              <Ionicons name="stop" size={16} color={colors.purple} />
+            </Pressable>
+          ) : (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Send to Sophia"
+              disabled={busy || !draft.trim()}
+              onPress={() => { tap(); void send(); }}
+              style={({ pressed }) => [styles.send, (busy || !draft.trim()) && styles.sendIdle, pressed && styles.pressed]}
+            >
+              <Ionicons name={busy ? "ellipsis-horizontal" : "arrow-up"} size={18} color={colors.mineInk} />
+            </Pressable>
+          )}
         </View>
-      </View>
+      </Animated.View>
     </View>
   );
 }
@@ -449,6 +619,13 @@ function makeStyles(colors: Palette) {
     },
     send: { width: 44, height: 44, borderRadius: 22, alignItems: "center", justifyContent: "center", backgroundColor: colors.mine },
     sendIdle: { opacity: 0.45 },
+    stop: {
+      backgroundColor: withAlpha(colors.purple, 0.14),
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: withAlpha(colors.purple, 0.45),
+    },
+    voiceButton: { width: 36, height: 36, borderRadius: 18 },
+    voiceOn: { borderColor: withAlpha(colors.purple, 0.45) },
     pressed: { opacity: 0.75 },
   });
 }

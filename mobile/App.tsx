@@ -49,6 +49,7 @@ import { PersonBadge } from "./src/person-badge";
 import { AvatarStage, avatarBackdropFor, preloadAvatar } from "./src/avatar-stage";
 import { DEFAULT_FILL_FRAME, type AvatarFrame } from "./src/avatar-framing";
 import { AvatarRoom } from "./src/avatar-room";
+import { sophiaConductor } from "./src/sophia-conductor";
 import { avatarActionForPage, type AvatarAction } from "./src/avatar-director";
 import type { SophiaActionDirective } from "./src/avatar-motion";
 import { SophiaMemoryScreen } from "./src/sophia-memory-screen";
@@ -243,6 +244,7 @@ const token = currentPushToken();
           speechStartedAt={avatarSpeech?.startedAt ?? null}
           frame={avatarFrame}
           backdrop={avatarBackdropFor(colors)}
+          conductor={sophiaConductor}
         />
         <AvatarRoom
           onFrame={setAvatarFrame}
@@ -250,7 +252,7 @@ const token = currentPushToken();
           automatic={avatarAutomatic}
           onAutomaticChange={setAvatarAutomatic}
           onDirectives={setAvatarDirectives}
-          onSpeech={setAvatarSpeech}
+          conductor={sophiaConductor}
           onOpenChat={openConversation}
           onExit={() => navigate("you")}
         />
