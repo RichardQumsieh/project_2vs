@@ -58,7 +58,7 @@ import { buildToolHandlers, driveTurn, runClientTools, type ToolDeps } from "./s
 import { DraftCard, MediaCard } from "./sophia-cards";
 import { chatLabel, ConfirmGate, type ConfirmRequest, type ReadableMessage } from "./sophia-client-tools";
 import type { SophiaConductor } from "./sophia-conductor";
-import { friendlyCodeMessage, friendlySophiaError } from "./sophia-errors";
+import { friendlyCodeMessage, friendlySophiaError, isRouteMissing, SERVER_OUT_OF_DATE } from "./sophia-errors";
 import { SophiaHistoryDrawer } from "./sophia-history-drawer";
 import { parsePerformance, type CameraCue, type GestureCue } from "./sophia-performance";
 import { encodeGeneratedMedia } from "./sophia-send-media";
@@ -699,6 +699,23 @@ export function AvatarRoom({
       }
     } catch (error) {
       if (token !== turnToken.current || !alive.current) return;
+      if (isRouteMissing(error)) {
+        // The phone is newer than the API: the agent routes are not there yet. Answer
+        // through the older avatar route so she still talks, and say what to update.
+        try {
+          const legacy = await api.avatarTurn(cookie, text);
+          if (token !== turnToken.current || !alive.current) return;
+          const reply = legacy.reply?.trim() || "I'm here.";
+          const actions = parseSophiaActions(legacy.actions);
+          onDirectives(actions.length > 0 ? actions : [directiveFromSentiment(text)]);
+          const performanceId = perform(reply, actions[0]?.emotion, parsePerformance(legacy));
+          setLines((current) => [...current, { id: `${id}-sophia`, role: "sophia", text: reply, performanceId } satisfies Line].slice(-MAX_LINES));
+          setNotice(SERVER_OUT_OF_DATE);
+          return;
+        } catch {
+          // Fall through to the friendly failure below, still naming the out-of-date server.
+        }
+      }
       const reply = "I couldn't reach my brain just now. I'm still here.";
       const fallback = directiveFromSentiment(text);
       onDirectives([fallback]);

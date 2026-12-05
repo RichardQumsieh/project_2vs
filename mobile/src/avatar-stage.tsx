@@ -7,7 +7,6 @@ import { AccessibilityInfo, Animated, AppState, Easing, Platform, Pressable, Sty
 import Svg, { Defs, Ellipse, LinearGradient, RadialGradient, Rect, Stop } from "react-native-svg";
 import { Renderer, THREE } from "expo-three";
 import {
-  AnimationAction,
   AnimationClip,
   AnimationMixer,
   Bone,
@@ -26,12 +25,8 @@ import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import type { AvatarAction } from "./avatar-director";
 import {
   canonicalBoneName,
-  createMotion,
-  directiveFromLegacyAction,
   speechChannel,
-  stepMotion,
   type MotionFrame,
-  type MotionState,
   type SophiaActionDirective,
 } from "./avatar-motion";
 import { decodeAvatarImage, detachGlbImageReferences, type DecodedImage } from "./avatar-textures";
@@ -42,6 +37,7 @@ import { PersonBadge } from "./person-badge";
 import type { AvatarPerson } from "../../frontend/lib/avatar/config";
 import type { StudioScene } from "../../frontend/lib/sophia/studio-scene";
 import { StudioWeather } from "./studio-weather";
+import { AvatarRuntime } from "./avatar-runtime";
 import { initialTier } from "./studio-weather-math";
 
 const MODEL_ASSET = require("../assets/avatars/companion.glb");
@@ -482,10 +478,10 @@ export function AvatarStage({
               const camera = new PerspectiveCamera(30, width / height, 0.1, 50);
               const mode = fill ? "fill" : size < 100 ? "compact" : "portrait";
               configureCamera(avatar, camera, width, height, mode, frameRef.current);
-              const baseX = avatar.position.x;
-              const baseZ = avatar.position.z;
               const rig = collectNames(avatar);
               const mouth = speechChannel(rig.bones, rig.morphs);
+              // Pose layer + gaze + locomotion; constructed after configureCamera so her base position is final.
+              const runtime = new AvatarRuntime(avatar, loaded.animations, avatarMixer);
 
               const glRenderer = new Renderer({ gl, alpha: true, antialias: false, powerPreference: "low-power" });
               renderer = glRenderer;
@@ -503,34 +499,8 @@ export function AvatarStage({
               weatherRef = weather;
               let appliedScene: StudioScene | null | undefined;
 
-              const clips = new Map(loaded.animations.map((clip) => [clip.name, clip]));
-              const actions = new Map<string, AnimationAction>();
-              for (const [name, clip] of clips) actions.set(name, avatarMixer.clipAction(clip));
-              let currentAction: AnimationAction | null = null;
-              let currentName = "";
-              function play(name: string, loop: boolean, speed: number) {
-                const clipName = clips.has(name) ? name : "Idle_9";
-                const next = actions.get(clipName);
-                if (!next) return;
-                if (clipName === currentName) {
-                  next.timeScale = speed;
-                  return;
-                }
-                next.reset();
-                next.timeScale = speed;
-                next.setLoop(loop ? THREE.LoopRepeat : THREE.LoopOnce, loop ? Infinity : 1);
-                next.clampWhenFinished = !loop;
-                next.fadeIn(0.28).play();
-                currentAction?.fadeOut(0.28);
-                currentAction = next;
-                currentName = clipName;
-              }
-
               const clock = new Clock();
-              const euler = new Euler(0, 0, 0, "YXZ");
-              const deltaQuat = new Quaternion();
-              let motion: MotionState | null = null;
-              let signature = "";
+              const cameraWorld = new Vector3();
               let lastWidth = width;
               let lastHeight = height;
               let firstFrame = true;
@@ -543,30 +513,18 @@ export function AvatarStage({
                   const delta = Math.min(clock.getDelta(), 0.05);
                   if (!activeRef.current && !firstFrame) return;
                   const now = performance.now();
-                  const activeDirectives = directivesRef.current.length > 0
-                    ? directivesRef.current
-                    : [directiveFromLegacyAction(actionRef.current)];
-                  const nextSignature = `${JSON.stringify(activeDirectives)}|${actionRef.current}`;
-                  if (!motion || nextSignature !== signature) {
-                    signature = nextSignature;
-                    motion = createMotion(activeDirectives, now, { x: motion?.positionX ?? 0, z: motion?.positionZ ?? 0 });
-                  }
                   const live = conductorRef.current?.sample(now) ?? null;
-                  const stepped = stepMotion(motion, {
-                    dt: delta,
+                  const stepped = runtime.step({
+                    delta,
                     nowMs: now,
+                    directives: directivesRef.current,
+                    legacyAction: actionRef.current,
                     speechText: speechTextRef.current,
                     speechStartedAt: speechStartedRef.current,
                     speech: live?.speaking ? { amplitude: live.amplitude, emphasis: live.emphasis } : null,
                     beats: live?.beats,
                   });
-                  motion = stepped.state;
-                  play(stepped.frame.clip, stepped.frame.loop, stepped.frame.speed);
-                  avatarMixer.update(delta);
-                  applyPose(avatar, rig.boneObjects, stepped.frame, mouth, euler, deltaQuat);
-                  avatar.position.x = baseX + stepped.frame.positionX;
-                  avatar.position.z = baseZ + stepped.frame.positionZ;
-                  avatar.rotation.y = stepped.frame.facingYaw;
+                  applyFace(avatar, rig.boneObjects, stepped, mouth);
                   const resizedWidth = Math.max(1, gl.drawingBufferWidth);
                   const resizedHeight = Math.max(1, gl.drawingBufferHeight);
                   if (resizedWidth !== lastWidth || resizedHeight !== lastHeight) {
@@ -609,6 +567,9 @@ export function AvatarStage({
                       veil.setValue(blur);
                     }
                   }
+                  // Gaze locks on the camera's final position for this frame (director moves included).
+                  camera.updateMatrixWorld(true);
+                  runtime.pose(camera.getWorldPosition(cameraWorld), delta, now);
                   if (weather) {
                     if (appliedScene !== sceneRef.current) {
                       appliedScene = sceneRef.current;
@@ -787,31 +748,19 @@ function StageOverlay({
   );
 }
 
-function applyPose(
+/** Blink and mouth channels only; bone rotations come from AvatarRuntime. */
+function applyFace(
   model: Group,
   bones: Map<string, Bone>,
   frame: MotionFrame,
   mouth: "morph" | "jaw-bone" | "head",
-  euler: Euler,
-  deltaQuat: Quaternion,
 ) {
   clearMorphs(model);
-  for (const offset of frame.offsets) {
-    const bone = bones.get(canonicalBoneName(offset.bone));
-    if (!bone) continue;
-    euler.set(offset.pitch, offset.yaw, offset.roll, "YXZ");
-    deltaQuat.setFromEuler(euler);
-    bone.quaternion.multiply(deltaQuat);
-  }
   if (frame.blink > 0) applyMorph(model, /blink|eyeclose/i, frame.blink);
   if (mouth === "morph") applyMorph(model, /jaw|mouth|viseme/i, frame.jaw);
   if (mouth === "jaw-bone") {
     const jaw = [...bones.entries()].find(([name]) => /jaw|chin/i.test(name))?.[1];
-    if (jaw) {
-      euler.set(frame.jaw * 0.35, 0, 0, "YXZ");
-      deltaQuat.setFromEuler(euler);
-      jaw.quaternion.multiply(deltaQuat);
-    }
+    if (jaw) jaw.quaternion.multiply(new Quaternion().setFromEuler(new Euler(frame.jaw * 0.35, 0, 0, "YXZ")));
   }
 }
 

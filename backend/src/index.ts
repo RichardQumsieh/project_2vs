@@ -108,6 +108,16 @@ app.setErrorHandler((error, request, reply) => {
   return reply.send(error);
 });
 
+// An unknown route gets a machine-readable code, so clients can tell "this server
+// has no such endpoint" (out of date) from "that chat was not found".
+app.setNotFoundHandler((request, reply) => {
+  request.log.warn({ method: request.method, url: request.url.split("?")[0] }, "route not found");
+  return reply.code(404).send({
+    error: "This server doesn't have that endpoint. It may be older than the app: pull the latest code, run npx prisma db push, restart.",
+    code: "route_missing",
+  });
+});
+
 app.get("/health", async (request) => ({
   ok: true,
   sophiaModelConfigured: isSophiaModelConfigured({
