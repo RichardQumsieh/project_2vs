@@ -149,3 +149,15 @@ export async function loadVoiceMuted(): Promise<boolean> {
 export async function saveVoiceMuted(muted: boolean): Promise<void> {
   await SecureStore.setItemAsync(MUTE_KEY, muted ? "1" : "0").catch(() => undefined);
 }
+
+const AUTO_SEND_KEY = "sophia.autoSend";
+
+/** Off unless the person turned it on: Sophia asks before sending anything. */
+export async function loadAutoSend(): Promise<boolean> {
+  const value = await SecureStore.getItemAsync(AUTO_SEND_KEY).catch(() => null);
+  return value === "1";
+}
+
+export async function saveAutoSend(enabled: boolean): Promise<void> {
+  await SecureStore.setItemAsync(AUTO_SEND_KEY, enabled ? "1" : "0").catch(() => undefined);
+}
