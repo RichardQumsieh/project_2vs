@@ -1,6 +1,7 @@
 import CookieManager from "@preeternal/react-native-cookie-manager";
 import * as SecureStore from "expo-secure-store";
 import { Platform } from "react-native";
+import { isMissingRoute } from "./sophia-errors";
 
 export const API_URL = (process.env.EXPO_PUBLIC_API_URL || "https://api.sophia-build.com").replace(/\/$/, "");
 export const WEB_URL = (process.env.EXPO_PUBLIC_SOPHIA_WEB_URL || "https://sophia.apps.grok.bot").replace(/\/$/, "");
@@ -90,7 +91,8 @@ export async function request<T>(path: string, options: RequestInit = {}, cookie
   await persistCookieFromHeader(response.headers.get("set-cookie"));
   if (!response.ok) {
     const message = typeof data?.error === "string" ? data.error : `Request failed (${response.status})`;
-    throw new ApiError(message, response.status, typeof data?.code === "string" ? data.code : undefined);
+    const code = typeof data?.code === "string" ? data.code : isMissingRoute(response.status, data) ? "route_missing" : undefined;
+    throw new ApiError(message, response.status, code);
   }
   return data as T;
 }
