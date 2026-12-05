@@ -45,6 +45,9 @@ import { RevealText } from "./reveal-text";
 import type { CameraShot } from "./camera-director";
 import type { SophiaConductor } from "./sophia-conductor";
 import { parsePerformance, type CameraCue, type GestureCue } from "./sophia-performance";
+import { normalizeScene, SCENE_PRESETS, type StudioScene } from "../../frontend/lib/sophia/studio-scene";
+import { ScenePanel } from "./scene-panel";
+import { sophiaAgentApi } from "./sophia-agent-api";
 import { loadVoiceMuted, saveVoiceMuted, SOPHIA_RATE, speechEngine } from "./sophia-voice";
 
 type Line = { id: string; role: "user" | "sophia"; text: string; performanceId?: number };
@@ -76,6 +79,8 @@ export function AvatarRoom({
   onOpenChat,
   onExit,
   conductor,
+  scene,
+  onSceneChange,
 }: {
   /** Reports the band left for her face between the top bar and the panel. */
   onFrame?: (frame: AvatarFrame) => void;
@@ -87,6 +92,9 @@ export function AvatarRoom({
   conductor: SophiaConductor;
   onOpenChat: (conversation: Conversation) => void;
   onExit: () => void;
+  /** Live 3D scene around her; null is the bare studio. */
+  scene: StudioScene | null;
+  onSceneChange: (scene: StudioScene | null) => void;
 }) {
   const insets = useSafeAreaInsets();
   const { height } = useWindowDimensions();
@@ -107,6 +115,7 @@ export function AvatarRoom({
   const mutedRef = useRef(false);
   const [reduceMotion, setReduceMotion] = useState(false);
   const [speaking, setSpeaking] = useState(false);
+  const [sceneEditing, setSceneEditing] = useState<StudioScene | null>(null);
   const panelX = useSharedValue(0);
   const panelMotion = useAnimatedStyle(() => ({ transform: [{ translateX: panelX.value }] }));
 
@@ -139,6 +148,37 @@ export function AvatarRoom({
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [conductor]);
+
+  // Her saved studio scene follows the account across phones.
+  useEffect(() => {
+    let live = true;
+    void sophiaAgentApi.studio(cookie).then((result) => {
+      if (live) onSceneChange(normalizeScene(result.scene));
+    }).catch(() => undefined);
+    return () => { live = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cookie]);
+
+  function openSceneEditor() {
+    tap();
+    const start = scene ?? SCENE_PRESETS["studio-clean"]!;
+    setSceneEditing(start);
+    if (!scene) onSceneChange(start);
+  }
+
+  function finishScene(next: StudioScene) {
+    setSceneEditing(null);
+    onSceneChange(next);
+    void sophiaAgentApi.saveStudio(cookie, next).then((saved) => onSceneChange(normalizeScene(saved.scene))).catch((error: unknown) => {
+      setNotice(`The scene is showing but wasn't saved: ${friendlySophiaError(error)}`);
+    });
+  }
+
+  function cancelScene() {
+    const before = sceneEditing;
+    setSceneEditing(null);
+    if (before) onSceneChange(before);
+  }
 
   // The send button turns into a stop button while she talks.
   useEffect(() => {
@@ -400,6 +440,16 @@ export function AvatarRoom({
           <BlurView pointerEvents="none" intensity={40} tint={tint} style={StyleSheet.absoluteFill} />
           <Ionicons name={muted ? "volume-mute-outline" : "volume-high-outline"} size={18} color={muted ? colors.muted : colors.purple} />
         </Pressable>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Change the studio scene"
+          hitSlop={8}
+          onPress={openSceneEditor}
+          style={({ pressed }) => [styles.iconButton, styles.voiceButton, pressed && styles.pressed]}
+        >
+          <BlurView pointerEvents="none" intensity={40} tint={tint} style={StyleSheet.absoluteFill} />
+          <Ionicons name="partly-sunny-outline" size={18} color={colors.purple} />
+        </Pressable>
         <View style={styles.autoPill}>
           <BlurView pointerEvents="none" intensity={40} tint={tint} style={StyleSheet.absoluteFill} />
           <Text style={styles.autoLabel}>Auto</Text>
@@ -533,6 +583,9 @@ export function AvatarRoom({
           )}
         </View>
       </Animated.View>
+      {sceneEditing && scene ? (
+        <ScenePanel scene={scene} onPreview={onSceneChange} onDone={finishScene} onCancel={cancelScene} bottom={chrome.bottom} />
+      ) : null}
     </View>
   );
 }

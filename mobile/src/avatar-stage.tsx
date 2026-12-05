@@ -3,7 +3,7 @@ import { Asset } from "expo-asset";
 import { File } from "expo-file-system";
 import { Ionicons } from "@expo/vector-icons";
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { AccessibilityInfo, Animated, AppState, Easing, Pressable, StyleSheet, Text, View } from "react-native";
+import { AccessibilityInfo, Animated, AppState, Easing, Platform, Pressable, StyleSheet, Text, View } from "react-native";
 import Svg, { Defs, Ellipse, LinearGradient, RadialGradient, Rect, Stop } from "react-native-svg";
 import { Renderer, THREE } from "expo-three";
 import {
@@ -40,6 +40,9 @@ import type { SophiaConductor } from "./sophia-conductor";
 import { withAlpha } from "./color";
 import { PersonBadge } from "./person-badge";
 import type { AvatarPerson } from "../../frontend/lib/avatar/config";
+import type { StudioScene } from "../../frontend/lib/sophia/studio-scene";
+import { StudioWeather } from "./studio-weather";
+import { initialTier } from "./studio-weather-math";
 
 const MODEL_ASSET = require("../assets/avatars/companion.glb");
 /**
@@ -330,6 +333,7 @@ export function AvatarStage({
   frame,
   backdrop,
   conductor,
+  studioScene = null,
 }: {
   person?: AvatarPerson | null;
   size?: number;
@@ -344,6 +348,8 @@ export function AvatarStage({
   backdrop?: AvatarBackdrop;
   /** Live voice, gesture track and camera cues for the reply being spoken. */
   conductor?: SophiaConductor;
+  /** Full-screen only: live 3D weather and lighting around her (null = bare studio). */
+  studioScene?: StudioScene | null;
 }) {
   const stop = useRef<(() => void) | null>(null);
   const conductorRef = useRef(conductor);
@@ -355,6 +361,9 @@ export function AvatarStage({
   const speechStartedRef = useRef(speechStartedAt);
   const activeRef = useRef(active);
   const frameRef = useRef<AvatarFrame>(frame ?? DEFAULT_FILL_FRAME);
+  const sceneRef = useRef<StudioScene | null>(studioScene);
+  sceneRef.current = studioScene;
+  const reduceMotionRef = useRef(false);
   const [status, setStatus] = useState<StageStatus>({ kind: "loading", phase: "model" });
   const [attempt, setAttempt] = useState(0);
   actionRef.current = action;
@@ -372,6 +381,9 @@ export function AvatarStage({
   }, [active]);
 
   useEffect(() => () => stop.current?.(), []);
+  useEffect(() => {
+    void AccessibilityInfo.isReduceMotionEnabled().then((value) => { reduceMotionRef.current = value; }).catch(() => undefined);
+  }, []);
 
   const retry = useCallback(() => {
     stop.current?.();
@@ -403,10 +415,12 @@ export function AvatarStage({
           let renderer: Renderer | null = null;
           let model: Group | null = null;
           let mixer: AnimationMixer | null = null;
+          let weatherRef: StudioWeather | null = null;
           const cleanup = () => {
             if (!alive) return;
             alive = false;
             cancelAnimationFrame(frameId);
+            weatherRef?.dispose();
             if (model) disposeAvatar(model, mixer, renderer);
             else renderer?.dispose();
           };
@@ -451,7 +465,8 @@ export function AvatarStage({
               scene.add(avatar);
               const avatarMixer = new AnimationMixer(avatar);
               mixer = avatarMixer;
-              scene.add(new THREE.HemisphereLight(0xf7f8fb, 0xc5ccd4, 0.8));
+              const hemiLight = new THREE.HemisphereLight(0xf7f8fb, 0xc5ccd4, 0.8);
+              scene.add(hemiLight);
               const keyLight = new THREE.DirectionalLight(0xffffff, 2.15);
               keyLight.position.set(1.4, 3.4, 2.6);
               scene.add(keyLight);
@@ -479,6 +494,14 @@ export function AvatarStage({
               glRenderer.outputColorSpace = THREE.SRGBColorSpace;
               glRenderer.toneMapping = THREE.ACESFilmicToneMapping;
               glRenderer.toneMappingExposure = 1.05;
+              // Weather only on the full-screen studio; the header badge stays a plain portrait.
+              const weather = fill
+                ? new StudioWeather(scene, { hemi: hemiLight, key: keyLight, fill: fillLight, rim: rimLight }, glRenderer,
+                  initialTier({ os: Platform.OS, reduceMotion: reduceMotionRef.current, androidApi: typeof Platform.Version === "number" ? Platform.Version : null }),
+                  reduceMotionRef.current)
+                : null;
+              weatherRef = weather;
+              let appliedScene: StudioScene | null | undefined;
 
               const clips = new Map(loaded.animations.map((clip) => [clip.name, clip]));
               const actions = new Map<string, AnimationAction>();
@@ -585,6 +608,13 @@ export function AvatarStage({
                       lastBlur = blur;
                       veil.setValue(blur);
                     }
+                  }
+                  if (weather) {
+                    if (appliedScene !== sceneRef.current) {
+                      appliedScene = sceneRef.current;
+                      weather.setScene(appliedScene);
+                    }
+                    weather.update(delta, camera, avatar.position);
                   }
                   glRenderer.render(scene, camera);
                   gl.endFrameEXP();

@@ -49,6 +49,7 @@ import { PersonBadge } from "./src/person-badge";
 import { AvatarStage, avatarBackdropFor, preloadAvatar } from "./src/avatar-stage";
 import { DEFAULT_FILL_FRAME, type AvatarFrame } from "./src/avatar-framing";
 import { AvatarRoom } from "./src/avatar-room";
+import type { StudioScene } from "../frontend/lib/sophia/studio-scene";
 import { sophiaConductor } from "./src/sophia-conductor";
 import { avatarActionForPage, type AvatarAction } from "./src/avatar-director";
 import type { SophiaActionDirective } from "./src/avatar-motion";
@@ -117,6 +118,7 @@ function AppContent() {
   const [avatarDirectives, setAvatarDirectives] = useState<SophiaActionDirective[]>([]);
   const [avatarSpeech, setAvatarSpeech] = useState<{ text: string; startedAt: number } | null>(null);
   const [avatarFrame, setAvatarFrame] = useState<AvatarFrame>(DEFAULT_FILL_FRAME);
+  const [studioScene, setStudioScene] = useState<StudioScene | null>(null);
   const colors = useColors();
   const chrome = useChromeTheme();
   const calmMotion = useCalmMotion();
@@ -245,6 +247,7 @@ const token = currentPushToken();
           frame={avatarFrame}
           backdrop={avatarBackdropFor(colors)}
           conductor={sophiaConductor}
+          studioScene={studioScene}
         />
         <AvatarRoom
           onFrame={setAvatarFrame}
@@ -254,6 +257,8 @@ const token = currentPushToken();
           onDirectives={setAvatarDirectives}
           conductor={sophiaConductor}
           onOpenChat={openConversation}
+          scene={studioScene}
+          onSceneChange={setStudioScene}
           onExit={() => navigate("you")}
         />
       </View>
