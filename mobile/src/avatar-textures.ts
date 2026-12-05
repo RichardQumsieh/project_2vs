@@ -1,10 +1,17 @@
 import { decode as decodeJpeg } from "jpeg-js";
 import { decode as decodePng } from "fast-png";
 
+/**
+ * Runtime texture sidecars. They ship as raw `.bin` assets on purpose: Android
+ * release builds move `.jpg`/`.png` assets into `res/drawable`, where expo-asset
+ * reports a bare resource name instead of a readable file (and AAPT may crunch
+ * the PNG). `.bin` assets land in `res/raw` untouched and are copied to a real
+ * `file://` path by `Asset.downloadAsync()`, exactly like the GLB.
+ */
 export type AvatarTextureName =
-  | "companion-albedo.jpg"
-  | "companion-normal.png"
-  | "companion-metallic-roughness.png";
+  | "companion-albedo-png.bin"
+  | "companion-normal-png.bin"
+  | "companion-metallic-roughness-png.bin";
 
 export type DecodedImage = {
   width: number;
@@ -18,35 +25,93 @@ const BIN_CHUNK = 0x004e4942;
 const GLTF_MAGIC = 0x46546c67;
 
 export function textureColorSpace(name: string): "srgb" | "linear" {
-  return name.endsWith("albedo.jpg") || name.endsWith("albedo.png") ? "srgb" : "linear";
+  return /albedo|basecolor|diffuse/i.test(name) ? "srgb" : "linear";
+}
+
+export type ImageFormat = "png" | "jpeg" | "unknown";
+
+/** Detect the container from its magic bytes so file names and extensions never matter. */
+export function sniffImageFormat(bytes: Uint8Array): ImageFormat {
+  if (bytes.length >= 8 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) return "png";
+  if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return "jpeg";
+  return "unknown";
 }
 
 export function decodeAvatarImage(name: string, bytes: Uint8Array): DecodedImage {
   const colorSpace = textureColorSpace(name);
-  if (name.endsWith(".jpg") || name.endsWith(".jpeg")) {
+  const format = sniffImageFormat(bytes);
+  if (format === "jpeg") {
     const image = decodeJpeg(bytes, { useTArray: true, formatAsRGBA: true, maxMemoryUsageInMB: 256 });
     return { width: image.width, height: image.height, rgba: image.data, colorSpace };
   }
+  if (format !== "png") {
+    throw new Error(`${name} is not a PNG or JPEG image (${bytes.length} bytes).`);
+  }
   const image = decodePng(bytes);
+  const palette = (image as { palette?: number[][] }).palette;
   return {
     width: image.width,
     height: image.height,
-    rgba: expandToRgba(image.data, image.width, image.height, image.channels),
+    rgba: palette && image.channels === 1
+      ? expandPalette(image.data, image.width, image.height, palette)
+      : expandToRgba(image.data, image.width, image.height, image.channels, image.depth),
     colorSpace,
   };
 }
 
-export function expandToRgba(data: ArrayLike<number>, width: number, height: number, channels: number): Uint8Array {
+/**
+ * Tight loops on purpose: Hermes has no JIT, so per-pixel `??` and branches on
+ * a 2048x2048 texture cost seconds on a phone.
+ */
+export function expandToRgba(data: ArrayLike<number>, width: number, height: number, channels: number, depth = 8): Uint8Array {
   const count = width * height;
-  if (channels === 4 && data.length === count * 4) return Uint8Array.from(data);
+  if (depth === 8 && channels === 4 && data.length === count * 4) {
+    return data instanceof Uint8Array ? data : Uint8Array.from(data);
+  }
+  const shift = depth === 16 ? 8 : 0;
   const rgba = new Uint8Array(count * 4);
-  for (let index = 0; index < count; index += 1) {
-    const source = index * channels;
-    const target = index * 4;
-    rgba[target] = channels > 0 ? data[source] ?? 0 : 0;
-    rgba[target + 1] = channels > 1 ? data[source + 1] ?? rgba[target] : rgba[target];
-    rgba[target + 2] = channels > 2 ? data[source + 2] ?? rgba[target] : rgba[target];
-    rgba[target + 3] = channels > 3 ? data[source + 3] ?? 255 : 255;
+  if (channels === 3) {
+    for (let index = 0, source = 0, target = 0; index < count; index += 1, source += 3, target += 4) {
+      rgba[target] = data[source] >> shift;
+      rgba[target + 1] = data[source + 1] >> shift;
+      rgba[target + 2] = data[source + 2] >> shift;
+      rgba[target + 3] = 255;
+    }
+    return rgba;
+  }
+  if (channels === 4) {
+    for (let index = 0; index < count * 4; index += 1) rgba[index] = data[index] >> shift;
+    return rgba;
+  }
+  if (channels === 2) {
+    for (let index = 0, source = 0, target = 0; index < count; index += 1, source += 2, target += 4) {
+      const grey = data[source] >> shift;
+      rgba[target] = grey;
+      rgba[target + 1] = grey;
+      rgba[target + 2] = grey;
+      rgba[target + 3] = data[source + 1] >> shift;
+    }
+    return rgba;
+  }
+  for (let index = 0, target = 0; index < count; index += 1, target += 4) {
+    const grey = (data[index] ?? 0) >> shift;
+    rgba[target] = grey;
+    rgba[target + 1] = grey;
+    rgba[target + 2] = grey;
+    rgba[target + 3] = 255;
+  }
+  return rgba;
+}
+
+export function expandPalette(data: ArrayLike<number>, width: number, height: number, palette: number[][]): Uint8Array {
+  const count = width * height;
+  const rgba = new Uint8Array(count * 4);
+  for (let index = 0, target = 0; index < count; index += 1, target += 4) {
+    const entry = palette[data[index] ?? 0] ?? [0, 0, 0, 255];
+    rgba[target] = entry[0] ?? 0;
+    rgba[target + 1] = entry[1] ?? 0;
+    rgba[target + 2] = entry[2] ?? 0;
+    rgba[target + 3] = entry[3] ?? 255;
   }
   return rgba;
 }

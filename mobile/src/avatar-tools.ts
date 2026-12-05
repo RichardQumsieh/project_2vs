@@ -76,23 +76,31 @@ export function directiveFromAvatarTool(tool: AvatarToolCall): SophiaActionDirec
   return directive ?? null;
 }
 
+/** Height of the Avatar Room top bar (back, title, Auto). */
+export const AVATAR_TOP_BAR = 48;
+/** The glass panel never takes more than this share of the screen. */
+export const AVATAR_PANEL_MAX_RATIO = 1 - FACE_CLEAR_RATIO - 0.08;
+
 export function avatarChromeFrame(input: {
   screenHeight: number;
   keyboardHeight: number;
   insetTop: number;
   insetBottom: number;
 }) {
-  const faceBottom = input.screenHeight * FACE_CLEAR_RATIO;
-  const restingBottom = Math.max(input.insetBottom, 8);
-  const keyboardBottom = input.keyboardHeight > 0 ? input.keyboardHeight + 6 : restingBottom;
-  const available = input.screenHeight - faceBottom - keyboardBottom;
-  const bottom = available >= 72 ? keyboardBottom : Math.max(restingBottom, input.screenHeight - faceBottom - 72);
+  const topBarTop = Math.max(input.insetTop, 8) + 8;
+  const topBarBottom = topBarTop + AVATAR_TOP_BAR;
+  const restingBottom = Math.max(input.insetBottom, 8) + 8;
+  const bottom = input.keyboardHeight > 0 ? input.keyboardHeight + 8 : restingBottom;
+  // Content-hugging panel: capped at 46% of the screen, and never under the top bar.
+  const roomAboveKeyboard = input.screenHeight - bottom - topBarBottom - 16;
+  const maxHeight = Math.max(120, Math.min(input.screenHeight * AVATAR_PANEL_MAX_RATIO, roomAboveKeyboard));
   return {
-    top: faceBottom,
+    topBarTop,
+    topBarBottom,
     bottom,
-    backTop: Math.max(input.insetTop, 8),
-    coversFace: faceBottom > input.screenHeight * FACE_CLEAR_RATIO + 0.5,
-    inputAboveKeyboard: bottom + 1 >= keyboardBottom,
+    maxHeight,
+    coversFace: input.keyboardHeight === 0 && bottom + maxHeight > input.screenHeight * (1 - FACE_CLEAR_RATIO) + 0.5,
+    inputAboveKeyboard: bottom >= input.keyboardHeight,
   };
 }
 

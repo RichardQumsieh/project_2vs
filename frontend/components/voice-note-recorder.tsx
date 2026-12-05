@@ -118,7 +118,10 @@ export function VoiceNoteRecorder({
         stream.getTracks().forEach((track) => track.stop());
         streamRef.current = null;
         recorderRef.current = null;
-        if (mountedRef.current) setRecording(false);
+        if (mountedRef.current) {
+          setRecording(false);
+          setElapsedSeconds(0);
+        }
         if (discardRef.current) {
           discardRef.current = false;
           callbacksRef.current.onRecordingChange(false);
@@ -206,14 +209,14 @@ export function VoiceNoteRecorder({
     <div className="flex shrink-0 items-center gap-1">
       {recording ? (
         <>
-          <span role="status" aria-live="polite" className="min-w-[3rem] text-center text-xs tabular-nums text-red-300">
+          <span role="status" aria-live="polite" className="min-w-[3rem] text-center text-xs tabular-nums text-[var(--accent)]">
             {formatDuration(elapsedSeconds)}
           </span>
           <Button
             type="button"
             variant="ghost"
             size="icon"
-            className="size-9 shrink-0 text-red-300 hover:bg-red-400/10 sm:size-10"
+            className="size-9 shrink-0 text-[var(--accent)] hover:bg-[rgba(var(--accent-rgb),0.12)] sm:size-10"
             aria-label="Stop and transcribe voice note"
             onClick={() => stopRecording()}
           >

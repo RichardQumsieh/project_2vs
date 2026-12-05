@@ -45,9 +45,9 @@ import { applyMention, memberLabel, mentionQuery, mentionSuggestions, type Menti
 import { sendGroupTyping } from "../../frontend/lib/group-typing-client";
 import { encodeMultiQuote } from "./reply-selection";
 import { readGeneratedTheme } from "./generated-theme-store";
-import { useChromeTheme } from "./theme";
+import { isDarkColor, withAlpha } from "./color";
+import { useChromeTheme, useColors, useThemedStyles, type Palette } from "./theme";
 import { NativeVoiceRecorder, VoiceRecordingBar, type RecordedVoiceNote } from "./voice-recorder";
-import { C } from "./ui";
 
 const COMPOSER_EMOJIS = [
   "😀", "😃", "😄", "😁", "😅", "😂", "🙂", "😉",
@@ -90,6 +90,9 @@ export function NativeMediaComposer({
   members = [],
   conversationType = "DIRECT",
 }: Props) {
+  const colors = useColors();
+  const styles = useThemedStyles(makeStyles);
+  const sendInk = isDarkColor(colors.purple) ? "#FFFFFF" : "#071018";
   const [draft, setDraft] = useState("");
   const [caret, setCaret] = useState(0);
   useEffect(() => {
@@ -509,7 +512,7 @@ export function NativeMediaComposer({
                 {message.fromMe ? "You" : "Member"} · {messagePreviewText(message.plaintext)}
               </Text>
               <Pressable accessibilityRole="button" accessibilityLabel="Remove quoted message" onPress={() => onRemoveReply(message.id)} style={styles.removeBtn}>
-                <Ionicons name="close" size={16} color={C.muted} />
+                <Ionicons name="close" size={16} color={colors.muted} />
               </Pressable>
             </View>
           ))}
@@ -540,7 +543,7 @@ export function NativeMediaComposer({
             </Pressable>
           ) : null}
           <Pressable accessibilityRole="button" accessibilityLabel="Remove attachment" disabled={busy} onPress={clearAttachments} style={styles.removeBtn}>
-            <Ionicons name="close" size={16} color={C.muted} />
+            <Ionicons name="close" size={16} color={colors.muted} />
           </Pressable>
         </View>
       ) : null}
@@ -587,7 +590,7 @@ export function NativeMediaComposer({
           }}
           style={[styles.iconBtn, (busy || hasAttachment) && styles.disabled]}
         >
-          <Ionicons name="attach" size={20} color={C.muted} />
+          <Ionicons name="attach" size={20} color={colors.muted} />
         </Pressable>
         {canSend ? null : (
           <Animated.View entering={ZoomIn.duration(160)} exiting={ZoomOut.duration(120)}>
@@ -610,7 +613,7 @@ export function NativeMediaComposer({
           }}
           style={[styles.iconBtn, (!joined || sending) && styles.disabled]}
         >
-          <Ionicons name="happy-outline" size={20} color={C.muted} />
+          <Ionicons name="happy-outline" size={20} color={colors.muted} />
         </Pressable>
         {conversationType === "GROUP" && (() => {
           const query = mentionQuery(draft, caret || draft.length);
@@ -652,7 +655,7 @@ export function NativeMediaComposer({
                 ? `Reply to ${selectedReplyIds.length}…`
                 : placeholder
           }
-          placeholderTextColor={glass ? "#C5D0EA" : C.faint}
+          placeholderTextColor={glass ? "#C5D0EA" : colors.muted}
           multiline
           maxLength={8000}
           editable={!sending && joined}
@@ -672,7 +675,7 @@ export function NativeMediaComposer({
               }}
               style={[styles.sendButton, busy && styles.sendDisabled]}
             >
-              {sending ? <ActivityIndicator color="#071018" size="small" /> : <Ionicons name="arrow-up" size={20} color="#071018" />}
+              {sending ? <ActivityIndicator color={sendInk} size="small" /> : <Ionicons name="arrow-up" size={20} color={sendInk} />}
             </Pressable>
           </Animated.View>
         ) : null}
@@ -703,7 +706,7 @@ export function NativeMediaComposer({
       ) : null}
 
       <View style={styles.footer}>
-        <Ionicons name="lock-closed" size={12} color={C.green} />
+        <Ionicons name="lock-closed" size={12} color={colors.green} />
         <Text style={styles.footerText}>{t("endToEnd")}</Text>
         <Text style={styles.charCount}>{draft.length}/8000</Text>
       </View>
@@ -728,12 +731,14 @@ export function NativeMediaComposer({
   );
 }
 
-const styles = StyleSheet.create({
+function makeStyles(C: Palette) {
+  return StyleSheet.create({
   wrap: {
     paddingTop: 9,
     paddingHorizontal: 12,
     paddingBottom: 9,
-    backgroundColor: C.paper,
+    // Same surface as the app header, so the bar and header read as one chrome.
+    backgroundColor: C.bg,
     borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: C.line,
     gap: 8,
@@ -755,7 +760,7 @@ const styles = StyleSheet.create({
   },
   chipActive: { backgroundColor: C.purple, borderColor: C.purple },
   chipText: { color: C.ink, fontSize: 12, fontWeight: "600" },
-  chipTextActive: { color: "#FFFFFF" },
+  chipTextActive: { color: C.mineInk },
   quoteStack: { gap: 6 },
   quoteCard: {
     minHeight: 40,
@@ -774,7 +779,7 @@ const styles = StyleSheet.create({
   replyBanner: {
     borderRadius: 14,
     borderWidth: 1,
-    borderColor: "#D7CBF0",
+    borderColor: withAlpha(C.purple, 0.3),
     backgroundColor: C.lilac,
     paddingHorizontal: 12,
     paddingVertical: 10,
@@ -842,12 +847,12 @@ const styles = StyleSheet.create({
     width: 44,
     height: 44,
     borderRadius: 15,
-    backgroundColor: "#67E8F9",
+    backgroundColor: C.purple,
     alignItems: "center",
     justifyContent: "center",
     borderWidth: 1,
-    borderColor: "rgba(255,255,255,0.45)",
-    shadowColor: "#22D3EE",
+    borderColor: withAlpha("#FFFFFF", 0.35),
+    shadowColor: C.purple,
     shadowOpacity: 0.55,
     shadowRadius: 12,
     shadowOffset: { width: 0, height: 0 },
@@ -864,12 +869,13 @@ const styles = StyleSheet.create({
   footerText: { color: C.muted, fontSize: 10 },
   charCount: { color: C.faint, fontSize: 10, marginStart: "auto" },
   status: { color: C.muted, fontSize: 11, textAlign: "center" },
-  error: { color: "#B42318", fontSize: 12, textAlign: "center" },
+  error: { color: C.red, fontSize: 12, textAlign: "center" },
   mentions: { maxHeight: 160, borderRadius: 14, borderWidth: 1, borderColor: C.line, backgroundColor: C.paper, overflow: "hidden" },
   mentionRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 12, paddingVertical: 10, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: C.line },
   mentionName: { color: C.ink, fontSize: 14, fontWeight: "600" },
   mentionUser: { color: C.muted, fontSize: 12 },
 });
+}
 
 type SheetAction = {
   icon: React.ComponentProps<typeof Ionicons>["name"];
