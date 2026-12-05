@@ -435,9 +435,10 @@ export async function sophiaChatRoutes(app: FastifyInstance, opts: SophiaChatRou
       executeServerTool: serverToolExecutor(session, state, log),
     };
     const result = await runAgentLoop(messages, deps, input.priorEvents);
-    const lastSeq = await append(conversationId, session.sub, conversation.lastSeq, result.appended);
+    const startSeq = conversation.lastSeq;
+    const lastSeq = await append(conversationId, session.sub, startSeq, result.appended);
     let title = conversationView({ ...conversation, lastSeq }).title;
-    if (result.final?.title && conversation.lastSeq <= 2) {
+    if (result.final?.title && startSeq <= 2) {
       title = result.final.title;
       await db.sophiaConversation.update({ where: { id: conversationId }, data: { titleCiphertext: enc(title) } });
     }
