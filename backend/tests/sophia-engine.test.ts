@@ -367,9 +367,9 @@ describe("avatar route never 500s on a missing table", () => {
 });
 
 describe("diagnostics", () => {
-  const fullTables = ["SophiaMemory", "CloudSophiaConsent", "SophiaAgentPreference", "ThemeRecord", "NotificationPreference", "NotificationState"];
+  const fullTables = ["SophiaMemory", "CloudSophiaConsent", "SophiaConversation", "SophiaMessage", "SophiaMedia", "SophiaStudioState", "SophiaAgentPreference", "ThemeRecord", "NotificationPreference", "NotificationState"];
   const delegates = {
-    sophiaMemory: {}, cloudSophiaConsent: {}, sophiaAgentPreference: {}, themeRecord: {}, notificationPreference: {}, notificationState: {},
+    sophiaMemory: {}, cloudSophiaConsent: {}, sophiaConversation: {}, sophiaMessage: {}, sophiaMedia: {}, sophiaStudioState: {}, sophiaAgentPreference: {}, themeRecord: {}, notificationPreference: {}, notificationState: {},
   };
 
   it("is clean when the key, tables and live ping are fine, and caches the ping for 60s", async () => {

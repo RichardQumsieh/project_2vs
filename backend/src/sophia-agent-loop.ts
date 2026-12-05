@@ -63,6 +63,8 @@ export type LoopResult = {
   effects: ClientEffect[];
   events: ToolEvent[];
   steps: number;
+  /** Set when the model call itself failed; the reply then says so honestly. */
+  failure?: unknown;
 };
 
 export function toolResultContent(outcome: ToolOutcome) {
@@ -130,7 +132,26 @@ export async function runAgentLoop(messages: ChatMessage[], deps: LoopDeps, prio
 
   while (steps < maxSteps) {
     steps += 1;
-    const step = await deps.complete(working, deps.tools);
+    let step: ModelStep;
+    try {
+      step = await deps.complete(working, deps.tools);
+    } catch (error) {
+      const did = [...priorEvents, ...events].filter((event) => event.ok).map((event) => event.summary);
+      const reply = did.length > 0
+        ? `I lost my connection partway through. What did get done: ${did.slice(-3).join("; ")}.`
+        : "I couldn't reach my brain just now, so nothing was changed. Try me again in a moment.";
+      appended.push({ role: "assistant", content: reply });
+      return {
+        appended,
+        status: "final",
+        final: { reply, actions: [], performance: { gestures: [], camera: [] }, memory: [], title: null },
+        pending: [],
+        effects,
+        events,
+        steps,
+        failure: error,
+      };
+    }
     if (step.toolCalls.length === 0) {
       const final = parseFinal(step.text);
       const missing = unbackedClaim(final.reply, [...priorEvents, ...events]);

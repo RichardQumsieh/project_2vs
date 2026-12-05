@@ -17,6 +17,10 @@ import {
 export const SOPHIA_TABLES = [
   { table: "SophiaMemory", delegate: "sophiaMemory", purpose: "what Sophia remembers about you" },
   { table: "CloudSophiaConsent", delegate: "cloudSophiaConsent", purpose: "the cloud Sophia opt-in" },
+  { table: "SophiaConversation", delegate: "sophiaConversation", purpose: "saved Sophia chats" },
+  { table: "SophiaMessage", delegate: "sophiaMessage", purpose: "Sophia chat history" },
+  { table: "SophiaMedia", delegate: "sophiaMedia", purpose: "images and videos Sophia made" },
+  { table: "SophiaStudioState", delegate: "sophiaStudioState", purpose: "the Avatar Studio scene" },
   { table: "SophiaAgentPreference", delegate: "sophiaAgentPreference", purpose: "agent settings" },
   { table: "ThemeRecord", delegate: "themeRecord", purpose: "saved themes" },
   { table: "NotificationPreference", delegate: "notificationPreference", purpose: "notification settings" },
