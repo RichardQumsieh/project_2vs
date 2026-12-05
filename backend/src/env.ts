@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { cleanApiKey } from "./sophia-errors.js";
 import { parseDailyBriefEnabled } from "./daily-brief-flag.js";
 import { parseGroupE2eeEnabled } from "./group-e2ee-flag.js";
 import { parseSafetyNumbersEnabled } from "./safety-numbers.js";
@@ -121,14 +122,29 @@ const envSchema = z.object({
     z.boolean(),
   ),
   /** Hosted Sophia model. Both key and HTTPS base URL are required before any call. */
-  SOPHIA_MODEL_API_KEY: optionalEnvironmentValue,
+  // Trimmed, unquoted, and stripped of a pasted "Bearer " so a stray space or
+  // Windows line ending in .env cannot break the Authorization header.
+  SOPHIA_MODEL_API_KEY: z.preprocess(
+    (value) => typeof value === "string" ? cleanApiKey(value) : value,
+    z.string().min(1).optional(),
+  ),
   SOPHIA_MODEL_BASE_URL: z.preprocess(
-    (value) => value === undefined || value === "" ? "https://api.x.ai/v1" : value,
+    (value) => typeof value !== "string" || value.trim() === "" ? "https://api.x.ai/v1" : value.trim().replace(/^["']+|["']+$/g, ""),
     z.string().url(),
   ),
   SOPHIA_MODEL_NAME: z.preprocess(
-    (value) => value === undefined || value === "" ? "grok-4.7" : value,
+    (value) => typeof value !== "string" || value.trim() === "" ? "grok-4.7" : value.trim().replace(/^["']+|["']+$/g, ""),
     z.string().min(1),
+  ),
+  /** Grok 4.3+ thinks at "high" by default, which is slow. low keeps replies quick. off sends nothing. */
+  SOPHIA_MODEL_REASONING_EFFORT: z.preprocess(
+    (value) => typeof value !== "string" || value.trim() === "" ? "low" : value.trim().toLowerCase(),
+    z.enum(["low", "medium", "high", "xhigh", "off"]).catch("low"),
+  ),
+  /** In production the diagnostics URL needs a signed-in session unless this is "true". */
+  SOPHIA_DIAGNOSTICS_PUBLIC: z.preprocess(
+    (value) => value === "true",
+    z.boolean(),
   ),
   SAFE_BROWSING_API_KEY: optionalEnvironmentValue,
   TURN_URLS: optionalEnvironmentValue,

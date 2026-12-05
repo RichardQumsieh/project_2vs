@@ -34,6 +34,7 @@ function noticeKey(notice: string | null): MessageKey | null {
   if (notice === "model_not_found") return "themes.notice.model_not_found";
   if (notice === "model_invalid") return "themes.notice.model_invalid";
   if (notice === "model_unavailable") return "themes.notice.model_unavailable";
+  if (notice === "model_credits") return "themes.notice.model_credits";
   return null;
 }
 
