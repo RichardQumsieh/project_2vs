@@ -68,7 +68,7 @@ type Props = {
   onRemoveReply: (messageId: string) => void;
   onToggleReply: (messageId: string) => void;
   onSelectingChange: (selecting: boolean) => void;
-  onSendPlaintext: (plaintext: string) => Promise<void>;
+  onSendPlaintext: (plaintext: string) => Promise<unknown>;
   seed?: string | null;
   members?: readonly (MentionMember & { userId: string })[];
   conversationType?: "DIRECT" | "GROUP";

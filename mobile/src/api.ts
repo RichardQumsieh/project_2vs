@@ -96,6 +96,12 @@ export async function request<T>(path: string, options: RequestInit = {}, cookie
 }
 
 /** Authenticated binary download (Sophia's generated media). Bytes stay on the device. */
+/** Headers for authenticated media loads (expo-image / expo-video sources). */
+export function authHeaders(cookie?: string | null): Record<string, string> {
+  const session = cookie ?? activeApiCookie;
+  return { Origin: REQUEST_ORIGIN, ...(session ? { Cookie: `${COOKIE_NAME}=${session}` } : {}) };
+}
+
 export async function requestBytes(path: string, cookie?: string | null): Promise<{ bytes: Uint8Array; mime: string }> {
   let response: Response;
   try {
