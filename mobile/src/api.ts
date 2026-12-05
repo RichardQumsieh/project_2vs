@@ -95,6 +95,28 @@ export async function request<T>(path: string, options: RequestInit = {}, cookie
   return data as T;
 }
 
+/** Authenticated binary download (Sophia's generated media). Bytes stay on the device. */
+export async function requestBytes(path: string, cookie?: string | null): Promise<{ bytes: Uint8Array; mime: string }> {
+  let response: Response;
+  try {
+    response = await fetch(`${API_URL}${path}`, {
+      headers: {
+        Origin: REQUEST_ORIGIN,
+        ...((cookie ?? activeApiCookie) ? { Cookie: `${COOKIE_NAME}=${cookie ?? activeApiCookie}` } : {}),
+      },
+    });
+  } catch {
+    throw new ApiError(`Can’t reach Sophia at ${new URL(API_URL).host}. Check your connection and try again.`, 0);
+  }
+  if (!response.ok) {
+    let message = `Download failed (${response.status})`;
+    try { const data = await response.json() as { error?: string }; if (data?.error) message = data.error; } catch { /* keep */ }
+    throw new ApiError(message, response.status);
+  }
+  const bytes = new Uint8Array(await response.arrayBuffer());
+  return { bytes, mime: response.headers.get("content-type")?.split(";")[0]?.trim() || "application/octet-stream" };
+}
+
 export type User = {
   id: string;
   username: string;
