@@ -8,6 +8,12 @@ export const SOPHIA_CLIPS = [
 ] as const;
 export const LOOK_TARGETS = ["user", "camera", "away", "down"] as const;
 
+/**
+ * Where her face points. "camera" keeps her eyes on the person; "think" adds
+ * short glances up-and-aside and back; "down" lowers the gaze a little.
+ */
+export type GazeMode = "camera" | "down" | "think" | "away";
+
 export type SophiaEmotion = (typeof SOPHIA_EMOTIONS)[number];
 export type SophiaGesture = (typeof SOPHIA_GESTURES)[number];
 export type SophiaClip = (typeof SOPHIA_CLIPS)[number];
@@ -30,6 +36,15 @@ export type SophiaActionDirective = {
   procedural: ProceduralRequest[];
 };
 
+/**
+ * Additive rotation for one bone, in radians, in *character space* (the pose
+ * layer maps it into the bone's own axes through the rest pose):
+ *  pitch: about her left-right axis. + bends forward / looks down; for an arm,
+ *         − raises it forward.
+ *  yaw:   about the vertical. + turns toward her left; for a hanging limb, twist.
+ *  roll:  about the forward axis. + tilts toward her right; − lifts her right
+ *         arm out sideways, + lifts her left arm.
+ */
 export type BoneOffset = {
   bone: string;
   pitch: number;
@@ -61,6 +76,14 @@ export type MotionFrame = {
   jaw: number;
   speaking: boolean;
   ignoredProcedural: string[];
+  /** Where the face aims this frame. */
+  gaze: GazeMode;
+  /** Travelling to moveTo this frame. */
+  moving: boolean;
+  /** Walking backwards (keeps facing the camera). */
+  backward: boolean;
+  /** Stationary "presence" clip: the stage keeps her body squared to the camera. */
+  facesCamera: boolean;
 };
 
 /** A timed gesture from the performance track, already placed on the speech clock. */
@@ -100,7 +123,8 @@ const CLIP_LIBRARY: Record<SophiaClip, { name: string; loop: boolean }> = {
   jump: { name: "Regular_Jump", loop: false },
   hop: { name: "happy_jump_m", loop: false },
   talk: { name: "Talk_with_Hands_Open", loop: true },
-  think: { name: "Confused_Scratch", loop: false },
+  // Thinking is idle + hand-to-chin + glances (pose layer); the old head-scratch clip put a hand on top of her head.
+  think: { name: "Idle_9", loop: true },
   breathe: { name: "Long_Breathe_and_Look_Around", loop: true },
   sit: { name: "Stand_to_Sit_Transition_M", loop: false },
   stand: { name: "Sit_to_Stand_Transition_M", loop: false },
@@ -111,6 +135,18 @@ const CLIP_LIBRARY: Record<SophiaClip, { name: string; loop: boolean }> = {
 const RAW_CLIP_NAMES = new Map(Object.values(CLIP_LIBRARY).map((clip) => [clip.name, clip]));
 const ONE_SHOT_HOLD_MS = 2600;
 const MOVE_LIMIT = 0.55;
+/**
+ * Ground speed (m/s, 1.75 m avatar) each locomotion clip covers at timeScale 1,
+ * measured from the stance foot in the shipped GLB. Matching speed to stride
+ * keeps the feet planted instead of skating.
+ */
+export const STRIDE_SPEED: Record<"walk" | "walkBack" | "run", number> = {
+  walk: 1.36,
+  walkBack: 1.17,
+  run: 4.0,
+};
+/** Clips where she should stay squared to the camera even if the clip turns her hips. */
+const PRESENCE_CLIPS = new Set<SophiaClip>(["idle", "listen", "talk", "think", "breathe", "sad", "wave"]);
 const extraProcedural = new Map<string, ProceduralHandler>();
 
 /**
@@ -121,6 +157,7 @@ const extraProcedural = new Map<string, ProceduralHandler>();
 export const BONES = {
   head: "mixamorigHead",
   neck: "mixamorigNeck",
+  spine0: "mixamorigSpine",
   spine: "mixamorigSpine1",
   spine2: "mixamorigSpine2",
   hips: "mixamorigHips",
@@ -233,8 +270,17 @@ export function normalizeDirective(input: Record<string, unknown> | Partial<Soph
   };
 }
 
+const LOCOMOTION = new Set<SophiaClip>(["walk", "walkBack", "run"]);
+
 export function createMotion(directives: SophiaActionDirective[], nowMs: number, position = { x: 0, z: 0 }): MotionState {
   const queue = directives.length > 0 ? directives.map((item) => ({ ...item, procedural: [...item.procedural] })) : [directiveFromLegacyAction("idle")];
+  for (const item of queue) {
+    // "walk" with nowhere to go: a short stroll across the stage instead of walking on the spot.
+    if (LOCOMOTION.has(item.clip) && !item.moveTo) {
+      const side = position.x > 0.05 ? -1 : 1;
+      item.moveTo = { x: side * 0.32, z: item.clip === "walkBack" ? -0.3 : 0.08 };
+    }
+  }
   return {
     queue,
     startedMs: nowMs,
@@ -270,13 +316,26 @@ export function stepMotion(state: MotionState, input: {
   let positionX = state.positionX;
   let positionZ = state.positionZ;
   let moving = false;
+  let backward = false;
+  let travelYaw = 0;
+  let locomotion: "walk" | "walkBack" | "run" = "walk";
+  let strideScale = 1;
   if (current.moveTo) {
     const dx = current.moveTo.x - positionX;
     const dz = current.moveTo.z - positionZ;
     const distance = Math.hypot(dx, dz);
     if (distance > 0.04) {
       moving = true;
-      const step = Math.min(distance, (0.35 + current.intensity * 0.45) * Math.max(0, input.dt));
+      travelYaw = Math.atan2(dx, dz);
+      // Stepping away from the camera: walk backwards so she keeps facing the person.
+      backward = dz < 0 && Math.abs(dz) > Math.abs(dx) * 0.7;
+      locomotion = backward ? "walkBack" : current.intensity > 0.8 ? "run" : "walk";
+      strideScale = locomotion === "run" ? 0.55 : 0.72 + current.intensity * 0.2;
+      // Ease in/out over the last few centimetres so she does not stop dead mid-stride.
+      const arrive = Math.min(1, distance / 0.12);
+      const speed = STRIDE_SPEED[locomotion] * strideScale * (0.45 + 0.55 * arrive);
+      const step = Math.min(distance, speed * Math.max(0, input.dt));
+      strideScale *= 0.45 + 0.55 * arrive;
       positionX += (dx / distance) * step;
       positionZ += (dz / distance) * step;
     }
@@ -291,7 +350,9 @@ export function stepMotion(state: MotionState, input: {
   const armBeat = beats.some((beat) => ARM_GESTURES.has(beat.gesture));
   const performance = new Set<SophiaClip>(["dance", "jump", "hop", "run", "walk", "walkBack", "sit", "stand", "sad", "wave"]);
   let clip = current.clip;
-  if (moving) clip = current.intensity > 0.8 ? "run" : "walk";
+  if (moving) clip = locomotion;
+  // Arrived: settle into idle rather than walking on the spot.
+  else if (LOCOMOTION.has(clip)) clip = "idle";
   // Arm gestures read cleanly on the calm idle base; the talk clip would fight them.
   else if (speaking && !performance.has(current.clip)) clip = armBeat ? "idle" : "talk";
   else if (!currentInfo.loop && input.nowMs - startedMs > ONE_SHOT_HOLD_MS) clip = "idle";
@@ -303,9 +364,10 @@ export function stepMotion(state: MotionState, input: {
     nextBlinkMs = input.nowMs + 2800 + (Math.floor(input.nowMs / 100) % 17) * 120;
   }
   const blink = input.nowMs < blinkUntilMs ? 1 : 0;
-  const facingYaw = moving && current.moveTo
-    ? Math.atan2(current.moveTo.x - positionX, current.moveTo.z - positionZ)
-    : 0;
+  const facingYaw = moving ? travelYaw : 0;
+  const gaze: GazeMode = current.lookAt === "away"
+    ? "think"
+    : clip === "think" || current.emotion === "thinking" ? "think" : current.lookAt === "down" ? "down" : "camera";
   const gestureScale = performance.has(clip) ? 0.25 : 1;
   const offsets = composeOffsets({
     nowMs: input.nowMs,
@@ -334,7 +396,7 @@ export function stepMotion(state: MotionState, input: {
     frame: {
       clip: playback.name,
       loop: playback.loop,
-      speed: 0.82 + current.intensity * 0.5,
+      speed: moving ? strideScale : 0.82 + current.intensity * 0.5,
       fadeSeconds: 0.28,
       positionX,
       positionZ,
@@ -344,6 +406,10 @@ export function stepMotion(state: MotionState, input: {
       jaw,
       speaking,
       ignoredProcedural: ignoredProcedural(current),
+      gaze,
+      moving,
+      backward,
+      facesCamera: !moving && PRESENCE_CLIPS.has(clip),
     },
   };
 }
@@ -362,16 +428,17 @@ function composeOffsets(input: {
   beatScale?: number;
 }): BoneOffset[] {
   const offsets: BoneOffset[] = [];
-  const breath = Math.sin(input.nowMs / 900) * (0.02 + input.intensity * 0.012);
-  offsets.push({ bone: BONES.spine, pitch: breath, yaw: 0, roll: 0 });
-  offsets.push({ bone: BONES.spine2, pitch: breath * 0.6, yaw: 0, roll: 0 });
+  // Breathing: a few millimetres of chest rise. Safe now that the pose layer resets every frame.
+  const breath = Math.sin(input.nowMs / 900) * (0.012 + input.intensity * 0.006);
+  offsets.push({ bone: BONES.spine, pitch: -breath, yaw: 0, roll: 0 });
+  offsets.push({ bone: BONES.spine2, pitch: -breath * 0.6, yaw: 0, roll: 0 });
+  offsets.push({ bone: BONES.leftShoulder, pitch: 0, yaw: 0, roll: breath * 0.5 });
+  offsets.push({ bone: BONES.rightShoulder, pitch: 0, yaw: 0, roll: -breath * 0.5 });
   if (input.clip === "idle" || input.clip === "listen" || input.clip === "breathe") {
-    offsets.push({ bone: BONES.hips, pitch: 0, yaw: Math.sin(input.nowMs / 1400) * 0.015, roll: 0 });
-    offsets.push({ bone: BONES.head, pitch: Math.sin(input.nowMs / 1700) * 0.012, yaw: Math.sin(input.nowMs / 2100) * 0.018, roll: 0 });
+    // Slow weight shift; the gaze layer keeps her face on the camera through it.
+    offsets.push({ bone: BONES.hips, pitch: 0, yaw: 0, roll: Math.sin(input.nowMs / 2300) * 0.012 });
   }
-  const look = lookOffsets(input.lookAt, input.intensity);
-  const headGesture = input.directive.gesture === "nod" || input.directive.gesture === "shake";
-  if (!headGesture) offsets.push(look);
+  // Gaze (camera / down / think glances) lives in the pose layer, not here.
   const elapsedMs = Math.max(0, input.nowMs - input.startedMs);
   if (input.directive.gesture !== "none") {
     offsets.push(...gestureOffsets(input.directive.gesture, {
@@ -392,6 +459,18 @@ function composeOffsets(input: {
       phase: Math.min(1, elapsedMs / durationMs),
     }));
   }
+  const armBeat = (input.beats ?? []).some((beat) => ARM_GESTURES.has(beat.gesture));
+  if (input.clip === "think" && !armBeat) {
+    // Held hand-to-chin while she thinks; eases in over ~0.7 s.
+    const ramp = Math.min(1, elapsedMs / 700);
+    const hold = ramp * ramp * (3 - 2 * ramp);
+    offsets.push(...performanceProcedural.think!({
+      elapsedMs,
+      durationMs: 1,
+      intensity: 0.85 * hold,
+      phase: 0.46 + 0.12 * Math.sin(input.nowMs / 650),
+    }));
+  }
   for (const beat of input.beats ?? []) {
     const handler = resolveBeat(beat.gesture);
     if (!handler) continue;
@@ -403,27 +482,17 @@ function composeOffsets(input: {
       count: beat.count,
     }));
   }
-  if (input.jaw > 0) {
-    // No jaw bone or visemes on this rig: speech reads through the head and neck.
-    offsets.push({ bone: BONES.headFront, pitch: input.jaw * 0.1, yaw: 0, roll: 0 });
-    offsets.push({ bone: BONES.neck, pitch: input.jaw * 0.03, yaw: 0, roll: 0 });
-  }
   if (input.speaking) {
-    // Conversational head life: slow sway plus a small nod on stressed words.
-    const sway = Math.sin(input.nowMs / 820) * 0.035 + Math.sin(input.nowMs / 1930) * 0.02;
-    const tilt = Math.sin(input.nowMs / 1370) * 0.025;
-    const beat = (input.emphasis ?? 0) * 0.09;
-    offsets.push({ bone: BONES.head, pitch: beat + input.jaw * 0.025, yaw: sway, roll: tilt });
-    offsets.push({ bone: BONES.neck, pitch: beat * 0.4, yaw: sway * 0.4, roll: 0 });
-    offsets.push({ bone: BONES.spine2, pitch: beat * 0.15, yaw: sway * 0.2, roll: 0 });
+    // No jaw bone or visemes on this rig: speech reads through small head motion
+    // layered on top of the camera gaze (a few degrees, so eye contact holds).
+    const sway = Math.sin(input.nowMs / 820) * 0.03 + Math.sin(input.nowMs / 1930) * 0.015;
+    const tilt = Math.sin(input.nowMs / 1370) * 0.03;
+    const beat = (input.emphasis ?? 0) * 0.07;
+    offsets.push({ bone: BONES.head, pitch: beat + input.jaw * 0.035, yaw: sway, roll: tilt });
+    offsets.push({ bone: BONES.neck, pitch: beat * 0.3, yaw: 0, roll: 0 });
+    offsets.push({ bone: BONES.spine2, pitch: beat * 0.12, yaw: sway * 0.2, roll: 0 });
   }
   return foldOffsets(offsets);
-}
-
-function lookOffsets(target: LookTarget, intensity: number): BoneOffset {
-  if (target === "away") return { bone: BONES.head, pitch: 0, yaw: 0.38 * (0.6 + intensity), roll: 0 };
-  if (target === "down") return { bone: BONES.head, pitch: 0.2 * (0.6 + intensity), yaw: 0, roll: 0 };
-  return { bone: BONES.head, pitch: -0.05, yaw: 0, roll: 0 };
 }
 
 function gestureOffsets(gesture: SophiaGesture, context: ProceduralContext): BoneOffset[] {
@@ -431,35 +500,52 @@ function gestureOffsets(gesture: SophiaGesture, context: ProceduralContext): Bon
   return builtinProcedural[gesture](context);
 }
 
+/*
+ * Gestures in character space (see BoneOffset). Signs, checked against the GLB
+ * in avatar-presence.test.ts:
+ *  - upper arm: pitch − raises it forward, roll − lifts the right arm out to the
+ *    side, roll + lifts the left arm; forearm pitch − bends the elbow.
+ *  - head: pitch + nods down, yaw + turns to her left.
+ * Only wave and celebrate lift a hand above the head, and both ease back down.
+ */
 const builtinProcedural: Record<Exclude<SophiaGesture, "none">, ProceduralHandler> = {
   nod: ({ phase, intensity }) => {
-    const pitch = Math.sin(phase * Math.PI * 2) * 0.2 * intensity * (1 - phase * 0.35);
+    const pitch = Math.sin(phase * Math.PI * 2) * 0.16 * intensity * (1 - phase * 0.35) * gestureEnvelope(Math.min(0.999, phase * 0.8 + 0.1));
     return [{ bone: BONES.head, pitch, yaw: 0, roll: 0 }, { bone: BONES.neck, pitch: pitch * 0.35, yaw: 0, roll: 0 }];
   },
   shake: ({ phase, intensity }) => {
-    const yaw = Math.sin(phase * Math.PI * 2) * 0.24 * intensity;
-    return [{ bone: BONES.head, pitch: 0, yaw, roll: 0 }];
+    const yaw = Math.sin(phase * Math.PI * 4) * 0.13 * intensity * gestureEnvelope(Math.min(0.999, phase * 0.8 + 0.1));
+    return [{ bone: BONES.head, pitch: 0, yaw, roll: 0 }, { bone: BONES.neck, pitch: 0, yaw: yaw * 0.3, roll: 0 }];
   },
   shrug: ({ phase, intensity }) => {
-    const lift = Math.sin(Math.min(1, phase) * Math.PI) * 0.28 * intensity;
+    const e = gestureEnvelope(phase) * intensity;
     return [
-      { bone: BONES.leftShoulder, pitch: 0, yaw: 0, roll: lift },
-      { bone: BONES.rightShoulder, pitch: 0, yaw: 0, roll: -lift },
-      { bone: BONES.head, pitch: 0.05 * intensity, yaw: 0, roll: 0 },
+      { bone: BONES.leftShoulder, pitch: 0, yaw: 0, roll: 0.2 * e },
+      { bone: BONES.rightShoulder, pitch: 0, yaw: 0, roll: -0.2 * e },
+      { bone: BONES.rightArm, pitch: 0.19 * e, yaw: 0.05 * e, roll: 0.09 * e },
+      { bone: BONES.rightForeArm, pitch: -1.34 * e, yaw: 0.11 * e, roll: 0 },
+      { bone: BONES.leftArm, pitch: -0.39 * e, yaw: 0.26 * e, roll: 0 },
+      { bone: BONES.leftForeArm, pitch: -0.96 * e, yaw: -0.15 * e, roll: 0 },
+      { bone: BONES.head, pitch: 0, yaw: 0, roll: 0.06 * e },
     ];
   },
   point: ({ phase, intensity }) => {
-    const amount = Math.sin(Math.min(1, phase) * Math.PI) * intensity;
+    const e = gestureEnvelope(phase) * intensity;
     return [
-      { bone: BONES.rightArm, pitch: -0.9 * amount, yaw: -0.25 * amount, roll: 0 },
-      { bone: BONES.rightForeArm, pitch: -0.2 * amount, yaw: 0, roll: 0 },
+      { bone: BONES.rightArm, pitch: -1.51 * e, yaw: 0.07 * e, roll: -0.37 * e },
+      { bone: BONES.rightForeArm, pitch: 0.03 * e, yaw: -0.18 * e, roll: 0.07 * e },
     ];
   },
   wave: ({ phase, intensity }) => {
-    const flap = Math.sin(phase * Math.PI * 4) * 0.35 * intensity;
+    const e = gestureEnvelope(phase) * intensity;
+    // Hand up beside her head, forearm vertical; flap only while it is up.
+    const flap = Math.sin(phase * Math.PI * 6) * 0.3 * e * gestureEnvelope(phase);
     return [
-      { bone: BONES.rightArm, pitch: -1.15 * intensity, yaw: 0, roll: 0.2 * intensity },
-      { bone: BONES.rightForeArm, pitch: 0, yaw: 0, roll: flap },
+      { bone: BONES.rightShoulder, pitch: 0, yaw: 0, roll: -0.1 * e },
+      { bone: BONES.rightArm, pitch: 0.26 * e, yaw: 0.08 * e, roll: -1.42 * e },
+      { bone: BONES.rightForeArm, pitch: -0.04 * e, yaw: 0.57 * e, roll: -1.49 * e + flap },
+      { bone: BONES.rightHand, pitch: 0, yaw: 0, roll: flap * 0.4 },
+      { bone: BONES.head, pitch: 0, yaw: 0, roll: 0.04 * e },
     ];
   },
 };
@@ -474,6 +560,8 @@ function gestureEnvelope(phase: number) {
 }
 
 export const ARM_GESTURES = new Set(["wave", "point", "open-palms", "think", "celebrate", "count", "shrug"]);
+/** The only gestures allowed to lift a hand above her head. */
+export const RAISED_HAND_GESTURES = new Set(["wave", "celebrate"]);
 
 /**
  * Performance-track gestures approximated from the bones this rig has (arms,
@@ -484,70 +572,62 @@ export const performanceProcedural: Record<string, ProceduralHandler> = {
   shake: (context) => builtinProcedural.shake(context),
   shrug: (context) => builtinProcedural.shrug(context),
   point: (context) => builtinProcedural.point(context),
-  wave: ({ phase, intensity }) => {
-    const e = gestureEnvelope(phase);
-    const flap = Math.sin(phase * Math.PI * 6) * 0.32 * intensity * e;
-    return [
-      { bone: BONES.rightArm, pitch: -1.15 * intensity * e, yaw: 0, roll: 0.2 * intensity * e },
-      { bone: BONES.rightForeArm, pitch: -0.35 * intensity * e, yaw: 0, roll: flap },
-      { bone: BONES.head, pitch: 0, yaw: 0, roll: 0.05 * intensity * e },
-    ];
-  },
+  wave: (context) => builtinProcedural.wave(context),
   "open-palms": ({ phase, intensity }) => {
     const e = gestureEnvelope(phase) * intensity;
-    const breathe = Math.sin(phase * Math.PI * 2) * 0.06 * e;
+    const breathe = Math.sin(phase * Math.PI * 2) * 0.05 * e;
+    // Forearms forward at waist height, palms turned up and out.
     return [
-      { bone: BONES.leftArm, pitch: -0.35 * e, yaw: 0.25 * e, roll: 0 },
-      { bone: BONES.rightArm, pitch: -0.35 * e, yaw: -0.25 * e, roll: 0 },
-      { bone: BONES.leftForeArm, pitch: -0.45 * e, yaw: 0, roll: -0.7 * e + breathe },
-      { bone: BONES.rightForeArm, pitch: -0.45 * e, yaw: 0, roll: 0.7 * e - breathe },
-      { bone: BONES.leftHand, pitch: 0.25 * e, yaw: 0, roll: 0 },
-      { bone: BONES.rightHand, pitch: 0.25 * e, yaw: 0, roll: 0 },
-      { bone: BONES.spine2, pitch: 0.04 * e, yaw: 0, roll: 0 },
+      { bone: BONES.rightArm, pitch: -0.25 * e, yaw: -0.3 * e, roll: -0.02 * e },
+      { bone: BONES.rightForeArm, pitch: -0.57 * e + breathe, yaw: 0.33 * e, roll: 0.16 * e },
+      { bone: BONES.leftArm, pitch: -0.7 * e, yaw: 0.18 * e, roll: 0.01 * e },
+      { bone: BONES.leftForeArm, pitch: -0.29 * e + breathe, yaw: 0.02 * e, roll: -0.01 * e },
+      { bone: BONES.spine2, pitch: 0.03 * e, yaw: 0, roll: 0 },
     ];
   },
   think: ({ phase, intensity }) => {
     const e = gestureEnvelope(phase) * intensity;
-    const tap = Math.max(0, Math.sin(phase * Math.PI * 5)) * 0.06 * e;
+    const tap = Math.max(0, Math.sin(phase * Math.PI * 5)) * 0.05 * e;
+    // Hand to the chin: upper arm forward and across, elbow folded.
     return [
-      { bone: BONES.rightArm, pitch: -0.75 * e, yaw: -0.35 * e, roll: 0 },
-      { bone: BONES.rightForeArm, pitch: -1.45 * e, yaw: 0, roll: 0 },
-      { bone: BONES.rightHand, pitch: -0.2 * e + tap, yaw: 0, roll: 0 },
-      { bone: BONES.head, pitch: 0.08 * e, yaw: 0.16 * e, roll: 0.09 * e },
+      { bone: BONES.rightArm, pitch: -0.78 * e, yaw: -0.21 * e, roll: 0.59 * e },
+      { bone: BONES.rightForeArm, pitch: -1.61 * e + tap, yaw: 0.76 * e, roll: 0.73 * e },
+      { bone: BONES.rightHand, pitch: 0.2 * e, yaw: 0, roll: 0 },
+      { bone: BONES.head, pitch: 0.03 * e, yaw: 0, roll: 0.07 * e },
     ];
   },
   celebrate: ({ phase, intensity }) => {
     const e = gestureEnvelope(phase) * intensity;
-    const pump = Math.abs(Math.sin(phase * Math.PI * 4)) * 0.18 * e;
+    const pump = Math.abs(Math.sin(phase * Math.PI * 4)) * 0.12 * e;
+    // Both arms up in a V, then back down.
     return [
-      { bone: BONES.leftArm, pitch: -1.35 * e - pump, yaw: 0, roll: -0.15 * e },
-      { bone: BONES.rightArm, pitch: -1.35 * e - pump, yaw: 0, roll: 0.15 * e },
-      { bone: BONES.leftForeArm, pitch: -0.3 * e, yaw: 0, roll: 0 },
-      { bone: BONES.rightForeArm, pitch: -0.3 * e, yaw: 0, roll: 0 },
-      { bone: BONES.spine2, pitch: -0.06 * e, yaw: 0, roll: 0 },
-      { bone: BONES.head, pitch: -0.08 * e, yaw: 0, roll: 0 },
+      { bone: BONES.rightArm, pitch: 0.09 * e, yaw: 0.48 * e, roll: -2.37 * e + pump },
+      { bone: BONES.rightForeArm, pitch: 0, yaw: -0.2 * e, roll: 0 },
+      { bone: BONES.leftArm, pitch: 0.25 * e, yaw: -0.66 * e, roll: 2.24 * e - pump },
+      { bone: BONES.leftForeArm, pitch: -0.07 * e, yaw: 0.29 * e, roll: 0.07 * e },
+      { bone: BONES.spine2, pitch: -0.05 * e, yaw: 0, roll: 0 },
     ];
   },
   "lean-in": ({ phase, intensity }) => {
     const e = gestureEnvelope(phase) * intensity;
+    // The gaze layer keeps her eyes on the person through the lean.
     return [
-      { bone: BONES.spine, pitch: 0.1 * e, yaw: 0, roll: 0 },
-      { bone: BONES.spine2, pitch: 0.07 * e, yaw: 0, roll: 0 },
-      // Eyes stay on the person: the head counter-rotates the lean.
-      { bone: BONES.head, pitch: -0.1 * e, yaw: 0, roll: 0.05 * e },
+      { bone: BONES.spine, pitch: 0.09 * e, yaw: 0, roll: 0 },
+      { bone: BONES.spine2, pitch: 0.06 * e, yaw: 0, roll: 0 },
     ];
   },
   count: ({ phase, intensity, count = 3 }) => {
     const e = gestureEnvelope(phase) * intensity;
     const ticks = Math.max(1, Math.min(5, count));
     const tick = Math.max(0, Math.sin(phase * Math.PI * 2 * ticks)) * e;
+    // Left hand held in front of the chest, right hand ticking off points on it.
     return [
-      { bone: BONES.leftArm, pitch: -0.75 * e, yaw: 0.35 * e, roll: 0 },
-      { bone: BONES.leftForeArm, pitch: -1.05 * e, yaw: 0, roll: -0.35 * e },
-      { bone: BONES.rightArm, pitch: -0.55 * e, yaw: -0.3 * e, roll: 0 },
-      { bone: BONES.rightForeArm, pitch: -0.95 * e - tick * 0.18, yaw: 0, roll: 0 },
-      { bone: BONES.rightHand, pitch: tick * 0.25, yaw: 0, roll: 0 },
-      { bone: BONES.head, pitch: 0.07 * e + tick * 0.04, yaw: 0.06 * e, roll: 0 },
+      { bone: BONES.leftArm, pitch: -0.51 * e, yaw: -0.46 * e, roll: -0.14 * e },
+      { bone: BONES.leftForeArm, pitch: -1.14 * e, yaw: -0.56 * e, roll: -0.05 * e },
+      { bone: BONES.rightArm, pitch: -0.5 * e, yaw: 0.27 * e, roll: 0.2 * e },
+      { bone: BONES.rightForeArm, pitch: -1.09 * e - tick * 0.12, yaw: 0.57 * e, roll: 0.23 * e },
+      { bone: BONES.rightHand, pitch: tick * 0.2, yaw: 0, roll: 0 },
+      { bone: BONES.head, pitch: 0.04 * e + tick * 0.03, yaw: 0, roll: 0 },
     ];
   },
 };
