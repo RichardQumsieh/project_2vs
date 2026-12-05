@@ -1,5 +1,7 @@
 import type { ModelClientConfig } from "./model-provider.js";
-import { chatCompletionsUrl, resolveModelMode } from "./model-provider.js";
+import { resolveModelMode } from "./model-provider.js";
+import { SophiaModelError } from "./sophia-errors.js";
+import { callSophiaModel, type SophiaLogger } from "./sophia-model.js";
 import { relativeLuminance } from "./contrast.js";
 import { consumeRateLimit, pruneRateLimits, type RateBucket } from "./rate-limit.js";
 import { screenThemeText, themeJsonTooLarge } from "./theme-content.js";
@@ -20,7 +22,7 @@ import {
 export const THEME_GENERATE_LIMIT = 8;
 export const THEME_GENERATE_WINDOW_MS = 60 * 60 * 1000;
 
-export const THEME_NOTICES = ["model_auth", "model_not_found", "model_invalid", "model_unavailable"] as const;
+export const THEME_NOTICES = ["model_auth", "model_not_found", "model_invalid", "model_unavailable", "model_credits"] as const;
 export type ThemeNotice = (typeof THEME_NOTICES)[number];
 export type ThemeSource = "model" | "mock" | "fallback";
 
@@ -255,11 +257,19 @@ export function parseModelJson(content: unknown): unknown {
 }
 
 export function themeFailureReason(error: unknown): string {
+  if (error instanceof SophiaModelError) {
+    return `${error.code} status ${error.upstreamStatus ?? "none"}`;
+  }
   const raw = error instanceof Error ? error.message : "theme generation failed";
   return raw.replace(/Bearer\s+\S+/gi, "Bearer [redacted]").replace(/\s+/g, " ").trim().slice(0, 180);
 }
 
 export function noticeForThemeFailure(reason: string): ThemeNotice {
+  if (/config_missing_key|config_invalid_key|model_auth_failed/.test(reason)) return "model_auth";
+  if (/model_rate_limited_or_no_credits/.test(reason)) return "model_credits";
+  if (/model_not_found/.test(reason)) return "model_not_found";
+  if (/model_unreachable/.test(reason)) return "model_unavailable";
+  if (/model_bad_response/.test(reason)) return "model_invalid";
   if (/status 401|status 403|api key/i.test(reason)) return "model_auth";
   if (/status 404|not found/i.test(reason)) return "model_not_found";
   if (/status 408|status 429|status 5\d\d|timeout|aborted|connect|network|fetch|unreachable/i.test(reason)) return "model_unavailable";
@@ -312,55 +322,29 @@ async function requestThemeJson(input: {
   previous?: GeneratedTheme;
   repair?: string;
   config: ModelClientConfig;
+  log?: SophiaLogger;
 }): Promise<string> {
-  const fetchImpl = input.config.fetchImpl ?? fetch;
-  const url = chatCompletionsUrl(input.config.baseUrl!);
   const user = {
     prompt: input.prompt,
     tweak: input.tweak ?? null,
     previous: input.previous ?? null,
     repair: input.repair ?? null,
   };
-  const responseFormat = input.repair
-    ? { type: "json_object" }
-    : {
-        type: "json_schema",
-        json_schema: {
-          name: "sophia_theme",
-          strict: true,
-          schema: THEME_RESPONSE_SCHEMA,
-        },
-      };
-  const body = {
-    model: input.config.model || "grok-4.7",
+  const result = await callSophiaModel({
+    purpose: "theme",
+    config: input.config,
+    log: input.log,
     temperature: input.repair ? 0.2 : 0.4,
-    max_tokens: input.config.maxOutputTokens ?? 1_200,
-    stream: false,
+    maxTokens: input.config.maxOutputTokens ?? 1_200,
+    responseFormat: input.repair
+      ? { type: "json_object" }
+      : { type: "json_schema", json_schema: { name: "sophia_theme", strict: true, schema: THEME_RESPONSE_SCHEMA } },
     messages: [
       { role: "system", content: input.repair ? `${SYSTEM_PROMPT} The previous reply was rejected (${input.repair}). Return one JSON object and nothing else.` : SYSTEM_PROMPT },
       { role: "user", content: JSON.stringify(user) },
     ],
-    response_format: responseFormat,
-  };
-  const response = await fetchImpl(url, {
-    method: "POST",
-    redirect: "error",
-    headers: {
-      Accept: "application/json",
-      Authorization: `Bearer ${input.config.apiKey}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify(body),
-    signal: AbortSignal.timeout(input.config.timeoutMs ?? 20_000),
   });
-  if (!response.ok) {
-    throw new Error(`model status ${response.status}`);
-  }
-  const payload = await response.json() as { choices?: { message?: { content?: unknown } }[] };
-  const content = payload.choices?.[0]?.message?.content;
-  const text = modelText(content);
-  if (!text.trim()) throw new Error("empty model theme");
-  return text;
+  return result.text;
 }
 
 function interpretModelTheme(content: string, prompt: string, tweak?: string, previous?: GeneratedTheme) {
@@ -377,6 +361,7 @@ export async function generateThemeForUser(input: {
   now: number;
   buckets: Map<string, RateBucket>;
   config?: ModelClientConfig;
+  log?: SophiaLogger;
 }): Promise<GenerateThemeResult> {
   const prompt = screenThemeText(input.prompt, 180);
   if (!prompt.ok) return { ok: false, status: 400, error: prompt.error };
@@ -417,6 +402,7 @@ export async function generateThemeForUser(input: {
         previous,
         repair: attempt === 0 ? undefined : failure,
         config,
+        log: input.log,
       });
       if (themeJsonTooLarge(content)) {
         failure = "response too large";
@@ -441,6 +427,8 @@ export async function generateThemeForUser(input: {
       };
     } catch (error) {
       failure = themeFailureReason(error);
+      // A bad key, missing credits, or an unreachable model will not improve on a second try.
+      if (error instanceof SophiaModelError && error.code !== "model_bad_response") break;
     }
   }
   const theme = mockTheme(prompt.text, tweak, previous);

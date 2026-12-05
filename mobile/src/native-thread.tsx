@@ -68,12 +68,18 @@ import { deleteScopes, type DeleteScope } from "./message-actions";
 import { encodeSystemPayload, encodeWaitingPayload, isSystemPlaintext, isWaitingPlaintext, messagePreviewText } from "../../frontend/lib/chat-payload";
 import { addReplyTarget, removeReplyTarget, toggleReplyTarget } from "./reply-selection";
 import { SwipeableMessage } from "./swipeable-message";
+import { registerThread, type ThreadSendStatus } from "./thread-bridge";
 import { buildThreadRows, type ThreadRow } from "./thread-rows";
 import { withAlpha } from "./color";
 import { useColors, useThemedStyles, type Palette } from "./theme";
 import { ActionButton, Input, Notice } from "./ui";
 
-type Props = { conversation: Conversation; cookie: string };
+type Props = {
+  conversation: Conversation;
+  cookie: string;
+  /** Inside the Avatar Studio mini window: the window itself avoids the keyboard. */
+  embedded?: boolean;
+};
 
 type GroupStatus = {
   joined: boolean;
@@ -112,7 +118,7 @@ function mergeMessages(current: LocalMessage[], next: LocalMessage[]) {
   );
 }
 
-export function NativeThread({ conversation, cookie }: Props) {
+export function NativeThread({ conversation, cookie, embedded = false }: Props) {
   const colors = useColors();
   const styles = useThemedStyles(makeStyles);
   const mobileTheme = useMobileTheme();
@@ -527,9 +533,10 @@ export function NativeThread({ conversation, cookie }: Props) {
     };
   }, [flushPending, locked, refreshConversation]);
 
-  async function sendPlaintext(plaintext: string) {
+  async function sendPlaintext(plaintext: string): Promise<ThreadSendStatus | undefined> {
     const text = plaintext.trim();
-    if (!text || sending || locked || !isUnlocked()) return;
+    if (!text || sending || locked || !isUnlocked()) return undefined;
+    let status: ThreadSendStatus = "sent";
     setSending(true);
     setSendError("");
     setSendQueued(false);
@@ -546,7 +553,7 @@ export function NativeThread({ conversation, cookie }: Props) {
         };
         await savePendingDirectSend(queued);
         setPendingSends((current) => [...current.filter((item) => item.id !== queued.id), queued]);
-        await sendPending(queued);
+        if (!await sendPending(queued)) status = "queued";
         await refreshLocal();
       } else {
         const userId = currentUserId();
@@ -565,6 +572,7 @@ export function NativeThread({ conversation, cookie }: Props) {
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => undefined);
       setReplyIds([]);
       setSelectingReplies(false);
+      return status;
     } catch (error) {
       setSendError(friendlyError(error));
       setSendQueued(false);
@@ -573,6 +581,20 @@ export function NativeThread({ conversation, cookie }: Props) {
       setSending(false);
     }
   }
+
+  // Sophia (in the Avatar Studio) sends through this same path via the bridge.
+  const sendRef = useRef(sendPlaintext);
+  sendRef.current = sendPlaintext;
+  useEffect(() => registerThread({
+    conversationId: conversation.id,
+    isLocked: () => !isUnlocked(),
+    send: async (plaintext) => {
+      const status = await sendRef.current(plaintext);
+      if (!status) throw new Error("The chat is busy sending another message. Try again in a moment.");
+      return status;
+    },
+    setDraft: (text) => setReplySeed(text),
+  }), [conversation.id]);
 
   async function openWritableGroup() {
     const userId = currentUserId();
@@ -834,7 +856,7 @@ if (locked && !hasSession.current) return unlockView;
         ref={listRef}
         inverted
         style={styles.list}
-        contentContainerStyle={[styles.listContent, keyboardPad ? { paddingTop: keyboardPad } : null]}
+        contentContainerStyle={[styles.listContent, keyboardPad && !embedded ? { paddingTop: keyboardPad } : null]}
         data={rows}
         keyExtractor={(item) => item.id}
         keyboardShouldPersistTaps="handled"
@@ -902,7 +924,7 @@ if (locked && !hasSession.current) return unlockView;
       </View>
     ) : null}
     {conversation.type === "GROUP" && groupStatus && !groupStatus.joined ? null : (
-      <KeyboardStickyView offset={{ closed: 0, opened: 8 }}>
+      <KeyboardStickyView enabled={!embedded} offset={{ closed: 0, opened: 8 }}>
       <NativeMediaComposer
         key={conversation.id}
         conversationId={conversation.id}

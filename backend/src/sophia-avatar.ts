@@ -1,10 +1,13 @@
-import { chatCompletionsUrl, isSophiaModelConfigured, type ModelClientConfig } from "./model-provider.js";
+import { isSophiaModelConfigured, type ModelClientConfig } from "./model-provider.js";
+import { SophiaModelError, describeError, sophiaErrorMessage, type SophiaErrorCode } from "./sophia-errors.js";
+import { callSophiaModel, consoleLogger, type SophiaLogger } from "./sophia-model.js";
 import {
   acceptMemoryNote,
   extractMemory,
   mergeMemory,
   type MemoryNote,
 } from "./sophia-memory.js";
+import { normalizePerformance, PERFORMANCE_PROMPT, type AvatarPerformance } from "./sophia-performance.js";
 
 const EMOTIONS = new Set(["neutral", "happy", "calm", "curious", "thinking", "sad"]);
 const GESTURES = new Set(["none", "nod", "shake", "shrug", "point", "wave"]);
@@ -43,7 +46,11 @@ export type AvatarTurn = {
   tools: Array<{ name: string; arguments: Record<string, unknown>; confirm: boolean }>;
   mode: "model" | "rules";
   reason: "consent" | "unconfigured" | "model_error" | null;
+  /** Why the model did not answer, when it did not. Safe to show to the person. */
+  failure: { code: SophiaErrorCode; message: string } | null;
   learned: MemoryNote[];
+  /** Timed gesture track and camera cues for the spoken reply; empty lets the app choose. */
+  performance: AvatarPerformance;
 };
 
 export function screenAvatarRequest(body: unknown): { ok: true; text: string } | { ok: false; error: string } {
@@ -77,6 +84,7 @@ export function avatarSystemPrompt(memory: MemoryNote[]) {
     "Shape: {\"reply\":\"string\",\"actions\":[{\"emotion\":\"neutral|happy|calm|curious|thinking|sad\",\"gesture\":\"none|nod|shake|shrug|point|wave\",\"clip\":\"idle|walk|walkBack|run|listen|dance|jump|hop|talk|think|breathe|sit|stand|sad|wave\",\"lookAt\":\"user|camera|away|down\",\"moveTo\":null,\"intensity\":0.5,\"procedural\":[{\"kind\":\"nod\",\"intensity\":0.6,\"durationMs\":1600}]}],\"memory\":[{\"kind\":\"fact|preference|tone|interest\",\"text\":\"short note\"}],\"tools\":[{\"name\":\"generate_theme|open_chat|start_call|change_settings|edit_avatar|search_messages\",\"arguments\":{}}]}",
     "Use procedural for bone gestures that are not one of the named clips. Unknown procedural kinds are ignored.",
     "Tools that send, delete, or call someone are confirmed by the person before they run.",
+    PERFORMANCE_PROMPT,
     "Do not ask them to opt into model training.",
     notes ? `Memory notes:\n${notes}` : "Memory notes: none yet.",
   ].join("\n");
@@ -128,6 +136,7 @@ export function composeAvatarTurn(input: {
   memory: MemoryNote[];
   modelText: string | null;
   reason: AvatarTurn["reason"];
+  failure?: AvatarTurn["failure"];
 }): AvatarTurn {
   const fallbackLearned = extractMemory(input.userText);
   if (input.modelText) {
@@ -141,8 +150,10 @@ export function composeAvatarTurn(input: {
         reply,
         actions: actions.length > 0 ? actions : sentimentActions(input.userText),
         tools: normalizeTools(record.tools),
+        performance: normalizePerformance(record, reply),
         mode: "model",
         reason: null,
+        failure: null,
         learned: mergeMemory(input.memory, [...modelNotes, ...fallbackLearned]),
       };
     } catch {
@@ -153,8 +164,10 @@ export function composeAvatarTurn(input: {
     reply: ruleReply(input.userText, input.memory),
     actions: sentimentActions(input.userText),
     tools: [],
+    performance: { gestures: [], camera: [] },
     mode: "rules",
     reason: input.reason,
+    failure: input.failure ?? (input.modelText ? { code: "model_bad_response", message: sophiaErrorMessage("model_bad_response") } : null),
     learned: mergeMemory(input.memory, fallbackLearned),
   };
 }
@@ -164,65 +177,46 @@ export async function completeAvatarTurn(input: {
   memory: MemoryNote[];
   config?: ModelClientConfig;
   consent: boolean;
-  fetchImpl?: typeof fetch;
+  log?: SophiaLogger;
 }): Promise<AvatarTurn> {
   const config = input.config ?? {};
+  const log = input.log ?? consoleLogger;
   if (!input.consent) {
     return composeAvatarTurn({ userText: input.userText, memory: input.memory, modelText: null, reason: "consent" });
   }
   if (!isSophiaModelConfigured(config)) {
-    return composeAvatarTurn({ userText: input.userText, memory: input.memory, modelText: null, reason: "unconfigured" });
+    const failure = { code: "config_missing_key" as const, message: sophiaErrorMessage("config_missing_key") };
+    log.warn({ code: failure.code }, "[sophia] avatar turn answered by rules: no model key");
+    return composeAvatarTurn({ userText: input.userText, memory: input.memory, modelText: null, reason: "unconfigured", failure });
   }
   try {
-    const text = await requestAvatarModel({
-      userText: input.userText,
-      memory: input.memory,
+    const result = await callSophiaModel({
+      purpose: "avatar",
       config,
-      fetchImpl: input.fetchImpl,
-    });
-    return composeAvatarTurn({ userText: input.userText, memory: input.memory, modelText: text, reason: null });
-  } catch {
-    return composeAvatarTurn({ userText: input.userText, memory: input.memory, modelText: null, reason: "model_error" });
-  }
-}
-
-async function requestAvatarModel(input: {
-  userText: string;
-  memory: MemoryNote[];
-  config: ModelClientConfig;
-  fetchImpl?: typeof fetch;
-}) {
-  const fetchImpl = input.fetchImpl ?? fetch;
-  const url = chatCompletionsUrl(input.config.baseUrl!);
-  const response = await fetchImpl(url, {
-    method: "POST",
-    redirect: "error",
-    headers: {
-      Accept: "application/json",
-      Authorization: `Bearer ${input.config.apiKey}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      model: input.config.model || "grok-4.7",
+      log,
       temperature: 0.4,
-      max_tokens: input.config.maxOutputTokens ?? 700,
-      stream: false,
+      maxTokens: config.maxOutputTokens ?? 900,
+      responseFormat: { type: "json_object" },
       messages: [
         { role: "system", content: avatarSystemPrompt(input.memory) },
         { role: "user", content: input.userText },
       ],
-      response_format: { type: "json_object" },
-    }),
-    signal: AbortSignal.timeout(input.config.timeoutMs ?? 20_000),
-  });
-  if (!response.ok) throw new Error(`model status ${response.status}`);
-  const payload = await response.json() as { choices?: { message?: { content?: unknown } }[] };
-  const text = modelText(payload.choices?.[0]?.message?.content);
-  if (!text.trim()) throw new Error("empty model reply");
-  return text;
+    });
+    return composeAvatarTurn({ userText: input.userText, memory: input.memory, modelText: result.text, reason: null });
+  } catch (error) {
+    const code: SophiaErrorCode = error instanceof SophiaModelError ? error.code : "sophia_internal";
+    log.warn({ code, detail: describeError(error) }, "[sophia] avatar turn answered by rules: model call failed");
+    return composeAvatarTurn({
+      userText: input.userText,
+      memory: input.memory,
+      modelText: null,
+      reason: "model_error",
+      failure: { code, message: sophiaErrorMessage(code) },
+    });
+  }
 }
 
-function normalizeActions(value: unknown) {
+export function normalizeActions(value: unknown) {
   if (!Array.isArray(value)) return [];
   const actions: Record<string, unknown>[] = [];
   for (const entry of value) {
@@ -297,7 +291,7 @@ function modelText(content: unknown): string {
   return "";
 }
 
-function cleanReply(value: unknown) {
+export function cleanReply(value: unknown) {
   if (typeof value !== "string") return "";
   const text = value.replace(/\u0000/g, "").trim();
   if (!text) return "";

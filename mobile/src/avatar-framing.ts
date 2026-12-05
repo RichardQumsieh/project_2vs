@@ -42,3 +42,25 @@ export function avatarRoomFrame(input: { screenHeight: number; topBarBottom: num
   const bottom = Math.max(top + 0.24, panelTop - 0.02);
   return { top, bottom: Math.min(0.96, bottom) };
 }
+
+/** Eye-line height on the 1.75 m model; push-ins and pull-outs keep this point fixed on screen. */
+export const FACE_HEIGHT = 1.6;
+
+/**
+ * Home framing with a zoom applied (camera distance × zoom). The face stays at
+ * exactly the same screen height, so a push-in never slides her face under the
+ * panel or off the top, and zoom 1 is identical to `fillCameraPose`.
+ */
+export function framedCameraPose(aspect: number, frame: AvatarFrame = DEFAULT_FILL_FRAME, zoom = 1, anchorY = FACE_HEIGHT) {
+  const home = fillCameraPose(aspect, frame);
+  const k = Number.isFinite(zoom) && zoom > 0 ? zoom : 1;
+  if (k === 1) return home;
+  const anchorScreenY = screenYForHeight(anchorY, home);
+  const visibleHeight = home.visibleHeight * k;
+  return {
+    fov: home.fov,
+    distance: home.distance * k,
+    cameraY: anchorY - (0.5 - anchorScreenY) * visibleHeight,
+    visibleHeight,
+  };
+}

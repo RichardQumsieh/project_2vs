@@ -390,7 +390,7 @@ describe("account activity log", () => {
 
   it("maps a 402 from the agent model to a billing error", () => {
     const failure = publicModelProviderFailure(new ModelStatusError(402));
-    assert.equal(failure.code, "agent_provider_payment_required");
+    assert.equal(failure.code, "model_rate_limited_or_no_credits");
     assert.match(failure.error, /billing/i);
   });
 });

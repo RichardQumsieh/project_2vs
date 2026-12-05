@@ -3,7 +3,7 @@ import { Asset } from "expo-asset";
 import { File } from "expo-file-system";
 import { Ionicons } from "@expo/vector-icons";
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { AccessibilityInfo, Animated, AppState, Easing, Pressable, StyleSheet, Text, View } from "react-native";
+import { AccessibilityInfo, Animated, AppState, Easing, Platform, Pressable, StyleSheet, Text, View } from "react-native";
 import Svg, { Defs, Ellipse, LinearGradient, RadialGradient, Rect, Stop } from "react-native-svg";
 import { Renderer, THREE } from "expo-three";
 import {
@@ -25,6 +25,7 @@ import {
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import type { AvatarAction } from "./avatar-director";
 import {
+  canonicalBoneName,
   createMotion,
   directiveFromLegacyAction,
   speechChannel,
@@ -34,10 +35,14 @@ import {
   type SophiaActionDirective,
 } from "./avatar-motion";
 import { decodeAvatarImage, detachGlbImageReferences, type DecodedImage } from "./avatar-textures";
-import { DEFAULT_FILL_FRAME, fillCameraPose, type AvatarFrame } from "./avatar-framing";
+import { DEFAULT_FILL_FRAME, fillCameraPose, framedCameraPose, type AvatarFrame } from "./avatar-framing";
+import type { SophiaConductor } from "./sophia-conductor";
 import { withAlpha } from "./color";
 import { PersonBadge } from "./person-badge";
 import type { AvatarPerson } from "../../frontend/lib/avatar/config";
+import type { StudioScene } from "../../frontend/lib/sophia/studio-scene";
+import { StudioWeather } from "./studio-weather";
+import { initialTier } from "./studio-weather-math";
 
 const MODEL_ASSET = require("../assets/avatars/companion.glb");
 /**
@@ -243,7 +248,8 @@ function collectNames(model: Group) {
   model.traverse((object) => {
     if ((object as Bone).isBone) {
       bones.push(object.name);
-      boneObjects.set(object.name, object as Bone);
+      // Keyed canonically: three strips ":" from Mixamo names when it loads them.
+      boneObjects.set(canonicalBoneName(object.name), object as Bone);
     }
     if (object instanceof Mesh && object.morphTargetDictionary) {
       morphs.push(...Object.keys(object.morphTargetDictionary));
@@ -326,6 +332,8 @@ export function AvatarStage({
   fill = false,
   frame,
   backdrop,
+  conductor,
+  studioScene = null,
 }: {
   person?: AvatarPerson | null;
   size?: number;
@@ -338,14 +346,24 @@ export function AvatarStage({
   /** Full-screen only: the band her face and upper body must stay inside. */
   frame?: AvatarFrame;
   backdrop?: AvatarBackdrop;
+  /** Live voice, gesture track and camera cues for the reply being spoken. */
+  conductor?: SophiaConductor;
+  /** Full-screen only: live 3D weather and lighting around her (null = bare studio). */
+  studioScene?: StudioScene | null;
 }) {
   const stop = useRef<(() => void) | null>(null);
+  const conductorRef = useRef(conductor);
+  conductorRef.current = conductor;
+  const veil = useRef(new Animated.Value(0)).current;
   const actionRef = useRef(action);
   const directivesRef = useRef(directives ?? []);
   const speechTextRef = useRef(speechText);
   const speechStartedRef = useRef(speechStartedAt);
   const activeRef = useRef(active);
   const frameRef = useRef<AvatarFrame>(frame ?? DEFAULT_FILL_FRAME);
+  const sceneRef = useRef<StudioScene | null>(studioScene);
+  sceneRef.current = studioScene;
+  const reduceMotionRef = useRef(false);
   const [status, setStatus] = useState<StageStatus>({ kind: "loading", phase: "model" });
   const [attempt, setAttempt] = useState(0);
   actionRef.current = action;
@@ -363,6 +381,9 @@ export function AvatarStage({
   }, [active]);
 
   useEffect(() => () => stop.current?.(), []);
+  useEffect(() => {
+    void AccessibilityInfo.isReduceMotionEnabled().then((value) => { reduceMotionRef.current = value; }).catch(() => undefined);
+  }, []);
 
   const retry = useCallback(() => {
     stop.current?.();
@@ -394,10 +415,12 @@ export function AvatarStage({
           let renderer: Renderer | null = null;
           let model: Group | null = null;
           let mixer: AnimationMixer | null = null;
+          let weatherRef: StudioWeather | null = null;
           const cleanup = () => {
             if (!alive) return;
             alive = false;
             cancelAnimationFrame(frameId);
+            weatherRef?.dispose();
             if (model) disposeAvatar(model, mixer, renderer);
             else renderer?.dispose();
           };
@@ -442,7 +465,8 @@ export function AvatarStage({
               scene.add(avatar);
               const avatarMixer = new AnimationMixer(avatar);
               mixer = avatarMixer;
-              scene.add(new THREE.HemisphereLight(0xf7f8fb, 0xc5ccd4, 0.8));
+              const hemiLight = new THREE.HemisphereLight(0xf7f8fb, 0xc5ccd4, 0.8);
+              scene.add(hemiLight);
               const keyLight = new THREE.DirectionalLight(0xffffff, 2.15);
               keyLight.position.set(1.4, 3.4, 2.6);
               scene.add(keyLight);
@@ -470,6 +494,14 @@ export function AvatarStage({
               glRenderer.outputColorSpace = THREE.SRGBColorSpace;
               glRenderer.toneMapping = THREE.ACESFilmicToneMapping;
               glRenderer.toneMappingExposure = 1.05;
+              // Weather only on the full-screen studio; the header badge stays a plain portrait.
+              const weather = fill
+                ? new StudioWeather(scene, { hemi: hemiLight, key: keyLight, fill: fillLight, rim: rimLight }, glRenderer,
+                  initialTier({ os: Platform.OS, reduceMotion: reduceMotionRef.current, androidApi: typeof Platform.Version === "number" ? Platform.Version : null }),
+                  reduceMotionRef.current)
+                : null;
+              weatherRef = weather;
+              let appliedScene: StudioScene | null | undefined;
 
               const clips = new Map(loaded.animations.map((clip) => [clip.name, clip]));
               const actions = new Map<string, AnimationAction>();
@@ -502,6 +534,8 @@ export function AvatarStage({
               let lastWidth = width;
               let lastHeight = height;
               let firstFrame = true;
+              const home = camera.position.clone();
+              let lastBlur = 0;
               const draw = () => {
                 if (!alive) return;
                 frameId = requestAnimationFrame(draw);
@@ -517,11 +551,14 @@ export function AvatarStage({
                     signature = nextSignature;
                     motion = createMotion(activeDirectives, now, { x: motion?.positionX ?? 0, z: motion?.positionZ ?? 0 });
                   }
+                  const live = conductorRef.current?.sample(now) ?? null;
                   const stepped = stepMotion(motion, {
                     dt: delta,
                     nowMs: now,
                     speechText: speechTextRef.current,
                     speechStartedAt: speechStartedRef.current,
+                    speech: live?.speaking ? { amplitude: live.amplitude, emphasis: live.emphasis } : null,
+                    beats: live?.beats,
                   });
                   motion = stepped.state;
                   play(stepped.frame.clip, stepped.frame.loop, stepped.frame.speed);
@@ -543,10 +580,41 @@ export function AvatarStage({
                     // Follow her when she roams and glide to the new framing when the panel grows.
                     const pose = fillCameraPose(camera.aspect, frameRef.current);
                     const ease = firstFrame ? 1 : Math.min(1, delta * 3);
-                    camera.position.x += (avatar.position.x - camera.position.x) * ease;
-                    camera.position.y += (pose.cameraY - camera.position.y) * ease;
-                    camera.position.z += (avatar.position.z + pose.distance - camera.position.z) * ease;
-                    camera.lookAt(camera.position.x, camera.position.y, avatar.position.z);
+                    home.x += (avatar.position.x - home.x) * ease;
+                    home.y += (pose.cameraY - home.y) * ease;
+                    home.z += (avatar.position.z + pose.distance - home.z) * ease;
+                    // Cinematic offset on top of the home framing; all-zero is exactly home.
+                    const shot = live?.camera;
+                    if (shot && (shot.zoom !== 1 || shot.truckX || shot.yaw || shot.orbit || shot.roll)) {
+                      const zoomed = framedCameraPose(camera.aspect, frameRef.current, shot.zoom);
+                      const distance = home.z - avatar.position.z + (zoomed.distance - pose.distance);
+                      const lift = zoomed.cameraY - pose.cameraY;
+                      const targetY = home.y + lift;
+                      camera.position.set(
+                        home.x + Math.sin(shot.orbit) * distance + shot.truckX,
+                        targetY,
+                        avatar.position.z + Math.cos(shot.orbit) * distance,
+                      );
+                      // Dolly and orbit keep her centred (parallax); then pan and roll in camera space.
+                      camera.lookAt(home.x, targetY, avatar.position.z);
+                      if (shot.yaw) camera.rotateY(shot.yaw);
+                      if (shot.roll) camera.rotateZ(shot.roll);
+                    } else {
+                      camera.position.copy(home);
+                      camera.lookAt(home.x, home.y, avatar.position.z);
+                    }
+                    const blur = shot?.blur ?? 0;
+                    if (Math.abs(blur - lastBlur) > 0.02 || (blur === 0 && lastBlur !== 0)) {
+                      lastBlur = blur;
+                      veil.setValue(blur);
+                    }
+                  }
+                  if (weather) {
+                    if (appliedScene !== sceneRef.current) {
+                      appliedScene = sceneRef.current;
+                      weather.setScene(appliedScene);
+                    }
+                    weather.update(delta, camera, avatar.position);
                   }
                   glRenderer.render(scene, camera);
                   gl.endFrameEXP();
@@ -576,10 +644,45 @@ export function AvatarStage({
           })();
         }}
       />
+      {fill ? <MotionVeil value={veil} colors={colors} /> : null}
       {fill && status.kind !== "ready" ? (
         <StageOverlay status={status} colors={colors} frame={band} onRetry={retry} />
       ) : null}
     </View>
+  );
+}
+
+/**
+ * Motion-blur feel for whip pans and swipes: a soft horizontal smear of the
+ * room colours that peaks mid-move. GL motion blur would cost too much on a
+ * phone; this reads the same at 60 fps.
+ */
+function MotionVeil({ value, colors }: { value: Animated.Value; colors: AvatarBackdrop }) {
+  const opacity = value.interpolate({ inputRange: [0, 1], outputRange: [0, 0.62], extrapolate: "clamp" });
+  const stretch = value.interpolate({ inputRange: [0, 1], outputRange: [1, 1.12], extrapolate: "clamp" });
+  return (
+    <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { opacity, transform: [{ scaleX: stretch }] }]}>
+      <Svg width="100%" height="100%">
+        <Defs>
+          <LinearGradient id="smear" x1="0" y1="0" x2="1" y2="0">
+            <Stop offset="0" stopColor={colors.top} stopOpacity="0.9" />
+            <Stop offset="0.28" stopColor={colors.glow} stopOpacity="0.35" />
+            <Stop offset="0.5" stopColor={colors.top} stopOpacity="0.12" />
+            <Stop offset="0.72" stopColor={colors.glow} stopOpacity="0.35" />
+            <Stop offset="1" stopColor={colors.bottom} stopOpacity="0.9" />
+          </LinearGradient>
+          <LinearGradient id="streak" x1="0" y1="0" x2="1" y2="0">
+            <Stop offset="0" stopColor={colors.glow} stopOpacity="0" />
+            <Stop offset="0.5" stopColor={colors.glow} stopOpacity="0.5" />
+            <Stop offset="1" stopColor={colors.glow} stopOpacity="0" />
+          </LinearGradient>
+        </Defs>
+        <Rect x="0" y="0" width="100%" height="100%" fill="url(#smear)" />
+        {[0.18, 0.31, 0.44, 0.57].map((y) => (
+          <Rect key={y} x="-10%" y={`${y * 100}%`} width="120%" height="1.4%" fill="url(#streak)" />
+        ))}
+      </Svg>
+    </Animated.View>
   );
 }
 
@@ -694,7 +797,7 @@ function applyPose(
 ) {
   clearMorphs(model);
   for (const offset of frame.offsets) {
-    const bone = bones.get(offset.bone);
+    const bone = bones.get(canonicalBoneName(offset.bone));
     if (!bone) continue;
     euler.set(offset.pitch, offset.yaw, offset.roll, "YXZ");
     deltaQuat.setFromEuler(euler);

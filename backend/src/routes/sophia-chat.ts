@@ -1,0 +1,720 @@
+/**
+ * Sophia agent chat: persistent conversations, native tool calling, studio scene
+ * and generated media.
+ *
+ *   GET    /sophia/conversations                  list (newest first)
+ *   POST   /sophia/conversations                  new chat
+ *   GET    /sophia/conversations/:id/messages     resume a chat
+ *   PATCH  /sophia/conversations/:id              rename
+ *   DELETE /sophia/conversations/:id              delete
+ *   POST   /sophia/chat/turn                      the person says something
+ *   POST   /sophia/chat/tool-results              the phone finished client tools
+ *   GET/PUT /sophia/studio                        live 3D scene
+ *   GET    /sophia/media[/:id][/file]             media history, status, bytes
+ *   POST   /sophia/media/:id/save, DELETE /sophia/media/:id
+ *
+ * Everything the person or Sophia says is AES-256-GCM encrypted at rest.
+ */
+
+import type { FastifyInstance, FastifyRequest } from "fastify";
+import { Prisma } from "@prisma/client";
+import { z } from "zod";
+import { tryRecordAccountActivity } from "../account-activity-store.js";
+import { requireUser } from "../auth.js";
+import { consentIsActive } from "../cloud-sophia-policy.js";
+import { prisma } from "../db.js";
+import { env } from "../env.js";
+import { isSophiaModelConfigured, type ModelClientConfig } from "../model-provider.js";
+import type { RateBucket } from "../rate-limit.js";
+import { composeAvatarTurn } from "../sophia-avatar.js";
+import {
+  runAgentLoop,
+  type ClientEffect,
+  type LoopDeps,
+  type LoopResult,
+  type ModelStep,
+  type ToolEvent,
+  type ToolOutcome,
+} from "../sophia-agent-loop.js";
+import { SophiaModelError, describeError, isSchemaMissing, sophiaErrorBody, sophiaErrorMessage, type SophiaErrorCode } from "../sophia-errors.js";
+import {
+  draftTitle,
+  heuristicSummary,
+  pendingToolCalls,
+  planHistory,
+  toChatMessage,
+  type StoredBody,
+  type StoredItem,
+} from "../sophia-history.js";
+import { MEDIA_LIMITS, MediaError, DiskMediaStore, XaiMediaProvider, type MediaProvider, type MediaStore } from "../sophia-media.js";
+import {
+  deleteMedia,
+  generateImageMedia,
+  getMedia,
+  listMedia,
+  mediaToolData,
+  mediaView,
+  saveMedia,
+  startVideoMedia,
+  type MediaDeps,
+} from "../sophia-media-service.js";
+import { decryptMemoryText, encryptMemoryText, extractMemory, mergeMemory, type MemoryKind, type MemoryNote } from "../sophia-memory.js";
+import { callSophiaCompletion, consoleLogger, type ChatMessage, type ChatTool, type SophiaLogger } from "../sophia-model.js";
+import { agentSystemPrompt, type SophiaAppState } from "../sophia-prompt.js";
+import { sophiaTools, type ToolName } from "../sophia-tools.js";
+import { generateThemeForUser } from "../theme-generate.js";
+import { THEMES_PER_USER_MAX } from "../theme-content.js";
+import { describeScene, normalizeScene, SCENE_PRESETS, type StudioScene } from "../studio-scene.js";
+import { liveModelConfig } from "./sophia-avatar.js";
+
+const MEMORY_CAP = 80;
+const CONVERSATIONS_MAX = 200;
+const HISTORY_LOAD = 400;
+
+export type SophiaChatRouteOptions = {
+  requireUser?: typeof requireUser;
+  db?: typeof prisma;
+  modelConfig?: ModelClientConfig & { reasoningEffort?: string };
+  /** Test hook: replace the model call. */
+  complete?: (messages: ChatMessage[], tools: ChatTool[]) => Promise<ModelStep>;
+  mediaProvider?: MediaProvider | null;
+  mediaStore?: MediaStore;
+  encryptionKey?: string;
+  historyBudgetTokens?: number;
+};
+
+const appStateSchema = z.object({
+  themeName: z.string().max(60).nullish(),
+  scheme: z.enum(["light", "dark"]).nullish(),
+  sceneLabel: z.string().max(60).nullish(),
+  openChat: z.object({ id: z.string().max(80), name: z.string().max(80) }).nullish(),
+  miniWindow: z.enum(["open", "minimised", "closed"]).nullish(),
+  autoSend: z.boolean().nullish(),
+  voiceMuted: z.boolean().nullish(),
+  avatarAutomatic: z.boolean().nullish(),
+  locale: z.string().max(20).nullish(),
+  localTime: z.string().max(40).nullish(),
+  lastMediaId: z.string().uuid().nullish(),
+}).strip();
+
+const turnSchema = z.object({
+  conversationId: z.string().uuid().optional(),
+  text: z.string().max(4000),
+  appState: appStateSchema.optional(),
+}).strict();
+
+const resultsSchema = z.object({
+  conversationId: z.string().uuid(),
+  appState: appStateSchema.optional(),
+  results: z.array(z.object({
+    id: z.string().min(1).max(120),
+    ok: z.boolean(),
+    summary: z.string().max(400),
+    error: z.string().max(400).optional(),
+    data: z.unknown().optional(),
+  }).strict()).min(1).max(8),
+}).strict();
+
+const renameSchema = z.object({ title: z.string().trim().min(1).max(60) }).strict();
+const studioSchema = z.object({ scene: z.unknown() }).strict();
+const saveSchema = z.object({ saved: z.boolean() }).strict();
+
+type Session = { sub: string; username: string };
+
+function asJson(value: unknown, max = 16_000) {
+  const text = JSON.stringify(value ?? null);
+  return text.length > max ? `${text.slice(0, max)}…` : text;
+}
+
+export async function sophiaChatRoutes(app: FastifyInstance, opts: SophiaChatRouteOptions = {}) {
+  const db = opts.db ?? prisma;
+  const authenticate = opts.requireUser ?? requireUser;
+  const key = opts.encryptionKey ?? env.TOTP_ENCRYPTION_KEY;
+  const themeBuckets = new Map<string, RateBucket>();
+  const mediaBuckets = new Map<string, RateBucket>();
+  const mediaStore = opts.mediaStore ?? new DiskMediaStore(env.SOPHIA_MEDIA_DIR || undefined);
+  const mediaProvider: MediaProvider | null = opts.mediaProvider !== undefined
+    ? opts.mediaProvider
+    : env.SOPHIA_MEDIA_ENABLED && (env.SOPHIA_MEDIA_API_KEY || env.SOPHIA_MODEL_API_KEY)
+      ? new XaiMediaProvider({
+        apiKey: env.SOPHIA_MEDIA_API_KEY || env.SOPHIA_MODEL_API_KEY,
+        baseUrl: env.SOPHIA_MEDIA_BASE_URL || env.SOPHIA_MODEL_BASE_URL,
+        imageModel: env.SOPHIA_IMAGE_MODEL,
+        videoModel: env.SOPHIA_VIDEO_MODEL,
+        videoResolution: env.SOPHIA_VIDEO_RESOLUTION,
+      })
+      : null;
+  const media: MediaDeps = { db, store: mediaStore, provider: mediaProvider, key, buckets: mediaBuckets };
+  const config = () => opts.modelConfig ?? liveModelConfig();
+  const enc = (text: string) => encryptMemoryText(text, key);
+  const dec = (payload: string) => decryptMemoryText(payload, key);
+
+  if (!opts.mediaStore) {
+    const timer = setInterval(() => void mediaStore.sweep(MEDIA_LIMITS.savedTtlHours * 3_600_000).catch(() => undefined), 3_600_000);
+    timer.unref?.();
+  }
+
+  app.setErrorHandler((error, request, reply) => {
+    if (isSchemaMissing(error)) {
+      request.log.error({ detail: describeError(error) }, "[sophia] agent tables are missing; run npx prisma db push in backend/");
+      return reply.code(503).send(sophiaErrorBody("db_schema_missing"));
+    }
+    const statusCode = typeof (error as { statusCode?: unknown }).statusCode === "number" ? (error as { statusCode: number }).statusCode : 500;
+    if (statusCode < 500) return reply.code(statusCode).send({ error: error instanceof Error ? error.message : "Bad request." });
+    request.log.error({ detail: describeError(error) }, "[sophia] unexpected failure in a Sophia chat route");
+    return reply.code(500).send(sophiaErrorBody("sophia_internal"));
+  });
+
+  // ---------------------------------------------------------------- helpers
+  async function ownedConversation(userId: string, id: string) {
+    return db.sophiaConversation.findFirst({ where: { id, userId } });
+  }
+
+  function conversationView(row: { id: string; titleCiphertext: string; createdAt: Date; updatedAt: Date; lastSeq: number }) {
+    let title = "New chat";
+    try { title = dec(row.titleCiphertext); } catch { /* keep default */ }
+    return { id: row.id, title, createdAt: row.createdAt.toISOString(), updatedAt: row.updatedAt.toISOString(), messageCount: row.lastSeq };
+  }
+
+  async function loadItems(conversationId: string, afterSeq: number): Promise<StoredItem[]> {
+    const rows = await db.sophiaMessage.findMany({
+      where: { conversationId, seq: { gt: afterSeq } },
+      orderBy: { seq: "desc" },
+      take: HISTORY_LOAD,
+    });
+    const items: StoredItem[] = [];
+    for (const row of rows.reverse()) {
+      try {
+        items.push({ seq: row.seq, body: JSON.parse(dec(row.ciphertext)) as StoredBody });
+      } catch {
+        // An unreadable row is skipped rather than breaking the chat.
+      }
+    }
+    return items;
+  }
+
+  async function append(conversationId: string, userId: string, startSeq: number, bodies: StoredBody[]) {
+    if (bodies.length === 0) return startSeq;
+    await db.sophiaMessage.createMany({
+      data: bodies.map((body, index) => ({
+        conversationId,
+        userId,
+        seq: startSeq + index + 1,
+        role: body.role,
+        ciphertext: enc(JSON.stringify(body)),
+      })),
+    });
+    const last = startSeq + bodies.length;
+    await db.sophiaConversation.update({ where: { id: conversationId }, data: { lastSeq: last } });
+    return last;
+  }
+
+  async function listMemory(userId: string): Promise<{ notes: MemoryNote[]; available: boolean }> {
+    try {
+      const rows = await db.sophiaMemory.findMany({ where: { userId }, orderBy: { createdAt: "desc" }, take: MEMORY_CAP });
+      const notes: MemoryNote[] = [];
+      for (const row of rows) {
+        if (!["fact", "preference", "tone", "interest"].includes(row.kind)) continue;
+        try { notes.push({ kind: row.kind as MemoryKind, text: dec(row.ciphertext) }); } catch { /* skip */ }
+      }
+      return { notes, available: true };
+    } catch (error) {
+      if (!isSchemaMissing(error)) throw error;
+      return { notes: [], available: false };
+    }
+  }
+
+  async function saveMemory(userId: string, notes: MemoryNote[]) {
+    if (notes.length === 0) return 0;
+    try {
+      await db.sophiaMemory.createMany({ data: notes.map((note) => ({ userId, kind: note.kind, ciphertext: enc(note.text) })) });
+      const overflow = await db.sophiaMemory.findMany({ where: { userId }, orderBy: { createdAt: "desc" }, skip: MEMORY_CAP, select: { id: true } });
+      if (overflow.length > 0) await db.sophiaMemory.deleteMany({ where: { id: { in: overflow.map((row) => row.id) } } });
+      return notes.length;
+    } catch {
+      return 0;
+    }
+  }
+
+  async function hasConsent(userId: string) {
+    const row = await db.cloudSophiaConsent.findFirst({ where: { userId }, orderBy: { grantedAt: "desc" } });
+    return consentIsActive(row, userId);
+  }
+
+  async function studioScene(userId: string): Promise<StudioScene> {
+    try {
+      const row = await db.sophiaStudioState.findUnique({ where: { userId } });
+      return row ? normalizeScene(row.scene) : SCENE_PRESETS["studio-clean"]!;
+    } catch (error) {
+      if (!isSchemaMissing(error)) throw error;
+      return SCENE_PRESETS["studio-clean"]!;
+    }
+  }
+
+  // ---------------------------------------------------------- server tools
+  async function applyGeneratedTheme(session: Session, prompt: string, tweak: string | undefined, previous: unknown, log: SophiaLogger): Promise<ToolOutcome> {
+    const generated = await generateThemeForUser({
+      userId: session.sub,
+      prompt,
+      tweak,
+      previous,
+      now: Date.now(),
+      buckets: themeBuckets,
+      config: config(),
+      log,
+    });
+    if (!generated.ok) return { ok: false, summary: "Theme not applied", error: generated.error };
+    const theme = generated.theme;
+    const count = await db.themeRecord.count({ where: { ownerUserId: session.sub } });
+    if (count >= THEMES_PER_USER_MAX) {
+      const applied = await db.themeApplication.findMany({ where: { userId: session.sub }, select: { themeId: true } });
+      const oldest = await db.themeRecord.findFirst({
+        where: { ownerUserId: session.sub, published: false, id: { notIn: applied.map((row) => row.themeId) } },
+        orderBy: { updatedAt: "asc" },
+        select: { id: true },
+      });
+      if (!oldest) return { ok: false, summary: "Theme not applied", error: `Your theme library is full (${THEMES_PER_USER_MAX}). Delete one in Themes and ask again.` };
+      await db.themeRecord.delete({ where: { id: oldest.id } });
+    }
+    const saved = await db.themeRecord.create({
+      data: {
+        ownerUserId: session.sub,
+        name: theme.name,
+        emoji: theme.emoji,
+        prompt: (tweak ? `${prompt} · ${tweak}` : prompt).slice(0, 180),
+        tokens: theme as unknown as Prisma.InputJsonValue,
+      },
+    });
+    await db.themeApplication.upsert({
+      where: { userId_scope_conversationId: { userId: session.sub, scope: "app", conversationId: "" } },
+      create: { userId: session.sub, scope: "app", conversationId: "", themeId: saved.id, wallpaperOnly: false },
+      update: { themeId: saved.id, wallpaperOnly: false },
+    });
+    const offline = generated.source !== "model";
+    return {
+      ok: true,
+      summary: `Applied theme "${theme.name}" ${theme.emoji} across the app${offline ? " (made by the offline designer because the AI theme model was unavailable)" : ""}`,
+      data: { theme_id: saved.id, name: theme.name, emoji: theme.emoji, source: generated.source, contrast_fixes: generated.adjustments.length },
+      effect: { type: "theme", themeId: saved.id, name: theme.name, source: generated.source },
+    };
+  }
+
+  function mediaFailure(error: unknown, what: string): ToolOutcome {
+    if (error instanceof MediaError) {
+      return { ok: false, summary: `${what} failed`, error: error.message, data: { code: error.code, refused: error.code === "media_refused" } };
+    }
+    throw error;
+  }
+
+  function serverToolExecutor(session: Session, appState: SophiaAppState, log: SophiaLogger) {
+    return async (name: ToolName, args: Record<string, unknown>): Promise<ToolOutcome> => {
+      switch (name) {
+        case "apply_theme":
+          return applyGeneratedTheme(session, String(args.prompt), undefined, undefined, log);
+        case "modify_theme": {
+          const current = await db.themeApplication.findFirst({
+            where: { userId: session.sub, scope: "app", conversationId: "" },
+            include: { theme: true },
+          });
+          const tweak = String(args.tweak);
+          if (!current) return applyGeneratedTheme(session, tweak, undefined, undefined, log);
+          return applyGeneratedTheme(session, current.theme.prompt || current.theme.name, tweak, current.theme.tokens, log);
+        }
+        case "set_studio_scene": {
+          const scene = normalizeScene(args);
+          let persisted = true;
+          try {
+            await db.sophiaStudioState.upsert({
+              where: { userId: session.sub },
+              create: { userId: session.sub, scene: scene as unknown as Prisma.InputJsonValue },
+              update: { scene: scene as unknown as Prisma.InputJsonValue },
+            });
+          } catch (error) {
+            if (!isSchemaMissing(error)) throw error;
+            persisted = false;
+          }
+          return {
+            ok: true,
+            summary: `Studio scene set to ${describeScene(scene)}${persisted ? "" : " (not saved: server tables missing)"}`,
+            data: { scene },
+            effect: { type: "scene", scene: scene as unknown as Record<string, unknown> },
+          };
+        }
+        case "remember": {
+          const note = { kind: args.kind as MemoryKind, text: String(args.text) };
+          const existing = await listMemory(session.sub);
+          const fresh = mergeMemory(existing.notes, [note]);
+          if (fresh.length === 0) return { ok: true, summary: `Already remembered: ${note.text}` };
+          const saved = await saveMemory(session.sub, fresh);
+          return saved > 0
+            ? { ok: true, summary: `Remembered (${note.kind}): ${note.text}`, effect: { type: "memory", kind: note.kind, text: note.text } }
+            : { ok: false, summary: "Memory not saved", error: "Memory storage isn't available on the server." };
+        }
+        case "generate_image": {
+          try {
+            const view = await generateImageMedia(media, session.sub, { prompt: String(args.prompt), aspectRatio: args.aspect_ratio as never });
+            return { ok: true, summary: `Generated an image (media ${view.id})`, data: mediaToolData(view), effect: { type: "media", media: view as unknown as Record<string, unknown> } };
+          } catch (error) {
+            return mediaFailure(error, "Image generation");
+          }
+        }
+        case "generate_video": {
+          try {
+            const view = await startVideoMedia(media, session.sub, {
+              prompt: String(args.prompt),
+              durationSeconds: typeof args.duration_seconds === "number" ? args.duration_seconds : undefined,
+              aspectRatio: args.aspect_ratio as never,
+              fromMediaId: typeof args.from_media_id === "string" ? args.from_media_id : undefined,
+            });
+            return {
+              ok: true,
+              summary: `Started a ${view.durationSeconds}s video (media ${view.id}); it is rendering`,
+              data: { ...mediaToolData(view), next: "Call wait_for_media with this media_id before sending or describing it." },
+              effect: { type: "media", media: view as unknown as Record<string, unknown> },
+            };
+          } catch (error) {
+            return mediaFailure(error, "Video generation");
+          }
+        }
+        case "check_media": {
+          const row = await getMedia(media, session.sub, String(args.media_id));
+          if (!row) return { ok: false, summary: "Media not found", error: "No media with that id for this person." };
+          const view = mediaView(row, key);
+          return { ok: true, summary: `Media ${view.id} is ${view.status}${view.status === "pending" ? ` (${view.progress}%)` : ""}`, data: mediaToolData(view) };
+        }
+        default:
+          return { ok: false, summary: `${name} is not a server tool`, error: "That tool runs on the phone." };
+      }
+    };
+  }
+
+  // ------------------------------------------------------------ the turn
+  async function runTurn(input: {
+    request: FastifyRequest;
+    session: Session;
+    conversationId: string;
+    appState: SophiaAppState;
+    priorEvents: ToolEvent[];
+  }) {
+    const { session, conversationId, appState, request } = input;
+    const log = request.log ?? consoleLogger;
+    const conversation = await db.sophiaConversation.findFirstOrThrow({ where: { id: conversationId, userId: session.sub } });
+    const items = await loadItems(conversationId, conversation.summarizedSeq);
+    const plan = planHistory(items, { budgetTokens: opts.historyBudgetTokens });
+    let summary: string | null = null;
+    try { summary = conversation.summaryCiphertext ? dec(conversation.summaryCiphertext) : null; } catch { summary = null; }
+    if (plan.fold.length > 0) {
+      summary = heuristicSummary(summary, plan.fold);
+      await db.sophiaConversation.update({
+        where: { id: conversationId },
+        data: { summaryCiphertext: enc(summary), summarizedSeq: Math.max(...plan.fold.map((item) => item.seq)) },
+      });
+    }
+    const memory = await listMemory(session.sub);
+    const scene = await studioScene(session.sub);
+    const state: SophiaAppState = { ...appState, sceneLabel: appState.sceneLabel ?? scene.label };
+    const system = agentSystemPrompt({ memory: memory.notes, summary, appState: state, mediaEnabled: Boolean(mediaProvider) });
+    const messages: ChatMessage[] = [{ role: "system", content: system }, ...plan.keep.map((item) => toChatMessage(item.body))];
+    const tools = sophiaTools({ media: Boolean(mediaProvider) });
+    const modelConfig = config();
+    const deps: LoopDeps = {
+      tools,
+      complete: opts.complete ?? (async (msgs, toolList) => {
+        const result = await callSophiaCompletion({
+          purpose: "agent",
+          config: modelConfig,
+          log,
+          temperature: 0.5,
+          maxTokens: Math.max(modelConfig.maxOutputTokens ?? 0, 1400),
+          timeoutMs: 45_000,
+          messages: msgs,
+          tools: toolList,
+        });
+        return { text: result.text, toolCalls: result.toolCalls };
+      }),
+      executeServerTool: serverToolExecutor(session, state, log),
+    };
+    const result = await runAgentLoop(messages, deps, input.priorEvents);
+    const startSeq = conversation.lastSeq;
+    const lastSeq = await append(conversationId, session.sub, startSeq, result.appended);
+    let title = conversationView({ ...conversation, lastSeq }).title;
+    if (result.final?.title && startSeq <= 2) {
+      title = result.final.title;
+      await db.sophiaConversation.update({ where: { id: conversationId }, data: { titleCiphertext: enc(title) } });
+    }
+    let learned = 0;
+    if (result.final && memory.available) {
+      const lastUser = [...items].reverse().find((item) => item.body.role === "user");
+      const fallback = lastUser && lastUser.body.role === "user" ? extractMemory(lastUser.body.content) : [];
+      learned = await saveMemory(session.sub, mergeMemory(memory.notes, [...result.final.memory, ...fallback]));
+    }
+    return respond(conversationId, title, result, memory.available, learned, log);
+  }
+
+  function respond(conversationId: string, title: string, result: LoopResult, memoryAvailable: boolean, learned: number, log: SophiaLogger) {
+    let failure: { code: SophiaErrorCode; message: string } | null = null;
+    if (result.failure) {
+      const code: SophiaErrorCode = result.failure instanceof SophiaModelError ? result.failure.code : "sophia_internal";
+      failure = { code, message: sophiaErrorMessage(code) };
+      log.warn({ code, detail: describeError(result.failure) }, "[sophia] agent turn model call failed");
+    }
+    log.info({ status: result.status, steps: result.steps, tools: result.events.map((event) => `${event.tool}:${event.ok ? "ok" : "fail"}`), pending: result.pending.map((call) => call.name) }, "[sophia] agent turn");
+    return {
+      conversationId,
+      title,
+      status: result.status,
+      reply: result.final?.reply ?? null,
+      actions: result.final?.actions ?? [],
+      performance: result.final?.performance ?? { gestures: [], camera: [] },
+      pending: result.pending,
+      effects: result.effects satisfies ClientEffect[],
+      events: result.events,
+      mode: failure ? "rules" : "model",
+      reason: failure ? "model_error" : null,
+      failure,
+      memoryAvailable,
+      learned,
+    };
+  }
+
+  async function rulesTurn(session: Session, conversationId: string, startSeq: number, text: string, reason: "consent" | "unconfigured") {
+    const memory = await listMemory(session.sub);
+    const failure = reason === "unconfigured" ? { code: "config_missing_key" as const, message: sophiaErrorMessage("config_missing_key") } : undefined;
+    const turn = composeAvatarTurn({ userText: text, memory: memory.notes, modelText: null, reason, failure });
+    await append(conversationId, session.sub, startSeq, [{ role: "assistant", content: turn.reply }]);
+    const learned = await saveMemory(session.sub, turn.learned);
+    const conversation = await db.sophiaConversation.findFirstOrThrow({ where: { id: conversationId } });
+    return {
+      conversationId,
+      title: conversationView(conversation).title,
+      status: "final" as const,
+      reply: turn.reply,
+      actions: turn.actions,
+      performance: turn.performance,
+      pending: [],
+      effects: [],
+      events: [],
+      mode: "rules" as const,
+      reason,
+      failure: turn.failure,
+      memoryAvailable: memory.available,
+      learned,
+    };
+  }
+
+  // ------------------------------------------------------- conversations
+  app.get("/sophia/conversations", async (request, reply) => {
+    const session = await authenticate(request, reply);
+    if (!session) return;
+    reply.header("Cache-Control", "no-store");
+    const rows = await db.sophiaConversation.findMany({ where: { userId: session.sub }, orderBy: { updatedAt: "desc" }, take: 100 });
+    return { conversations: rows.map(conversationView) };
+  });
+
+  app.post("/sophia/conversations", async (request, reply) => {
+    const session = await authenticate(request, reply);
+    if (!session) return;
+    reply.header("Cache-Control", "no-store");
+    const created = await createConversation(session.sub, "New chat");
+    return conversationView(created);
+  });
+
+  async function createConversation(userId: string, title: string) {
+    const count = await db.sophiaConversation.count({ where: { userId } });
+    if (count >= CONVERSATIONS_MAX) {
+      const oldest = await db.sophiaConversation.findFirst({ where: { userId }, orderBy: { updatedAt: "asc" }, select: { id: true } });
+      if (oldest) await db.sophiaConversation.delete({ where: { id: oldest.id } });
+    }
+    return db.sophiaConversation.create({ data: { userId, titleCiphertext: enc(title) } });
+  }
+
+  app.get("/sophia/conversations/:id/messages", async (request, reply) => {
+    const session = await authenticate(request, reply);
+    if (!session) return;
+    reply.header("Cache-Control", "no-store");
+    const id = (request.params as { id: string }).id;
+    const conversation = /^[0-9a-f-]{36}$/i.test(id) ? await ownedConversation(session.sub, id) : null;
+    if (!conversation) return reply.code(404).send({ error: "That Sophia chat was not found." });
+    const items = await loadItems(id, 0);
+    // The phone shows what was said plus a line for each thing she did.
+    type HistoryLine = { seq: number; role: "user" | "sophia" | "tool"; text: string; tool?: string; ok?: boolean };
+    const messages = items.flatMap((item): HistoryLine[] => {
+      const body = item.body;
+      if (body.role === "user") return [{ seq: item.seq, role: "user", text: body.content }];
+      if (body.role === "assistant") return body.content ? [{ seq: item.seq, role: "sophia", text: body.content }] : [];
+      let summary = "";
+      let ok = true;
+      try {
+        const parsed = JSON.parse(body.content) as { ok?: boolean; summary?: string; error?: string };
+        ok = parsed.ok !== false;
+        summary = ok ? parsed.summary ?? "" : parsed.error ?? parsed.summary ?? "";
+      } catch { summary = ""; }
+      return summary ? [{ seq: item.seq, role: "tool", tool: body.name, ok, text: summary }] : [];
+    });
+    return { conversation: conversationView(conversation), messages, pending: pendingToolCalls(items).map((call) => ({ id: call.id, name: call.function.name })) };
+  });
+
+  app.patch("/sophia/conversations/:id", async (request, reply) => {
+    const session = await authenticate(request, reply);
+    if (!session) return;
+    const id = (request.params as { id: string }).id;
+    const parsed = renameSchema.safeParse(request.body);
+    if (!parsed.success) return reply.code(400).send({ error: "Give the chat a short name." });
+    const updated = await db.sophiaConversation.updateMany({ where: { id, userId: session.sub }, data: { titleCiphertext: enc(parsed.data.title) } });
+    if (updated.count === 0) return reply.code(404).send({ error: "That Sophia chat was not found." });
+    return { ok: true, title: parsed.data.title };
+  });
+
+  app.delete("/sophia/conversations/:id", async (request, reply) => {
+    const session = await authenticate(request, reply);
+    if (!session) return;
+    const id = (request.params as { id: string }).id;
+    const deleted = await db.sophiaConversation.deleteMany({ where: { id, userId: session.sub } });
+    if (deleted.count === 0) return reply.code(404).send({ error: "That Sophia chat was not found." });
+    await tryRecordAccountActivity({
+      ownerUserId: session.sub, actorUserId: session.sub, actorLabel: session.username,
+      action: "SETTING_CHANGED", summary: "Deleted a Sophia chat", subjectKind: "sophia-chat", subjectId: id,
+    });
+    return { deleted: deleted.count };
+  });
+
+  // ---------------------------------------------------------------- turns
+  app.post("/sophia/chat/turn", { bodyLimit: 32 * 1024, config: { rateLimit: { max: 30, timeWindow: "1 minute" } } }, async (request, reply) => {
+    const session = await authenticate(request, reply);
+    if (!session) return;
+    reply.header("Cache-Control", "no-store");
+    const parsed = turnSchema.safeParse(request.body);
+    const text = parsed.success ? parsed.data.text.replace(/\u0000/g, "").trim() : "";
+    if (!parsed.success || !text) return reply.code(400).send({ error: "Say something to Sophia first (up to 4000 characters)." });
+    const appState = (parsed.data.appState ?? {}) as SophiaAppState;
+
+    let conversation = parsed.data.conversationId ? await ownedConversation(session.sub, parsed.data.conversationId) : null;
+    if (parsed.data.conversationId && !conversation) return reply.code(404).send({ error: "That Sophia chat was not found." });
+    if (!conversation) conversation = await createConversation(session.sub, draftTitle(text));
+
+    // A new message closes any phone tools that never reported back.
+    const open = pendingToolCalls(await loadItems(conversation.id, conversation.summarizedSeq));
+    const closing: StoredBody[] = open.map((call) => ({
+      role: "tool",
+      toolCallId: call.id,
+      name: call.function.name,
+      content: JSON.stringify({ ok: false, cancelled: true, summary: "Not done: they moved on before this finished." }),
+    }));
+    const seq = await append(conversation.id, session.sub, conversation.lastSeq, [...closing, { role: "user", content: text }]);
+
+    let consent = false;
+    try {
+      consent = await hasConsent(session.sub);
+    } catch (error) {
+      if (!isSchemaMissing(error)) throw error;
+      return reply.code(503).send(sophiaErrorBody("db_schema_missing"));
+    }
+    if (!consent) return rulesTurn(session, conversation.id, seq, text, "consent");
+    if (!opts.complete && !isSophiaModelConfigured(config())) return rulesTurn(session, conversation.id, seq, text, "unconfigured");
+    return runTurn({ request, session, conversationId: conversation.id, appState, priorEvents: [] });
+  });
+
+  app.post("/sophia/chat/tool-results", { bodyLimit: 96 * 1024, config: { rateLimit: { max: 60, timeWindow: "1 minute" } } }, async (request, reply) => {
+    const session = await authenticate(request, reply);
+    if (!session) return;
+    reply.header("Cache-Control", "no-store");
+    const parsed = resultsSchema.safeParse(request.body);
+    if (!parsed.success) return reply.code(400).send({ error: "Those tool results were not readable." });
+    const conversation = await ownedConversation(session.sub, parsed.data.conversationId);
+    if (!conversation) return reply.code(404).send({ error: "That Sophia chat was not found." });
+    const items = await loadItems(conversation.id, conversation.summarizedSeq);
+    const pending = pendingToolCalls(items);
+    const byId = new Map(parsed.data.results.map((result) => [result.id, result]));
+    const missing = pending.filter((call) => !byId.has(call.id));
+    const unknown = parsed.data.results.filter((result) => !pending.some((call) => call.id === result.id));
+    if (pending.length === 0 || unknown.length > 0) return reply.code(409).send({ error: "Those tool results don't match what Sophia is waiting for." });
+    if (missing.length > 0) return reply.code(400).send({ error: `Sophia is still waiting for: ${missing.map((call) => call.function.name).join(", ")}.` });
+    const bodies: StoredBody[] = pending.map((call) => {
+      const result = byId.get(call.id)!;
+      return {
+        role: "tool",
+        toolCallId: call.id,
+        name: call.function.name,
+        content: JSON.stringify({ ok: result.ok, summary: result.summary, ...(result.error ? { error: result.error } : {}), ...(result.data !== undefined ? { data: JSON.parse(asJson(result.data)) as unknown } : {}) }),
+      };
+    });
+    await append(conversation.id, session.sub, conversation.lastSeq, bodies);
+    const priorEvents: ToolEvent[] = pending.map((call) => {
+      const result = byId.get(call.id)!;
+      return { id: call.id, tool: call.function.name, ok: result.ok, summary: result.ok ? result.summary : result.error ?? result.summary };
+    });
+    return runTurn({ request, session, conversationId: conversation.id, appState: (parsed.data.appState ?? {}) as SophiaAppState, priorEvents });
+  });
+
+  // --------------------------------------------------------------- studio
+  app.get("/sophia/studio", async (request, reply) => {
+    const session = await authenticate(request, reply);
+    if (!session) return;
+    reply.header("Cache-Control", "no-store");
+    return { scene: await studioScene(session.sub) };
+  });
+
+  app.put("/sophia/studio", async (request, reply) => {
+    const session = await authenticate(request, reply);
+    if (!session) return;
+    const parsed = studioSchema.safeParse(request.body);
+    if (!parsed.success) return reply.code(400).send({ error: "That scene was not readable." });
+    const scene = normalizeScene(parsed.data.scene);
+    await db.sophiaStudioState.upsert({
+      where: { userId: session.sub },
+      create: { userId: session.sub, scene: scene as unknown as Prisma.InputJsonValue },
+      update: { scene: scene as unknown as Prisma.InputJsonValue },
+    });
+    return { scene };
+  });
+
+  // ---------------------------------------------------------------- media
+  app.get("/sophia/media", async (request, reply) => {
+    const session = await authenticate(request, reply);
+    if (!session) return;
+    reply.header("Cache-Control", "no-store");
+    return { media: await listMedia(media, session.sub), enabled: Boolean(mediaProvider), limits: MEDIA_LIMITS };
+  });
+
+  app.get("/sophia/media/:id", async (request, reply) => {
+    const session = await authenticate(request, reply);
+    if (!session) return;
+    reply.header("Cache-Control", "no-store");
+    const id = (request.params as { id: string }).id;
+    const row = /^[0-9a-f-]{36}$/i.test(id) ? await getMedia(media, session.sub, id) : null;
+    if (!row) return reply.code(404).send({ error: "That media was not found." });
+    return { media: mediaView(row, key) };
+  });
+
+  app.get("/sophia/media/:id/file", async (request, reply) => {
+    const session = await authenticate(request, reply);
+    if (!session) return;
+    const id = (request.params as { id: string }).id;
+    const row = /^[0-9a-f-]{36}$/i.test(id) ? await db.sophiaMedia.findFirst({ where: { id, userId: session.sub } }) : null;
+    if (!row || row.status !== "ready" || row.expiresAt.getTime() < Date.now()) return reply.code(404).send({ error: "That file is gone or not ready." });
+    const bytes = await mediaStore.get(id);
+    if (!bytes) return reply.code(410).send({ error: "That file expired on the server." });
+    reply.header("Cache-Control", "private, no-store");
+    reply.header("Content-Type", row.mime ?? "application/octet-stream");
+    reply.header("Content-Length", String(bytes.byteLength));
+    return reply.send(Buffer.from(bytes));
+  });
+
+  app.post("/sophia/media/:id/save", async (request, reply) => {
+    const session = await authenticate(request, reply);
+    if (!session) return;
+    const parsed = saveSchema.safeParse(request.body ?? { saved: true });
+    if (!parsed.success) return reply.code(400).send({ error: "Invalid request." });
+    const view = await saveMedia(media, session.sub, (request.params as { id: string }).id, parsed.data.saved);
+    if (!view) return reply.code(404).send({ error: "That media was not found." });
+    return { media: view };
+  });
+
+  app.delete("/sophia/media/:id", async (request, reply) => {
+    const session = await authenticate(request, reply);
+    if (!session) return;
+    const ok = await deleteMedia(media, session.sub, (request.params as { id: string }).id);
+    if (!ok) return reply.code(404).send({ error: "That media was not found." });
+    return { deleted: 1 };
+  });
+}

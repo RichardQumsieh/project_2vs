@@ -217,6 +217,7 @@ export async function cloudSophiaRoutes(app: FastifyInstance) {
         apiKey: env.SOPHIA_MODEL_API_KEY,
         baseUrl: env.SOPHIA_MODEL_BASE_URL,
         model: modelName(),
+        reasoningEffort: env.SOPHIA_MODEL_REASONING_EFFORT,
         prompt: prepared.prompt,
         contextLines,
         fetchImpl: (url, init) => fetch(url, init),

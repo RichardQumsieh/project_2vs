@@ -95,6 +95,34 @@ export async function request<T>(path: string, options: RequestInit = {}, cookie
   return data as T;
 }
 
+/** Authenticated binary download (Sophia's generated media). Bytes stay on the device. */
+/** Headers for authenticated media loads (expo-image / expo-video sources). */
+export function authHeaders(cookie?: string | null): Record<string, string> {
+  const session = cookie ?? activeApiCookie;
+  return { Origin: REQUEST_ORIGIN, ...(session ? { Cookie: `${COOKIE_NAME}=${session}` } : {}) };
+}
+
+export async function requestBytes(path: string, cookie?: string | null): Promise<{ bytes: Uint8Array; mime: string }> {
+  let response: Response;
+  try {
+    response = await fetch(`${API_URL}${path}`, {
+      headers: {
+        Origin: REQUEST_ORIGIN,
+        ...((cookie ?? activeApiCookie) ? { Cookie: `${COOKIE_NAME}=${cookie ?? activeApiCookie}` } : {}),
+      },
+    });
+  } catch {
+    throw new ApiError(`Can’t reach Sophia at ${new URL(API_URL).host}. Check your connection and try again.`, 0);
+  }
+  if (!response.ok) {
+    let message = `Download failed (${response.status})`;
+    try { const data = await response.json() as { error?: string }; if (data?.error) message = data.error; } catch { /* keep */ }
+    throw new ApiError(message, response.status);
+  }
+  const bytes = new Uint8Array(await response.arrayBuffer());
+  return { bytes, mime: response.headers.get("content-type")?.split(";")[0]?.trim() || "application/octet-stream" };
+}
+
 export type User = {
   id: string;
   username: string;
@@ -292,8 +320,14 @@ export type AvatarTurnResponse = {
   reply: string;
   actions: unknown[];
   tools: unknown[];
+  /** Timed gesture track and camera cues (newer servers); parsed by sophia-performance.ts. */
+  performance?: unknown;
   mode: "model" | "rules";
   reason: "consent" | "unconfigured" | "model_error" | null;
+  /** Why the model did not answer, when it did not. */
+  failure?: { code: string; message: string } | null;
+  /** False when the memory tables are missing on the server. Sophia still answers. */
+  memoryAvailable?: boolean;
   learned: number;
 };
 

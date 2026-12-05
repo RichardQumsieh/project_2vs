@@ -26,6 +26,7 @@ import { accountActivityRoutes } from "./routes/account-activity.js";
 import { cloudSophiaRoutes } from "./routes/cloud-sophia.js";
 import { sophiaAgentRoutes } from "./routes/sophia-agent.js";
 import { sophiaAvatarRoutes } from "./routes/sophia-avatar.js";
+import { sophiaChatRoutes } from "./routes/sophia-chat.js";
 import { integrationCalendarRoutes } from "./routes/integrations-calendar.js";
 import { integrationEmailRoutes } from "./routes/integrations-email.js";
 import { integrationWorkRoutes } from "./routes/integrations-work.js";
@@ -38,6 +39,10 @@ import { waitlistRoutes } from "./routes/waitlist.js";
 import { registerRealtime } from "./ws.js";
 import { avatarRoutes } from "./routes/avatars.js";
 import { isSophiaModelConfigured } from "./model-provider.js";
+import { isSchemaMissing, describeError, sophiaErrorBody } from "./sophia-errors.js";
+import { buildDiagnostics } from "./sophia-diagnostics.js";
+import { liveModelConfig } from "./routes/sophia-avatar.js";
+import { requireUser } from "./auth.js";
 import { themeRoutes } from "./routes/themes.js";
 import { notificationRoutes } from "./routes/notifications.js";
 
@@ -93,12 +98,26 @@ app.addHook("onRequest", async (request, reply) => {
   }
 });
 
+// A missing table must read as "run prisma db push", not as a bare 500.
+// Anything else falls through to Fastify's default error reply.
+app.setErrorHandler((error, request, reply) => {
+  if (isSchemaMissing(error)) {
+    request.log.error({ detail: describeError(error) }, "[sophia] database tables are missing; run npx prisma db push in backend/");
+    return reply.code(503).send(sophiaErrorBody("db_schema_missing"));
+  }
+  return reply.send(error);
+});
+
 app.get("/health", async (request) => ({
   ok: true,
   sophiaModelConfigured: isSophiaModelConfigured({
     apiKey: env.SOPHIA_MODEL_API_KEY,
     baseUrl: env.SOPHIA_MODEL_BASE_URL,
   }),
+  sophiaKeyPresent: Boolean(env.SOPHIA_MODEL_API_KEY),
+  sophiaModel: env.SOPHIA_MODEL_NAME,
+  sophiaBaseUrlHost: new URL(env.SOPHIA_MODEL_BASE_URL).host,
+  // Live check, tables and fixes: GET /sophia/diagnostics
   // Public deploy probe. No secrets, proxy addresses, or message contents.
   cookieSecure: env.COOKIE_SECURE,
   cookieHttpOnly: true,
@@ -114,6 +133,27 @@ app.get("/health", async (request) => ({
   trustProxy: trustProxy === false ? "disabled" : "restricted",
   hsts: request.protocol === "https" ? "enabled" : "off",
 }));
+
+app.get(
+  "/sophia/diagnostics",
+  { config: { rateLimit: { max: 20, timeWindow: "1 minute" } } },
+  async (request, reply) => {
+    // Public in development so you can open it in a browser. In production it
+    // needs a signed-in session unless SOPHIA_DIAGNOSTICS_PUBLIC=true.
+    if (process.env.NODE_ENV === "production" && !env.SOPHIA_DIAGNOSTICS_PUBLIC) {
+      const session = await requireUser(request, reply);
+      if (!session) return;
+    }
+    reply.header("Cache-Control", "no-store");
+    const query = request.query as { ping?: string };
+    return buildDiagnostics({
+      config: liveModelConfig(),
+      db: prisma,
+      log: request.log,
+      ping: query.ping !== "0",
+    });
+  },
+);
 
 app.log.info(
   {
@@ -147,6 +187,7 @@ await app.register(accountActivityRoutes);
 await app.register(cloudSophiaRoutes);
 await app.register(sophiaAgentRoutes);
 await app.register(sophiaAvatarRoutes);
+await app.register(sophiaChatRoutes);
 await app.register(integrationCalendarRoutes);
 await app.register(integrationEmailRoutes);
 await app.register(integrationWorkRoutes);
