@@ -20,6 +20,7 @@ const NOTICES: Record<string, string> = {
   model_not_found: "The configured model was not found. Sophia used a built-in palette. Check SOPHIA_MODEL_NAME and SOPHIA_MODEL_BASE_URL.",
   model_invalid: "The model reply was not a usable theme. Sophia used a built-in palette instead.",
   model_unavailable: "The model did not respond. Sophia used a built-in palette so this theme can still be applied.",
+  model_credits: "xAI says this key is out of credits or over its limit. Sophia used a built-in palette. Check billing at console.x.ai.",
 };
 
 const TWEAKS = ["darker", "lighter", "warmer", "cooler", "rounder"];

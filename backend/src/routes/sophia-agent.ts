@@ -246,7 +246,7 @@ export async function sophiaAgentRoutes(app: FastifyInstance) {
           userId: session.sub,
           providerStatus: error instanceof ModelStatusError ? error.status : undefined,
           code: providerFailure.code,
-        }, "sophia agent model provider failure");
+        }, "[sophia] agent model provider failure");
         if (stream) {
           writeEvent(reply.raw, "error", {
             error: aborted ? "Sophia stopped this plan." : providerFailure.error,
@@ -271,6 +271,7 @@ function modelConfig() {
     apiKey: env.SOPHIA_MODEL_API_KEY,
     baseUrl: env.SOPHIA_MODEL_BASE_URL,
     model: env.SOPHIA_MODEL_NAME,
+    reasoningEffort: env.SOPHIA_MODEL_REASONING_EFFORT,
   };
 }
 

@@ -116,7 +116,8 @@ export async function themeRoutes(app: FastifyInstance, opts: ThemeRouteOptions 
     apiKey: env.SOPHIA_MODEL_API_KEY,
     baseUrl: env.SOPHIA_MODEL_BASE_URL,
     model: env.SOPHIA_MODEL_NAME,
-  };
+    reasoningEffort: env.SOPHIA_MODEL_REASONING_EFFORT,
+  } as ModelClientConfig;
 
   app.setErrorHandler((error, request, reply) => {
     const storage = themeStorageMessage(error);
@@ -146,6 +147,7 @@ export async function themeRoutes(app: FastifyInstance, opts: ThemeRouteOptions 
       now: Date.now(),
       buckets: generateBuckets,
       config: modelConfig,
+      log: request.log,
     });
     request.log.info({
       userId: session.sub,

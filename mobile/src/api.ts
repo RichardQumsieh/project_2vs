@@ -296,6 +296,10 @@ export type AvatarTurnResponse = {
   performance?: unknown;
   mode: "model" | "rules";
   reason: "consent" | "unconfigured" | "model_error" | null;
+  /** Why the model did not answer, when it did not. */
+  failure?: { code: string; message: string } | null;
+  /** False when the memory tables are missing on the server. Sophia still answers. */
+  memoryAvailable?: boolean;
   learned: number;
 };
 

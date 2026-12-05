@@ -5,6 +5,15 @@
  */
 
 import { mockCompletion, openAiTools, type AgentMessage } from "./agent-control.js";
+import {
+  SophiaModelError,
+  classifyUpstream,
+  configErrorCode,
+  redact,
+  sophiaErrorBody,
+  type SophiaErrorCode,
+} from "./sophia-errors.js";
+import { FALLBACK_MODELS, effortFor } from "./model-catalog.js";
 
 export const DEFAULT_TIMEOUT_MS = 20_000;
 export const DEFAULT_MAX_ATTEMPTS = 3;
@@ -34,6 +43,8 @@ export type ModelClientConfig = {
   maxAttempts?: number;
   maxInputTokens?: number;
   maxOutputTokens?: number;
+  /** low, medium, high, xhigh, or off. Sent only to Grok 4.3+ models. Defaults to low. */
+  reasoningEffort?: string;
   sleep?: (ms: number) => Promise<void>;
   fetchImpl?: typeof fetch;
 };
@@ -136,17 +147,26 @@ async function completeReal(input: {
   const timeoutMs = input.config.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const maxAttempts = input.config.maxAttempts ?? DEFAULT_MAX_ATTEMPTS;
   const url = chatCompletionsUrl(input.config.baseUrl!);
-  const body = {
-    model: input.config.model || "grok-4.7",
-    temperature: 0.2,
-    max_tokens: input.config.maxOutputTokens ?? DEFAULT_MAX_OUTPUT_TOKENS,
-    messages: input.messages,
-    tools: input.tools,
-    stream: true,
-  };
+  const configured = input.config.model || "grok-4.7";
+  const models = [...new Set([configured, ...FALLBACK_MODELS])];
+  let modelIndex = 0;
+  let useEffort = true;
+  const keyProblem = configErrorCode(input.config.apiKey);
+  if (keyProblem) throw new SophiaModelError(keyProblem, null);
   let lastError: Error | null = null;
-  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+  for (let attempt = 0; attempt < maxAttempts + models.length; attempt += 1) {
     if (input.signal?.aborted) throw abortError();
+    const model = models[modelIndex]!;
+    const effort = useEffort ? effortFor(input.config, model) : null;
+    const body: Record<string, unknown> = {
+      model,
+      temperature: 0.2,
+      max_tokens: input.config.maxOutputTokens ?? DEFAULT_MAX_OUTPUT_TOKENS,
+      messages: input.messages,
+      tools: input.tools,
+      stream: true,
+    };
+    if (effort) body.reasoning_effort = effort;
     const deadline = linkedTimeout(timeoutMs, input.signal);
     let response: Response;
     try {
@@ -162,11 +182,27 @@ async function completeReal(input: {
         signal: deadline.signal,
       });
       if (!response.ok) {
-        if (retryable.has(response.status) && attempt < maxAttempts - 1) {
-          await sleep(200 * 2 ** attempt);
+        const upstream = redact(await response.text().catch(() => ""), 400);
+        console.warn(
+          "[sophia] agent model request failed",
+          JSON.stringify({ model, upstreamStatus: response.status, upstreamBody: upstream }),
+        );
+        if ((response.status === 400 || response.status === 422) && effort && /reasoning/i.test(upstream)) {
+          useEffort = false;
           continue;
         }
-        throw new ModelStatusError(response.status);
+        const failure = new ModelStatusError(response.status, upstream);
+        if (failure.code === "model_not_found" && modelIndex < models.length - 1) {
+          modelIndex += 1;
+          lastError = failure;
+          continue;
+        }
+        if (retryable.has(response.status) && attempt < maxAttempts - 1) {
+          await sleep(200 * 2 ** attempt);
+          lastError = failure;
+          continue;
+        }
+        throw failure;
       }
       const contentType = response.headers.get("content-type") ?? "";
       if (contentType.includes("text/event-stream") && response.body) {
@@ -363,51 +399,17 @@ function abortError() {
 }
 
 export class ModelStatusError extends Error {
-  constructor(readonly status: number) {
+  readonly code: SophiaErrorCode;
+  constructor(readonly status: number, readonly body = "") {
     super(`Model request failed with status ${status}.`);
     this.name = "ModelStatusError";
+    this.code = classifyUpstream(status, body);
   }
 }
 
-export function publicModelProviderFailure(error: unknown) {
-  if (!(error instanceof ModelStatusError)) {
-    return {
-      error: "Sophia could not connect to the configured model provider. Check the backend provider settings and network access.",
-      code: "agent_provider_unreachable",
-    };
-  }
-  if (error.status === 401 || error.status === 403) {
-    return {
-      error: "The model provider rejected Sophia's API key. Check SOPHIA_MODEL_API_KEY in the backend deployment settings.",
-      code: "agent_provider_auth_error",
-    };
-  }
-  if (error.status === 404) {
-    return {
-      error: "The configured Grok model or API endpoint was not found. Check SOPHIA_MODEL_NAME and SOPHIA_MODEL_BASE_URL.",
-      code: "agent_model_not_found",
-    };
-  }
-  if (error.status === 402) {
-    return {
-      error: "xAI requires an active billing method or available API credits to run Sophia. Check the xAI Console billing and prepaid credits for the team that owns SOPHIA_MODEL_API_KEY.",
-      code: "agent_provider_payment_required",
-    };
-  }
-  if (error.status === 429) {
-    return {
-      error: "The model provider rate limit or API quota was reached. Check the xAI account limits and billing.",
-      code: "agent_provider_rate_limited",
-    };
-  }
-  if (error.status >= 500) {
-    return {
-      error: "The model provider is temporarily unavailable. Please try again shortly.",
-      code: "agent_provider_unavailable",
-    };
-  }
-  return {
-    error: "The model provider rejected Sophia's request. Check the backend model configuration.",
-    code: "agent_provider_error",
-  };
+/** Specific, safe failure for a client. Never includes keys or upstream bodies. */
+export function publicModelProviderFailure(error: unknown): { error: string; code: SophiaErrorCode } {
+  if (error instanceof SophiaModelError) return sophiaErrorBody(error.code);
+  if (error instanceof ModelStatusError) return sophiaErrorBody(error.code);
+  return sophiaErrorBody("model_unreachable");
 }

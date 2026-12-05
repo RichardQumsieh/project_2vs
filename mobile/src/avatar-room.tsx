@@ -36,6 +36,7 @@ import { saveLockDelayMs } from "./app-lock-store";
 import { directiveFromSentiment, parseSophiaActions, type SophiaActionDirective } from "./avatar-motion";
 import { avatarChromeFrame, confirmationCopy, directiveFromAvatarTool, parseAvatarTools, searchLocalLines, type AvatarToolCall, type LocalSophiaLine } from "./avatar-tools";
 import { useCallControls } from "./call-session";
+import { friendlyCodeMessage, friendlySophiaError } from "./sophia-errors";
 import { avatarRoomFrame, type AvatarFrame } from "./avatar-framing";
 import { withAlpha } from "./color";
 import { useColors, type Palette } from "./theme";
@@ -99,6 +100,7 @@ export function AvatarRoom({
   const [lines, setLines] = useState<Line[]>([]);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
+  const [offerCloud, setOfferCloud] = useState(false);
   const [pending, setPending] = useState<AvatarToolCall | null>(null);
   const [themeOffer, setThemeOffer] = useState<{ prompt: string; theme: unknown } | null>(null);
   const [muted, setMuted] = useState(false);
@@ -247,21 +249,36 @@ export function AvatarRoom({
       onDirectives(actions.length > 0 ? actions : [directiveFromSentiment(text)]);
       const performanceId = perform(turn.reply, actions[0]?.emotion, parsePerformance(turn));
       setLines((current) => [...current, { id: `${id}-sophia`, role: "sophia", text: turn.reply, performanceId } satisfies Line].slice(-12));
+      setOfferCloud(turn.reason === "consent");
       if (turn.mode === "rules") {
         setNotice(turn.reason === "consent"
-          ? "Cloud Sophia is off, so this reply stays on a simple reaction. What you type here can still be remembered."
-          : "Sophia is reacting on this phone because the model is unavailable.");
+          ? "Cloud Sophia is off, so this reply stays on a simple reaction. Turn it on to get real answers from the AI."
+          : `${friendlyCodeMessage(turn.failure?.code, "Sophia is reacting on this phone because the model is unavailable.")} Sophia is reacting on this phone for now.`);
+      } else if (turn.memoryAvailable === false) {
+        setNotice("Sophia answered, but her memory isn't set up on the server yet, so she can't remember this.");
       }
       await runTools(parseAvatarTools(turn.tools), text);
     } catch (error) {
-      const reply = "I couldn't reach Sophia just now. I'm still here.";
+      const reply = "I couldn't reach my brain just now. I'm still here.";
       const fallback = directiveFromSentiment(text);
       onDirectives([fallback]);
       const performanceId = perform(reply, fallback.emotion, { gestures: [], camera: [] });
       setLines((current) => [...current, { id: `${id}-sophia`, role: "sophia", text: reply, performanceId } satisfies Line].slice(-12));
-      setNotice(error instanceof Error ? error.message : "Sophia could not reply.");
+      setNotice(friendlySophiaError(error));
     } finally {
       setBusy(false);
+    }
+  }
+
+  /** The person taps this themselves. It records the same opt-in as the web setting. */
+  async function enableCloud() {
+    try {
+      const status = await api.cloudConsent(cookie);
+      await api.grantCloudConsent(cookie, status.purposeText, status.versionId);
+      setOfferCloud(false);
+      setNotice("Cloud Sophia is on. Say something and she'll answer with the AI.");
+    } catch (error) {
+      setNotice(friendlySophiaError(error));
     }
   }
 
@@ -470,6 +487,17 @@ export function AvatarRoom({
           </View>
         ) : null}
         {notice ? <Text style={styles.notice}>{notice}</Text> : null}
+        {offerCloud ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Turn on cloud Sophia"
+            onPress={() => void enableCloud()}
+            style={({ pressed }) => [styles.cloudButton, pressed && styles.pressed]}
+          >
+            <Ionicons name="sparkles" size={14} color={colors.mineInk} />
+            <Text style={styles.cloudButtonText}>Turn on cloud Sophia</Text>
+          </Pressable>
+        ) : null}
         <View style={styles.composer}>
           <TextInput
             value={draft}
@@ -607,6 +635,18 @@ function makeStyles(colors: Palette) {
     confirmYes: { minHeight: 36, justifyContent: "center", backgroundColor: colors.purple, borderRadius: 18, paddingHorizontal: 16 },
     confirmYesText: { color: colors.mineInk, fontWeight: "700" },
     notice: { color: colors.muted, fontSize: 11, lineHeight: 16, marginTop: 8 },
+    cloudButton: {
+      alignSelf: "flex-start",
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 6,
+      minHeight: 36,
+      marginTop: 8,
+      paddingHorizontal: 14,
+      borderRadius: 18,
+      backgroundColor: colors.purple,
+    },
+    cloudButtonText: { color: colors.mineInk, fontSize: 13, fontWeight: "700" },
     composer: { flexDirection: "row", alignItems: "center", gap: 8, marginTop: 8 },
     input: {
       flex: 1,

@@ -1592,7 +1592,7 @@ export const api = {
     }>("/integrations/collab/channels"),
 
   generateTheme: (body: { prompt: string; tweak?: string; previous?: unknown }) =>
-    request<{ theme: unknown; adjustments: { path: string; from: string; to: string }[]; source: "model" | "mock" | "fallback"; notice: "model_auth" | "model_not_found" | "model_invalid" | "model_unavailable" | null }>(
+    request<{ theme: unknown; adjustments: { path: string; from: string; to: string }[]; source: "model" | "mock" | "fallback"; notice: "model_auth" | "model_not_found" | "model_invalid" | "model_unavailable" | "model_credits" | null }>(
       "/themes/generate",
       { method: "POST", body: JSON.stringify(body) },
     ),

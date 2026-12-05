@@ -244,10 +244,14 @@ function serverModel(): AgentModel {
         signal,
       });
       if (!response.ok || !response.body) {
-        let message = "Sophia could not answer.";
+        let message = response.status >= 500
+          ? `Sophia could not answer because the server hit an error (${response.status}). Open ${resolveApiUrl()}/sophia/diagnostics to see what is wrong.`
+          : "Sophia could not answer.";
         try {
-          const body = await response.json() as { error?: string };
-          if (body.error) message = body.error;
+          const body = await response.json() as { error?: string; code?: string };
+          // Specific codes from the API: model_auth_failed, model_not_found,
+          // model_rate_limited_or_no_credits, model_unreachable, db_schema_missing, ...
+          if (body.error && body.error !== "Internal Server Error") message = body.error;
         } catch {
           // The status is enough.
         }
