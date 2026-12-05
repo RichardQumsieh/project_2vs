@@ -146,6 +146,33 @@ const envSchema = z.object({
     (value) => value === "true",
     z.boolean(),
   ),
+  /**
+   * Sophia image and video generation. The key and base URL default to the
+   * SOPHIA_MODEL_* values (xAI serves both). SOPHIA_MEDIA_ENABLED=false turns it off.
+   */
+  SOPHIA_MEDIA_ENABLED: z.preprocess((value) => value === "false" ? false : true, z.boolean()),
+  SOPHIA_MEDIA_API_KEY: z.preprocess(
+    (value) => typeof value === "string" ? cleanApiKey(value) : value,
+    z.string().min(1).optional(),
+  ),
+  SOPHIA_MEDIA_BASE_URL: z.preprocess(
+    (value) => typeof value !== "string" || value.trim() === "" ? undefined : value.trim().replace(/^["']+|["']+$/g, ""),
+    z.string().url().optional(),
+  ),
+  SOPHIA_IMAGE_MODEL: z.preprocess(
+    (value) => typeof value !== "string" || value.trim() === "" ? "grok-imagine-image-2.0" : value.trim(),
+    z.string().min(1),
+  ),
+  SOPHIA_VIDEO_MODEL: z.preprocess(
+    (value) => typeof value !== "string" || value.trim() === "" ? "grok-imagine-video-1.5" : value.trim(),
+    z.string().min(1),
+  ),
+  SOPHIA_VIDEO_RESOLUTION: z.preprocess(
+    (value) => typeof value !== "string" || value.trim() === "" ? "480p" : value.trim().toLowerCase(),
+    z.enum(["480p", "720p", "1080p"]).catch("480p"),
+  ),
+  /** Temporary folder for generated media. Defaults to the OS temp dir. */
+  SOPHIA_MEDIA_DIR: optionalEnvironmentValue,
   SAFE_BROWSING_API_KEY: optionalEnvironmentValue,
   TURN_URLS: optionalEnvironmentValue,
   TURN_SHARED_SECRET: z.preprocess(

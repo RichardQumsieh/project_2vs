@@ -216,7 +216,7 @@ export async function completeAvatarTurn(input: {
   }
 }
 
-function normalizeActions(value: unknown) {
+export function normalizeActions(value: unknown) {
   if (!Array.isArray(value)) return [];
   const actions: Record<string, unknown>[] = [];
   for (const entry of value) {
@@ -291,7 +291,7 @@ function modelText(content: unknown): string {
   return "";
 }
 
-function cleanReply(value: unknown) {
+export function cleanReply(value: unknown) {
   if (typeof value !== "string") return "";
   const text = value.replace(/\u0000/g, "").trim();
   if (!text) return "";

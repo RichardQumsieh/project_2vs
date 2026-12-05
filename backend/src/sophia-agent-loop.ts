@@ -1,0 +1,198 @@
+/**
+ * Sophia's tool loop: call the model, execute tool calls, feed results back,
+ * repeat until she answers or a client (phone) tool has to run first.
+ *
+ * - Server tools execute here; client tools pause the loop and are returned to
+ *   the phone, which posts results back to continue the same turn.
+ * - Malformed arguments are answered with a validation error so the model can retry.
+ * - A reply that claims an action no tool confirmed gets one corrective pass.
+ */
+
+import { acceptMemoryNote, type MemoryNote } from "./sophia-memory.js";
+import type { ChatMessage, ChatTool, ChatToolCall } from "./sophia-model.js";
+import { cleanReply, normalizeActions, parseAvatarModelJson } from "./sophia-avatar.js";
+import { normalizePerformance, type AvatarPerformance } from "./sophia-performance.js";
+import type { StoredBody } from "./sophia-history.js";
+import { isClientTool, parseToolArguments, type ToolName } from "./sophia-tools.js";
+
+export const DEFAULT_MAX_STEPS = 8;
+
+/** Something the phone should do right away because a server tool succeeded. */
+export type ClientEffect =
+  | { type: "theme"; themeId: string; name: string; source: string }
+  | { type: "scene"; scene: Record<string, unknown> }
+  | { type: "media"; media: Record<string, unknown> }
+  | { type: "memory"; kind: string; text: string };
+
+export type ToolOutcome = {
+  ok: boolean;
+  /** One line for history and the summary, e.g. "Applied theme Rainy Night". */
+  summary: string;
+  data?: Record<string, unknown>;
+  error?: string;
+  effect?: ClientEffect;
+};
+
+export type ToolEvent = { id: string; tool: string; ok: boolean; summary: string };
+
+export type PendingClientCall = { id: string; name: ToolName; args: Record<string, unknown> };
+
+export type ModelStep = { text: string; toolCalls: ChatToolCall[] };
+
+export type LoopDeps = {
+  complete: (messages: ChatMessage[], tools: ChatTool[]) => Promise<ModelStep>;
+  executeServerTool: (name: ToolName, args: Record<string, unknown>) => Promise<ToolOutcome>;
+  tools: ChatTool[];
+  maxSteps?: number;
+};
+
+export type FinalAnswer = {
+  reply: string;
+  actions: Record<string, unknown>[];
+  performance: AvatarPerformance;
+  memory: MemoryNote[];
+  title: string | null;
+};
+
+export type LoopResult = {
+  /** New history items to persist, in order. */
+  appended: StoredBody[];
+  status: "final" | "awaiting_client";
+  final: FinalAnswer | null;
+  pending: PendingClientCall[];
+  effects: ClientEffect[];
+  events: ToolEvent[];
+  steps: number;
+};
+
+export function toolResultContent(outcome: ToolOutcome) {
+  return JSON.stringify({
+    ok: outcome.ok,
+    summary: outcome.summary,
+    ...(outcome.error ? { error: outcome.error } : {}),
+    ...(outcome.data ? { data: outcome.data } : {}),
+  });
+}
+
+/** Families of completed-action claims and the tools that can back them. */
+const CLAIMS: Array<{ pattern: RegExp; tools: string[] }> = [
+  { pattern: /\b(sent|messaged|texted|told (him|her|them)|delivered)\b/i, tools: ["send_message", "send_media"] },
+  { pattern: /\b(applied|switched|changed|updated|set)\b[^.]{0,40}\b(theme|colou?rs?|look)\b|\btheme\b[^.]{0,30}\b(is (now )?(on|live|applied))/i, tools: ["apply_theme", "modify_theme"] },
+  { pattern: /\b(changed|switched|set|made)\b[^.]{0,40}\b(scene|background|studio|room|sky|weather)\b/i, tools: ["set_studio_scene"] },
+  { pattern: /\b(opened|pulled up)\b[^.]{0,30}\b(chat|conversation)\b/i, tools: ["open_chat"] },
+  { pattern: /\b(generated|created|made)\b[^.]{0,30}\b(image|picture|photo|video|clip)\b|\bhere('s| is) (your|the) (image|picture|video)\b/i, tools: ["generate_image", "generate_video", "wait_for_media"] },
+  { pattern: /\b(remembered|saved that|noted that|i'll remember)\b/i, tools: ["remember"] },
+];
+
+/** True when the reply claims a completed action that no successful tool result backs. */
+export function unbackedClaim(reply: string, events: ToolEvent[]): string[] | null {
+  const succeeded = new Set(events.filter((event) => event.ok).map((event) => event.tool));
+  // Future or conditional phrasing is not a claim.
+  const sentences = reply.split(/(?<=[.!?])\s+/).filter((sentence) => !/\b(will|i'll|going to|can|could|would|should|want me to|shall)\b/i.test(sentence));
+  const text = sentences.join(" ");
+  for (const claim of CLAIMS) {
+    if (claim.pattern.test(text) && !claim.tools.some((tool) => succeeded.has(tool))) return claim.tools;
+  }
+  return null;
+}
+
+export function parseFinal(text: string): FinalAnswer {
+  try {
+    const parsed = parseAvatarModelJson(text);
+    const record = parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed as Record<string, unknown> : {};
+    const reply = cleanReply(record.reply);
+    if (!reply) throw new Error("no reply");
+    return {
+      reply,
+      actions: normalizeActions(record.actions),
+      performance: normalizePerformance(record, reply),
+      memory: Array.isArray(record.memory) ? record.memory.map(acceptMemoryNote).filter((note): note is MemoryNote => Boolean(note)).slice(0, 4) : [],
+      title: typeof record.title === "string" && record.title.trim() ? record.title.replace(/\s+/g, " ").trim().slice(0, 48) : null,
+    };
+  } catch {
+    const reply = cleanReply(text.replace(/^```(?:json)?|```$/g, "")) || "Done.";
+    return { reply, actions: [], performance: { gestures: [], camera: [] }, memory: [], title: null };
+  }
+}
+
+/**
+ * Run the loop from the given messages (system + history, ending in a user
+ * message or tool results). Returns new items to persist plus the outcome.
+ */
+export async function runAgentLoop(messages: ChatMessage[], deps: LoopDeps, priorEvents: ToolEvent[] = []): Promise<LoopResult> {
+  const maxSteps = deps.maxSteps ?? DEFAULT_MAX_STEPS;
+  const working = [...messages];
+  const appended: StoredBody[] = [];
+  const effects: ClientEffect[] = [];
+  const events: ToolEvent[] = [];
+  let corrected = false;
+  let steps = 0;
+
+  while (steps < maxSteps) {
+    steps += 1;
+    const step = await deps.complete(working, deps.tools);
+    if (step.toolCalls.length === 0) {
+      const final = parseFinal(step.text);
+      const missing = unbackedClaim(final.reply, [...priorEvents, ...events]);
+      if (missing && !corrected && steps < maxSteps) {
+        corrected = true;
+        // Transient correction: not persisted, so history only keeps the honest answer.
+        working.push({ role: "assistant", content: step.text });
+        working.push({
+          role: "user",
+          content: `[system check] Your reply claims an action that no tool result confirms (expected one of: ${missing.join(", ")}). Either call the tool now, or rewrite the reply so it only states what actually happened. Do not mention this check.`,
+        });
+        continue;
+      }
+      appended.push({ role: "assistant", content: final.reply });
+      return { appended, status: "final", final, pending: [], effects, events, steps };
+    }
+
+    const assistant: StoredBody = { role: "assistant", content: step.text || null, toolCalls: step.toolCalls };
+    appended.push(assistant);
+    working.push({ role: "assistant", content: step.text || null, tool_calls: step.toolCalls });
+    const pending: PendingClientCall[] = [];
+    for (const call of step.toolCalls) {
+      const parsed = parseToolArguments(call.function.name, call.function.arguments);
+      if (!parsed.ok) {
+        const content = JSON.stringify({ ok: false, invalid_arguments: true, error: parsed.error });
+        appended.push({ role: "tool", toolCallId: call.id, name: call.function.name, content });
+        working.push({ role: "tool", tool_call_id: call.id, content });
+        events.push({ id: call.id, tool: call.function.name, ok: false, summary: parsed.error });
+        continue;
+      }
+      if (isClientTool(parsed.name)) {
+        pending.push({ id: call.id, name: parsed.name, args: parsed.args });
+        continue;
+      }
+      let outcome: ToolOutcome;
+      try {
+        outcome = await deps.executeServerTool(parsed.name, parsed.args);
+      } catch (error) {
+        outcome = { ok: false, summary: `${parsed.name} failed`, error: error instanceof Error ? error.message.slice(0, 300) : "The tool failed." };
+      }
+      const content = toolResultContent(outcome);
+      appended.push({ role: "tool", toolCallId: call.id, name: parsed.name, content });
+      working.push({ role: "tool", tool_call_id: call.id, content });
+      events.push({ id: call.id, tool: parsed.name, ok: outcome.ok, summary: outcome.ok ? outcome.summary : outcome.error ?? outcome.summary });
+      if (outcome.ok && outcome.effect) effects.push(outcome.effect);
+    }
+    if (pending.length > 0) {
+      return { appended, status: "awaiting_client", final: null, pending, effects, events, steps };
+    }
+  }
+
+  const reply = events.some((event) => event.ok)
+    ? "I did part of that, but it took more steps than I'm allowed in one go. Ask me to carry on and I'll finish."
+    : "I couldn't finish that in one go. Could you say it a little differently?";
+  appended.push({ role: "assistant", content: reply });
+  return {
+    appended,
+    status: "final",
+    final: { reply, actions: [], performance: { gestures: [], camera: [] }, memory: [], title: null },
+    pending: [],
+    effects,
+    events,
+    steps,
+  };
+}

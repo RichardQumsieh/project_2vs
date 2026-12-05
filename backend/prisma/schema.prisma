@@ -157,6 +157,9 @@ model User {
   invitesRedeemed      WorkspaceInvite[] @relation("InviteRedeemer")
   sophiaAgentPreference SophiaAgentPreference?
   sophiaMemories        SophiaMemory[]
+  sophiaConversations   SophiaConversation[]
+  sophiaMedia           SophiaMedia[]
+  sophiaStudio          SophiaStudioState?
   themes                 ThemeRecord[]
   themeLikes             ThemeLike[]
   themeReports           ThemeReport[]
@@ -519,6 +522,77 @@ model SophiaMemory {
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId, createdAt])
+}
+
+/// A Sophia chat thread (like a ChatGPT conversation). Title and rolling summary are
+/// AES-256-GCM encrypted at rest with TOTP_ENCRYPTION_KEY, like SophiaMemory.
+model SophiaConversation {
+  id                String   @id @default(uuid())
+  userId            String
+  titleCiphertext   String
+  summaryCiphertext String?
+  /// Messages with seq <= this are folded into the summary and no longer sent verbatim.
+  summarizedSeq     Int      @default(0)
+  lastSeq           Int      @default(0)
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  user     User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  messages SophiaMessage[]
+
+  @@index([userId, updatedAt])
+}
+
+/// One turn item: user text, assistant reply (with tool calls) or a tool result.
+/// ciphertext holds the encrypted JSON body; role and seq stay clear for ordering.
+model SophiaMessage {
+  id             String   @id @default(uuid())
+  conversationId String
+  userId         String
+  seq            Int
+  role           String
+  ciphertext     String
+  createdAt      DateTime @default(now())
+
+  conversation SophiaConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+
+  @@unique([conversationId, seq])
+  @@index([userId, createdAt])
+}
+
+/// Images and videos Sophia generated for the person. Files live in temporary
+/// server storage until expiresAt; the prompt is encrypted at rest.
+model SophiaMedia {
+  id                String   @id @default(uuid())
+  userId            String
+  kind              String
+  status            String
+  progress          Int      @default(0)
+  promptCiphertext  String
+  provider          String
+  model             String
+  providerRequestId String?
+  mime              String?
+  bytes             Int?
+  durationSeconds   Int?
+  error             String?
+  saved             Boolean  @default(false)
+  expiresAt         DateTime
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+}
+
+/// The Avatar Studio's live 3D scene, kept per person.
+model SophiaStudioState {
+  userId    String   @id
+  scene     Json
+  updatedAt DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 }
 
 /// Explicit cloud-Sophia grant. Off until the person checks the purpose.
