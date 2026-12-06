@@ -54,7 +54,6 @@ import {
   type PendingDirectSend,
 } from "../../frontend/lib/idb";
 import { api, openSignalingSocket, setApiCookie, type Conversation } from "./api";
-import { asActivityState, currentLockDelayMs, createLockController, externalActivityActive, subscribeExternalActivity } from "./app-lock";
 import { registerCallLogSender, takeQueuedCallLogs } from "./call-log-bridge";
 import { consumeQuickReply } from "../../frontend/lib/notifications/reply-store";
 import { appLocale, t } from "./i18n";
@@ -497,39 +496,15 @@ export function NativeThread({ conversation, cookie, embedded = false }: Props) 
       await flushPending();
       await refreshConversation();
     };
-    const controller = createLockController({
-      now: () => Date.now(),
-      delayMs: () => currentLockDelayMs(),
-      externalActivity: externalActivityActive,
-      appState: () => asActivityState(AppState.currentState),
-      onLock: () => {
-        if (!alive || !isUnlocked()) return;
-        Keyboard.dismiss();
-        void wipeDecryptedCache();
-        void lockDevice().finally(() => {
-          if (alive) setLocked(true);
-        });
-      },
-      schedule: (lockAt, fire) => {
-        const timer = setTimeout(fire, Math.max(0, lockAt - Date.now()));
-        return () => clearTimeout(timer);
-      },
-    });
     const appState = AppState.addEventListener("change", (state) => {
-      controller.evaluate(asActivityState(state));
       if (state === "active") {
         void sweepDecryptedCache();
         void run();
       }
     });
-    const unsubscribe = subscribeExternalActivity(() => {
-      controller.evaluate(asActivityState(AppState.currentState));
-    });
     return () => {
       alive = false;
       appState.remove();
-      unsubscribe();
-      controller.dispose();
     };
   }, [flushPending, locked, refreshConversation]);
 
@@ -786,8 +761,8 @@ export function NativeThread({ conversation, cookie, embedded = false }: Props) 
   const unlockView = (
     <View style={[styles.unlockRoot, { backgroundColor: colors.bg }]}>
       <View style={styles.unlockIcon}><Ionicons name="lock-closed" size={23} color={colors.green} /></View>
-      <Text style={[styles.unlockTitle, { color: colors.ink }]}>Unlock your encrypted chats</Text>
-      <Text style={[styles.unlockCopy, { color: colors.muted }]}>Enter your Sophia messaging vault password. This device will join your secure account and restore the history available to you.</Text>
+      <Text style={[styles.unlockTitle, { color: colors.ink }]}>Finish setting up secure messages</Text>
+      <Text style={[styles.unlockCopy, { color: colors.muted }]}>One-time setup for this device: enter your Sophia password to create or restore your encryption keys. After this you will not be asked again until you sign out.</Text>
       <Input
         label="MESSAGING VAULT PASSWORD"
         value={vaultPassword}

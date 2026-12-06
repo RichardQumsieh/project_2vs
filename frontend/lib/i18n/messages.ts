@@ -239,6 +239,16 @@ export const en = {
     "Sign-in uses password plus authenticator TOTP (or a recovery code). Trusted browsers can skip the challenge for 30 days; password reset revokes them.",
   "security.p2":
     "The history recovery code unlocks archived messages after a password reset. Store it offline. Device vault keys remain wrapped locally.",
+  "security.appLockTitle": "App lock",
+  "security.appLockBody":
+    "Off by default. You stay signed in and unlocked on this browser until you sign out. Turn this on to remove the saved unlock key and ask for your password every time the page loads.",
+  "security.appLockOn": "On",
+  "security.appLockOff": "Off",
+  "security.appLockFailed": "Could not change the app lock. Try again.",
+  "security.appLockSensitive":
+    "Your password is still required for sensitive account actions: changing your password, deleting your account, exporting or revealing keys, and adding a new device.",
+  "inbox.offlineTitle": "Can't reach Sophia right now",
+  "inbox.offlineBody": "You are still signed in. Check your connection and try again.",
   "security.p3":
     "Production subscribers will eventually manage session inventories and forced re-authentication policies from this module.",
 
@@ -1268,6 +1278,16 @@ export const ar: Record<MessageKey, string> = {
   "security.p1":
     "تسجيل الدخول يستخدم كلمة السر مع رمز TOTP (أو رمز استعادة). المتصفحات الموثوقة يمكنها تخطي التحدي لمدة ٣٠ يومًا؛ إعادة تعيين كلمة السر تلغيها.",
   "security.p2": "رمز استعادة السجل يفتح الرسائل المؤرشفة بعد إعادة تعيين كلمة السر. احفظه خارج الجهاز. مفاتيح خزنة الجهاز تبقى ملفوفة محليًا.",
+  "security.appLockTitle": "قفل التطبيق",
+  "security.appLockBody":
+    "متوقف افتراضيًا. تبقى مسجّلًا ومفتوحًا على هذا المتصفح حتى تسجّل الخروج. فعّله لإزالة مفتاح الفتح المحفوظ وطلب كلمة السر عند كل تحميل للصفحة.",
+  "security.appLockOn": "يعمل",
+  "security.appLockOff": "متوقف",
+  "security.appLockFailed": "تعذّر تغيير قفل التطبيق. حاول مرة أخرى.",
+  "security.appLockSensitive":
+    "ما زالت كلمة السر مطلوبة للإجراءات الحساسة: تغيير كلمة السر، حذف الحساب، تصدير المفاتيح أو إظهارها، وإضافة جهاز جديد.",
+  "inbox.offlineTitle": "تعذّر الوصول إلى Sophia الآن",
+  "inbox.offlineBody": "ما زلت مسجّلًا. تحقّق من اتصالك وحاول مرة أخرى.",
   "security.p3": "المشتركون لاحقًا سيديرون قوائم الجلسات وسياسات إعادة المصادقة من هذه الوحدة.",
 
   "safety.title": "أرقام الأمان",

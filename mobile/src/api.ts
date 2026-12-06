@@ -2,6 +2,7 @@ import CookieManager from "@preeternal/react-native-cookie-manager";
 import * as SecureStore from "expo-secure-store";
 import { Platform } from "react-native";
 import { isMissingRoute } from "./sophia-errors";
+import { isSessionRejection, reportSessionRejected, SESSION_MAX_AGE_SECONDS } from "./session-guard";
 
 export const API_URL = (process.env.EXPO_PUBLIC_API_URL || "https://api.sophia-build.com").replace(/\/$/, "");
 export const WEB_URL = (process.env.EXPO_PUBLIC_SOPHIA_WEB_URL || "https://sophia.apps.grok.bot").replace(/\/$/, "");
@@ -41,7 +42,7 @@ async function persistCookieFromHeader(header: string | null) {
     secure: API_URL.startsWith("https://"),
     httpOnly: true,
     sameSite: API_URL.startsWith("https://") ? "none" : "lax",
-    maxAge: 7 * 24 * 60 * 60,
+    maxAge: SESSION_MAX_AGE_SECONDS,
   }, cookieOptions);
 }
 
@@ -56,7 +57,7 @@ export async function restoreApiCookie() {
     secure: API_URL.startsWith("https://"),
     httpOnly: true,
     sameSite: API_URL.startsWith("https://") ? "none" : "lax",
-    maxAge: 7 * 24 * 60 * 60,
+    maxAge: SESSION_MAX_AGE_SECONDS,
   }, cookieOptions);
   return token;
 }
@@ -90,6 +91,7 @@ export async function request<T>(path: string, options: RequestInit = {}, cookie
   try { data = text ? JSON.parse(text) : null; } catch { data = text || null; }
   await persistCookieFromHeader(response.headers.get("set-cookie"));
   if (!response.ok) {
+    if (isSessionRejection({ path, status: response.status, sentSession: Boolean(cookie ?? activeApiCookie) })) reportSessionRejected();
     const message = typeof data?.error === "string" ? data.error : `Request failed (${response.status})`;
     const code = typeof data?.code === "string" ? data.code : isMissingRoute(response.status, data) ? "route_missing" : undefined;
     throw new ApiError(message, response.status, code);
