@@ -114,6 +114,32 @@ const envSchema = z.object({
   PAYPAL_PLAN_TEAM_SEAT: optionalEnvironmentValue,
   BRAVE_SEARCH_API_KEY: optionalEnvironmentValue,
   /**
+   * Sophia live search (search_x, search_web). auto: xAI's own x_search /
+   * web_search when SOPHIA_MODEL_BASE_URL is api.x.ai, Brave for web and news
+   * otherwise or as a fallback. xai or brave forces one; off disables search.
+   */
+  SOPHIA_SEARCH_PROVIDER: z.preprocess(
+    (value) => typeof value !== "string" || value.trim() === "" ? "auto" : value.trim().toLowerCase(),
+    z.enum(["auto", "xai", "brave", "off"]).catch("auto"),
+  ),
+  /** Model used for the nested search call. Defaults to SOPHIA_MODEL_NAME. */
+  SOPHIA_SEARCH_MODEL: optionalEnvironmentValue,
+  /** Sophia connected apps (per-user mail and calendar). On unless exactly "false". */
+  SOPHIA_CONNECTED_APPS_ENABLED: z.preprocess((value) => value === "false" ? false : true, z.boolean()),
+  GOOGLE_OAUTH_CLIENT_ID: optionalEnvironmentValue,
+  GOOGLE_OAUTH_CLIENT_SECRET: optionalEnvironmentValue,
+  MS_OAUTH_CLIENT_ID: optionalEnvironmentValue,
+  MS_OAUTH_CLIENT_SECRET: optionalEnvironmentValue,
+  MS_OAUTH_TENANT: z.preprocess(
+    (value) => typeof value !== "string" || value.trim() === "" ? "common" : value.trim(),
+    z.string().regex(/^[A-Za-z0-9.-]{1,80}$/).catch("common"),
+  ),
+  /** Defaults to ${API_PUBLIC_ORIGIN}/sophia/connections/callback. */
+  SOPHIA_OAUTH_REDIRECT_URL: z.preprocess(
+    (value) => value === "" ? undefined : value,
+    z.string().url().optional(),
+  ),
+  /**
    * Sophia agent kill switch. On unless the value is exactly "false".
    * When off, tool execution and model turns for the agent are refused.
    */

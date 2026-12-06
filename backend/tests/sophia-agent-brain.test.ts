@@ -477,7 +477,7 @@ function fakeDb() {
   };
 }
 
-async function chatApp(steps: ModelStep[], extra: { provider?: MediaProvider | null } = {}) {
+async function chatApp(steps: ModelStep[], extra: { provider?: MediaProvider | null; search?: import("../src/sophia-search.js").SearchConfig } = {}) {
   process.env.DATABASE_URL ??= "postgresql://messenger:messenger@127.0.0.1:55432/messenger";
   process.env.REDIS_URL ??= "redis://127.0.0.1:6379";
   process.env.JWT_SECRET ??= "test-jwt-secret-test-jwt-secret-32";
@@ -496,6 +496,7 @@ async function chatApp(steps: ModelStep[], extra: { provider?: MediaProvider | n
     mediaProvider: extra.provider ?? null,
     mediaStore: store,
     encryptionKey: KEY,
+    search: extra.search ?? { provider: "off" },
   });
   return { app, db, model, store };
 }
@@ -568,6 +569,39 @@ describe("sophia chat routes", () => {
     assert.equal(second.json().reply, "Okay, I won't send it.");
     const tool = model.seen[1]!.find((message) => message.role === "tool") as { content: string };
     assert.match(tool.content, /cancelled/);
+    await app.close();
+  });
+
+  it("runs search_x on the server, cites results, and sends result cards to the phone", async () => {
+    const { app, model } = await chatApp([
+      { text: "", toolCalls: [call("search_x", { query: "Jensen Huang", handles: ["nvidia"] }, "sx")] },
+      final("From a live X search: NVIDIA posted about Rubin yesterday."),
+    ], {
+      search: {
+        provider: "auto",
+        xai: { apiKey: "k", baseUrl: "https://api.x.ai/v1", model: "grok-4.7" },
+        fetch: async () => new Response(JSON.stringify({
+          output: [{ type: "message", content: [{ type: "output_text", text: JSON.stringify({ summary: "Rubin", results: [{ url: "https://x.com/nvidia/status/777777", handle: "nvidia", text: "Rubin ships", posted_at: "2026-12-05T10:00:00Z" }] }) }] }],
+          citations: ["https://x.com/i/status/777777"],
+        }), { headers: { "content-type": "application/json" } }),
+      },
+    });
+    const body = (await post(app, "/sophia/chat/turn", { text: "what's Jensen Huang saying lately?" })).json();
+    assert.equal(body.status, "final");
+    assert.equal(body.effects[0].type, "results");
+    assert.equal(body.effects[0].results.items[0].url, "https://x.com/nvidia/status/777777");
+    const tool = model.seen[1]!.find((message) => message.role === "tool") as { content: string };
+    assert.match(tool.content, /Rubin ships/);
+    assert.ok(model.seen[0]![0]!.content.includes("LIVE INFORMATION"));
+    await app.close();
+  });
+
+  it("hides search tools when search isn't configured", async () => {
+    const seen: string[][] = [];
+    const { app } = await chatApp([final("Hi!")]);
+    void seen;
+    const body = (await post(app, "/sophia/chat/turn", { text: "hi" })).json();
+    assert.equal(body.reply, "Hi!");
     await app.close();
   });
 

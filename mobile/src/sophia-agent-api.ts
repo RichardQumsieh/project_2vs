@@ -15,11 +15,15 @@ export type SophiaAppState = {
   locale?: string | null;
   localTime?: string | null;
   lastMediaId?: string | null;
+  timeZone?: string | null;
+  connectedApps?: string[] | null;
+  deviceCalendar?: boolean | null;
 };
 
 export type ClientToolName =
   | "list_chats" | "open_chat" | "close_chat" | "read_chat" | "draft_message"
-  | "send_message" | "send_media" | "wait_for_media" | "change_setting" | "start_call";
+  | "send_message" | "send_media" | "wait_for_media" | "change_setting" | "start_call"
+  | "open_link" | "open_app" | "send_email" | "list_events" | "find_free_time" | "create_event" | "update_event";
 
 export type PendingClientCall = { id: string; name: ClientToolName; args: Record<string, unknown> };
 
@@ -44,7 +48,45 @@ export type ClientEffect =
   | { type: "theme"; themeId: string; name: string; source: string }
   | { type: "scene"; scene: StudioScene }
   | { type: "media"; media: SophiaMedia }
-  | { type: "memory"; kind: string; text: string };
+  | { type: "memory"; kind: string; text: string }
+  | { type: "results"; results: SearchResults };
+
+export type SearchResultItem = {
+  title: string;
+  url: string;
+  source: string;
+  publishedAt: string | null;
+  snippet: string;
+  author?: string | null;
+  handle?: string | null;
+  metrics?: { likes?: number; reposts?: number; replies?: number; views?: number } | null;
+};
+
+export type SearchResults = {
+  kind: "web" | "news" | "x" | "page";
+  query: string;
+  provider: string;
+  items: SearchResultItem[];
+  summary: string | null;
+  approximateMetrics: boolean;
+  note?: string;
+};
+
+export type ConnectionProvider = {
+  id: "google" | "microsoft";
+  label: string;
+  configured: boolean;
+  connected: boolean;
+  status: string | null;
+  email: string | null;
+  scopes: string[];
+  connectedAt: string | null;
+};
+
+export type CalendarEvent = { id: string; provider: string; title: string; start: string; end: string; allDay: boolean; location: string | null; attendees: string[]; link: string | null };
+
+export type EventPayload = { title?: string; start?: string; end?: string; timeZone?: string; location?: string; description?: string; attendees?: string[]; allDay?: boolean; provider?: "google" | "microsoft" };
+export type EmailPayload = { to: string[]; cc?: string[]; subject: string; body: string; replyToId?: string; provider?: "google" | "microsoft" };
 
 export type ToolEvent = { id: string; tool: string; ok: boolean; summary: string };
 
@@ -89,4 +131,12 @@ export const sophiaAgentApi = {
   saveMedia: (cookie: string, id: string, saved: boolean) => request<{ media: SophiaMedia }>(`/sophia/media/${id}/save`, { method: "POST", body: JSON.stringify({ saved }) }, cookie),
   deleteMedia: (cookie: string, id: string) => request<{ deleted: number }>(`/sophia/media/${id}`, { method: "DELETE" }, cookie),
   mediaBytes: (cookie: string, id: string) => requestBytes(`/sophia/media/${id}/file`, cookie),
+  connections: (cookie: string) => request<{ enabled: boolean; providers: ConnectionProvider[] }>("/sophia/connections", {}, cookie),
+  startConnection: (cookie: string, provider: string) => request<{ url: string; returnUrl: string }>(`/sophia/connections/${provider}/start`, { method: "POST", body: "{}" }, cookie),
+  disconnect: (cookie: string, provider: string) => request<{ removed: boolean; revoked: boolean }>(`/sophia/connections/${provider}`, { method: "DELETE" }, cookie),
+  events: (cookie: string, from: string, to: string) =>
+    request<{ accounts: string[]; events: CalendarEvent[]; errors: Array<{ provider: string; error: string }> }>(`/sophia/connections/calendar/events?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`, {}, cookie),
+  createEvent: (cookie: string, body: EventPayload) => request<{ event: CalendarEvent }>("/sophia/connections/calendar/events", { method: "POST", body: JSON.stringify(body) }, cookie),
+  updateEvent: (cookie: string, id: string, body: EventPayload) => request<{ event: CalendarEvent }>(`/sophia/connections/calendar/events/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify(body) }, cookie),
+  sendEmail: (cookie: string, body: EmailPayload) => request<{ sent: true; provider: string; id: string | null }>("/sophia/connections/mail/send", { method: "POST", body: JSON.stringify(body) }, cookie),
 };

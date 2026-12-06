@@ -1,11 +1,13 @@
 import { Ionicons } from "@expo/vector-icons";
 import { BlurView } from "expo-blur";
 import * as Haptics from "expo-haptics";
+import * as WebBrowser from "expo-web-browser";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   AccessibilityInfo,
   AppState,
   type LayoutChangeEvent,
+  Linking,
   Platform,
   Pressable,
   ScrollView,
@@ -55,7 +57,9 @@ import {
   type ToolEvent,
 } from "./sophia-agent-api";
 import { buildToolHandlers, driveTurn, runClientTools, type ToolDeps } from "./sophia-agent-tools";
-import { DraftCard, MediaCard } from "./sophia-cards";
+import { DraftCard, MediaCard, SearchResultCards } from "./sophia-cards";
+import { createDeviceEvent, deviceCalendarEnabled, listDeviceEvents, updateDeviceEvent } from "./device-calendar";
+import type { SearchResults } from "./sophia-agent-api";
 import { chatLabel, ConfirmGate, type ConfirmRequest, type ReadableMessage } from "./sophia-client-tools";
 import type { SophiaConductor } from "./sophia-conductor";
 import { friendlyCodeMessage, friendlySophiaError, isRouteMissing, SERVER_OUT_OF_DATE } from "./sophia-errors";
@@ -103,6 +107,13 @@ const WORKING: Record<string, string> = {
   wait_for_media: "Rendering your media…",
   change_setting: "Changing that setting…",
   start_call: "Getting the call ready…",
+  open_link: "Opening the page…",
+  open_app: "Opening the app…",
+  send_email: "Getting the email ready…",
+  list_events: "Checking your calendar…",
+  find_free_time: "Finding a free slot…",
+  create_event: "Adding it to your calendar…",
+  update_event: "Updating the event…",
 };
 
 const tap = () => void Haptics.selectionAsync().catch(() => undefined);
@@ -130,7 +141,10 @@ export function AvatarRoom({
   conductor,
   scene,
   onSceneChange,
+  onOpenConnectedApps,
 }: {
+  /** Opens Settings > Connected apps (after a not-connected tool result). */
+  onOpenConnectedApps?: () => void;
   /** Reports the band left for her face between the top bar and the panel. */
   onFrame?: (frame: AvatarFrame) => void;
   cookie: string;
@@ -180,6 +194,18 @@ export function AvatarRoom({
   const [mini, setMini] = useState<MiniChat | null>(null);
   const miniRef = useRef<MiniChat | null>(null);
   const gate = useRef(new ConfirmGate()).current;
+  const [results, setResults] = useState<SearchResults | null>(null);
+  const [suggestConnect, setSuggestConnect] = useState(false);
+  const connectedRef = useRef<string[]>([]);
+  const deviceCalendarRef = useRef(false);
+  useEffect(() => {
+    let live = true;
+    void sophiaAgentApi.connections(cookie)
+      .then((info) => { if (live) connectedRef.current = info.providers.filter((provider) => provider.connected && provider.status === "connected").map((provider) => provider.id); })
+      .catch(() => undefined);
+    void deviceCalendarEnabled().then((on) => { if (live) deviceCalendarRef.current = on; });
+    return () => { live = false; };
+  }, [cookie]);
   const [confirm, setConfirm] = useState<ConfirmRequest | null>(null);
   const [chatDraft, setChatDraft] = useState<ChatDraft | null>(null);
   const [draftBusy, setDraftBusy] = useState(false);
@@ -479,13 +505,13 @@ export function AvatarRoom({
     try {
       openMini(conversation);
       if (!isUnlocked()) {
-        setNotice("Unlock your encrypted chats in the window, then tap Send again.");
+        setNotice("Finish setting up secure messages in the window, then tap Send again.");
         return;
       }
       const thread = await waitForThread(conversation.id, 10_000);
       if (!thread) throw new Error("The chat window didn't open in time.");
       if (thread.isLocked()) {
-        setNotice("Unlock your encrypted chats in the window, then tap Send again.");
+        setNotice("Finish setting up secure messages in the window, then tap Send again.");
         return;
       }
       const status = await thread.send(await encodeFor(conversation, item, ""));
@@ -541,7 +567,7 @@ export function AvatarRoom({
       const thread = await waitForThread(conversation.id, 10_000);
       if (!thread) throw new Error("The chat window didn't open in time.");
       if (thread.isLocked()) {
-        setNotice("Unlock your encrypted chats in the window first.");
+        setNotice("Finish setting up secure messages in the window first.");
         return;
       }
       const status = await thread.send(text.trim());
@@ -576,6 +602,9 @@ export function AvatarRoom({
       locale: Intl.DateTimeFormat().resolvedOptions().locale,
       localTime: new Date().toString(),
       lastMediaId: activeMediaRef.current,
+      timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone ?? null,
+      connectedApps: connectedRef.current,
+      deviceCalendar: deviceCalendarRef.current,
     };
   }
 
@@ -614,7 +643,33 @@ export function AvatarRoom({
       else setMutedValue(value);
     },
     startCall: (conversation, mode) => calls.startCall(conversation, mode),
+    openLink: (url) => openInApp(url),
+    linking: {
+      canOpenURL: (url) => Linking.canOpenURL(url),
+      openURL: (url) => Linking.openURL(url),
+      sendIntent: Platform.OS === "android" ? (action) => Linking.sendIntent(action) : undefined,
+    },
+    timeZone: () => Intl.DateTimeFormat().resolvedOptions().timeZone ?? "UTC",
+    connectedApps: () => connectedRef.current,
+    accountEvents: (from, to) => connectedRef.current.length ? sophiaAgentApi.events(cookie, from, to) : Promise.resolve({ accounts: [], events: [], errors: [] }),
+    deviceEvents: (from, to) => listDeviceEvents(from, to),
+    createAccountEvent: async (event) => (await sophiaAgentApi.createEvent(cookie, event)).event,
+    updateAccountEvent: async (id, event) => (await sophiaAgentApi.updateEvent(cookie, id, event)).event,
+    createDeviceEvent,
+    updateDeviceEvent,
+    sendEmail: (email) => sophiaAgentApi.sendEmail(cookie, email),
+    suggestConnect: () => setSuggestConnect(true),
   };
+
+  async function openInApp(url: string) {
+    await WebBrowser.openBrowserAsync(url, {
+      toolbarColor: colors.bg,
+      controlsColor: colors.purple,
+      enableBarCollapsing: true,
+      showTitle: true,
+      presentationStyle: WebBrowser.WebBrowserPresentationStyle.PAGE_SHEET,
+    });
+  }
 
   function applyEffects(effects: ClientEffect[]) {
     for (const effect of effects) {
@@ -630,6 +685,8 @@ export function AvatarRoom({
         if (effect.media.status === "pending") void trackMedia(effect.media.id).catch(() => undefined);
       } else if (effect.type === "memory") {
         setNotice(`Sophia will remember: ${effect.text}`);
+      } else if (effect.type === "results") {
+        setResults(effect.results.items.length ? effect.results : null);
       }
     }
   }
@@ -856,7 +913,8 @@ export function AvatarRoom({
     />
   ) : null;
   // Chat cards sit in the window while it's open (start_call confirms stay on the panel).
-  const cardsInWindow = miniOpen && (confirm ? confirm.tool !== "start_call" : true);
+  // Chat confirms sit in the window; calls, emails, events and app hand-offs stay on the panel.
+  const cardsInWindow = miniOpen && (confirm ? confirm.tool === "send_message" || confirm.tool === "send_media" : true);
   const windowCards = miniOpen ? (
     <>
       {cardsInWindow ? confirmCard : null}
@@ -943,6 +1001,18 @@ export function AvatarRoom({
           onSend={() => void startMediaSend()}
           onDismiss={() => { showMedia(null); setPickingChat(null); }}
         />
+      ) : null}
+      {results ? <SearchResultCards results={results} onOpen={(url) => { tap(); void openInApp(url); }} onDismiss={() => setResults(null)} /> : null}
+      {suggestConnect && onOpenConnectedApps ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Open Connected apps"
+          onPress={() => { tap(); setSuggestConnect(false); onOpenConnectedApps(); }}
+          style={({ pressed }) => [styles.cloudButton, pressed && styles.pressed]}
+        >
+          <Ionicons name="apps-outline" size={14} color={colors.mineInk} />
+          <Text style={styles.cloudButtonText}>Connect email and calendar</Text>
+        </Pressable>
       ) : null}
       {pickingChat ? (
         <View style={styles.picker}>

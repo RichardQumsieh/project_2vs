@@ -22,7 +22,8 @@ export type ClientEffect =
   | { type: "theme"; themeId: string; name: string; source: string }
   | { type: "scene"; scene: Record<string, unknown> }
   | { type: "media"; media: Record<string, unknown> }
-  | { type: "memory"; kind: string; text: string };
+  | { type: "memory"; kind: string; text: string }
+  | { type: "results"; results: Record<string, unknown> };
 
 export type ToolOutcome = {
   ok: boolean;
@@ -78,12 +79,17 @@ export function toolResultContent(outcome: ToolOutcome) {
 
 /** Families of completed-action claims and the tools that can back them. */
 const CLAIMS: Array<{ pattern: RegExp; tools: string[] }> = [
-  { pattern: /\b(sent|messaged|texted|told (him|her|them)|delivered)\b/i, tools: ["send_message", "send_media"] },
+  { pattern: /\b(sent|messaged|texted|told (him|her|them)|delivered)\b/i, tools: ["send_message", "send_media", "send_email"] },
   { pattern: /\b(applied|switched|changed|updated|set)\b[^.]{0,40}\b(theme|colou?rs?|look)\b|\btheme\b[^.]{0,30}\b(is (now )?(on|live|applied))/i, tools: ["apply_theme", "modify_theme"] },
   { pattern: /\b(changed|switched|set|made)\b[^.]{0,40}\b(scene|background|studio|room|sky|weather)\b/i, tools: ["set_studio_scene"] },
   { pattern: /\b(opened|pulled up)\b[^.]{0,30}\b(chat|conversation)\b/i, tools: ["open_chat"] },
   { pattern: /\b(generated|created|made)\b[^.]{0,30}\b(image|picture|photo|video|clip)\b|\bhere('s| is) (your|the) (image|picture|video)\b/i, tools: ["generate_image", "generate_video", "wait_for_media"] },
   { pattern: /\b(remembered|saved that|noted that|i'll remember)\b/i, tools: ["remember"] },
+  { pattern: /\b(emailed|sent (the|an|your) (e-?mail|reply))\b/i, tools: ["send_email"] },
+  { pattern: /\b(saved|created|made)\b[^.]{0,20}\bdraft\b/i, tools: ["draft_email", "draft_message"] },
+  { pattern: /\b(added|created|scheduled|booked|put|moved|rescheduled)\b[^.]{0,40}\b(event|meeting|calendar|appointment)\b/i, tools: ["create_event", "update_event"] },
+  { pattern: /\b(opened|launched|pulled up)\b[^.]{0,30}\b(whatsapp|youtube|maps|spotify|instagram|dialer|camera|settings|play store|app|browser|link|page|article)\b/i, tools: ["open_app", "open_link"] },
+  { pattern: /\b(i (searched|looked (it )?up|checked (on )?(x|twitter|the web|the news))|according to (my|a) (live )?search)\b/i, tools: ["search_x", "search_web", "fetch_url"] },
 ];
 
 /** True when the reply claims a completed action that no successful tool result backs. */
