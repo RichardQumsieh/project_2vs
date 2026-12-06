@@ -86,6 +86,33 @@ export const TOOL_SPECS = {
     schema: z.object({ media_id: z.string().uuid() }).strict(),
   },
 
+  search_x: {
+    where: "server",
+    description: "Live search of X (Twitter): the latest posts by specific people (handles) and/or about a topic, with links, post times and engagement. Use it whenever they ask what someone is saying/posting lately, for reactions, or for anything happening right now on X. Results appear as cards in the studio.",
+    schema: z.object({
+      query: z.string().trim().max(200).optional().describe("Topic or keywords. Optional when handles are given."),
+      handles: z.array(z.string().trim().regex(/^@?[A-Za-z0-9_]{1,15}$/, "an X handle like @nvidia")).max(10).optional().describe("X handles, e.g. ['nvidia'] for posts from those accounts. Resolve well-known people to their real handle; if unsure, search by name in query instead."),
+      from_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().describe("YYYY-MM-DD. Defaults to the last 14 days."),
+      to_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+      max_results: z.number().int().min(1).max(8).optional(),
+    }).strict().refine((value) => Boolean(value.query?.trim()) || Boolean(value.handles?.length), "give a query or at least one handle"),
+  },
+  search_web: {
+    where: "server",
+    description: "Live web or news search with citations (title, source, time, link). Use it for current events, prices, scores, weather, releases, facts that may have changed, or anything you are not sure about. Set news=true for headlines. Results appear as cards in the studio.",
+    schema: z.object({
+      query: z.string().trim().min(2).max(300),
+      news: z.boolean().optional(),
+      recency: z.enum(["day", "week", "month", "year", "any"]).optional(),
+      max_results: z.number().int().min(1).max(8).optional(),
+    }).strict(),
+  },
+  fetch_url: {
+    where: "server",
+    description: "Read one public web page (article, blog post, docs) and get its title and main text, to summarise or answer from it. Use after search when a snippet isn't enough, or when they share a link.",
+    schema: z.object({ url: z.string().trim().url().max(2000) }).strict(),
+  },
+
   // ---- client tools (run on the phone) -----------------------------------
   list_chats: {
     where: "client",
@@ -137,6 +164,26 @@ export const TOOL_SPECS = {
     description: "Start an audio or video call with a chat. The person confirms on the phone first.",
     schema: z.object({ chat: chatRef, mode: z.enum(["audio", "video"]).optional() }).strict(),
   },
+  open_link: {
+    where: "client",
+    description: "Open a web link for the person in the in-app browser over the studio (e.g. a search result, article or post). They close it to come back.",
+    schema: z.object({ url: z.string().trim().url().max(2000), title: z.string().trim().max(120).optional() }).strict(),
+  },
+  open_app: {
+    where: "client",
+    description: "Open another app on the phone, prefilled where the app supports it: whatsapp (chat with phone + text), youtube (search or video), maps (directions or search), phone (dialer, confirmed first), sms (compose), email (compose), calendar, camera, settings, spotify (search), x (profile or search), instagram (profile), browser (url), playstore (an app's page). Falls back to the web or the Play Store when the app isn't installed. You can open and prefill; you cannot press buttons inside other apps, so they finish there (e.g. tap Send in WhatsApp).",
+    schema: z.object({
+      app: z.enum(["whatsapp", "youtube", "maps", "phone", "sms", "email", "calendar", "camera", "settings", "spotify", "x", "instagram", "browser", "playstore"]),
+      action: z.enum(["open", "search", "chat", "directions", "call", "compose", "video", "profile", "url"]).optional(),
+      query: z.string().trim().max(300).optional().describe("Search text, place, destination, song, handle or app id depending on the app."),
+      phone: z.string().trim().regex(/^\+?[0-9 ()\-]{3,20}$/, "a phone number with country code, e.g. +962791234567").optional(),
+      text: z.string().trim().max(1000).optional().describe("Prefilled message text (WhatsApp, SMS, email body)."),
+      to: z.string().trim().max(200).optional().describe("Email address for email compose."),
+      subject: z.string().trim().max(200).optional(),
+      url: z.string().trim().url().max(2000).optional(),
+      mode: z.enum(["driving", "walking", "transit", "bicycling"]).optional().describe("Travel mode for maps directions."),
+    }).strict(),
+  },
 } as const;
 
 export type ToolName = keyof typeof TOOL_SPECS;
@@ -159,9 +206,13 @@ function jsonSchema(schema: z.ZodType): Record<string, unknown> {
 }
 
 /** The OpenAI-compatible `tools` array sent with every turn. */
-export function sophiaTools(options: { media?: boolean } = {}): ChatTool[] {
+export const MEDIA_TOOLS: readonly ToolName[] = ["generate_image", "generate_video", "check_media", "send_media", "wait_for_media"];
+export const SEARCH_TOOLS: readonly ToolName[] = ["search_x", "search_web"];
+
+export function sophiaTools(options: { media?: boolean; search?: boolean } = {}): ChatTool[] {
   return TOOL_NAMES
-    .filter((name) => options.media !== false || !["generate_image", "generate_video", "check_media", "send_media", "wait_for_media"].includes(name))
+    .filter((name) => options.media !== false || !MEDIA_TOOLS.includes(name))
+    .filter((name) => options.search !== false || !SEARCH_TOOLS.includes(name))
     .map((name) => ({
       type: "function" as const,
       function: { name, description: TOOL_SPECS[name].description, parameters: jsonSchema(TOOL_SPECS[name].schema) },

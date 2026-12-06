@@ -114,6 +114,17 @@ const envSchema = z.object({
   PAYPAL_PLAN_TEAM_SEAT: optionalEnvironmentValue,
   BRAVE_SEARCH_API_KEY: optionalEnvironmentValue,
   /**
+   * Sophia live search (search_x, search_web). auto: xAI's own x_search /
+   * web_search when SOPHIA_MODEL_BASE_URL is api.x.ai, Brave for web and news
+   * otherwise or as a fallback. xai or brave forces one; off disables search.
+   */
+  SOPHIA_SEARCH_PROVIDER: z.preprocess(
+    (value) => typeof value !== "string" || value.trim() === "" ? "auto" : value.trim().toLowerCase(),
+    z.enum(["auto", "xai", "brave", "off"]).catch("auto"),
+  ),
+  /** Model used for the nested search call. Defaults to SOPHIA_MODEL_NAME. */
+  SOPHIA_SEARCH_MODEL: optionalEnvironmentValue,
+  /**
    * Sophia agent kill switch. On unless the value is exactly "false".
    * When off, tool execution and model turns for the agent are refused.
    */
