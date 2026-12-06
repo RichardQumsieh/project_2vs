@@ -58,18 +58,25 @@ export function resolveChat(query: string | undefined, chats: ChatCandidate[], o
 }
 
 /** Tools that need a confirm tap on the phone. start_call always asks. */
-export function needsConfirm(tool: ClientToolName, autoSend: boolean): boolean {
-  if (tool === "start_call") return true;
+export function needsConfirm(tool: ConfirmRequest["tool"] | ClientToolName, autoSend: boolean): boolean {
+  // Calls, emails, calendar changes and phone calls through other apps always ask, even with auto-send on.
+  if (tool === "start_call" || tool === "send_email" || tool === "create_event" || tool === "update_event" || tool === "open_app") return true;
   if (tool === "send_message" || tool === "send_media") return !autoSend;
   return false;
 }
 
 export type ConfirmRequest = {
   id: string;
-  tool: "send_message" | "send_media" | "start_call";
+  tool: "send_message" | "send_media" | "start_call" | "send_email" | "create_event" | "update_event" | "open_app";
+  /** Chat name, recipient list, calendar name or app, shown in the title. */
   chatName: string;
+  /** Editable text: message, caption, or email body. */
   text?: string;
   mediaId?: string;
+  email?: { to: string[]; cc?: string[]; subject: string; account?: string | null };
+  event?: { title: string; start: string; end: string; location?: string; attendees?: string[]; target: string; change?: boolean; timeZone?: string };
+  /** open_app: what will open, e.g. "a call to +962…". */
+  describe?: string;
 };
 
 /**

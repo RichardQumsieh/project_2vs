@@ -8,11 +8,13 @@ import { Ionicons } from "@expo/vector-icons";
 import { Image } from "expo-image";
 import { useVideoPlayer, VideoView } from "expo-video";
 import React, { useMemo } from "react";
-import { ActivityIndicator, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import Animated, { FadeIn, FadeOut, LinearTransition, ReduceMotion } from "react-native-reanimated";
 import { API_URL, authHeaders } from "./api";
 import { withAlpha } from "./color";
-import type { SophiaMedia } from "./sophia-agent-api";
+import type { SearchResults, SophiaMedia } from "./sophia-agent-api";
+import { relativeTime } from "./sophia-cards-time";
+export { relativeTime };
 import type { ConfirmRequest } from "./sophia-client-tools";
 import { useColors, type Palette } from "./theme";
 
@@ -48,10 +50,19 @@ export function DraftCard({
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const request = state.kind === "confirm" ? state.request : null;
   const chatName = request ? request.chatName : state.kind === "draft" ? state.chatName : "";
-  const isCall = request?.tool === "start_call";
+  const isEmail = request?.tool === "send_email";
+  const isEvent = request?.tool === "create_event" || request?.tool === "update_event";
+  const isApp = request?.tool === "open_app";
+  const isCall = request?.tool === "start_call" || isApp || isEvent;
   const isMedia = request?.tool === "send_media";
   const text = request ? request.text ?? "" : state.kind === "draft" ? state.text : "";
-  const title = isCall
+  const title = isEmail
+    ? `Send this email to ${chatName}?`
+    : isEvent
+      ? `${request?.tool === "update_event" ? "Change this event in" : "Add to"} ${request?.event?.target ?? chatName}?`
+      : isApp
+        ? `Open ${request?.describe ?? chatName}?`
+    : request?.tool === "start_call"
     ? `Start a call with ${chatName}?`
     : isMedia
       ? `Send this ${media?.kind ?? "media"} to ${chatName}?`
@@ -61,10 +72,25 @@ export function DraftCard({
   return (
     <Animated.View entering={ENTER} exiting={EXIT} layout={LinearTransition.reduceMotion(ReduceMotion.System)} style={styles.card}>
       <View style={styles.cardHeader}>
-        <Ionicons name={isCall ? "call-outline" : isMedia ? "image-outline" : "create-outline"} size={16} color={colors.purple} />
+        <Ionicons name={isEmail ? "mail-outline" : isEvent ? "calendar-outline" : isCall ? "call-outline" : isMedia ? "image-outline" : "create-outline"} size={16} color={colors.purple} />
         <Text style={styles.cardTitle} numberOfLines={2}>{title}</Text>
-        <Ionicons name="lock-closed" size={12} color={colors.green} accessibilityLabel="End-to-end encrypted" />
+        {isEmail || isEvent || isApp ? null : <Ionicons name="lock-closed" size={12} color={colors.green} accessibilityLabel="End-to-end encrypted" />}
       </View>
+      {isEmail && request?.email ? (
+        <View style={{ gap: 2 }}>
+          <Text style={styles.meta} numberOfLines={2}>To: {request.email.to.join(", ")}{request.email.cc?.length ? ` · Cc: ${request.email.cc.join(", ")}` : ""}</Text>
+          <Text style={[styles.cardTitle, { flex: 0 }]} numberOfLines={2}>{request.email.subject || "(no subject)"}</Text>
+          {request.email.account ? <Text style={styles.meta}>From your {request.email.account === "microsoft" ? "Outlook" : "Gmail"}</Text> : null}
+        </View>
+      ) : null}
+      {isEvent && request?.event ? (
+        <View style={{ gap: 2 }}>
+          <Text style={[styles.cardTitle, { flex: 0 }]}>{request.event.title}</Text>
+          {request.event.start ? <Text style={styles.meta}>{formatRange(request.event.start, request.event.end, request.event.timeZone)}</Text> : null}
+          {request.event.location ? <Text style={styles.meta}>{request.event.location}</Text> : null}
+          {request.event.attendees?.length ? <Text style={styles.meta}>Invites: {request.event.attendees.join(", ")}</Text> : null}
+        </View>
+      ) : null}
       {isMedia && media ? <MediaThumb media={media} cookie={cookie} /> : null}
       {!isCall ? (
         <TextInput
@@ -96,11 +122,75 @@ export function DraftCard({
           style={({ pressed }) => [styles.primary, (busy || (!isCall && !isMedia && !text.trim())) && styles.disabled, pressed && styles.pressed]}
         >
           {busy ? <ActivityIndicator size="small" color={colors.mineInk} /> : <Ionicons name={isCall ? "call" : "send"} size={14} color={colors.mineInk} />}
-          <Text style={styles.primaryText}>{isCall ? "Call" : "Send"}</Text>
+          <Text style={styles.primaryText}>{isEvent ? (request?.tool === "update_event" ? "Change" : "Add") : isApp ? "Open" : isCall ? "Call" : "Send"}</Text>
         </Pressable>
       </View>
     </Animated.View>
   );
+}
+
+function formatRange(start: string, end: string, timeZone?: string) {
+  const options: Intl.DateTimeFormatOptions = { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", ...(timeZone ? { timeZone } : {}) };
+  try {
+    const a = new Date(start).toLocaleString(undefined, options);
+    const b = end ? new Date(end).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit", ...(timeZone ? { timeZone } : {}) }) : "";
+    return b ? `${a} – ${b}` : a;
+  } catch {
+    return start;
+  }
+}
+
+function compact(value: number | undefined) {
+  if (value === undefined) return null;
+  return value >= 1_000_000 ? `${(value / 1_000_000).toFixed(1)}M` : value >= 1_000 ? `${(value / 1_000).toFixed(1)}K` : String(value);
+}
+
+/** Live search results: title, source, time and link; tap opens the in-app browser. */
+export function SearchResultCards({ results, onOpen, onDismiss }: { results: SearchResults; onOpen: (url: string) => void; onDismiss?: () => void }) {
+  const colors = useColors();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
+  const label = results.kind === "x" ? "Live from X" : results.kind === "news" ? "Live news" : results.kind === "page" ? "Page read" : "Live web search";
+  return (
+    <Animated.View entering={ENTER} exiting={EXIT} layout={LinearTransition.reduceMotion(ReduceMotion.System)} style={styles.card}>
+      <View style={styles.cardHeader}>
+        <Ionicons name={results.kind === "x" ? "logo-twitter" : results.kind === "news" ? "newspaper-outline" : "globe-outline"} size={16} color={colors.purple} />
+        <Text style={styles.cardTitle} numberOfLines={1}>{label}{results.query ? ` · ${results.query}` : ""}</Text>
+        {onDismiss ? (
+          <Pressable accessibilityRole="button" accessibilityLabel="Hide results" hitSlop={8} onPress={onDismiss}>
+            <Ionicons name="close" size={16} color={colors.muted} />
+          </Pressable>
+        ) : null}
+      </View>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }} keyboardShouldPersistTaps="handled">
+        {results.items.map((item) => {
+          const metrics = item.metrics ? [compact(item.metrics.likes) && `♥ ${compact(item.metrics.likes)}`, compact(item.metrics.reposts) && `↻ ${compact(item.metrics.reposts)}`, compact(item.metrics.views) && `${compact(item.metrics.views)} views`].filter(Boolean).join("  ") : "";
+          return (
+            <Pressable
+              key={item.url}
+              accessibilityRole="link"
+              accessibilityLabel={`${item.title}, ${item.source}. Open link`}
+              onPress={() => onOpen(item.url)}
+              style={({ pressed }) => [styles.result, pressed && styles.pressed]}
+            >
+              <Text style={styles.resultSource} numberOfLines={1}>{item.handle ? `@${item.handle}` : item.source}{item.publishedAt ? ` · ${relativeTime(item.publishedAt)}` : ""}</Text>
+              <Text style={styles.resultTitle} numberOfLines={2}>{results.kind === "x" ? item.snippet || item.title : item.title}</Text>
+              {results.kind !== "x" && item.snippet ? <Text style={styles.meta} numberOfLines={3}>{item.snippet}</Text> : null}
+              {metrics ? <Text style={styles.meta}>{metrics}{results.approximateMetrics ? " (approx.)" : ""}</Text> : null}
+              <View style={styles.resultLink}>
+                <Ionicons name="open-outline" size={12} color={colors.purple} />
+                <Text style={styles.resultLinkText} numberOfLines={1}>{hostLabel(item.url)}</Text>
+              </View>
+            </Pressable>
+          );
+        })}
+      </ScrollView>
+      {results.note ? <Text style={styles.meta}>{results.note}</Text> : null}
+    </Animated.View>
+  );
+}
+
+function hostLabel(url: string) {
+  try { return new URL(url).hostname.replace(/^www\./, ""); } catch { return url; }
 }
 
 function mediaSource(media: SophiaMedia, cookie: string) {
@@ -246,5 +336,10 @@ function makeStyles(colors: Palette) {
     preview: { width: "100%", aspectRatio: 16 / 10, borderRadius: 12, backgroundColor: withAlpha(colors.ink, 0.08) },
     thumb: { flexDirection: "row", alignItems: "center", gap: 8, padding: 8, borderRadius: 10, backgroundColor: withAlpha(colors.purple, 0.1) },
     thumbImage: { width: "100%", height: 120, borderRadius: 10 },
+    result: { width: 220, gap: 4, padding: 10, borderRadius: 12, backgroundColor: withAlpha(colors.scheme === "dark" ? "#000000" : "#FFFFFF", 0.4), borderWidth: StyleSheet.hairlineWidth, borderColor: withAlpha(colors.purple, 0.2) },
+    resultSource: { color: colors.muted, fontSize: 11, fontWeight: "700" },
+    resultTitle: { color: colors.ink, fontSize: 13, lineHeight: 18, fontWeight: "600" },
+    resultLink: { flexDirection: "row", alignItems: "center", gap: 4, marginTop: 2 },
+    resultLinkText: { color: colors.purple, fontSize: 11, fontWeight: "700", flex: 1 },
   });
 }

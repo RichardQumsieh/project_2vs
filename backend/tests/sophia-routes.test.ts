@@ -12,9 +12,9 @@ const read = (path: string) => readFileSync(new URL(path, root), "utf8");
 
 type Route = { method: string; path: string };
 
-/** `/sophia/media/${id}/file` → `/sophia/media/:param/file` */
+/** `/sophia/media/${id}/file` → `/sophia/media/:param/file`; query strings are dropped. */
 function normalize(path: string) {
-  return path.replace(/\$\{[^}]+\}/g, ":param").replace(/:[A-Za-z_]+/g, ":param").replace(/\/$/, "");
+  return path.replace(/\?.*$/, "").replace(/\$\{[^}]+\}/g, ":param").replace(/:[A-Za-z_]+/g, ":param").replace(/\/$/, "");
 }
 
 function clientRoutes(source: string): Route[] {

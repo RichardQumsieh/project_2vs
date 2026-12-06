@@ -32,13 +32,18 @@ export type AppEntry = {
   confirm?: (request: AppRequest) => boolean;
 };
 
+/** A composer prefilled with a recipient and text is one tap from sending: confirm first. */
+function prefilledMessage(request: AppRequest) {
+  return Boolean((request.phone || request.to) && (request.text || request.subject));
+}
+
 export const APP_REGISTRY: Record<AppId, AppEntry> = {
-  whatsapp: { id: "whatsapp", label: "WhatsApp", androidPackage: "com.whatsapp" },
+  whatsapp: { id: "whatsapp", label: "WhatsApp", androidPackage: "com.whatsapp", confirm: prefilledMessage },
   youtube: { id: "youtube", label: "YouTube", androidPackage: "com.google.android.youtube" },
   maps: { id: "maps", label: "Google Maps", androidPackage: "com.google.android.apps.maps" },
   phone: { id: "phone", label: "Phone", confirm: () => true },
-  sms: { id: "sms", label: "Messages" },
-  email: { id: "email", label: "Email" },
+  sms: { id: "sms", label: "Messages", confirm: prefilledMessage },
+  email: { id: "email", label: "Email", confirm: prefilledMessage },
   calendar: { id: "calendar", label: "Calendar", androidPackage: "com.google.android.calendar" },
   camera: { id: "camera", label: "Camera" },
   settings: { id: "settings", label: "Settings" },
