@@ -4,6 +4,11 @@ import { randomUUID } from "node:crypto";
 import { prisma } from "./db.js";
 import { env } from "./env.js";
 import { authCookieOptions } from "./security-config.js";
+import {
+  SESSION_JWT_EXPIRATION,
+  SESSION_LIFETIME_MS,
+  SESSION_LIFETIME_SECONDS,
+} from "./session-lifetime.js";
 
 const secret = new TextEncoder().encode(env.JWT_SECRET);
 const issuer = "private-messenger";
@@ -16,9 +21,7 @@ export type SessionClaims = {
 
 export async function signSession(claims: SessionClaims) {
   const sessionId = randomUUID();
-  const expiresAt = new Date(
-    Date.now() + 7 * 24 * 60 * 60 * 1000,
-  );
+  const expiresAt = new Date(Date.now() + SESSION_LIFETIME_MS);
 
   await prisma.authSession.create({
     data: {
@@ -34,7 +37,7 @@ export async function signSession(claims: SessionClaims) {
     .setAudience(audience)
     .setJti(sessionId)
     .setIssuedAt()
-    .setExpirationTime("7d")
+    .setExpirationTime(SESSION_JWT_EXPIRATION)
     .sign(secret);
 }
 
@@ -108,7 +111,7 @@ export function authCookieBase() {
 export function setSessionCookie(reply: FastifyReply, token: string) {
   reply.setCookie(env.COOKIE_NAME, token, {
     ...authCookieBase(),
-    maxAge: 7 * 24 * 60 * 60,
+    maxAge: SESSION_LIFETIME_SECONDS,
   });
 }
 

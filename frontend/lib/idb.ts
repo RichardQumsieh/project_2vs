@@ -178,6 +178,23 @@ export async function deleteRememberedVaultKey(userId: string) {
   await db.delete("meta", metaKey(userId, "rememberedVaultKey"));
 }
 
+/** Sign-out and revoked sessions: no account may keep a stay-unlocked key in this browser. */
+export async function deleteAllRememberedVaultKeys() {
+  const db = await getDb();
+  const keys = await db.getAllKeys("meta");
+  await Promise.all(
+    keys
+      .filter((key) => typeof key === "string" && key.endsWith(":rememberedVaultKey"))
+      .map((key) => db.delete("meta", key)),
+  );
+}
+
+/**
+ * Web keeps the CryptoKey object itself in IndexedDB, so it can stay non-extractable.
+ * Native has to export the raw key once to seal it in the keystore.
+ */
+export const VAULT_KEY_EXPORTABLE = false;
+
 export async function saveDeviceId(deviceId: string, userId?: string) {
   const db = await getDb();
   const targetUserId = userId ?? "legacy";

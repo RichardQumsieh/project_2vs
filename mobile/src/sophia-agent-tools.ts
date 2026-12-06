@@ -152,7 +152,7 @@ export function buildToolHandlers<Chat extends ChatCandidate>(deps: ToolDeps<Cha
       if ("result" in found) return found.result;
       if (!deps.isUnlocked()) {
         deps.openMini(found.chat);
-        return { ok: false, summary: "Chats are locked on this phone", error: "They need to unlock their encrypted chats in the mini window first." };
+        return { ok: false, summary: "Secure messages need a one-time setup on this phone", error: "They need to finish setting up secure messages in the mini window first (or unlock, if they turned on App lock)." };
       }
       const limit = typeof args.limit === "number" ? args.limit : 15;
       const messages = recentForModel(await deps.readMessages(found.chat, limit), limit);

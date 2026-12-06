@@ -505,13 +505,13 @@ export function AvatarRoom({
     try {
       openMini(conversation);
       if (!isUnlocked()) {
-        setNotice("Unlock your encrypted chats in the window, then tap Send again.");
+        setNotice("Finish setting up secure messages in the window, then tap Send again.");
         return;
       }
       const thread = await waitForThread(conversation.id, 10_000);
       if (!thread) throw new Error("The chat window didn't open in time.");
       if (thread.isLocked()) {
-        setNotice("Unlock your encrypted chats in the window, then tap Send again.");
+        setNotice("Finish setting up secure messages in the window, then tap Send again.");
         return;
       }
       const status = await thread.send(await encodeFor(conversation, item, ""));
@@ -567,7 +567,7 @@ export function AvatarRoom({
       const thread = await waitForThread(conversation.id, 10_000);
       if (!thread) throw new Error("The chat window didn't open in time.");
       if (thread.isLocked()) {
-        setNotice("Unlock your encrypted chats in the window first.");
+        setNotice("Finish setting up secure messages in the window first.");
         return;
       }
       const status = await thread.send(text.trim());

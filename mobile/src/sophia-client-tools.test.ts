@@ -83,7 +83,7 @@ describe("runClientTools", () => {
   it("describes deliveries truthfully", () => {
     expect(deliverySummary({ status: "sent" }, "Ada").ok).toBe(true);
     expect(deliverySummary({ status: "cancelled" }, "Ada").ok).toBe(false);
-    expect(deliverySummary({ status: "locked" }, "Ada").error).toMatch(/Unlock/);
+    expect(deliverySummary({ status: "locked" }, "Ada").error).toMatch(/secure messages/);
     expect(deliverySummary({ status: "queued" }, "Ada", "video").summary).toMatch(/queued/);
   });
 

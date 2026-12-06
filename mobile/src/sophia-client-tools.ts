@@ -169,7 +169,7 @@ export function deliverySummary(result: DeliveryResult, chatName: string, what =
     case "queued":
       return { ok: true, summary: `The ${what} to ${chatName} is encrypted and queued; it will deliver when the connection is back`, data: { status: "queued", detail: result.detail } };
     case "locked":
-      return { ok: false, summary: `Not sent: chats are locked on this phone`, error: "Unlock your encrypted chats (in the mini window) and ask again.", data: { status: "locked" } };
+      return { ok: false, summary: `Not sent: secure messages are not ready on this phone`, error: "Finish setting up secure messages (or unlock, if App lock is on) in the mini window and ask again.", data: { status: "locked" } };
     case "cancelled":
       return { ok: false, summary: `Not sent: they cancelled the ${what} to ${chatName}`, error: "Cancelled by the person.", data: { status: "cancelled" } };
     default:

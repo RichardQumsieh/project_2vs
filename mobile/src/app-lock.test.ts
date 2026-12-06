@@ -1,3 +1,4 @@
+import { appLockEnabled, setAppLockEnabled } from "../../frontend/lib/app-lock-policy";
 import { beforeEach, describe, expect, it } from "vitest";
 import {
   beginExternalActivity,
@@ -13,6 +14,7 @@ import {
 } from "./app-lock";
 
 beforeEach(() => {
+  setAppLockEnabled(true);
   resetExternalActivityForTests();
 });
 
@@ -75,6 +77,28 @@ describe("lock schedule", () => {
     })).toEqual({ backgroundedAt: null, lockAt: null });
     endExternalActivity();
     expect(externalActivityActive()).toBe(false);
+  });
+});
+
+describe("app lock is optional", () => {
+  it("never schedules a lock while App lock is off (no forced timeout re-lock)", () => {
+    const locks: number[] = [];
+    const controller = createLockController({
+      enabled: () => false,
+      now: () => 1_000,
+      delayMs: () => 0,
+      externalActivity: () => false,
+      appState: () => "background",
+      onLock: () => locks.push(1),
+      schedule: () => () => undefined,
+    });
+    controller.evaluate("background");
+    expect(locks).toEqual([]);
+  });
+
+  it("is off by default through the shared policy", () => {
+    setAppLockEnabled(false);
+    expect(appLockEnabled()).toBe(false);
   });
 });
 

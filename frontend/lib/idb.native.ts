@@ -1,5 +1,6 @@
 import * as SecureStore from "expo-secure-store";
 import * as SQLite from "expo-sqlite";
+import { createRememberedVaultKeyStore } from "./remembered-vault-key";
 import type { LocalMessage, PendingDirectSend, SessionRecord, VaultRecord } from "./crypto/types";
 
 export type { PendingDirectSend } from "./crypto/types";
@@ -141,11 +142,31 @@ export async function deletePendingArchiveRecoveryCode(userId: string) {
   await db.runAsync("DELETE FROM meta WHERE key = ?", metaKey(userId, "pendingArchiveRecoveryCode"));
 }
 
-// The non-extractable WebCrypto key cannot be serialized into SQLite. Native unlock therefore
-// asks for the vault password each time instead of keeping a reusable key in app storage.
-export async function saveRememberedVaultKey(_userId: string, _key: CryptoKey) {}
-export async function loadRememberedVaultKey(_userId: string) { return undefined; }
-export async function deleteRememberedVaultKey(_userId: string) {}
+// "Stay unlocked": the raw vault key is sealed in expo-secure-store (Android Keystore-backed
+// encrypted preferences / iOS Keychain), this device only, and wiped on sign-out. It is loaded
+// back as a CryptoKey. The SQLCipher database key already lives in the same store.
+export const VAULT_KEY_EXPORTABLE = true;
+
+const rememberedKeys = createRememberedVaultKeyStore({
+  get: (name) => SecureStore.getItemAsync(name),
+  set: (name, value) => SecureStore.setItemAsync(name, value, {
+    keychainAccessible: SecureStore.AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY,
+  }),
+  remove: (name) => SecureStore.deleteItemAsync(name),
+}, { extractable: VAULT_KEY_EXPORTABLE });
+
+export async function saveRememberedVaultKey(userId: string, key: CryptoKey) {
+  await rememberedKeys.save(userId, key);
+}
+export async function loadRememberedVaultKey(userId: string) {
+  return rememberedKeys.load(userId);
+}
+export async function deleteRememberedVaultKey(userId: string) {
+  await rememberedKeys.remove(userId);
+}
+export async function deleteAllRememberedVaultKeys() {
+  await rememberedKeys.removeAll();
+}
 
 export async function saveDeviceId(deviceId: string, userId?: string) {
   const db = await getDb();

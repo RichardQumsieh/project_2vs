@@ -20,6 +20,7 @@ import {
   ScrollView,
   StatusBar,
   StyleSheet,
+  Switch,
   Text,
   TextInput,
   View,
@@ -28,10 +29,20 @@ import { WebView } from "react-native-webview";
 import { KeyboardAvoidingView, KeyboardAwareScrollView, KeyboardProvider } from "react-native-keyboard-controller";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import { messagePreviewText } from "../frontend/lib/chat-payload";
-import { conversationPlaintext, isUnlocked, lockDevice } from "../frontend/lib/session";
+import {
+  applyAppLockSetting,
+  bootstrapDevice,
+  conversationPlaintext,
+  isUnlocked,
+  restoreRememberedDevice,
+  wipeRememberedDevices,
+} from "../frontend/lib/session";
 import { api, API_URL, ApiError, clearApiCookie, restoreApiCookie, setApiCookie, WEB_URL, type Conversation, type DailyBrief, type SessionUser, type Task, type TotpSetup, type User, type Workspace, type WorkspaceInvite, type WorkspaceMember } from "./src/api";
-import { currentLockDelayMs, type LockDelayMs } from "./src/app-lock";
-import { loadLockDelayMs, saveLockDelayMs } from "./src/app-lock-store";
+import { appLockEnabled } from "../frontend/lib/app-lock-policy";
+import { AppLockGate } from "./src/app-lock-gate";
+import { currentLockDelayMs, subscribeAppLockSetting, type LockDelayMs } from "./src/app-lock";
+import { loadAppLock, loadLockDelayMs, saveAppLockEnabled, saveLockDelayMs } from "./src/app-lock-store";
+import { setSessionRejectedHandler } from "./src/session-guard";
 import { CallProvider, useCallControls } from "./src/call-session";
 import { t } from "./src/i18n";
 import { wipeDecryptedCache } from "./src/media-cache";
@@ -124,33 +135,57 @@ function AppContent() {
   const chrome = useChromeTheme();
   const calmMotion = useCalmMotion();
 
+  const [bootError, setBootError] = useState(false);
+  const [bootAttempt, setBootAttempt] = useState(0);
+
+  // Stay signed in and unlocked: restore the session and the keystore-sealed keys on every open.
   useEffect(() => {
     let alive = true;
     (async () => {
       try {
+        setBootError(false);
+        // Load the (default OFF) App lock first so the key restore knows whether to run.
+        await loadAppLock().catch(() => undefined);
         const saved = await restoreApiCookie();
         if (!saved) return;
-        const response = await api.me(saved);
+        let response;
+        try {
+          response = await api.me(saved);
+        } catch (error) {
+          // Only a rejected session ends the stay-unlocked state. A flaky network must not sign anyone out.
+          if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {
+            await wipeRememberedDevices().catch(() => undefined);
+            await clearApiCookie().catch(() => undefined);
+            return;
+          }
+          if (alive) setBootError(true);
+          return;
+        }
+        // Reopen the E2EE keys from secure device storage. A failure leaves the one-time setup prompt in the chat.
+        await restoreRememberedDevice(response).catch(() => undefined);
         if (alive) { setCookie(saved); setProfile(response.user); }
-      } catch {
-        await clearApiCookie().catch(() => undefined);
       } finally {
         if (alive) setBooting(false);
       }
     })();
     return () => { alive = false; };
-  }, []);
+  }, [bootAttempt]);
 
-  const signIn = useCallback(async (session: string) => {
+  const signIn = useCallback(async (session: string, password?: string) => {
     const response = await api.me(session);
     setApiCookie(session);
+    await loadAppLock().catch(() => undefined);
+    if (password) {
+      // One-time key setup (new account or new device). It is best-effort: if it needs a history
+      // recovery code, the chat shows the one-time setup step instead of blocking sign-in.
+      try { await bootstrapDevice(password); } catch (error) { console.warn("[sophia-mobile] device key setup deferred", error instanceof Error ? error.message : error); }
+    }
     setCookie(session);
     setProfile(response.user);
     setPage("today");
   }, []);
 
   useEffect(() => {
-    void loadLockDelayMs().catch(() => undefined);
     // Warm Sophia's model and colours during boot so the Avatar Room opens straight to her.
     preloadAvatar();
   }, []);
@@ -159,11 +194,24 @@ function AppContent() {
     const session = cookie;
 const token = currentPushToken();
     await wipeDecryptedCache().catch(() => undefined);
-    await lockDevice();
+    // Sign-out wipes the stay-unlocked keys from the keystore as well as the in-memory keys.
+    await wipeRememberedDevices().catch(() => undefined);
     setCookie(null); setProfile(null); setPage("today"); setActiveConversation(null);
     if (session && token) await api.unregisterPushDevice(token, session).catch(() => undefined);
     if (session) await api.logout(session).catch(() => undefined);
     await clearApiCookie().catch(() => undefined);
+  }, [cookie]);
+
+  // The server revoked this session (signed out elsewhere, password reset): wipe the keys and sign in again.
+  useEffect(() => {
+    if (!cookie) return;
+    setSessionRejectedHandler(() => {
+      void wipeDecryptedCache().catch(() => undefined);
+      void wipeRememberedDevices().catch(() => undefined);
+      void clearApiCookie().catch(() => undefined);
+      setCookie(null); setProfile(null); setPage("today"); setActiveConversation(null);
+    });
+    return () => setSessionRejectedHandler(null);
   }, [cookie]);
 
   useEffect(() => {
@@ -232,7 +280,10 @@ const token = currentPushToken();
     setPage("chat");
   }
 
+  const lockGate = cookie ? <AppLockGate onSignOut={() => void signOut()} /> : null;
+
   if (booting) return <Startup />;
+  if (bootError) return <OfflineStart onRetry={() => { setBooting(true); setBootAttempt((value) => value + 1); }} />;
   if (!cookie || !profile) return <Login onSignedIn={signIn} />;
   if (page === "avatar") {
     return <MobileThemeProvider cookie={cookie}><CallProvider cookie={cookie} userId={profile.id}>
@@ -263,6 +314,7 @@ const token = currentPushToken();
           onExit={() => navigate("you")}
           onOpenConnectedApps={() => navigate("connected-apps")}
         />
+        {lockGate}
       </View>
     </CallProvider></MobileThemeProvider>;
   }
@@ -314,7 +366,20 @@ const isSubpage = page === "assistant" || page === "chat" || page === "web" || p
         </Pressable>;
       })}
     </View>}
+    {lockGate}
   </SafeAreaView></CallProvider></MobileThemeProvider>;
+}
+
+function OfflineStart({ onRetry }: { onRetry: () => void }) {
+  const colors = useColors();
+  return <SafeAreaView style={[styles.safe, { backgroundColor: colors.bg }]}>
+    <StatusBar barStyle={colors.statusBar} />
+    <View style={{ flex: 1, justifyContent: "center", paddingHorizontal: 24, gap: 14 }}>
+      <Text style={[styles.loginTitle, { color: colors.ink }]}>Can’t reach Sophia right now</Text>
+      <Text style={[styles.loginCopy, { color: colors.muted }]}>You’re still signed in. Check your connection and try again.</Text>
+      <ActionButton title="Try again" icon="refresh" onPress={onRetry} />
+    </View>
+  </SafeAreaView>;
 }
 
 function Startup() {
@@ -341,7 +406,7 @@ function Brand({ large = false }: { large?: boolean }) {
   return <View style={styles.brandRow}><View style={[styles.brandMark, large && { width: 58, height: 58, borderRadius: 20 }, lightInk && { backgroundColor: "#67E8F9" }]}><Text style={[styles.brandLetter, large && { fontSize: 37 }, lightInk && { color: "#071018" }]}>s</Text></View>{large && <Text style={[styles.brandLarge, lightInk && { color: colors.ink }]}>sophia</Text>}</View>;
 }
 
-function Login({ onSignedIn }: { onSignedIn: (cookie: string) => Promise<void> }) {
+function Login({ onSignedIn }: { onSignedIn: (cookie: string, password?: string) => Promise<void> }) {
   const colors = useColors();
   const calmMotion = useCalmMotion();
   const floating = colors.bg === "#070914";
@@ -367,7 +432,7 @@ function Login({ onSignedIn }: { onSignedIn: (cookie: string) => Promise<void> }
         if (!codesSaved) return;
         const session = await restoreApiCookie();
         if (!session) throw new Error("Sophia created your account but did not return a session. Please sign in.");
-        await onSignedIn(session);
+        await onSignedIn(session, password);
         return;
       }
 
@@ -413,7 +478,7 @@ function Login({ onSignedIn }: { onSignedIn: (cookie: string) => Promise<void> }
       }
       const session = await restoreApiCookie();
       if (!session) throw new Error("Sophia signed you in but did not return a session. Please try again.");
-      await onSignedIn(session);
+      await onSignedIn(session, password);
       setPassword(""); setCode("");
     } catch (caught) { setError(message(caught)); }
     finally { setBusy(false); }
@@ -979,7 +1044,7 @@ function You({ profile, cookie, onSignOut, onAsk, onTools, onThemes, onNotificat
       <ChromeThemeRow cookie={cookie} />
       <Pressable style={styles.settingRow} onPress={onThemes}><View style={[styles.settingIcon,{backgroundColor:C.lilac}]}><Ionicons name="color-palette-outline" size={18} color={C.purple} /></View><View style={{flex:1}}><Text style={[styles.settingTitle, colors.bg === "#070914" && { color: colors.ink }]}>Themes</Text><Text style={[styles.settingMeta, colors.bg === "#070914" && { color: colors.muted }]}>Generate a palette and wallpaper</Text></View><Ionicons name="chevron-forward" size={17} color={C.faint} /></Pressable>
       <Pressable style={styles.settingRow} onPress={onNotifications}><View style={[styles.settingIcon,{backgroundColor:C.greenWash}]}><Ionicons name="notifications-outline" size={18} color={C.green} /></View><View style={{flex:1}}><Text style={[styles.settingTitle, colors.bg === "#070914" && { color: colors.ink }]}>Notifications</Text><Text style={[styles.settingMeta, colors.bg === "#070914" && { color: colors.muted }]}>Alerts without message text</Text></View><Ionicons name="chevron-forward" size={17} color={C.faint} /></Pressable>
-      <LockDelayRow />
+      <AppLockRow />
       <Pressable style={styles.settingRow} onPress={onTools}><View style={[styles.settingIcon,{backgroundColor:C.amberWash}]}><Ionicons name="link-outline" size={18} color={C.amber} /></View><View style={{flex:1}}><Text style={[styles.settingTitle, colors.bg === "#070914" && { color: colors.ink }]}>Connected tools</Text><Text style={[styles.settingMeta, colors.bg === "#070914" && { color: colors.muted }]}>Calendar, email, work apps</Text></View><Ionicons name="chevron-forward" size={17} color={C.faint} /></Pressable>
       <Card style={styles.deviceInfo}><Ionicons name="phone-portrait-outline" size={17} color={C.muted} /><Text style={styles.deviceInfoText}>This app is signed in with a protected session. Message keys are set up separately on this device when you open a conversation.</Text></Card>
       <ActionButton title="Sign out" icon="log-out-outline" onPress={() => void signOut()} busy={busy} secondary />
@@ -988,23 +1053,45 @@ function You({ profile, cookie, onSignOut, onAsk, onTools, onThemes, onNotificat
   </ScrollPage>;
 }
 
-function LockDelayRow() {
+function AppLockRow() {
   const colors = useColors();
+  const dark = colors.bg === "#070914";
+  const [enabled, setEnabled] = useState(appLockEnabled());
   const [delay, setDelay] = useState<LockDelayMs>(currentLockDelayMs());
+  const [busy, setBusy] = useState(false);
   useEffect(() => {
-    void loadLockDelayMs().then(setDelay).catch(() => undefined);
+    void loadAppLock().then((loaded) => { setEnabled(loaded.enabled); setDelay(loaded.delayMs); }).catch(() => undefined);
+    return subscribeAppLockSetting(() => setEnabled(appLockEnabled()));
   }, []);
-  const label = delay === 0 ? t("lockImmediate") : delay === 30_000 ? t("lock30") : t("lock60");
-  function choose(next: LockDelayMs) {
+  const delayLabel = delay === 0 ? t("lockImmediate") : delay === 30_000 ? t("lock30") : t("lock60");
+  async function toggle(next: boolean) {
+    if (busy) return;
+    setBusy(true);
+    try {
+      await saveAppLockEnabled(next);
+      await applyAppLockSetting(next);
+      setEnabled(next);
+    } catch {
+      Alert.alert(t("appLockTitle"), t("appLockFailed"));
+    } finally { setBusy(false); }
+  }
+  function chooseDelay(next: LockDelayMs) {
     setDelay(next);
     void saveLockDelayMs(next).catch(() => undefined);
   }
-  return <Pressable accessibilityRole="button" accessibilityLabel={t("lockTitle")} style={styles.settingRow} onPress={() => Alert.alert(t("lockTitle"), t("lockHelp"), [
-    { text: t("lockImmediate"), onPress: () => choose(0) },
-    { text: t("lock30"), onPress: () => choose(30_000) },
-    { text: t("lock60"), onPress: () => choose(60_000) },
-    { text: t("cancel"), style: "cancel" },
-  ])}><View style={[styles.settingIcon, { backgroundColor: C.lilac }]}><Ionicons name="time-outline" size={18} color={C.purple} /></View><View style={{ flex: 1 }}><Text style={[styles.settingTitle, colors.bg === "#070914" && { color: colors.ink }]}>{t("lockTitle")}</Text><Text style={[styles.settingMeta, colors.bg === "#070914" && { color: colors.muted }]}>{label}</Text></View><Ionicons name="chevron-forward" size={17} color={C.faint} /></Pressable>;
+  return <Pressable
+    accessibilityRole="button"
+    accessibilityLabel={t("appLockTitle")}
+    style={styles.settingRow}
+    onPress={() => enabled
+      ? Alert.alert(t("appLockTitle"), t("lockHelp"), [
+        { text: t("lockImmediate"), onPress: () => chooseDelay(0) },
+        { text: t("lock30"), onPress: () => chooseDelay(30_000) },
+        { text: t("lock60"), onPress: () => chooseDelay(60_000) },
+        { text: t("cancel"), style: "cancel" },
+      ])
+      : Alert.alert(t("appLockTitle"), t("appLockHelp"))}
+  ><View style={[styles.settingIcon, { backgroundColor: C.lilac }]}><Ionicons name="lock-closed-outline" size={18} color={C.purple} /></View><View style={{ flex: 1 }}><Text style={[styles.settingTitle, dark && { color: colors.ink }]}>{t("appLockTitle")}</Text><Text style={[styles.settingMeta, dark && { color: colors.muted }]}>{enabled ? `${t("appLockOnMeta")} · ${delayLabel}` : t("appLockOffMeta")}</Text></View><Switch accessibilityLabel={t("appLockTitle")} value={enabled} disabled={busy} onValueChange={(next) => void toggle(next)} /></Pressable>;
 }
 
 function AskSophia({ cookie }: { cookie: string }) {
