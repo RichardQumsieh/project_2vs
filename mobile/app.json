@@ -2,7 +2,10 @@
   "expo": {
     "name": "Sophia",
     "slug": "sophia-mobile",
-    "scheme": "sophia",
+    "scheme": [
+      "sophia",
+      "com.sophia.messenger"
+    ],
     "version": "1.0.0",
     "orientation": "portrait",
     "userInterfaceStyle": "automatic",
@@ -15,7 +18,18 @@
         "NSPhotoLibraryUsageDescription": "Sophia uses your photo library so you can send encrypted photos and videos.",
         "NSPhotoLibraryAddUsageDescription": "Sophia can save media you choose to keep on this device.",
         "NSLocationWhenInUseUsageDescription": "Sophia uses your location only when you choose to share it in a chat.",
-        "NSContactsUsageDescription": "Sophia uses your contacts only when you choose to share one in a chat."
+        "NSContactsUsageDescription": "Sophia uses your contacts only when you choose to share one in a chat.",
+        "NSCalendarsUsageDescription": "Sophia reads and adds calendar events only when you ask her to plan or schedule something.",
+        "NSCalendarsFullAccessUsageDescription": "Sophia reads and adds calendar events only when you ask her to plan or schedule something.",
+        "LSApplicationQueriesSchemes": [
+          "whatsapp",
+          "vnd.youtube",
+          "youtube",
+          "comgooglemaps",
+          "spotify",
+          "twitter",
+          "instagram"
+        ]
       }
     },
     "android": {
@@ -30,7 +44,9 @@
         "android.permission.READ_MEDIA_AUDIO",
         "android.permission.MODIFY_AUDIO_SETTINGS",
         "android.permission.ACCESS_NETWORK_STATE",
-        "android.permission.BLUETOOTH_CONNECT"
+        "android.permission.BLUETOOTH_CONNECT",
+        "android.permission.READ_CALENDAR",
+        "android.permission.WRITE_CALENDAR"
       ]
     },
     "plugins": [
@@ -56,7 +72,7 @@
         {
           "android": {
             "minSdkVersion": 33,
-"extraProguardRules": "-keep class org.webrtc.** { *; }\n-dontwarn org.webrtc.**\n-keep class expo.modules.gl.** { *; }\n-keep class expo.modules.speech.** { *; }\n-keep class com.sophia.messenger.call.** { *; }\n-keep class com.facebook.react.bridge.** { *; }"
+            "extraProguardRules": "-keep class org.webrtc.** { *; }\n-dontwarn org.webrtc.**\n-keep class expo.modules.gl.** { *; }\n-keep class expo.modules.speech.** { *; }\n-keep class com.sophia.messenger.call.** { *; }\n-keep class com.facebook.react.bridge.** { *; }"
           }
         }
       ],
@@ -99,7 +115,15 @@
           "savePhotosPermission": "Sophia can save media you choose to keep on this device.",
           "isAccessMediaLocationEnabled": false
         }
-      ]
+      ],
+      "expo-web-browser",
+      [
+        "expo-calendar",
+        {
+          "calendarPermission": "Sophia reads and adds calendar events only when you ask her to plan or schedule something."
+        }
+      ],
+      "./plugins/with-app-queries.js"
     ],
     "locales": {
       "en": "./locales/en.json",
