@@ -16,7 +16,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { GroupThread, GroupUnavailable, NewGroupForm } from "@/components/group-thread";
 import { groupE2eeEnabled } from "@/lib/group-e2ee-flag";
-import { api } from "@/lib/api";
+import { api, ApiError } from "@/lib/api";
+import { loadWebAppLock } from "@/lib/app-lock-policy";
 import { useChatWallpaper } from "@/components/generated-theme-provider";
 import { forgetWebPushToken, storedWebPushToken } from "@/lib/notifications/web-push";
 import { BidiText, LtrIsolate } from "@/lib/i18n/bidi";
@@ -30,13 +31,13 @@ import {
   currentUserId,
   applyRemoteMessageDeletion,
   encryptOutgoing,
-  forgetRememberedDevice,
   getPendingArchiveRecoveryCode,
   getRecoveryBackupError,
   ingestWireMessages,
   isUnlocked,
   lockDevice,
   restoreRememberedDevice,
+  wipeRememberedDevices,
   syncConversationRecoveryHistory,
   syncConversationMessageDeletions,
   syncCurrentDeviceRecovery,
@@ -375,15 +376,21 @@ export function InboxShell({
     enabled: Boolean(me.data) && unlocked && identityMatchesAccount,
   });
 
+  // Only a rejected session (401/403: signed out elsewhere or revoked by the server) ends the
+  // stay-unlocked state. A network or server hiccup keeps the user signed in and unlocked.
+  const sessionRejected =
+    me.error instanceof ApiError && (me.error.status === 401 || me.error.status === 403);
   useEffect(() => {
-    if (me.isError) {
-      void lockDevice().finally(() => {
-        setUnlockedUserId(null);
-        queryClient.clear();
-        router.replace("/login");
-      });
+    if (sessionRejected) {
+      void wipeRememberedDevices()
+        .catch(() => undefined)
+        .finally(() => {
+          setUnlockedUserId(null);
+          queryClient.clear();
+          router.replace("/login");
+        });
     }
-  }, [me.isError, queryClient, router]);
+  }, [sessionRejected, queryClient, router]);
 
   useEffect(() => {
     if (
@@ -395,6 +402,7 @@ export function InboxShell({
     }
 
     let cancelled = false;
+    loadWebAppLock();
     void restoreRememberedDevice(me.data)
       .then((restored) => {
         if (restored && !cancelled) {
@@ -433,7 +441,7 @@ export function InboxShell({
     let localForgetError: string | null = null;
     if (me.data?.user.id) {
       try {
-        await forgetRememberedDevice(me.data.user.id);
+        await wipeRememberedDevices();
       } catch {
         localForgetError =
           "Could not remove the saved local unlock key. Clear this browser's site data if you are giving the device away.";
@@ -480,6 +488,18 @@ export function InboxShell({
             : "Could not back up this device's encrypted message history.",
         );
       });
+  }
+
+  if (me.isError && !sessionRejected) {
+    return (
+      <main className="flex min-h-screen flex-col items-center justify-center gap-3 px-6 text-center">
+        <h1 className="text-xl font-semibold">{t("inbox.offlineTitle")}</h1>
+        <p className="text-sm text-white/50">{t("inbox.offlineBody")}</p>
+        <Button type="button" onClick={() => void me.refetch()}>
+          {t("inbox.retry")}
+        </Button>
+      </main>
+    );
   }
 
   if (me.isLoading) {

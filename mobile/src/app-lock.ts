@@ -1,3 +1,10 @@
+import { appLockEnabled } from "../../frontend/lib/app-lock-policy";
+
+/**
+ * Optional App lock. It is OFF by default: a signed-in user stays unlocked on open, resume,
+ * chat open and Sophia actions until they sign out or the server revokes the session.
+ * These delays only apply once the user turns the lock on in Settings.
+ */
 export const LOCK_DELAYS = [0, 30_000, 60_000] as const;
 export type LockDelayMs = (typeof LOCK_DELAYS)[number];
 export const DEFAULT_LOCK_DELAY_MS: LockDelayMs = 60_000;
@@ -34,6 +41,19 @@ export function parseLockDelayMs(value: string | null | undefined): LockDelayMs 
   const parsed = Number(value);
   if (parsed === 0 || parsed === 30_000 || parsed === 60_000) return parsed;
   return DEFAULT_LOCK_DELAY_MS;
+}
+
+const lockSettingListeners = new Set<() => void>();
+
+export function subscribeAppLockSetting(listener: () => void) {
+  lockSettingListeners.add(listener);
+  return () => {
+    lockSettingListeners.delete(listener);
+  };
+}
+
+export function notifyAppLockSettingChanged() {
+  lockSettingListeners.forEach((listener) => listener());
 }
 
 export function externalActivityActive() {
@@ -92,6 +112,8 @@ export function lockSchedule(input: {
 }
 
 export function createLockController(deps: {
+  /** Defaults to the shared setting. The forced timeout re-lock is gone: OFF never locks. */
+  enabled?: () => boolean;
   now: () => number;
   delayMs: () => number;
   externalActivity: () => boolean;
@@ -111,6 +133,10 @@ export function createLockController(deps: {
   function evaluate(state: AppActivityState = deps.appState()) {
     if (locked) return;
     clear();
+    if (!(deps.enabled ?? appLockEnabled)()) {
+      backgroundedAt = null;
+      return;
+    }
     const decision = lockSchedule({
       state,
       now: deps.now(),
