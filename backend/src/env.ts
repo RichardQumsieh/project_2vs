@@ -124,6 +124,21 @@ const envSchema = z.object({
   ),
   /** Model used for the nested search call. Defaults to SOPHIA_MODEL_NAME. */
   SOPHIA_SEARCH_MODEL: optionalEnvironmentValue,
+  /** Sophia connected apps (per-user mail and calendar). On unless exactly "false". */
+  SOPHIA_CONNECTED_APPS_ENABLED: z.preprocess((value) => value === "false" ? false : true, z.boolean()),
+  GOOGLE_OAUTH_CLIENT_ID: optionalEnvironmentValue,
+  GOOGLE_OAUTH_CLIENT_SECRET: optionalEnvironmentValue,
+  MS_OAUTH_CLIENT_ID: optionalEnvironmentValue,
+  MS_OAUTH_CLIENT_SECRET: optionalEnvironmentValue,
+  MS_OAUTH_TENANT: z.preprocess(
+    (value) => typeof value !== "string" || value.trim() === "" ? "common" : value.trim(),
+    z.string().regex(/^[A-Za-z0-9.-]{1,80}$/).catch("common"),
+  ),
+  /** Defaults to ${API_PUBLIC_ORIGIN}/sophia/connections/callback. */
+  SOPHIA_OAUTH_REDIRECT_URL: z.preprocess(
+    (value) => value === "" ? undefined : value,
+    z.string().url().optional(),
+  ),
   /**
    * Sophia agent kill switch. On unless the value is exactly "false".
    * When off, tool execution and model turns for the agent are refused.
