@@ -84,6 +84,8 @@ export type MotionFrame = {
   backward: boolean;
   /** Stationary "presence" clip: the stage keeps her body squared to the camera. */
   facesCamera: boolean;
+  /** Gesture this avatar performs with a real clip right now (its procedural offsets are skipped). */
+  gestureClip: string | null;
 };
 
 /** A timed gesture from the performance track, already placed on the speech clock. */
@@ -172,9 +174,21 @@ export const BONES = {
   headFront: "headfront",
 };
 
-/** Lower-case letters and digits only, so "mixamorig:Head" and "mixamorigHead" match. */
+/**
+ * One key per joint whatever the rig calls it. Lower-case letters and digits
+ * only (so "mixamorig:Head" and three's "mixamorigHead" match), without the
+ * Mixamo prefix, with Meshy/Blender spellings folded onto the Mixamo ones:
+ * Cream Knit ships "Head", "neck", "Spine01", "Spine02" and "head_end" where
+ * the companion rig has "mixamorig:Head", "mixamorig:Neck", "mixamorig:Spine1",
+ * "mixamorig:Spine2" and "mixamorig:HeadTop_End". Without this the gaze,
+ * gesture and joint-limit layers found no bones on Cream Knit and silently did nothing.
+ */
 export function canonicalBoneName(name: string) {
-  return name.replace(/[^a-z0-9]/gi, "").toLowerCase();
+  const key = name.replace(/[^a-z0-9]/gi, "").toLowerCase().replace(/^mixamorig\d*/, "");
+  const spine = /^spine0*(\d)$/.exec(key);
+  if (spine) return `spine${spine[1]}`;
+  if (key === "headend" || key === "headtop") return "headtopend";
+  return key;
 }
 
 export function registerProceduralAction(kind: string, handler: ProceduralHandler) {
@@ -301,6 +315,8 @@ export function stepMotion(state: MotionState, input: {
   speech?: SpeechDrive | null;
   /** Gestures from the reply's performance track that are playing now. */
   beats?: readonly MotionBeat[];
+  /** Gestures the loaded GLB has clips for (wave, point, shrug, celebrate on Cream Knit). */
+  clipGestures?: ReadonlySet<string>;
 }): { state: MotionState; frame: MotionFrame } {
   const active = state.queue[0] ?? directiveFromLegacyAction("idle");
   const info = CLIP_LIBRARY[active.clip];
@@ -369,6 +385,13 @@ export function stepMotion(state: MotionState, input: {
     ? "think"
     : clip === "think" || current.emotion === "thinking" ? "think" : current.lookAt === "down" ? "down" : "camera";
   const gestureScale = performance.has(clip) ? 0.25 : 1;
+  // A gesture with a real clip plays that clip (body acting) instead of its procedural offsets.
+  let gestureClip: string | null = null;
+  if (input.clipGestures && input.clipGestures.size > 0 && !moving && !performance.has(clip)) {
+    gestureClip = beats.find((beat) => input.clipGestures!.has(beat.gesture))?.gesture ?? null;
+    if (!gestureClip && current.gesture !== "none" && input.clipGestures.has(current.gesture)
+      && input.nowMs - state.gestureStartedMs < 1600) gestureClip = current.gesture;
+  }
   const offsets = composeOffsets({
     nowMs: input.nowMs,
     startedMs: state.gestureStartedMs,
@@ -382,6 +405,7 @@ export function stepMotion(state: MotionState, input: {
     speaking,
     // Performance beats should read even during a dance, just smaller.
     beatScale: performance.has(clip) ? 0.4 : 1,
+    skipGestures: !moving && !performance.has(clip) ? input.clipGestures : undefined,
   });
   return {
     state: {
@@ -397,7 +421,7 @@ export function stepMotion(state: MotionState, input: {
       clip: playback.name,
       loop: playback.loop,
       speed: moving ? strideScale : 0.82 + current.intensity * 0.5,
-      fadeSeconds: 0.28,
+      fadeSeconds: 0.4,
       positionX,
       positionZ,
       facingYaw,
@@ -410,6 +434,7 @@ export function stepMotion(state: MotionState, input: {
       moving,
       backward,
       facesCamera: !moving && PRESENCE_CLIPS.has(clip),
+      gestureClip,
     },
   };
 }
@@ -423,6 +448,8 @@ function composeOffsets(input: {
   jaw: number;
   lookAt: LookTarget;
   beats?: readonly MotionBeat[];
+  /** Gestures played as clips; their procedural offsets are skipped. */
+  skipGestures?: ReadonlySet<string>;
   emphasis?: number;
   speaking?: boolean;
   beatScale?: number;
@@ -440,7 +467,7 @@ function composeOffsets(input: {
   }
   // Gaze (camera / down / think glances) lives in the pose layer, not here.
   const elapsedMs = Math.max(0, input.nowMs - input.startedMs);
-  if (input.directive.gesture !== "none") {
+  if (input.directive.gesture !== "none" && !input.skipGestures?.has(input.directive.gesture)) {
     offsets.push(...gestureOffsets(input.directive.gesture, {
       elapsedMs,
       durationMs: 1600,
@@ -472,6 +499,7 @@ function composeOffsets(input: {
     }));
   }
   for (const beat of input.beats ?? []) {
+    if (input.skipGestures?.has(beat.gesture)) continue;
     const handler = resolveBeat(beat.gesture);
     if (!handler) continue;
     offsets.push(...handler({

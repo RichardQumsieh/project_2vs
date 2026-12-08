@@ -5,6 +5,7 @@
 
 export type ClipKind =
   | "idle"
+  | "idleAlt"
   | "walk"
   | "walkBack"
   | "run"
@@ -13,71 +14,90 @@ export type ClipKind =
   | "jump"
   | "hop"
   | "talk"
+  | "talkAlt"
   | "think"
   | "breathe"
   | "sit"
   | "stand"
   | "sad"
-  | "wave";
+  | "wave"
+  | "greet"
+  | "point"
+  | "shrug"
+  | "celebrate";
 
+/**
+ * Ordered candidates per kind: companion.glb names first (unchanged behaviour),
+ * then the Cream Knit Ultra-v14 names. Cream Knit's Idle_9 barely moves (5° in
+ * the arms), so its idle prefers the livelier Listening_Gesture / Idle_15.
+ */
 const PREFERRED: Record<ClipKind, string[]> = {
-  idle: ["Idle_9", "Idle", "idle", "Standing_Idle", "Breathing_Idle"],
-  walk: ["Walking", "Walk", "walk"],
-  walkBack: ["Walk_Backward", "Walking_Backward", "WalkBack", "walk_back"],
-  run: ["Running", "Run", "run"],
-  listen: ["Listening_Gesture", "Listening", "listen", "Talking"],
-  dance: ["Shake_It_Off_Dance", "Dance", "Hip_Hop_Dancing", "dance"],
-  jump: ["Regular_Jump", "Jump", "jump"],
-  hop: ["happy_jump_m", "Happy_Jump", "Jump", "hop"],
-  talk: ["Talk_with_Hands_Open", "Talking", "Talk", "talk", "Speaking"],
-  think: ["Confused_Scratch", "Thinking", "Idle_9", "Idle"],
-  breathe: ["Long_Breathe_and_Look_Around", "Breathing_Idle", "Idle_9", "Idle"],
+  idle: ["Idle_9|companion", "Listening_Gesture", "Idle_15", "Idle", "Standing_Idle", "Breathing_Idle", "Idle_9"],
+  idleAlt: ["Idle_15"],
+  walk: ["Walking", "Casual_Walk", "Walk", "Thoughtful_Walk"],
+  walkBack: ["Walk_Backward", "Walking_Backward", "WalkBack"],
+  run: ["Running", "Run", "Excited_Walk_M"],
+  listen: ["Listening_Gesture", "Listening"],
+  dance: ["Shake_It_Off_Dance", "Hip_Hop_Dance", "Hip_Hop_Dancing", "Dance"],
+  jump: ["Regular_Jump", "Jump"],
+  hop: ["happy_jump_m", "Happy_Jump", "Hop_with_Arms_Raised"],
+  talk: ["Talk_with_Hands_Open", "Talking", "Talk", "Speaking"],
+  talkAlt: ["Talk_with_Left_Hand_Raised"],
+  think: ["Idle_9|companion", "Listening_Gesture", "Idle_15", "Idle_9", "Idle"],
+  breathe: ["Long_Breathe_and_Look_Around", "Idle_15", "Breathing_Idle"],
   sit: ["Stand_to_Sit_Transition_M", "Sitting", "Sit"],
-  stand: ["Sit_to_Stand_Transition_M", "Standing_Up", "Idle_9"],
-  sad: ["Depressed_Full_Turn_Left", "Sad_Idle", "Crying", "sad"],
-  wave: ["Wave_One_Hand", "Waving", "Wave", "wave"],
+  stand: ["Sit_to_Stand_Transition_M", "Standing_Up"],
+  sad: ["Depressed_Full_Turn_Left", "Acting - dejected turn", "Sad_Idle"],
+  wave: ["Wave_One_Hand", "Big_Wave_Hello", "Waving", "Wave"],
+  greet: ["Big_Wave_Hello", "Wave_One_Hand"],
+  point: ["Index point — Ahead", "Pointing"],
+  shrug: ["Shrug"],
+  celebrate: ["Victory_Fist_Pump", "Cheer_with_One_Hand_Up"],
 };
+
+/** Kinds that must never fall back to an unrelated clip by keyword. */
+const NO_KEYWORD = new Set<ClipKind>(["idleAlt", "talkAlt", "greet", "point", "shrug", "celebrate", "sit", "stand"]);
 
 function normalize(name: string) {
   return name.replace(/[^a-z0-9]/gi, "").toLowerCase();
 }
 
-/** Pick the best available clip name for a kind from the loaded animation list. */
+/**
+ * Pick the best available clip for a kind, or null (the caller uses idle).
+ * "Name|companion" only matches on the legacy companion rig (it has Walking).
+ */
 export function resolveClipName(kind: ClipKind, available: readonly string[]): string | null {
   if (available.length === 0) return null;
-  const byExact = new Map(available.map((name) => [name, name]));
+  const companion = available.includes("Walking") && available.includes("Shake_It_Off_Dance");
   const byNorm = new Map(available.map((name) => [normalize(name), name]));
-  for (const candidate of PREFERRED[kind]) {
-    const exact = byExact.get(candidate);
-    if (exact) return exact;
+  for (const raw of PREFERRED[kind]) {
+    const [candidate, scope] = raw.split("|") as [string, string | undefined];
+    if (scope === "companion" && !companion) continue;
+    if (available.includes(candidate)) return candidate;
     const fuzzy = byNorm.get(normalize(candidate));
     if (fuzzy) return fuzzy;
   }
-  // Soft keyword match: e.g. any clip containing "wave" for wave.
+  if (NO_KEYWORD.has(kind)) return null;
   const needle = normalize(kind === "walkBack" ? "walkback" : kind === "breathe" ? "breath" : kind);
   for (const name of available) {
     if (normalize(name).includes(needle)) return name;
   }
-  return available[0] ?? null;
+  return null;
 }
 
-/** Build a map from logical clip names (CLIP_LIBRARY values) to real GLB clip names. */
+/** Every kind resolved against one GLB (null = not on this model). */
+export function resolveClipTable(available: readonly string[]): Record<ClipKind, string | null> {
+  const table = {} as Record<ClipKind, string | null>;
+  for (const kind of Object.keys(PREFERRED) as ClipKind[]) table[kind] = resolveClipName(kind, available);
+  return table;
+}
+
+/** Legacy helper: real clip names keyed by the names a caller may ask for. */
 export function buildClipAliasMap(available: readonly string[]): Map<string, string> {
   const aliases = new Map<string, string>();
-  const byExact = new Set(available);
-  const byNorm = new Map(available.map((name) => [normalize(name), name]));
-  for (const kind of Object.keys(PREFERRED) as ClipKind[]) {
-    const resolved = resolveClipName(kind, available);
-    if (!resolved) continue;
-    aliases.set(resolved, resolved);
-    // Only alias preferred names that actually refer to this resolved clip — never
-    // overwrite Idle_9 with a stand/think fallback that also listed Idle_9.
-    for (const preferred of PREFERRED[kind]) {
-      const match = byExact.has(preferred)
-        ? preferred
-        : byNorm.get(normalize(preferred));
-      if (match === resolved && !aliases.has(preferred)) aliases.set(preferred, resolved);
-    }
+  for (const name of available) aliases.set(name, name);
+  for (const [kind, resolved] of Object.entries(resolveClipTable(available))) {
+    if (resolved) aliases.set(kind, resolved);
   }
   return aliases;
 }

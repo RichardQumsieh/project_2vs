@@ -37,8 +37,8 @@ export function sniffImageFormat(bytes: Uint8Array): ImageFormat {
   return "unknown";
 }
 
-export function decodeAvatarImage(name: string, bytes: Uint8Array): DecodedImage {
-  const colorSpace = textureColorSpace(name);
+export function decodeAvatarImage(name: string, bytes: Uint8Array, colorSpaceOverride?: "srgb" | "linear"): DecodedImage {
+  const colorSpace = colorSpaceOverride ?? textureColorSpace(name);
   const format = sniffImageFormat(bytes);
   if (format === "jpeg") {
     const image = decodeJpeg(bytes, { useTArray: true, formatAsRGBA: true, maxMemoryUsageInMB: 256 });
@@ -137,47 +137,163 @@ export function atlasColorClasses(image: DecodedImage): { denim: number; skin: n
   return { denim, skin, white, samples };
 }
 
+type TextureInfo = { index?: unknown; texCoord?: unknown; scale?: unknown };
+type GlbMaterial = {
+  name?: unknown;
+  extras?: unknown;
+  normalTexture?: TextureInfo;
+  pbrMetallicRoughness?: {
+    baseColorFactor?: unknown;
+    baseColorTexture?: TextureInfo;
+    metallicRoughnessTexture?: TextureInfo;
+    metallicFactor?: unknown;
+    roughnessFactor?: unknown;
+  };
+};
 type GlbJson = {
-  materials?: Array<{
-    normalTexture?: unknown;
-    pbrMetallicRoughness?: {
-      baseColorFactor?: unknown;
-      baseColorTexture?: unknown;
-      metallicRoughnessTexture?: unknown;
-    };
-  }>;
-  images?: unknown;
-  textures?: unknown;
-  samplers?: unknown;
+  materials?: GlbMaterial[];
+  images?: Array<{ uri?: unknown; bufferView?: unknown; mimeType?: unknown }>;
+  textures?: Array<{ source?: unknown; sampler?: unknown }>;
+  samplers?: Array<{ wrapS?: unknown; wrapT?: unknown }>;
+  bufferViews?: Array<{ byteOffset?: number; byteLength: number }>;
   meshes?: unknown;
+  animations?: Array<{ name?: unknown }>;
+};
+
+export type TextureSlot = "baseColor" | "metallicRoughness" | "normal";
+
+/** Where one GLB image comes from. `key` matches AVATAR_SKIN_SIDECARS. */
+export type SkinImage = {
+  index: number;
+  key: string;
+  /** Byte range inside the GLB (embedded images), for the no-sidecar fallback. */
+  embedded: { start: number; length: number } | null;
+  uri: string | null;
+  colorSpace: "srgb" | "linear";
+};
+
+export type SkinSlot = { image: number; texCoord: number; repeatS: boolean; repeatT: boolean };
+
+export type SkinMaterial = {
+  index: number;
+  name: string;
+  slots: Partial<Record<TextureSlot, SkinSlot>>;
+  metallicFactor: number;
+  roughnessFactor: number;
+  normalScale: number;
 };
 
 /**
- * The shipped GLB points materials at external image URIs. React Native cannot
- * decode those during GLTF parse, so this returns a GLB whose materials keep
- * their PBR definition but no image references. The caller assigns decoded maps.
+ * Which image every material slot uses, read from the GLB itself. Materials are
+ * tagged `userData.sophiaMaterial = index` during parse, so each three material
+ * gets exactly the maps its own glTF material names (and untextured parts such
+ * as eyes and teeth keep their colour factors).
  */
-export function detachGlbImageReferences(glb: Uint8Array): Uint8Array {
-  const { json, binary } = readGlb(glb);
+export type SkinPlan = { images: SkinImage[]; materials: SkinMaterial[] };
+
+export const SOPHIA_MATERIAL_KEY = "sophiaMaterial";
+
+/** Sidecar key for a GLB image: embedded images by byte length + MIME type, external ones by file name. */
+export function skinImageKey(image: { uri?: unknown; mimeType?: unknown }, byteLength: number | null) {
+  if (typeof image.uri === "string") return `uri:${image.uri.split(/[\\/]/).pop() ?? image.uri}`;
+  return `embedded:${byteLength ?? 0}:${typeof image.mimeType === "string" ? image.mimeType : "image/unknown"}`;
+}
+
+const REPEAT = 10497;
+
+/**
+ * Prepares a GLB for GLTFLoader in React Native and returns its skin plan.
+ * Images, textures and samplers are removed from the JSON (RN cannot decode
+ * them during parse) and every material is tagged with its glTF index. The
+ * JSON chunk is rewritten in place when it fits, so a 100 MB model is not
+ * copied a second time on the phone.
+ */
+export function prepareAvatarGlb(glb: Uint8Array): { glb: Uint8Array; plan: SkinPlan } {
+  const { json, binary, jsonLength } = readGlb(glb);
+  const binaryOffset = binary.byteOffset - glb.byteOffset;
+  const usage = new Map<number, Set<TextureSlot>>();
+  const slotFor = (info: TextureInfo | undefined, slot: TextureSlot): SkinSlot | undefined => {
+    if (!info || typeof info.index !== "number") return undefined;
+    const texture = json.textures?.[info.index];
+    if (!texture || typeof texture.source !== "number") return undefined;
+    const sampler = typeof texture.sampler === "number" ? json.samplers?.[texture.sampler] : undefined;
+    const set = usage.get(texture.source) ?? new Set<TextureSlot>();
+    set.add(slot);
+    usage.set(texture.source, set);
+    return {
+      image: texture.source,
+      texCoord: typeof info.texCoord === "number" ? info.texCoord : 0,
+      // glTF default wrap is REPEAT.
+      repeatS: sampler?.wrapS === undefined || sampler.wrapS === REPEAT,
+      repeatT: sampler?.wrapT === undefined || sampler.wrapT === REPEAT,
+    };
+  };
+  const materials: SkinMaterial[] = (json.materials ?? []).map((material, index) => {
+    const pbr = material.pbrMetallicRoughness;
+    const slots: Partial<Record<TextureSlot, SkinSlot>> = {};
+    const baseColor = slotFor(pbr?.baseColorTexture, "baseColor");
+    const metallicRoughness = slotFor(pbr?.metallicRoughnessTexture, "metallicRoughness");
+    const normal = slotFor(material.normalTexture, "normal");
+    if (baseColor) slots.baseColor = baseColor;
+    if (metallicRoughness) slots.metallicRoughness = metallicRoughness;
+    if (normal) slots.normal = normal;
+    return {
+      index,
+      name: typeof material.name === "string" ? material.name : `material ${index}`,
+      slots,
+      metallicFactor: typeof pbr?.metallicFactor === "number" ? pbr.metallicFactor : 1,
+      roughnessFactor: typeof pbr?.roughnessFactor === "number" ? pbr.roughnessFactor : 1,
+      normalScale: typeof material.normalTexture?.scale === "number" ? material.normalTexture.scale : 1,
+    };
+  });
+  const images: SkinImage[] = (json.images ?? []).map((image, index) => {
+    const view = typeof image.bufferView === "number" ? json.bufferViews?.[image.bufferView] : undefined;
+    const slots = usage.get(index);
+    return {
+      index,
+      key: skinImageKey(image, view ? view.byteLength : null),
+      embedded: view ? { start: binaryOffset + (view.byteOffset ?? 0), length: view.byteLength } : null,
+      uri: typeof image.uri === "string" ? image.uri : null,
+      // Colour space comes from how the image is used, never from its file name.
+      colorSpace: slots?.has("baseColor") ? "srgb" : "linear",
+    };
+  });
+
   delete json.images;
   delete json.textures;
   delete json.samplers;
-  for (const material of json.materials ?? []) {
+  (json.materials ?? []).forEach((material, index) => {
     delete material.normalTexture;
     const pbr = material.pbrMetallicRoughness;
     if (pbr) {
       delete pbr.baseColorTexture;
       delete pbr.metallicRoughnessTexture;
     }
+    const extras = material.extras && typeof material.extras === "object" && !Array.isArray(material.extras) ? material.extras : {};
+    material.extras = { ...(extras as Record<string, unknown>), [SOPHIA_MATERIAL_KEY]: index };
+  });
+  const jsonBytes = new TextEncoder().encode(JSON.stringify(json));
+  if (jsonBytes.length <= jsonLength) {
+    // Same chunk length, padded with spaces (valid JSON whitespace): no copy of the binary chunk.
+    glb.set(jsonBytes, 20);
+    glb.fill(0x20, 20 + jsonBytes.length, 20 + jsonLength);
+    return { glb, plan: { images, materials } };
   }
-  return writeGlb(json, binary);
+  return { glb: writeGlb(json, binary), plan: { images, materials } };
+}
+
+/**
+ * Kept for tests and tooling: a copy of the GLB with image references removed.
+ */
+export function detachGlbImageReferences(glb: Uint8Array): Uint8Array {
+  return prepareAvatarGlb(new Uint8Array(glb)).glb;
 }
 
 export function readGlbJson(glb: Uint8Array): GlbJson {
   return readGlb(glb).json;
 }
 
-function readGlb(glb: Uint8Array): { json: GlbJson; binary: Uint8Array } {
+function readGlb(glb: Uint8Array): { json: GlbJson; binary: Uint8Array; jsonLength: number } {
   if (glb.byteLength < 20) throw new Error("The avatar GLB is truncated.");
   const view = new DataView(glb.buffer, glb.byteOffset, glb.byteLength);
   if (view.getUint32(0, true) !== GLTF_MAGIC || view.getUint32(4, true) !== 2) {
@@ -186,6 +302,7 @@ function readGlb(glb: Uint8Array): { json: GlbJson; binary: Uint8Array } {
   let offset = 12;
   let json: GlbJson | null = null;
   let binary: Uint8Array | null = null;
+  let jsonLength = 0;
   while (offset + 8 <= glb.byteLength) {
     const length = view.getUint32(offset, true);
     const type = view.getUint32(offset + 4, true);
@@ -193,15 +310,18 @@ function readGlb(glb: Uint8Array): { json: GlbJson; binary: Uint8Array } {
     const chunk = glb.subarray(start, start + length);
     if (chunk.byteLength !== length) throw new Error("The avatar GLB chunk is truncated.");
     if (type === JSON_CHUNK) {
+      // The in-place rewrite in prepareAvatarGlb relies on the spec's JSON-first layout.
+      if (offset !== 12) throw new Error("The avatar GLB JSON chunk is not first.");
       const text = new TextDecoder().decode(chunk).replace(/\0+$/u, "").trim();
       json = JSON.parse(text) as GlbJson;
+      jsonLength = length;
     } else if (type === BIN_CHUNK) {
       binary = chunk;
     }
     offset = start + length;
   }
   if (!json || !binary) throw new Error("The avatar GLB is missing its JSON or binary chunk.");
-  return { json, binary };
+  return { json, binary, jsonLength };
 }
 
 function writeGlb(json: GlbJson, binary: Uint8Array): Uint8Array {
