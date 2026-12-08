@@ -906,6 +906,12 @@ export function CallProvider({ cookie, userId, children }: { cookie: string; use
       else if (event.dismissed && callRef.current) setMinimized(true);
       return;
     }
+    if (event.action === "hangup") {
+      // Handled live, so drop the stored copy the resume path would otherwise replay.
+      void sophiaCall()?.consumePendingAction().catch(() => undefined);
+      if (callRef.current) liveRef.current.end();
+      return;
+    }
     if (!callRef.current) return;
     if (event.action === "hangup") liveRef.current.end();
     else if (event.action === "mute") liveRef.current.toggleMute();
