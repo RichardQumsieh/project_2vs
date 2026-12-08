@@ -51,3 +51,15 @@ describe("avatar measurement on the device load path", () => {
     expect((1 - feet.y) / 2).toBeLessThan(1);
   }, 120000);
 });
+
+describe("skinnedBox sampling", () => {
+  it("matches three's full precise box within a centimetre", async () => {
+    const { Box3 } = await import("three");
+    const { scene } = await loadLikeDevice();
+    const sampled = skinnedBox(scene);
+    const full = new Box3().setFromObject(scene, true);
+    expect(Math.abs(sampled.max.y - full.max.y)).toBeLessThan(0.01);
+    expect(Math.abs(sampled.min.y - full.min.y)).toBeLessThan(0.01);
+    expect(Math.abs(sampled.max.x - full.max.x)).toBeLessThan(0.01);
+  }, 120000);
+});

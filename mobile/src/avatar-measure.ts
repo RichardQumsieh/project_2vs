@@ -23,10 +23,68 @@ function refreshSkins(root: Object3D) {
   });
 }
 
-/** World-space box of the posed, skinned vertices (bone matrices applied), ignoring any cached mesh bounds. */
+/** Vertices actually skinned per mesh: enough to be exact at the extremes, cheap on a 900k-vertex model. */
+const SAMPLE_BUDGET = 24_000;
+
+/** Indices worth skinning: every Nth vertex plus the bind-pose extremes on each axis (crown, soles, hands). */
+function sampleIndices(positions: ArrayLike<number>, itemSize: number, count: number) {
+  const stride = Math.max(1, Math.floor(count / SAMPLE_BUDGET));
+  const picks = new Set<number>();
+  for (let i = 0; i < count; i += stride) picks.add(i);
+  const keep = 24;
+  for (let axis = 0; axis < 3; axis += 1) {
+    const low: number[] = [];
+    const high: number[] = [];
+    let lowMax = Infinity;
+    let highMin = -Infinity;
+    for (let i = 0; i < count; i += 1) {
+      const value = positions[i * itemSize + axis];
+      if (low.length < keep || value < lowMax) {
+        low.push(i);
+        if (low.length > keep) {
+          low.sort((a, b) => positions[a * itemSize + axis] - positions[b * itemSize + axis]);
+          low.length = keep;
+        }
+        lowMax = low.length < keep ? Infinity : positions[low[low.length - 1] * itemSize + axis];
+      }
+      if (high.length < keep || value > highMin) {
+        high.push(i);
+        if (high.length > keep) {
+          high.sort((a, b) => positions[b * itemSize + axis] - positions[a * itemSize + axis]);
+          high.length = keep;
+        }
+        highMin = high.length < keep ? -Infinity : positions[high[high.length - 1] * itemSize + axis];
+      }
+    }
+    low.forEach((i) => picks.add(i));
+    high.forEach((i) => picks.add(i));
+  }
+  return picks;
+}
+
+/**
+ * World-space box of the posed, skinned vertices (bone matrices applied, i.e. what the GPU draws),
+ * ignoring any cached mesh bounds. Skins a sampled subset plus the extremes, so it stays fast on device.
+ */
 export function skinnedBox(root: Object3D) {
   refreshSkins(root);
-  return new Box3().setFromObject(root, true);
+  const box = new Box3();
+  const vertex = new Vector3();
+  root.traverse((object) => {
+    const mesh = object as SkinnedMesh;
+    const position = mesh.isMesh ? mesh.geometry?.getAttribute("position") : undefined;
+    if (!position) return;
+    const array = (position as { array?: ArrayLike<number>; itemSize: number; isInterleavedBufferAttribute?: boolean }).array;
+    const indices = array && !(position as { isInterleavedBufferAttribute?: boolean }).isInterleavedBufferAttribute
+      ? sampleIndices(array, position.itemSize, position.count)
+      : new Set(Array.from({ length: position.count }, (_, i) => i));
+    for (const index of indices) {
+      mesh.getVertexPosition(index, vertex);
+      vertex.applyMatrix4(mesh.matrixWorld);
+      box.expandByPoint(vertex);
+    }
+  });
+  return box;
 }
 
 /** World-space crown-to-sole box estimated from the skeleton alone (head bones up to the hair, feet/toes down). */
