@@ -1,5 +1,5 @@
 import * as Notifications from "expo-notifications";
-import { NativeModules, Platform } from "react-native";
+import { DeviceEventEmitter, NativeModules, Platform } from "react-native";
 
 type PendingCallAction = {
   action: string;
@@ -17,7 +17,42 @@ type SophiaCallNative = {
   canUseFullScreenIntent: () => Promise<boolean>;
   openFullScreenSettings: () => void;
   enterPictureInPicture: () => void;
+  enterPictureInPictureAsync?: () => Promise<boolean>;
+  configurePictureInPicture?: (enabled: boolean, width: number, height: number, callId: string, conversationId: string, muted: boolean) => void;
 };
+
+export type SophiaCallEvent =
+  | { type: "pip"; active: boolean; dismissed: boolean; callId?: string }
+  | { type: "action"; action: string; callId?: string };
+
+/** Native call events: PiP entered/left, PiP or notification buttons pressed, app swiped away mid-call. */
+export function subscribeCallEvents(listener: (event: SophiaCallEvent) => void) {
+  if (Platform.OS !== "android") return () => undefined;
+  const sub = DeviceEventEmitter.addListener("SophiaCallEvent", (event: SophiaCallEvent) => listener(event));
+  return () => sub.remove();
+}
+
+/** Lets Android pull the call into picture-in-picture by itself when the user leaves the app. */
+export function configureCallPictureInPicture(input: { enabled: boolean; video: boolean; callId: string; conversationId: string; muted: boolean }) {
+  try {
+    sophiaCall()?.configurePictureInPicture?.(input.enabled, input.video ? 9 : 1, input.video ? 16 : 1, input.callId, input.conversationId, input.muted);
+  } catch {
+    // PiP is optional; the in-app mini call stays available.
+  }
+}
+
+/** Ask Android to detach the call into a PiP window. Resolves false when PiP is unavailable. */
+export async function requestCallPictureInPicture(): Promise<boolean> {
+  const native = sophiaCall();
+  if (!native) return false;
+  try {
+    if (native.enterPictureInPictureAsync) return await native.enterPictureInPictureAsync();
+    native.enterPictureInPicture();
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 export function sophiaCall(): SophiaCallNative | null {
   if (Platform.OS !== "android") return null;
