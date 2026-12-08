@@ -6,7 +6,6 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.provider.Settings
-import android.util.Rational
 import androidx.core.app.NotificationCompat
 import androidx.core.app.RemoteInput
 import androidx.core.content.ContextCompat
@@ -15,10 +14,19 @@ import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.bridge.ReactContextBaseJavaModule
 import com.facebook.react.bridge.ReactMethod
-import android.app.PictureInPictureParams
 
 class SophiaCallModule(private val reactContext: ReactApplicationContext) : ReactContextBaseJavaModule(reactContext) {
+  init {
+    SophiaCallPip.attach(reactContext)
+  }
+
   override fun getName(): String = "SophiaCall"
+
+  @ReactMethod
+  fun addListener(eventName: String) { }
+
+  @ReactMethod
+  fun removeListeners(count: Double) { }
 
   @ReactMethod
   fun showIncoming(callId: String, conversationId: String, mode: String, scope: String) {
@@ -113,8 +121,27 @@ class SophiaCallModule(private val reactContext: ReactApplicationContext) : Reac
   @ReactMethod
   fun enterPictureInPicture() {
     val activity = reactContext.currentActivity ?: return
-    if (!activity.packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) return
-    val params = PictureInPictureParams.Builder().setAspectRatio(Rational(9, 16)).build()
-    activity.enterPictureInPictureMode(params)
+    activity.runOnUiThread { SophiaCallPip.enter(activity) }
+  }
+
+  @ReactMethod
+  fun enterPictureInPictureAsync(promise: Promise) {
+    val activity = reactContext.currentActivity
+    if (activity == null) {
+      promise.resolve(false)
+      return
+    }
+    activity.runOnUiThread { promise.resolve(SophiaCallPip.enter(activity)) }
+  }
+
+  @ReactMethod
+  fun configurePictureInPicture(enabled: Boolean, width: Double, height: Double, callId: String, conversationId: String, muted: Boolean) {
+    SophiaCallPip.configure(reactContext.currentActivity, enabled, width.toInt(), height.toInt(), callId, conversationId, muted)
+  }
+
+  @ReactMethod
+  fun isPictureInPictureSupported(promise: Promise) {
+    val activity = reactContext.currentActivity
+    promise.resolve(activity != null && SophiaCallPip.supported(activity))
   }
 }

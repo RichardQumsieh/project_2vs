@@ -13,6 +13,15 @@ class CallActionReceiver : BroadcastReceiver() {
     val conversationId = intent.getStringExtra(CallForegroundService.EXTRA_CONVERSATION_ID) ?: ""
     val reply = RemoteInput.getResultsFromIntent(intent)?.getCharSequence("reply_text")?.toString()
     SophiaCallStore.set(CallAction(action, callId, conversationId, reply))
+    // Tell a live JS runtime right away (PiP buttons, notification hang-up while backgrounded).
+    SophiaCallPip.emit("action", action = action)
+    if (action == "mute" || action == "hangup") {
+      if (action == "hangup") {
+        context.startService(Intent(context, CallForegroundService::class.java).setAction(CallForegroundService.ACTION_STOP))
+      }
+      // Handled in place: never pull the app out of picture-in-picture for these.
+      return
+    }
     if (action == "decline" || action == "hangup") {
       context.startService(Intent(context, CallForegroundService::class.java).setAction(CallForegroundService.ACTION_STOP))
       context.getSystemService(NotificationManager::class.java)?.cancel(conversationId.hashCode())

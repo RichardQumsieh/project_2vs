@@ -116,15 +116,26 @@ class CallForegroundService : Service() {
     }
   }
 
+  override fun onTaskRemoved(rootIntent: Intent?) {
+    // The app was swiped away mid-call: end it rather than leave a call running with no screen.
+    SophiaCallStore.set(CallAction("hangup", "", "", null))
+    SophiaCallPip.emit("action", action = "hangup")
+    stopAlert()
+    stopForeground(STOP_FOREGROUND_REMOVE)
+    stopSelf()
+    super.onTaskRemoved(rootIntent)
+  }
+
   private fun ongoingType(): Int {
-    var type = incomingType()
+    // Short services time out after ~3 minutes on Android 14+, so a live call uses mic/camera types.
+    var type = 0
     if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
       type = type or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
     }
     if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
       type = type or ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA
     }
-    return type
+    return if (type == 0) incomingType() else type
   }
 
   private fun stopAlert() {
