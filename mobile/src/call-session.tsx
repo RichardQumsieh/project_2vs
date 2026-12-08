@@ -1,7 +1,8 @@
 import { Ionicons } from "@expo/vector-icons";
 import { setAudioModeAsync } from "expo-audio";
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
-import { AppState, Modal, Pressable, StyleSheet, Text, View } from "react-native";
+import { AppState, BackHandler, Platform, Pressable, StyleSheet, Text, View } from "react-native";
+import Animated, { FadeIn, FadeOut } from "react-native-reanimated";
 import {
   MediaStream,
   RTCIceCandidate,
@@ -14,7 +15,9 @@ import { encodeCallPayload } from "../../frontend/lib/chat-payload";
 import { api, openSignalingSocket, type Conversation } from "./api";
 import { deliverCallLog } from "./call-log-bridge";
 import { assertDtlsSrtp, shouldCreateGroupOffer } from "./call-media";
-import { dismissCallAlert, enterCallPictureInPicture, presentIncomingCall, presentOngoingCall, sophiaCall } from "./call-native";
+import { configureCallPictureInPicture, dismissCallAlert, presentIncomingCall, presentOngoingCall, requestCallPictureInPicture, sophiaCall, subscribeCallEvents } from "./call-native";
+import { CallScreen, type CallControl } from "./call-screen";
+import { PressableScale } from "./motion";
 import { parseCallAction } from "./call-alert";
 import { rememberQuickReply } from "../../frontend/lib/notifications/reply-store";
 
@@ -114,6 +117,8 @@ export function CallProvider({ cookie, userId, children }: { cookie: string; use
   const [remoteUrl, setRemoteUrl] = useState<string | null>(null);
   const [groupTiles, setGroupTiles] = useState<{ id: string; url: string }[]>([]);
   const [minimized, setMinimized] = useState(false);
+  const [pip, setPip] = useState(false);
+  const [connectedAt, setConnectedAt] = useState<number | null>(null);
   const callRef = useRef<LiveCall | null>(null);
   const socketRef = useRef<WebSocket | null>(null);
   const directRef = useRef<RTCPeerConnection | null>(null);
@@ -203,6 +208,8 @@ export function CallProvider({ cookie, userId, children }: { cookie: string; use
     try { inCallManager()?.stop(); } catch { /* native audio route is optional */ }
     dismissCallAlert();
     setMinimized(false);
+    setPip(false);
+    setConnectedAt(null);
     updateCall(null);
   }, [updateCall]);
 
@@ -263,6 +270,7 @@ export function CallProvider({ cookie, userId, children }: { cookie: string; use
       if (connection.connectionState === "connected") {
         connectedRef.current = true;
         if (!startedAtRef.current) startedAtRef.current = Date.now();
+        setConnectedAt(startedAtRef.current);
         const latest = callRef.current;
         if (latest) updateCall({ ...latest, phase: "active" });
       } else if (connection.connectionState === "failed") {
@@ -819,7 +827,6 @@ export function CallProvider({ cookie, userId, children }: { cookie: string; use
           appState: state,
         });
       }
-      if (current.phase === "active" && current.mode === "video") enterCallPictureInPicture();
     });
     return () => sub.remove();
   }, [call]);
@@ -876,75 +883,119 @@ export function CallProvider({ cookie, userId, children }: { cookie: string; use
     };
   }, [accept, cookie, decline, end, updateCall]);
 
+  // Android may pull the call into picture-in-picture on its own when the user leaves the app.
+  const ringingIn = Boolean(call && call.direction === "incoming" && call.phase === "ringing");
+  useEffect(() => {
+    configureCallPictureInPicture({
+      enabled: Boolean(call) && !ringingIn,
+      video: call?.mode === "video",
+      callId: call?.callId ?? "",
+      conversationId: call?.conversationId ?? "",
+      muted,
+    });
+  }, [call, muted, ringingIn]);
+
+  // PiP window changes and native buttons (PiP actions, notification hang-up, app swiped away).
+  const liveRef = useRef({ end, toggleMute });
+  liveRef.current = { end, toggleMute };
+  useEffect(() => subscribeCallEvents((event) => {
+    if (event.type === "pip") {
+      setPip(event.active);
+      if (event.active) setMinimized(false);
+      // The PiP window was swiped away: keep the call but leave the in-app return pill, never a hidden call.
+      else if (event.dismissed && callRef.current) setMinimized(true);
+      return;
+    }
+    if (event.action === "hangup") {
+      // Handled live, so drop the stored copy the resume path would otherwise replay.
+      void sophiaCall()?.consumePendingAction().catch(() => undefined);
+      if (callRef.current) liveRef.current.end();
+      return;
+    }
+    if (!callRef.current) return;
+    if (event.action === "hangup") liveRef.current.end();
+    else if (event.action === "mute") liveRef.current.toggleMute();
+  }), []);
+
+  const minimize = useCallback(async () => {
+    if (Platform.OS === "android" && await requestCallPictureInPicture()) return;
+    setMinimized(true);
+  }, []);
+
+  // Back during a call detaches it instead of hanging up.
+  useEffect(() => {
+    if (!call || minimized || pip) return;
+    const sub = BackHandler.addEventListener("hardwareBackPress", () => {
+      if (ringingIn) return true;
+      void minimize();
+      return true;
+    });
+    return () => sub.remove();
+  }, [call, minimize, minimized, pip, ringingIn]);
+
+  // Leaving the signed-in app (sign out, session revoked) must never strand a live call.
+  const endRef = useRef(end);
+  endRef.current = end;
+  useEffect(() => () => { if (callRef.current) endRef.current(); }, []);
+
+  const controls: CallControl[] = call ? [
+    { id: "mic", icon: muted ? "mic-off" : "mic", label: muted ? "Unmute" : "Mute", active: muted, onPress: toggleMute },
+    ...(call.mode === "video" ? [
+      { id: "camera", icon: cameraOn ? "videocam" : "videocam-off", label: cameraOn ? "Camera" : "Camera off", active: !cameraOn, onPress: toggleCamera } as CallControl,
+      { id: "flip", icon: "camera-reverse", label: "Flip", onPress: flipCamera } as CallControl,
+    ] : []),
+    { id: "speaker", icon: speaker ? "volume-high" : "volume-medium", label: "Speaker", active: speaker, onPress: toggleSpeaker },
+  ] : [];
+  const status = !call ? "" : call.direction === "incoming" && call.phase === "ringing"
+    ? `Incoming ${call.mode === "video" ? "video" : "voice"} call`
+    : call.phase === "active" ? "Connected" : call.phase === "ringing" ? "Calling…" : "Connecting…";
+
   return (
     <CallContext.Provider value={{ startCall }}>
       {children}
-      {call && minimized && call.phase === "active" ? (
-        <Pressable accessibilityRole="button" accessibilityLabel="Return to call" onPress={() => setMinimized(false)} style={styles.mini}>
-          {call.mode === "video" && remoteUrl ? <RTCView streamURL={remoteUrl} style={styles.miniVideo} objectFit="cover" /> : <Text style={styles.miniText}>On a call</Text>}
-        </Pressable>
+      {call && minimized && !pip ? (
+        <Animated.View entering={FadeIn} exiting={FadeOut} style={styles.mini}>
+          <PressableScale accessibilityRole="button" accessibilityLabel="Return to call" pressedScale={0.94} onPress={() => setMinimized(false)} style={styles.miniBody}>
+            {call.mode === "video" && remoteUrl ? <RTCView streamURL={remoteUrl} style={StyleSheet.absoluteFill} objectFit="cover" /> : null}
+            <View style={styles.miniDot} />
+            <Text numberOfLines={1} style={styles.miniText}>{call.title}</Text>
+            <Text style={styles.miniStatus}>{status}</Text>
+          </PressableScale>
+          <PressableScale accessibilityRole="button" accessibilityLabel="End call" haptic pressedScale={0.88} onPress={end} style={styles.miniEnd}>
+            <Ionicons name="call" size={18} color="#FFFFFF" />
+          </PressableScale>
+        </Animated.View>
       ) : null}
-      <Modal visible={Boolean(call) && !minimized} animationType="slide" presentationStyle="fullScreen" onRequestClose={end}>
-        {call ? (
-          <View style={styles.root} accessibilityViewIsModal>
-            <Text style={styles.title}>{call.title}</Text>
-            <Text style={styles.subtitle}>
-              {call.direction === "incoming" && call.phase === "ringing"
-                ? `Incoming ${call.mode} call`
-                : call.phase === "active" ? "Connected" : call.phase === "ringing" ? "Calling…" : "Connecting…"}
-            </Text>
-            <View style={styles.stage}>
-              {call.mode === "video" && remoteUrl ? <RTCView streamURL={remoteUrl} style={styles.remote} objectFit="cover" /> : null}
-              {groupTiles.map((tile) => <RTCView key={tile.id} streamURL={tile.url} style={styles.tile} objectFit="cover" />)}
-              {call.mode === "video" && localUrl && cameraOn ? <RTCView streamURL={localUrl} style={styles.local} objectFit="cover" mirror /> : null}
-              {call.mode === "audio" || (!remoteUrl && groupTiles.length === 0) ? <Ionicons name={call.mode === "video" ? "videocam" : "call"} size={42} color="#E8ECF5" /> : null}
-            </View>
-            <View style={styles.controls}>
-              {call.direction === "incoming" && call.phase === "ringing" ? (
-                <>
-                  <Round icon="call" label="Answer" onPress={() => void accept()} />
-                  <Round icon="close" label="Decline" danger onPress={decline} />
-                </>
-              ) : (
-                <>
-                  <Round icon={muted ? "mic-off" : "mic"} label={muted ? "Unmute" : "Mute"} onPress={toggleMute} />
-                  <Round icon={speaker ? "volume-high" : "volume-medium"} label={speaker ? "Speaker on" : "Speaker"} onPress={toggleSpeaker} />
-                  {call.mode === "video" ? <Round icon="camera-reverse" label="Flip camera" onPress={flipCamera} /> : null}
-                  {call.mode === "video" ? <Round icon={cameraOn ? "videocam" : "videocam-off"} label={cameraOn ? "Camera on" : "Camera off"} onPress={toggleCamera} /> : null}
-                  <Round icon="contract" label="Minimize" onPress={() => setMinimized(true)} />
-                  <Round icon="call" label="End" danger onPress={end} />
-                </>
-              )}
-            </View>
-          </View>
-        ) : null}
-      </Modal>
+      {call && (!minimized || pip) ? (
+        <CallScreen
+          title={call.title}
+          status={status}
+          mode={call.mode}
+          incoming={ringingIn}
+          connectedAt={call.phase === "active" ? connectedAt : null}
+          remoteUrl={remoteUrl}
+          localUrl={localUrl}
+          cameraOn={cameraOn}
+          groupTiles={groupTiles}
+          controls={controls}
+          pip={pip}
+          onMinimize={() => void minimize()}
+          onAnswer={() => void accept()}
+          onDecline={decline}
+          onEnd={end}
+        />
+      ) : null}
       {error ? <Text style={styles.error} accessibilityLiveRegion="polite">{error}</Text> : null}
     </CallContext.Provider>
   );
 }
 
-function Round({ icon, label, onPress, danger = false }: { icon: keyof typeof Ionicons.glyphMap; label: string; onPress: () => void; danger?: boolean }) {
-  return (
-    <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={onPress} style={[styles.round, danger && styles.danger]}>
-      <Ionicons name={icon} size={22} color="#FFFFFF" />
-    </Pressable>
-  );
-}
-
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: "#101114", paddingTop: 64, paddingHorizontal: 20, paddingBottom: 28 },
-  title: { color: "#FFFFFF", fontSize: 28, fontFamily: "Georgia", textAlign: "center" },
-  subtitle: { color: "#C8CDD8", textAlign: "center", marginTop: 8 },
-  stage: { flex: 1, marginVertical: 20, borderRadius: 28, overflow: "hidden", backgroundColor: "#1A1D27", alignItems: "center", justifyContent: "center" },
-  remote: { ...StyleSheet.absoluteFill },
-  tile: { width: "48%", height: 180, margin: 4 },
-  local: { position: "absolute", width: 110, height: 150, end: 16, bottom: 16, borderRadius: 16 },
-  controls: { flexDirection: "row", justifyContent: "center", gap: 14 },
-  round: { width: 62, height: 62, borderRadius: 31, backgroundColor: "#2A3142", alignItems: "center", justifyContent: "center" },
-  danger: { backgroundColor: "#B42318" },
-  error: { position: "absolute", left: 16, right: 16, bottom: 24, color: "#F8D0D0", textAlign: "center" },
-  mini: { position: "absolute", right: 16, bottom: 96, width: 148, height: 96, borderRadius: 18, overflow: "hidden", backgroundColor: "#1A1D27", alignItems: "center", justifyContent: "center" },
-  miniVideo: { width: "100%", height: "100%" },
-  miniText: { color: "#FFFFFF" },
+  error: { position: "absolute", left: 16, right: 16, bottom: 24, color: "#F8D0D0", textAlign: "center", zIndex: 1001, elevation: 1001 },
+  mini: { position: "absolute", right: 14, bottom: 104, flexDirection: "row", alignItems: "center", gap: 8, zIndex: 999, elevation: 999 },
+  miniBody: { width: 156, height: 64, borderRadius: 20, overflow: "hidden", backgroundColor: "rgba(16,22,42,0.95)", borderWidth: 1, borderColor: "rgba(103,232,249,0.55)", paddingHorizontal: 14, justifyContent: "center", shadowColor: "#22D3EE", shadowOpacity: 0.6, shadowRadius: 12, shadowOffset: { width: 0, height: 0 } },
+  miniDot: { position: "absolute", top: 10, right: 10, width: 8, height: 8, borderRadius: 4, backgroundColor: "#34D399" },
+  miniText: { color: "#FFFFFF", fontWeight: "700", fontSize: 13 },
+  miniStatus: { color: "#A5F3FC", fontSize: 11, marginTop: 2 },
+  miniEnd: { width: 48, height: 48, borderRadius: 24, backgroundColor: "#E11D48", alignItems: "center", justifyContent: "center" },
 });

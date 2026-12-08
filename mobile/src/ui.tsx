@@ -3,6 +3,7 @@ import { BlurView } from "expo-blur";
 import React, { useEffect, useRef } from "react";
 import { ActivityIndicator, Animated, Pressable, StyleSheet, Text, TextInput, View, type TextInputProps, type ViewStyle } from "react-native";
 import { useColors } from "./theme";
+import { PressableScale } from "./motion";
 
 function useFloatingChrome() {
   const colors = useColors();
@@ -56,22 +57,22 @@ export function ActionButton({ title, onPress, icon, disabled, busy, secondary }
 }) {
   const { floating } = useFloatingChrome();
   const iconColor = secondary ? C.purple : floating ? "#071018" : "white";
-  return <Pressable accessibilityRole="button" onPress={onPress} disabled={disabled || busy}
+  return <PressableScale accessibilityRole="button" onPress={onPress} disabled={disabled || busy} pressedScale={0.97}
     style={({ pressed }) => [styles.button, floating && !secondary && styles.buttonNeon, secondary && styles.buttonSecondary, pressed && !disabled && styles.buttonPressed, (disabled || busy) && styles.buttonDisabled]}>
     {busy ? <ActivityIndicator color={iconColor} size="small" /> : <>
       {icon ? <Ionicons name={icon} size={17} color={iconColor} /> : null}
       <Text style={[styles.buttonText, floating && !secondary && styles.buttonTextNeon, secondary && styles.buttonTextSecondary]}>{title}</Text>
     </>}
-  </Pressable>;
+  </PressableScale>;
 }
 
 export function RoundAction({ icon, onPress, accessibilityLabel, active = false }: {
   icon: keyof typeof Ionicons.glyphMap; onPress: () => void; accessibilityLabel: string; active?: boolean;
 }) {
-  return <Pressable accessibilityRole="button" accessibilityLabel={accessibilityLabel} onPress={onPress}
-    style={({ pressed }) => [styles.roundAction, active && styles.roundActionActive, pressed && { opacity: 0.7 }]}>
+  return <PressableScale accessibilityRole="button" accessibilityLabel={accessibilityLabel} onPress={onPress} pressedScale={0.9}
+    style={({ pressed }) => [styles.roundAction, active && styles.roundActionActive, pressed && { opacity: 0.85 }]}>
     <Ionicons name={icon} size={19} color={active ? C.purple : C.ink} />
-  </Pressable>;
+  </PressableScale>;
 }
 
 export function Input({ label, style, ...props }: TextInputProps & { label?: string }) {

@@ -35,7 +35,6 @@
     "android": {
       "package": "com.sophia.messenger",
       "softwareKeyboardLayoutMode": "resize",
-      "edgeToEdgeEnabled": true,
       "permissions": [
         "android.permission.CAMERA",
         "android.permission.RECORD_AUDIO",
@@ -48,10 +47,14 @@
         "android.permission.ACCESS_COARSE_LOCATION",
         "android.permission.ACCESS_FINE_LOCATION",
         "android.permission.READ_CALENDAR",
-        "android.permission.WRITE_CALENDAR"
+        "android.permission.WRITE_CALENDAR",
+        "android.permission.POST_NOTIFICATIONS",
+        "android.permission.FOREGROUND_SERVICE_MICROPHONE",
+        "android.permission.FOREGROUND_SERVICE_CAMERA"
       ]
     },
     "plugins": [
+      "expo-system-ui",
       "expo-secure-store",
       "expo-font",
       [
@@ -136,6 +139,7 @@
         "projectId": "447dd9a5-8bfd-4026-aeef-6c5fbee8dba6"
       }
     },
-    "owner": "sophia-build"
+    "owner": "sophia-build",
+    "backgroundColor": "#070914"
   }
 }

@@ -1,4 +1,4 @@
-const { AndroidConfig, createRunOncePlugin, withAndroidManifest, withAppBuildGradle, withDangerousMod, withMainApplication } = require("@expo/config-plugins");
+const { AndroidConfig, createRunOncePlugin, withAndroidManifest, withAppBuildGradle, withDangerousMod, withMainActivity, withMainApplication } = require("@expo/config-plugins");
 const fs = require("fs");
 const path = require("path");
 
@@ -120,6 +120,36 @@ function manifest(config) {
   });
 }
 
+const PIP_HOOKS = `
+  override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: android.content.res.Configuration) {
+    super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+    com.sophia.messenger.call.SophiaCallPip.onModeChanged(this, isInPictureInPictureMode)
+  }
+
+  override fun onUserLeaveHint() {
+    super.onUserLeaveHint()
+    com.sophia.messenger.call.SophiaCallPip.onUserLeaveHint(this)
+  }
+`;
+
+/** Forward MainActivity's picture-in-picture callbacks to the call module (Kotlin MainActivity only). */
+function addPipHooks(contents) {
+  if (contents.includes("SophiaCallPip.onModeChanged")) return contents;
+  const anchor = contents.lastIndexOf("}");
+  if (anchor < 0) throw new Error("Sophia call plugin could not find the end of MainActivity.");
+  return contents.slice(0, anchor) + PIP_HOOKS + contents.slice(anchor);
+}
+
+function registerPipHooks(config) {
+  return withMainActivity(config, (next) => {
+    if (next.modResults.language !== "kt") {
+      throw new Error("Sophia call plugin expects a Kotlin MainActivity.");
+    }
+    next.modResults.contents = addPipHooks(next.modResults.contents);
+    return next;
+  });
+}
+
 function withFirebaseMessagingDependency(config) {
   return withAppBuildGradle(config, (next) => {
     if (!fs.existsSync(resolveGoogleServicesPath(next.modRequest.projectRoot))) return next;
@@ -143,6 +173,7 @@ function withCallNotifications(config) {
   config = manifest(config);
   config = copyNative(config);
   config = registerPackage(config);
+  config = registerPipHooks(config);
   config = withFirebaseMessagingDependency(config);
   const googleServicesFile = resolveGoogleServicesPath(path.resolve(__dirname, ".."));
   if (fs.existsSync(googleServicesFile)) {
@@ -154,4 +185,5 @@ function withCallNotifications(config) {
 
 const plugin = createRunOncePlugin(withCallNotifications, "sophia-call-notifications");
 plugin.resolveGoogleServicesPath = resolveGoogleServicesPath;
+plugin.addPipHooks = addPipHooks;
 module.exports = plugin;

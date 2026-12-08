@@ -1104,13 +1104,14 @@ export function AvatarRoom({
       <View pointerEvents="box-none" style={[styles.topBar, { top: chrome.topBarTop }]}>
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel="Go back"
+          accessibilityLabel="Open chats"
+          accessibilityHint="Turns Sophia's page to your conversations"
           hitSlop={8}
           onPress={() => { tap(); onExit(); }}
           style={({ pressed }) => [styles.iconButton, pressed && styles.pressed]}
         >
           <BlurView pointerEvents="none" intensity={40} tint={tint} style={StyleSheet.absoluteFill} />
-          <Ionicons name="chevron-back" size={22} color={colors.ink} />
+          <Ionicons name="people-outline" size={19} color={colors.ink} />
         </Pressable>
         <Pressable
           accessibilityRole="button"

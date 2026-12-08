@@ -3,7 +3,7 @@ import { reloadAppAsync } from "expo";
 import * as Notifications from "expo-notifications";
 import * as Haptics from "expo-haptics";
 import * as Localization from "expo-localization";
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import {
   ActivityIndicator,
@@ -27,7 +27,13 @@ import {
 } from "react-native";
 import { WebView } from "react-native-webview";
 import { KeyboardAvoidingView, KeyboardAwareScrollView, KeyboardProvider } from "react-native-keyboard-controller";
-import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
+import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
+import * as SystemUI from "expo-system-ui";
+import { BlurTargetView } from "expo-blur";
+import Animated, { FadeIn as RFadeIn, FadeOut as RFadeOut, SlideInLeft, SlideInRight, ZoomIn } from "react-native-reanimated";
+import { PageDeck, type DeckSide } from "./src/page-deck";
+import { ChatDive, useDiveBackdropStyle, useDiveProgress, type BlurTargetRef, type DiveOrigin } from "./src/chat-dive";
+import { PressableScale, useReduceMotion } from "./src/motion";
 import { messagePreviewText } from "../frontend/lib/chat-payload";
 import {
   applyAppLockSetting,
@@ -122,9 +128,19 @@ function AppContent() {
   const [cookie, setCookie] = useState<string | null>(null);
   const [profile, setProfile] = useState<SessionUser | null>(null);
   const [booting, setBooting] = useState(true);
-  const [page, setPage] = useState<Page>("today");
-  const [activeTab, setActiveTab] = useState<Tab>("today");
+  const [page, setPage] = useState<Page>("inbox");
+  const [activeTab, setActiveTab] = useState<Tab>("inbox");
+  // Sophia is the first page; chats lie underneath and are reached by turning her page.
+  const [deck, setDeck] = useState<DeckSide>("home");
   const [activeConversation, setActiveConversation] = useState<Conversation | null>(null);
+  const [chatOpen, setChatOpen] = useState(false);
+  const [chatOrigin, setChatOrigin] = useState<DiveOrigin | null>(null);
+  const dive = useDiveProgress();
+  const diveBackdrop = useDiveBackdropStyle(dive);
+  const shellTarget = useRef(null) as BlurTargetRef;
+  const insets = useSafeAreaInsets();
+  const reduceMotion = useReduceMotion();
+  const [pushDirection, setPushDirection] = useState<"forward" | "back" | "tab">("tab");
   const [avatarAction, setAvatarAction] = useState<AvatarAction>("idle");
   const [avatarAutomatic, setAvatarAutomatic] = useState(true);
   const [avatarDirectives, setAvatarDirectives] = useState<SophiaActionDirective[]>([]);
@@ -182,7 +198,7 @@ function AppContent() {
     }
     setCookie(session);
     setProfile(response.user);
-    setPage("today");
+    setPage("inbox"); setActiveTab("inbox"); setDeck("home");
   }, []);
 
   useEffect(() => {
@@ -196,7 +212,7 @@ const token = currentPushToken();
     await wipeDecryptedCache().catch(() => undefined);
     // Sign-out wipes the stay-unlocked keys from the keystore as well as the in-memory keys.
     await wipeRememberedDevices().catch(() => undefined);
-    setCookie(null); setProfile(null); setPage("today"); setActiveConversation(null);
+    setCookie(null); setProfile(null); setPage("inbox"); setActiveTab("inbox"); setDeck("home"); setActiveConversation(null); setChatOpen(false);
     if (session && token) await api.unregisterPushDevice(token, session).catch(() => undefined);
     if (session) await api.logout(session).catch(() => undefined);
     await clearApiCookie().catch(() => undefined);
@@ -209,7 +225,7 @@ const token = currentPushToken();
       void wipeDecryptedCache().catch(() => undefined);
       void wipeRememberedDevices().catch(() => undefined);
       void clearApiCookie().catch(() => undefined);
-      setCookie(null); setProfile(null); setPage("today"); setActiveConversation(null);
+      setCookie(null); setProfile(null); setPage("inbox"); setActiveTab("inbox"); setDeck("home"); setActiveConversation(null); setChatOpen(false);
     });
     return () => setSessionRejectedHandler(null);
   }, [cookie]);
@@ -228,16 +244,18 @@ const token = currentPushToken();
       void api.conversations(cookie).then((result) => {
         const match = result.conversations.find((item) => item.id === conversationId);
         if (!match) return;
+        setChatOrigin(null);
         setActiveConversation(match);
-        setPage("chat");
+        setChatOpen(true);
       }).catch(() => undefined);
     });
     return () => opened.remove();
   }, [cookie]);
 
+  const effectivePage: Page = chatOpen ? "chat" : deck === "home" ? "avatar" : page;
   useEffect(() => {
     if (!cookie) return;
-    const conversationId = page === "chat" ? activeConversation?.id ?? null : null;
+    const conversationId = effectivePage === "chat" ? activeConversation?.id ?? null : null;
     const timer = setInterval(() => {
       void api.setNotificationPresence({ conversationId, foreground: true }, cookie).catch(() => undefined);
     }, 20_000);
@@ -246,38 +264,57 @@ const token = currentPushToken();
       clearInterval(timer);
       void api.setNotificationPresence({ conversationId: null, foreground: false }, cookie).catch(() => undefined);
     };
-  }, [cookie, page, activeConversation?.id]);
+  }, [cookie, effectivePage, activeConversation?.id]);
 
   useEffect(() => {
-    if (page !== "avatar") {
+    if (effectivePage !== "avatar") {
       setAvatarDirectives((current) => current.length > 0 ? [] : current);
       setAvatarSpeech((current) => current ? null : current);
     }
     if (!avatarAutomatic) return;
-    const timer = setTimeout(() => setAvatarAction(avatarActionForPage(page)), page === "avatar" ? 1400 : 950);
+    const timer = setTimeout(() => setAvatarAction(avatarActionForPage(effectivePage)), effectivePage === "avatar" ? 1400 : 950);
     setAvatarAction("walking");
     return () => clearTimeout(timer);
-  }, [page, activeConversation?.id, avatarAutomatic]);
+  }, [effectivePage, activeConversation?.id, avatarAutomatic]);
 
+  // Paint the window behind React the same colour as the app, so no transition or keyboard ever flashes white.
+  useEffect(() => { void SystemUI.setBackgroundColorAsync(colors.bg).catch(() => undefined); }, [colors.bg]);
+
+  const subpageParent = (current: Page): Page => current === "assistant" ? "today" : "you";
+  const isSubpage = page === "assistant" || page === "web" || page === "themes" || page === "notifications" || page === "sophia-memory" || page === "connected-apps";
   useEffect(() => {
     if (Platform.OS !== "android") return;
     const sub = BackHandler.addEventListener("hardwareBackPress", () => {
-      if (page === "chat" || page === "assistant" || page === "web" || page === "themes" || page === "notifications" || page === "avatar" || page === "sophia-memory" || page === "connected-apps") { setPage(page === "chat" ? "inbox" : page === "assistant" ? "today" : "you"); return true; }
-      if (page !== "today") { setPage("today"); setActiveTab("today"); return true; }
-      return false;
+      if (chatOpen) { setChatOpen(false); return true; }
+      if (deck === "home") return false;
+      if (isSubpage) { goBack(); return true; }
+      // Top of chats: turn the page back to Sophia.
+      setDeck("home");
+      return true;
     });
     return () => sub.remove();
-  }, [page]);
+  });
 
   function navigate(next: Page) {
     void Haptics.selectionAsync().catch(() => undefined);
+    if (next === "avatar") { setDeck("home"); return; }
+    if (next === "chat") { if (activeConversation) setChatOpen(true); return; }
+    const tab = TABS.some((item) => item.id === next);
+    setPushDirection(tab ? "tab" : "forward");
     setPage(next);
-    if (TABS.some((tab) => tab.id === next)) setActiveTab(next as Tab);
+    if (tab) setActiveTab(next as Tab);
   }
 
-  function openConversation(conversation: Conversation) {
+  function goBack() {
+    void Haptics.selectionAsync().catch(() => undefined);
+    setPushDirection("back");
+    setPage(subpageParent(page));
+  }
+
+  function openConversation(conversation: Conversation, origin?: DiveOrigin) {
+    setChatOrigin(origin ?? null);
     setActiveConversation(conversation);
-    setPage("chat");
+    setChatOpen(true);
   }
 
   const lockGate = cookie ? <AppLockGate onSignOut={() => void signOut()} /> : null;
@@ -285,89 +322,142 @@ const token = currentPushToken();
   if (booting) return <Startup />;
   if (bootError) return <OfflineStart onRetry={() => { setBooting(true); setBootAttempt((value) => value + 1); }} />;
   if (!cookie || !profile) return <Login onSignedIn={signIn} />;
-  if (page === "avatar") {
-    return <MobileThemeProvider cookie={cookie}><CallProvider cookie={cookie} userId={profile.id}>
-      <View style={{ flex: 1, backgroundColor: colors.bg }}>
-        <StatusBar barStyle={colors.statusBar} />
-        <AvatarStage
-          fill
-          person={profile}
-          action={avatarAction}
-          directives={avatarDirectives}
-          speechText={avatarSpeech?.text ?? ""}
-          speechStartedAt={avatarSpeech?.startedAt ?? null}
-          frame={avatarFrame}
-          backdrop={avatarBackdropFor(colors)}
-          conductor={sophiaConductor}
-          studioScene={studioScene}
-        />
-        <AvatarRoom
-          onFrame={setAvatarFrame}
-          cookie={cookie}
-          automatic={avatarAutomatic}
-          onAutomaticChange={setAvatarAutomatic}
-          onDirectives={setAvatarDirectives}
-          conductor={sophiaConductor}
-          onOpenChat={openConversation}
-          scene={studioScene}
-          onSceneChange={setStudioScene}
-          onExit={() => navigate("you")}
-          onOpenConnectedApps={() => navigate("connected-apps")}
-        />
-        {lockGate}
-      </View>
-    </CallProvider></MobileThemeProvider>;
-  }
+  const themedChrome = page === "inbox";
+  const title = page === "assistant" ? "Ask Sophia" : page === "themes" ? "Themes" : page === "notifications" ? "Notifications" : page === "sophia-memory" ? "What Sophia remembers" : page === "connected-apps" ? "Connected apps" : page === "web" ? "Connected tools" : null;
+  const floating = chrome === "floating";
+  const dark = colors.scheme === "dark";
+  const headerBg = themedChrome ? colors.bg : floating ? "transparent" : colors.bg;
+  const tabBarBg = floating ? "rgba(8,12,24,0.92)" : dark ? colors.paper : "#FFFEFC";
+  const entering = reduceMotion ? RFadeIn.duration(160)
+    : pushDirection === "forward" ? SlideInRight.springify().damping(24).stiffness(220)
+    : pushDirection === "back" ? SlideInLeft.springify().damping(24).stiffness(220)
+    : RFadeIn.duration(220);
 
-const isSubpage = page === "assistant" || page === "chat" || page === "web" || page === "themes" || page === "notifications" || page === "sophia-memory" || page === "connected-apps";
-  const themedChrome = page === "chat" || page === "inbox";
-  const title = page === "assistant" ? "Ask Sophia" : page === "themes" ? "Themes" : page === "notifications" ? "Notifications" : page === "sophia-memory" ? "What Sophia remembers" : page === "connected-apps" ? "Connected apps" : page === "web" ? "Connected tools" : page === "chat" ? activeConversation ? conversationName(activeConversation) : "Conversation" : null;
-  return <MobileThemeProvider cookie={cookie}><CallProvider cookie={cookie} userId={profile.id}><SafeAreaView style={[styles.safe, { backgroundColor: colors.bg }]}>
-    {chrome === "floating" ? <FloatingBackdrop calm={calmMotion} /> : null}
-    <StatusBar barStyle={colors.statusBar} />
-    <View style={[styles.appHeader, themedChrome && { backgroundColor: colors.bg, borderBottomColor: colors.line }]}>
-      <View style={styles.headerRow}>
-        {isSubpage ? <RoundAction icon="chevron-back" accessibilityLabel="Go back" onPress={() => navigate(page === "chat" ? "inbox" : page === "assistant" ? "today" : "you")} /> : <Brand />}
-        {isSubpage ? <Text numberOfLines={1} style={[styles.subpageTitle, { color: colors.ink }]}>{title}</Text> : <Text style={[styles.headerWordmark, { color: colors.ink }]}>sophia</Text>}
-        {page === "chat" && activeConversation ? <ChatHeaderActions conversation={activeConversation} /> : null}
-        <View style={styles.avatarHeaderSlot} />
+  const home = (live: boolean) => <View style={{ flex: 1, backgroundColor: colors.bg }}>
+    {live ? <AvatarStage
+      fill
+      person={profile}
+      action={avatarAction}
+      directives={avatarDirectives}
+      speechText={avatarSpeech?.text ?? ""}
+      speechStartedAt={avatarSpeech?.startedAt ?? null}
+      frame={avatarFrame}
+      backdrop={avatarBackdropFor(colors)}
+      conductor={sophiaConductor}
+      studioScene={studioScene}
+    /> : null}
+    <AvatarRoom
+      onFrame={setAvatarFrame}
+      cookie={cookie}
+      automatic={avatarAutomatic}
+      onAutomaticChange={setAvatarAutomatic}
+      onDirectives={setAvatarDirectives}
+      conductor={sophiaConductor}
+      onOpenChat={openConversation}
+      scene={studioScene}
+      onSceneChange={setStudioScene}
+      onExit={() => setDeck("app")}
+      onOpenConnectedApps={() => { navigate("connected-apps"); setDeck("app"); }}
+    />
+  </View>;
+
+  const shell = <BlurTargetView ref={shellTarget} style={styles.fill}>
+    <Animated.View style={[styles.fill, { backgroundColor: colors.bg }, diveBackdrop]}>
+      {floating ? <FloatingBackdrop calm={calmMotion} /> : null}
+      <View style={[styles.appHeader, { paddingTop: insets.top, backgroundColor: headerBg }, themedChrome && { borderBottomColor: colors.line }]}>
+        <View style={styles.headerRow}>
+          {isSubpage ? <RoundAction icon="chevron-back" accessibilityLabel="Go back" onPress={goBack} /> : <Brand />}
+          <Animated.View key={title ?? "brand"} entering={RFadeIn.duration(200)} style={{ flex: 1 }}>
+            {isSubpage ? <Text numberOfLines={1} style={[styles.subpageTitle, { color: colors.ink }]}>{title}</Text> : <Text style={[styles.headerWordmark, { color: colors.ink }]}>sophia</Text>}
+          </Animated.View>
+          <View style={styles.avatarHeaderSlot} />
+        </View>
+        <PressableScale
+          accessibilityRole="button"
+          accessibilityLabel="Turn back to Sophia"
+          pressedScale={0.9}
+          haptic
+          onPress={() => setDeck("home")}
+          style={[styles.avatarHeaderStage, { top: insets.top + 7 }]}
+        >
+          {deck === "app" ? <AvatarStage person={profile} size={44} action={avatarAction} /> : <View />}
+        </PressableScale>
       </View>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel="Open Avatar Room"
-        onPress={() => navigate("avatar")}
-        style={styles.avatarHeaderStage}
+
+      <View style={[styles.main, { backgroundColor: floating ? "transparent" : colors.bg }]}>
+        <Animated.View key={page} entering={entering} exiting={RFadeOut.duration(120)} style={styles.fill}>
+          {page === "today" && <Today cookie={cookie} profile={profile} onAsk={() => navigate("assistant")} onPlan={() => navigate("plan")} />}
+          {page === "inbox" && <Inbox cookie={cookie} onOpen={openConversation} />}
+          {page === "plan" && <Plan cookie={cookie} />}
+          {page === "spaces" && <Spaces cookie={cookie} myUserId={profile.id} onOpenConversation={openConversation} />}
+          {page === "you" && <You profile={profile} cookie={cookie} onSignOut={signOut} onAsk={() => navigate("assistant")} onTools={() => navigate("web")} onThemes={() => navigate("themes")} onNotifications={() => navigate("notifications")} onAvatar={() => navigate("avatar")} onMemory={() => navigate("sophia-memory")} onConnectedApps={() => navigate("connected-apps")} />}
+          {page === "assistant" && <AskSophia cookie={cookie} />}
+          {page === "themes" && <ThemeStudio cookie={cookie} />}
+          {page === "notifications" && <NotificationSettings cookie={cookie} />}
+          {page === "sophia-memory" && <SophiaMemoryScreen cookie={cookie} />}
+          {page === "connected-apps" && <ConnectedAppsScreen cookie={cookie} />}
+          {page === "web" && <NativeWebPage path="/settings/integrations" />}
+        </Animated.View>
+      </View>
+
+      {!isSubpage && <View style={[styles.tabBar, { backgroundColor: tabBarBg, paddingBottom: insets.bottom + (Platform.OS === "ios" ? 1 : 6) }, floating ? { borderTopColor: "rgba(186,230,253,0.28)" } : dark ? { borderTopColor: colors.line } : null]} accessibilityRole="tablist">
+        {TABS.map((tab) => {
+          const selected = activeTab === tab.id;
+          return <PressableScale key={tab.id} accessibilityRole="tab" accessibilityState={{ selected }} pressedScale={0.9} onPress={() => navigate(tab.id)} style={styles.tab}>
+            <View style={styles.tabIcon}>
+              {selected ? <Animated.View entering={reduceMotion ? RFadeIn : ZoomIn.springify().damping(16)} style={[StyleSheet.absoluteFill, styles.tabIconActive, (floating || dark) && { backgroundColor: colors.lilac }]} /> : null}
+              <Ionicons name={selected ? tab.selected : tab.icon} size={20} color={selected ? colors.purple : colors.muted} />
+            </View>
+            <Text style={[styles.tabText, selected && styles.tabTextActive, floating && { color: selected ? "#67E8F9" : colors.muted }, !floating && dark && { color: selected ? colors.purple : colors.muted }]}>{tab.title}</Text>
+          </PressableScale>;
+        })}
+      </View>}
+    </Animated.View>
+  </BlurTargetView>;
+
+  return <MobileThemeProvider cookie={cookie}><CallProvider cookie={cookie} userId={profile.id}>
+    <View style={[styles.fill, { backgroundColor: colors.bg }]}>
+      <StatusBar barStyle={colors.statusBar} />
+      <PageDeck
+        side={deck}
+        onSideChange={setDeck}
+        canTurnFromApp={!isSubpage && !chatOpen}
+        homeReservedBottom={insets.bottom + 180}
+        homeBackground={colors.bg}
+        appBackground={colors.bg}
+        renderHome={home}
+        app={shell}
+        reduceMotion={reduceMotion}
+      />
+      {activeConversation ? <ChatDive
+        key={activeConversation.id}
+        open={chatOpen}
+        origin={chatOrigin}
+        background={colors.bg}
+        dive={dive}
+        backdropTarget={deck === "app" ? shellTarget : undefined}
+        reduceMotion={reduceMotion}
+        onClosed={() => setActiveConversation(null)}
+        header={<ChatHeader conversation={activeConversation} onBack={() => setChatOpen(false)} />}
       >
-        <AvatarStage person={profile} size={44} action={avatarAction} />
-      </Pressable>
+        <NativeChat conversation={activeConversation} cookie={cookie} />
+      </ChatDive> : null}
+      {lockGate}
     </View>
+  </CallProvider></MobileThemeProvider>;
+}
 
-    <View style={[styles.main, { backgroundColor: chrome === "floating" ? "transparent" : colors.bg }]}>
-      {page === "today" && <Today cookie={cookie} profile={profile} onAsk={() => navigate("assistant")} onPlan={() => navigate("plan")} />}
-      {page === "inbox" && <Inbox cookie={cookie} onOpen={openConversation} />}
-      {page === "plan" && <Plan cookie={cookie} />}
-      {page === "spaces" && <Spaces cookie={cookie} myUserId={profile.id} onOpenConversation={openConversation} />}
-{page === "you" && cookie && <You profile={profile} cookie={cookie} onSignOut={signOut} onAsk={() => navigate("assistant")} onTools={() => navigate("web")} onThemes={() => navigate("themes")} onNotifications={() => navigate("notifications")} onAvatar={() => navigate("avatar")} onMemory={() => navigate("sophia-memory")} onConnectedApps={() => navigate("connected-apps")} />}
-      {page === "assistant" && <AskSophia cookie={cookie} />}
-      {page === "themes" && <ThemeStudio cookie={cookie} />}
-      {page === "notifications" && <NotificationSettings cookie={cookie} />}
-      {page === "sophia-memory" && <SophiaMemoryScreen cookie={cookie} />}
-      {page === "connected-apps" && cookie && <ConnectedAppsScreen cookie={cookie} />}
-      {page === "chat" && activeConversation && <NativeChat conversation={activeConversation} cookie={cookie} />}
-      {page === "web" && <NativeWebPage path="/settings/integrations" />}
-    </View>
-
-    {!isSubpage && <View style={[styles.tabBar, chrome === "floating" && { backgroundColor: "rgba(8,12,24,0.92)", borderTopColor: "rgba(186,230,253,0.28)" }]} accessibilityRole="tablist">
-      {TABS.map((tab) => {
-        const selected = activeTab === tab.id;
-        return <Pressable key={tab.id} accessibilityRole="tab" accessibilityState={{ selected }} onPress={() => navigate(tab.id)} style={styles.tab}>
-          <View style={[styles.tabIcon, selected && styles.tabIconActive]}><Ionicons name={selected ? tab.selected : tab.icon} size={20} color={selected ? colors.purple : colors.muted} /></View>
-          <Text style={[styles.tabText, selected && styles.tabTextActive, chrome === "floating" && { color: selected ? "#67E8F9" : colors.muted }]}>{tab.title}</Text>
-        </Pressable>;
-      })}
-    </View>}
-    {lockGate}
-  </SafeAreaView></CallProvider></MobileThemeProvider>;
+function ChatHeader({ conversation, onBack }: { conversation: Conversation; onBack: () => void }) {
+  const colors = useColors();
+  const name = conversationName(conversation);
+  return <View style={[styles.chatHeader, { borderBottomColor: colors.line }]}>
+    <PressableScale accessibilityRole="button" accessibilityLabel="Go back" haptic pressedScale={0.88} hitSlop={8} onPress={onBack} style={styles.chatBack}>
+      <Ionicons name="chevron-back" size={22} color={colors.ink} />
+    </PressableScale>
+    {conversation.type === "GROUP" ? <Avatar title={name} group size={34} /> : <PersonBadge person={conversation.peer} title={name} size={34} />}
+    <Text numberOfLines={1} style={[styles.chatHeaderTitle, { color: colors.ink }]}>{name}</Text>
+    <ChatHeaderActions conversation={conversation} />
+  </View>;
 }
 
 function OfflineStart({ onRetry }: { onRetry: () => void }) {
@@ -615,7 +705,7 @@ function TaskRow({ task, cookie, onChanged }: { task: Task; cookie: string; onCh
   </View>;
 }
 
-function Inbox({ cookie, onOpen }: { cookie: string; onOpen: (conversation: Conversation) => void }) {
+function Inbox({ cookie, onOpen }: { cookie: string; onOpen: (conversation: Conversation, origin?: DiveOrigin) => void }) {
   const colors = useColors();
   const [rows, setRows] = useState<Conversation[]>([]);
   const [previews, setPreviews] = useState<Record<string, string>>({});
@@ -652,7 +742,7 @@ function Inbox({ cookie, onOpen }: { cookie: string; onOpen: (conversation: Conv
     <ScrollPage refreshing={refreshing} onRefresh={() => { setRefreshing(true); void load(); }} contentStyle={styles.inboxPage}>
       <FadeIn><Heading title="Your people." subtitle="A quieter place for the conversations that matter." right={<RoundAction icon="create-outline" accessibilityLabel="Start a conversation" active onPress={() => setShowPeople(true)} />} />
         <View style={styles.encryptionCallout}><Ionicons name="lock-closed" size={16} color={C.green} /><Text style={styles.encryptionCopy}>Private conversations are end-to-end encrypted. Only you and the people in them can read messages.</Text></View>
-        {loading ? <InboxSkeleton /> : error ? <Notice text={error} /> : rows.length ? <View style={[styles.conversationList, { backgroundColor: colors.paper, borderColor: colors.line }]}>{rows.map((row) => <ConversationRow key={row.id} conversation={row} preview={previews[row.id]} onPress={() => onOpen(row)} />)}</View> : <Card><EmptyState icon="chatbubbles-outline" title="Your inbox starts here" detail="Find someone you trust and start a private conversation." action={<Pressable accessibilityRole="button" style={styles.emptyAction} onPress={() => setShowPeople(true)}><Text style={styles.emptyActionText}>Find someone</Text></Pressable>} /></Card>}
+        {loading ? <InboxSkeleton /> : error ? <Notice text={error} /> : rows.length ? <View style={[styles.conversationList, { backgroundColor: colors.paper, borderColor: colors.line }]}>{rows.map((row) => <ConversationRow key={row.id} conversation={row} preview={previews[row.id]} onPress={(origin) => onOpen(row, origin)} />)}</View> : <Card><EmptyState icon="chatbubbles-outline" title="Your inbox starts here" detail="Find someone you trust and start a private conversation." action={<Pressable accessibilityRole="button" style={styles.emptyAction} onPress={() => setShowPeople(true)}><Text style={styles.emptyActionText}>Find someone</Text></Pressable>} /></Card>}
         <Text style={styles.inboxFootnote}>Messages are encrypted on your device before they leave it.</Text>
       </FadeIn>
     </ScrollPage>
@@ -673,17 +763,24 @@ function InboxSkeleton() {
   </View>;
 }
 
-function ConversationRow({ conversation, preview, onPress }: { conversation: Conversation; preview?: string; onPress: () => void }) {
+function ConversationRow({ conversation, preview, onPress }: { conversation: Conversation; preview?: string; onPress: (origin?: DiveOrigin) => void }) {
   const colors = useColors();
+  const rowRef = useRef<React.ComponentRef<typeof View>>(null);
+  // Measure the row so the conversation can swell out of exactly where it was tapped.
+  const open = () => {
+    const node = rowRef.current;
+    if (!node) { onPress(); return; }
+    node.measureInWindow((x: number, y: number, width: number, height: number) => onPress(width > 0 ? { x, y, width, height } : undefined));
+  };
   const name = conversationName(conversation);
   const group = conversation.type === "GROUP";
   const subtitle = preview || (group ? "Family & team space" : conversation.peer?.username ? `@${conversation.peer.username}` : "Private conversation");
-  return <Pressable accessibilityRole="button" accessibilityLabel={name} onPress={onPress} style={({ pressed }) => [styles.conversationRow, pressed && styles.rowPressed]}>
+  return <View ref={rowRef} collapsable={false}><PressableScale accessibilityRole="button" accessibilityLabel={name} haptic pressedScale={0.97} onPress={open} style={({ pressed }) => [styles.conversationRow, pressed && styles.rowPressed]}>
     {group ? <Avatar title={name} group size={52} /> : <PersonBadge person={conversation.peer} title={name} size={52} />}
     <View style={styles.conversationCopy}><View style={styles.conversationTitleRow}><Text numberOfLines={1} style={[styles.conversationTitle, { color: colors.ink }]}>{name}</Text><Text style={[styles.conversationTime, { color: colors.faint }]}>{conversation.lastMessageAt ? prettyTime(conversation.lastMessageAt) : ""}</Text></View>
       <View style={styles.conversationSubRow}><Text style={[styles.conversationSubtitle, { color: colors.muted }]} numberOfLines={1}>{subtitle}</Text>{!!conversation.unreadCount && <View style={styles.unreadBadge}><Text style={styles.unreadText}>{conversation.unreadCount > 99 ? "99+" : conversation.unreadCount}</Text></View>}</View>
     </View>
-  </Pressable>;
+  </PressableScale></View>;
 }
 
 function PeopleSheet({ visible, cookie, onClose, onOpen }: { visible: boolean; cookie: string; onClose: () => void; onOpen: (conversation: Conversation) => void }) {
@@ -1185,14 +1282,14 @@ const styles = StyleSheet.create({
   headerIcon: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
   skeletonAvatar: { width: 52, height: 52, borderRadius: 18 },
   skeletonLine: { height: 10, borderRadius: 6 },
-  tabBar: { minHeight: 67, flexDirection: "row", backgroundColor: "#FFFEFC", borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: C.line, paddingHorizontal: 6, paddingTop: 5, paddingBottom: Platform.OS === "ios" ? 1 : 6 }, tab: { flex: 1, alignItems: "center", justifyContent: "center", gap: 2, minHeight: 56 }, tabIcon: { height: 29, minWidth: 51, borderRadius: 15, alignItems: "center", justifyContent: "center" }, tabIconActive: { backgroundColor: C.lilac }, tabText: { color: C.muted, fontSize: 10, fontWeight: "600" }, tabTextActive: { color: C.purple, fontWeight: "700" },
+  tabBar: { minHeight: 67, flexDirection: "row", backgroundColor: "#FFFEFC", borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: C.line, paddingHorizontal: 6, paddingTop: 5, paddingBottom: Platform.OS === "ios" ? 1 : 6 }, tab: { flex: 1, alignItems: "center", justifyContent: "center", gap: 2, minHeight: 56 }, tabIcon: { height: 29, minWidth: 51, borderRadius: 15, alignItems: "center", justifyContent: "center", overflow: "hidden" }, tabIconActive: { backgroundColor: C.lilac, borderRadius: 15 }, tabText: { color: C.muted, fontSize: 10, fontWeight: "600" }, tabTextActive: { color: C.purple, fontWeight: "700" },
   startupLabel: { color: C.muted, fontSize: 13, marginTop: 14 }, loginScreen: { flex: 1, justifyContent: "center", paddingHorizontal: 27, paddingBottom: 30 }, loginTitle: { color: C.ink, fontFamily: "Georgia", fontSize: 41, lineHeight: 47, letterSpacing: -1.5, marginTop: 13 }, loginCopy: { color: C.muted, fontSize: 15, lineHeight: 23, marginTop: 12, maxWidth: 290 }, loginForm: { gap: 17, marginTop: 30 }, loginFoot: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 7, marginTop: 27 }, loginFootText: { color: C.muted, fontSize: 11 }, textAction: { alignItems: "center", padding: 10 }, textActionLabel: { color: C.purple, fontSize: 13, fontWeight: "600" },
   pageContent: { paddingHorizontal: 22, paddingTop: 25, paddingBottom: 34, gap: 14 }, dateLine: { flexDirection: "row", alignItems: "center", gap: 8, marginBottom: 17 }, todayDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: C.green }, todayGreeting: { color: C.ink, fontFamily: "Georgia", fontSize: 31, lineHeight: 38, letterSpacing: -0.8 }, todayName: { color: C.purple, fontFamily: "Georgia", fontSize: 36, lineHeight: 43, letterSpacing: -1.1 }, todayIntro: { color: C.muted, fontSize: 14, marginTop: 4 },
   todayActions: { flexDirection: "row", gap: 11, marginTop: 22 }, askCard: { flex: 1, minHeight: 80, padding: 14, borderRadius: 20, backgroundColor: C.lilac, borderWidth: 1, borderColor: C.lilac2, flexDirection: "row", alignItems: "center", gap: 10 }, askOrb: { width: 40, height: 40, borderRadius: 14, backgroundColor: "white", alignItems: "center", justifyContent: "center" }, askTitle: { color: C.ink, fontSize: 14, fontWeight: "700" }, askSubtitle: { color: C.muted, fontSize: 11, marginTop: 4 }, quickStat: { minWidth: 84, borderRadius: 20, borderWidth: 1, borderColor: C.line, backgroundColor: "white", alignItems: "center", justifyContent: "center", flexDirection: "row", gap: 7 }, quickStatNum: { color: C.purple, fontFamily: "Georgia", fontSize: 26 }, quickStatLabel: { color: C.muted, fontSize: 10, lineHeight: 13 },
   sectionHead: { marginTop: 30, marginBottom: 12, flexDirection: "row", alignItems: "flex-end", justifyContent: "space-between" }, sectionTitle: { color: C.ink, fontFamily: "Georgia", fontSize: 22, marginTop: 5 }, liveBadge: { flexDirection: "row", alignItems: "center", gap: 5, marginBottom: 5, paddingHorizontal: 8, paddingVertical: 5, borderRadius: 10, backgroundColor: C.greenWash }, liveDot: { width: 5, height: 5, borderRadius: 3, backgroundColor: C.green }, liveText: { color: C.green, fontSize: 8, fontWeight: "800", letterSpacing: 0.6 }, seeAll: { color: C.purple, fontSize: 12, fontWeight: "700", paddingBottom: 3 },
   briefCard: { padding: 17 }, briefTop: { flexDirection: "row", alignItems: "center", gap: 8 }, briefIcon: { width: 32, height: 32, borderRadius: 11, backgroundColor: C.lilac, alignItems: "center", justifyContent: "center" }, briefDate: { color: C.ink, fontSize: 12, fontWeight: "700", flex: 1 }, briefCount: { color: C.muted, fontSize: 10 }, briefNarrative: { color: C.ink, fontSize: 13, lineHeight: 20, marginTop: 15 }, briefItems: { marginTop: 13, borderTopWidth: 1, borderTopColor: C.line }, briefItem: { flexDirection: "row", alignItems: "flex-start", gap: 11, paddingTop: 12 }, meetingTime: { width: 47 }, meetingTimeText: { color: C.purple, fontSize: 11, fontWeight: "700", paddingTop: 1 }, briefItemTitle: { color: C.ink, fontSize: 12, fontWeight: "700" }, briefItemMeta: { color: C.muted, fontSize: 10, lineHeight: 15, marginTop: 3 }, briefSubsection: { borderTopWidth: 1, borderTopColor: C.line, marginTop: 14, paddingTop: 13, gap: 12 }, attentionRow: { flexDirection: "row", alignItems: "flex-start", gap: 9 }, priorityDot: { width: 7, height: 7, borderRadius: 4, backgroundColor: C.purple, marginTop: 4 }, approvalNote: { flexDirection: "row", alignItems: "flex-start", gap: 8, backgroundColor: C.amberWash, borderRadius: 12, padding: 11, marginTop: 14 }, approvalText: { flex: 1, color: "#8C652E", fontSize: 10, lineHeight: 15 }, briefEmpty: { padding: 18, alignItems: "flex-start" }, emptyBriefTitle: { color: C.ink, fontFamily: "Georgia", fontSize: 17, marginTop: 13 }, emptyBriefCopy: { color: C.muted, fontSize: 12, lineHeight: 18, marginTop: 6, marginBottom: 16 }, followupCard: { backgroundColor: C.amberWash, borderRadius: 16, padding: 13, gap: 8 }, followupHead: { flexDirection: "row", alignItems: "center", gap: 7 }, followupTitle: { color: "#875C29", fontSize: 12, fontWeight: "700" }, followupText: { color: "#8C652E", fontSize: 11 },
   taskRow: { minHeight: 61, flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: 3, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: C.line }, checkButton: { width: 23, height: 23, borderRadius: 8, borderWidth: 1.5, borderColor: C.lilac2, alignItems: "center", justifyContent: "center" }, checkButtonDone: { backgroundColor: C.green, borderColor: C.green }, taskTitle: { color: C.ink, fontSize: 13, fontWeight: "600" }, taskTitleDone: { color: C.muted, textDecorationLine: "line-through" }, taskDue: { color: C.muted, fontSize: 10, marginTop: 4 }, inlineAdd: { flexDirection: "row", alignItems: "center", gap: 8, paddingVertical: 10 }, inlineAddText: { color: C.purple, fontSize: 12, fontWeight: "700" }, emptyAction: { marginTop: 14, paddingVertical: 7 }, emptyActionText: { color: C.purple, fontSize: 13, fontWeight: "700" }, taskComposer: { padding: 15, backgroundColor: C.lilac, borderRadius: 18, gap: 13 }, composerButtons: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" }, cancelText: { color: C.muted, fontSize: 13, padding: 9 },
-  inboxPage: { paddingTop: 26 }, encryptionCallout: { flexDirection: "row", gap: 9, padding: 13, borderRadius: 15, backgroundColor: C.greenWash, marginBottom: 17 }, encryptionCopy: { color: C.green, fontSize: 11, lineHeight: 16, flex: 1 }, conversationList: { backgroundColor: "white", borderWidth: 1, borderColor: C.line, borderRadius: 22, paddingHorizontal: 13 }, conversationRow: { flexDirection: "row", alignItems: "center", minHeight: 76, gap: 13, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: C.line, paddingVertical: 11 }, rowPressed: { opacity: 0.68 }, conversationCopy: { flex: 1, gap: 7 }, conversationTitleRow: { flexDirection: "row", alignItems: "center", gap: 8 }, conversationTitle: { color: C.ink, fontSize: 14, fontWeight: "700", flex: 1 }, conversationTime: { color: C.faint, fontSize: 9 }, conversationSubRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" }, conversationSubtitle: { color: C.muted, fontSize: 11, flex: 1 }, unreadBadge: { minWidth: 21, height: 21, paddingHorizontal: 5, borderRadius: 11, backgroundColor: C.purple, alignItems: "center", justifyContent: "center" }, unreadText: { color: "white", fontSize: 10, fontWeight: "700" }, inboxFootnote: { color: C.faint, fontSize: 10, textAlign: "center", marginTop: 17 },
+  inboxPage: { paddingTop: 26 }, encryptionCallout: { flexDirection: "row", gap: 9, padding: 13, borderRadius: 15, backgroundColor: C.greenWash, marginBottom: 17 }, encryptionCopy: { color: C.green, fontSize: 11, lineHeight: 16, flex: 1 }, conversationList: { backgroundColor: "white", borderWidth: 1, borderColor: C.line, borderRadius: 22, paddingHorizontal: 13 }, conversationRow: { flexDirection: "row", alignItems: "center", minHeight: 76, gap: 13, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: C.line, paddingVertical: 11 }, rowPressed: { opacity: 0.82 }, conversationCopy: { flex: 1, gap: 7 }, conversationTitleRow: { flexDirection: "row", alignItems: "center", gap: 8 }, conversationTitle: { color: C.ink, fontSize: 14, fontWeight: "700", flex: 1 }, conversationTime: { color: C.faint, fontSize: 9 }, conversationSubRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" }, conversationSubtitle: { color: C.muted, fontSize: 11, flex: 1 }, unreadBadge: { minWidth: 21, height: 21, paddingHorizontal: 5, borderRadius: 11, backgroundColor: C.purple, alignItems: "center", justifyContent: "center" }, unreadText: { color: "white", fontSize: 10, fontWeight: "700" }, inboxFootnote: { color: C.faint, fontSize: 10, textAlign: "center", marginTop: 17 },
   sheetScrim: { flex: 1, justifyContent: "flex-end", backgroundColor: "rgba(35,31,44,0.32)" }, sheet: { minHeight: "53%", maxHeight: "90%", paddingHorizontal: 23, paddingTop: 12, paddingBottom: Platform.OS === "ios" ? 30 : 22, backgroundColor: C.bg, borderTopLeftRadius: 28, borderTopRightRadius: 28 }, sheetHandle: { width: 38, height: 4, borderRadius: 2, backgroundColor: C.lilac2, alignSelf: "center", marginBottom: 18 }, sheetHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 18 }, sheetTitle: { color: C.ink, fontFamily: "Georgia", fontSize: 23, marginTop: 4 }, searchHint: { color: C.muted, fontSize: 12, lineHeight: 18, textAlign: "center", paddingTop: 30 }, personRow: { flexDirection: "row", alignItems: "center", gap: 12, minHeight: 62, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: C.line }, personName: { color: C.ink, fontSize: 13, fontWeight: "700" }, personUsername: { color: C.muted, fontSize: 11, marginTop: 3 },
   groupModeRow: { flexDirection: "row", gap: 8, marginBottom: 13 }, groupModeButton: { minHeight: 37, paddingHorizontal: 12, borderRadius: 13, borderWidth: 1, borderColor: C.line, backgroundColor: C.paper, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 7, flex: 1 }, groupModeButtonActive: { backgroundColor: C.lilac, borderColor: C.lilac2 }, groupModeText: { color: C.muted, fontSize: 11, fontWeight: "600" }, groupModeTextActive: { color: C.purple }, memberCheck: { width: 22, height: 22, borderRadius: 8, borderWidth: 1.5, borderColor: C.lilac2, alignItems: "center", justifyContent: "center" }, memberCheckOn: { backgroundColor: C.purple, borderColor: C.purple }, groupCreateFooter: { paddingTop: 12, gap: 8 }, selectedCount: { color: C.muted, fontSize: 11, textAlign: "center" },
   filterRow: { flexDirection: "row", gap: 8, marginVertical: 5 }, filterChip: { flexDirection: "row", alignItems: "center", gap: 7, paddingHorizontal: 13, paddingVertical: 9, borderRadius: 20, borderWidth: 1, borderColor: C.line, backgroundColor: "white" }, filterChipActive: { backgroundColor: C.lilac, borderColor: C.lilac2 }, filterText: { color: C.muted, fontSize: 11, fontWeight: "600" }, filterTextActive: { color: C.purple }, filterCount: { color: C.faint, fontSize: 10 }, planInput: { flexDirection: "row", alignItems: "center", gap: 9, padding: 10 }, sendTask: { width: 40, height: 40, borderRadius: 14, backgroundColor: C.purple, alignItems: "center", justifyContent: "center" }, planHint: { flexDirection: "row", alignItems: "flex-start", gap: 9, padding: 13, backgroundColor: C.lilac, borderRadius: 14, marginTop: 4 }, planHintText: { flex: 1, color: C.purple, fontSize: 11, lineHeight: 16 },
@@ -1200,5 +1297,8 @@ const styles = StyleSheet.create({
   workspaceDetailCard: { marginTop: 12, gap: 14 }, workspaceDetailHeading: { flexDirection: "row", alignItems: "center", gap: 12 }, workspaceDetailName: { color: C.ink, fontFamily: "Georgia", fontSize: 23, marginTop: 5 }, workspaceSectionHead: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingTop: 4 }, workspaceSectionTitle: { color: C.ink, fontSize: 13, fontWeight: "700" }, workspaceHelp: { color: C.muted, fontSize: 11, lineHeight: 16, marginTop: -8 }, workspaceAddMembers: { gap: 10, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: C.line, paddingTop: 13 }, workspaceAddMemberRow: { minHeight: 50, flexDirection: "row", alignItems: "center", gap: 9 }, workspaceMemberNotice: { color: C.green, fontSize: 11, lineHeight: 16 }, workspaceMemberRow: { minHeight: 56, flexDirection: "row", alignItems: "center", gap: 8, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: C.line, paddingVertical: 7 }, workspaceMemberSelect: { flex: 1, minHeight: 45, flexDirection: "row", alignItems: "center", gap: 9 }, workspaceMemberName: { color: C.ink, fontSize: 12, fontWeight: "600" }, workspaceMessageButton: { minHeight: 38, paddingHorizontal: 10, borderRadius: 12, backgroundColor: C.lilac, flexDirection: "row", alignItems: "center", gap: 5 }, workspaceMessageLabel: { color: C.purple, fontSize: 10, fontWeight: "700" }, workspaceGroupComposer: { gap: 11, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: C.line, paddingTop: 13 }, workspaceInviteNotice: { backgroundColor: C.amberWash, borderRadius: 14, padding: 12, gap: 7 }, workspaceInviteTitle: { color: "#805820", fontSize: 12, fontWeight: "700" }, workspaceInviteLink: { color: C.ink, fontSize: 11, lineHeight: 17 }, workspaceInviteHint: { color: "#805820", fontSize: 10, lineHeight: 15 }, workspaceInvites: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: C.line, paddingTop: 13, gap: 10 }, workspaceInviteRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }, revokeInviteLabel: { color: C.red, fontSize: 11, fontWeight: "700", padding: 6 },
   profileCard: { flexDirection: "row", alignItems: "center", gap: 14, marginBottom: 26 }, profileName: { color: C.ink, fontSize: 15, fontWeight: "700" }, profileHandle: { color: C.muted, fontSize: 11, marginTop: 4 }, verifiedMark: { width: 31, height: 31, borderRadius: 12, backgroundColor: C.greenWash, alignItems: "center", justifyContent: "center" }, settingRow: { minHeight: 72, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: C.line, flexDirection: "row", alignItems: "center", gap: 12 }, settingIcon: { width: 39, height: 39, borderRadius: 13, alignItems: "center", justifyContent: "center" }, settingTitle: { color: C.ink, fontSize: 13, fontWeight: "700" }, settingMeta: { color: C.muted, fontSize: 10, marginTop: 4 }, deviceInfo: { marginTop: 18, flexDirection: "row", alignItems: "flex-start", gap: 10, backgroundColor: "#F0EFF1" }, deviceInfoText: { color: C.muted, fontSize: 11, lineHeight: 16, flex: 1 }, versionText: { textAlign: "center", color: C.faint, fontSize: 10, paddingVertical: 15 }, hidden: { display: "none" },
   assistantHero: { alignItems: "center", paddingTop: 8, paddingBottom: 17 }, assistantOrb: { width: 53, height: 53, borderRadius: 19, backgroundColor: C.lilac, alignItems: "center", justifyContent: "center", marginBottom: 18 }, assistantTitle: { color: C.ink, fontFamily: "Georgia", fontSize: 29, textAlign: "center", marginTop: 9 }, assistantIntro: { color: C.muted, fontSize: 13, lineHeight: 19, maxWidth: 290, textAlign: "center", marginTop: 8 }, cloudNotice: { backgroundColor: C.lilac, borderRadius: 15, padding: 13, flexDirection: "row", alignItems: "flex-start", gap: 9, marginBottom: 13 }, cloudNoticeText: { color: C.purple, flex: 1, fontSize: 10, lineHeight: 15 }, askForm: { padding: 14 }, promptInput: { minHeight: 122, lineHeight: 21, paddingTop: 12 }, askFormBottom: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginTop: 10 }, charCount: { color: C.faint, fontSize: 10 }, replyCard: { marginTop: 13 }, replyTitleRow: { flexDirection: "row", alignItems: "center", gap: 8 }, replyIcon: { width: 25, height: 25, borderRadius: 9, backgroundColor: C.lilac, alignItems: "center", justifyContent: "center" }, replyTitle: { color: C.ink, fontSize: 12, fontWeight: "700" }, replyText: { color: C.ink, fontSize: 13, lineHeight: 21, marginTop: 13 }, consentCard: { gap: 15 }, consentHeader: { flexDirection: "row", alignItems: "center", gap: 10 }, consentIcon: { width: 35, height: 35, borderRadius: 12, backgroundColor: C.lilac, alignItems: "center", justifyContent: "center" }, consentTitle: { color: C.ink, fontSize: 14, fontWeight: "700", flex: 1 }, consentCopy: { color: C.muted, fontSize: 12, lineHeight: 19 }, purposeBox: { padding: 13, borderRadius: 14, backgroundColor: "#F2F0F3", gap: 8 }, purposeText: { color: C.ink, fontSize: 11, lineHeight: 17 }, consentCheckRow: { flexDirection: "row", alignItems: "center", gap: 10, paddingVertical: 4 }, consentCheck: { width: 22, height: 22, borderRadius: 7, borderWidth: 1.5, borderColor: C.lilac2, alignItems: "center", justifyContent: "center" }, consentCheckOn: { backgroundColor: C.purple, borderColor: C.purple }, consentCheckText: { flex: 1, color: C.ink, fontSize: 11, lineHeight: 16 }, consentFoot: { textAlign: "center", color: C.faint, fontSize: 10 }, localNote: { marginTop: 13, flexDirection: "row", alignItems: "flex-start", gap: 10, backgroundColor: C.greenWash }, localNoteTitle: { color: C.green, fontSize: 11, fontWeight: "700" }, localNoteCopy: { color: C.green, fontSize: 10, lineHeight: 15, marginTop: 4 },
+  chatHeader: { minHeight: 58, flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 12, borderBottomWidth: StyleSheet.hairlineWidth },
+  chatBack: { width: 40, height: 40, borderRadius: 20, alignItems: "center", justifyContent: "center" },
+  chatHeaderTitle: { flex: 1, fontSize: 16, fontWeight: "700" },
   chatRoot: { flex: 1, backgroundColor: "white" }, chatNotice: { minHeight: 36, backgroundColor: C.greenWash, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 7, paddingHorizontal: 12 }, chatNoticeText: { color: C.green, fontSize: 10, fontWeight: "600" }, webview: { flex: 1, backgroundColor: "white" }, chatLoading: { ...StyleSheet.absoluteFill, top: 36, alignItems: "center", justifyContent: "center", backgroundColor: "white" }, chatLoadingText: { color: C.muted, fontSize: 12, marginTop: 12 }, chatError: { ...StyleSheet.absoluteFill, top: 36, backgroundColor: C.bg, alignItems: "center", justifyContent: "center", gap: 15, padding: 26 },
 });
