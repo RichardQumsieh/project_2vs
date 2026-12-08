@@ -472,7 +472,7 @@ function OfflineStart({ onRetry }: { onRetry: () => void }) {
 }
 
 function Startup() {
-  return <><StatusBar barStyle="dark-content" /><LoadingExperience /></>;
+  return <><StatusBar barStyle="light-content" /><LoadingExperience /></>;
 }
 
 function ChatHeaderActions({ conversation }: { conversation: Conversation }) {
