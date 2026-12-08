@@ -4,6 +4,7 @@ import { BlurView } from "expo-blur";
 import * as Contacts from "expo-contacts";
 import * as DocumentPicker from "expo-document-picker";
 import * as Haptics from "expo-haptics";
+import { playUi } from "./sounds";
 import * as ImagePicker from "expo-image-picker";
 import * as Location from "expo-location";
 import * as VideoThumbnails from "expo-video-thumbnails";
@@ -693,6 +694,7 @@ export function NativeMediaComposer({
               disabled={busy}
               onPress={() => {
                 void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => undefined);
+                playUi("send");
                 void submit();
               }}
               style={[styles.sendButton, busy && styles.sendDisabled]}

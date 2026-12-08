@@ -11,6 +11,8 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.media.AudioAttributes
+import android.media.AudioManager
+import android.net.Uri
 import android.media.Ringtone
 import android.media.RingtoneManager
 import android.os.Build
@@ -90,8 +92,12 @@ class CallForegroundService : Service() {
 
   private fun startAlert() {
     stopAlert()
-    val uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
-    ringtone = RingtoneManager.getRingtone(this, uri)?.also { tone ->
+    val ringerMode = getSystemService(AudioManager::class.java)?.ringerMode ?: AudioManager.RINGER_MODE_NORMAL
+    // Silent: no sound, no buzz. Vibrate: buzz only. The ringtone usage also follows the ring volume.
+    if (ringerMode == AudioManager.RINGER_MODE_SILENT) return
+    val resId = resources.getIdentifier("sophia_ringtone", "raw", packageName)
+    val uri = if (resId != 0) Uri.parse("android.resource://$packageName/$resId") else RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
+    if (ringerMode == AudioManager.RINGER_MODE_NORMAL) ringtone = (RingtoneManager.getRingtone(this, uri) ?: RingtoneManager.getRingtone(this, RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)))?.also { tone ->
       tone.audioAttributes = AudioAttributes.Builder()
         .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
         .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)

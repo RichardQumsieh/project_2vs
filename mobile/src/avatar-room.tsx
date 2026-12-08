@@ -1,6 +1,7 @@
 import { Ionicons } from "@expo/vector-icons";
 import { BlurView } from "expo-blur";
 import * as Haptics from "expo-haptics";
+import { playUi } from "./sounds";
 import * as WebBrowser from "expo-web-browser";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -1074,7 +1075,7 @@ export function AvatarRoom({
             accessibilityRole="button"
             accessibilityLabel="Send to Sophia"
             disabled={!draft.trim()}
-            onPress={() => { tap(); send(); }}
+            onPress={() => { tap(); playUi("send"); send(); }}
             style={({ pressed }) => [styles.send, !draft.trim() && styles.sendIdle, pressed && styles.pressed]}
           >
             <Ionicons name={busy && !draft.trim() ? "ellipsis-horizontal" : "arrow-up"} size={18} color={colors.mineInk} />

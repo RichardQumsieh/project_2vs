@@ -62,9 +62,24 @@ export const FACE_HEIGHT = 1.6;
  * exactly the same screen height, so a push-in never slides her face under the
  * panel or off the top, and zoom 1 is identical to `fillCameraPose`.
  */
+/** Push-ins never go tighter than head-and-shoulders, pull-outs never wider than 1.6x home. */
+export const MIN_SHOT_ZOOM = 0.45;
+export const MAX_SHOT_ZOOM = 1.6;
+
+export function clampShotZoom(zoom: number) {
+  if (!Number.isFinite(zoom) || zoom <= 0) return 1;
+  return Math.min(MAX_SHOT_ZOOM, Math.max(MIN_SHOT_ZOOM, zoom));
+}
+
+/** Cinematic offsets bounded relative to the fitted framing so no move can lose her face. */
+export function clampShot<T extends { zoom: number; truckX?: number; yaw?: number; orbit?: number; roll?: number }>(shot: T): T {
+  const clamp = (value: number | undefined, limit: number) => (Number.isFinite(value) ? Math.max(-limit, Math.min(limit, value as number)) : 0);
+  return { ...shot, zoom: clampShotZoom(shot.zoom), truckX: clamp(shot.truckX, 0.35), yaw: clamp(shot.yaw, 0.12), orbit: clamp(shot.orbit, 0.6), roll: clamp(shot.roll, 0.08) };
+}
+
 export function framedCameraPose(aspect: number, frame: AvatarFrame = DEFAULT_FILL_FRAME, zoom = 1, anchorY = FACE_HEIGHT) {
   const home = fillCameraPose(aspect, frame);
-  const k = Number.isFinite(zoom) && zoom > 0 ? zoom : 1;
+  const k = clampShotZoom(zoom);
   if (k === 1) return home;
   const anchorScreenY = screenYForHeight(anchorY, home);
   const visibleHeight = home.visibleHeight * k;

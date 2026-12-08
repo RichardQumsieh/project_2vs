@@ -40,14 +40,16 @@ function initials(title: string) {
   return (parts[0]?.[0] ?? "?").toUpperCase() + (parts[1]?.[0] ?? "").toUpperCase();
 }
 
-function useClock(since: number | null) {
+/** Elapsed call time (m:ss, h:mm:ss past an hour) since `since`, ticking every second; null before connecting. */
+export function useCallClock(since: number | null) {
   const [now, setNow] = useState(Date.now());
   useEffect(() => {
     if (!since) return;
+    setNow(Date.now());
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
   }, [since]);
-  return since ? formatCallDuration(now - since) : null;
+  return since ? formatCallDuration(Math.max(0, now - since)) : null;
 }
 
 /** A glowing portrait of whoever is on the other end, with a slow neon pulse while the call is live. */
@@ -97,7 +99,7 @@ export function CallScreen(props: Props) {
   const { width } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const reduce = useReduceMotion();
-  const clock = useClock(props.connectedAt);
+  const clock = useCallClock(props.connectedAt);
   const [moreOpen, setMoreOpen] = useState(false);
   const layout = useMemo(() => layoutControls(props.controls, width), [props.controls, width]);
   const status = clock ?? props.status;

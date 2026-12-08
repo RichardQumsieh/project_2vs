@@ -33,6 +33,7 @@ import Animated, { FadeIn as RFadeIn, FadeOut as RFadeOut, SlideInLeft, SlideInR
 import { PageDeck, type DeckSide } from "./src/page-deck";
 import { ChatDive, useDiveBackdropStyle, useDiveProgress, type DiveOrigin } from "./src/chat-dive";
 import { PressableScale, useReduceMotion } from "./src/motion";
+import { playUi, prepareSounds, setSoundsEnabled, soundsEnabled, subscribeSounds } from "./src/sounds";
 import { SophiaBookmark } from "./src/sophia-bookmark";
 import { messagePreviewText } from "../frontend/lib/chat-payload";
 import {
@@ -108,6 +109,7 @@ function conversationName(item: Conversation) {
 }
 
 export default function App() {
+  useEffect(() => { prepareSounds(); }, []);
   useEffect(() => {
     const rtl = Localization.getLocales()[0]?.languageCode === "ar";
     I18nManager.allowRTL(true);
@@ -785,7 +787,7 @@ function ConversationRow({ conversation, preview, onPress }: { conversation: Con
   const name = conversationName(conversation);
   const group = conversation.type === "GROUP";
   const subtitle = preview || (group ? "Family & team space" : conversation.peer?.username ? `@${conversation.peer.username}` : "Private conversation");
-  return <View ref={rowRef} collapsable={false}><PressableScale accessibilityRole="button" accessibilityLabel={name} haptic pressedScale={0.97} onPress={open} style={({ pressed }) => [styles.conversationRow, pressed && styles.rowPressed]}>
+  return <View ref={rowRef} collapsable={false}><PressableScale accessibilityRole="button" accessibilityLabel={name} haptic sound="open" pressedScale={0.97} onPress={open} style={({ pressed }) => [styles.conversationRow, pressed && styles.rowPressed]}>
     {group ? <Avatar title={name} group size={52} /> : <PersonBadge person={conversation.peer} title={name} size={52} />}
     <View style={styles.conversationCopy}><View style={styles.conversationTitleRow}><Text numberOfLines={1} style={[styles.conversationTitle, { color: colors.ink }]}>{name}</Text><Text style={[styles.conversationTime, { color: colors.faint }]}>{conversation.lastMessageAt ? prettyTime(conversation.lastMessageAt) : ""}</Text></View>
       <View style={styles.conversationSubRow}><Text style={[styles.conversationSubtitle, { color: colors.muted }]} numberOfLines={1}>{subtitle}</Text>{!!conversation.unreadCount && <View style={styles.unreadBadge}><Text style={styles.unreadText}>{conversation.unreadCount > 99 ? "99+" : conversation.unreadCount}</Text></View>}</View>
@@ -1152,12 +1154,25 @@ function You({ profile, cookie, onSignOut, onAsk, onTools, onThemes, onNotificat
       <Pressable style={styles.settingRow} onPress={onThemes}><View style={[styles.settingIcon,{backgroundColor:C.lilac}]}><Ionicons name="color-palette-outline" size={18} color={C.purple} /></View><View style={{flex:1}}><Text style={[styles.settingTitle, colors.bg === "#070914" && { color: colors.ink }]}>Themes</Text><Text style={[styles.settingMeta, colors.bg === "#070914" && { color: colors.muted }]}>Generate a palette and wallpaper</Text></View><Ionicons name="chevron-forward" size={17} color={C.faint} /></Pressable>
       <Pressable style={styles.settingRow} onPress={onNotifications}><View style={[styles.settingIcon,{backgroundColor:C.greenWash}]}><Ionicons name="notifications-outline" size={18} color={C.green} /></View><View style={{flex:1}}><Text style={[styles.settingTitle, colors.bg === "#070914" && { color: colors.ink }]}>Notifications</Text><Text style={[styles.settingMeta, colors.bg === "#070914" && { color: colors.muted }]}>Alerts without message text</Text></View><Ionicons name="chevron-forward" size={17} color={C.faint} /></Pressable>
       <AppLockRow />
+      <SoundsRow />
       <Pressable style={styles.settingRow} onPress={onTools}><View style={[styles.settingIcon,{backgroundColor:C.amberWash}]}><Ionicons name="link-outline" size={18} color={C.amber} /></View><View style={{flex:1}}><Text style={[styles.settingTitle, colors.bg === "#070914" && { color: colors.ink }]}>Connected tools</Text><Text style={[styles.settingMeta, colors.bg === "#070914" && { color: colors.muted }]}>Calendar, email, work apps</Text></View><Ionicons name="chevron-forward" size={17} color={C.faint} /></Pressable>
       <Card style={styles.deviceInfo}><Ionicons name="phone-portrait-outline" size={17} color={C.muted} /><Text style={styles.deviceInfoText}>This app is signed in with a protected session. Message keys are set up separately on this device when you open a conversation.</Text></Card>
       <ActionButton title="Sign out" icon="log-out-outline" onPress={() => void signOut()} busy={busy} secondary />
       <Text style={styles.versionText}>Sophia Mobile · Connected to Sophia securely</Text>
     </FadeIn>
   </ScrollPage>;
+}
+
+function SoundsRow() {
+  const colors = useColors();
+  const dark = colors.bg === "#070914";
+  const [on, setOn] = useState(soundsEnabled());
+  useEffect(() => subscribeSounds(setOn), []);
+  return <Pressable accessibilityRole="switch" accessibilityState={{ checked: on }} accessibilityLabel="Sounds" style={styles.settingRow} onPress={() => setSoundsEnabled(!on)}>
+    <View style={[styles.settingIcon, { backgroundColor: C.lilac }]}><Ionicons name={on ? "musical-notes-outline" : "volume-mute-outline"} size={18} color={C.purple} /></View>
+    <View style={{ flex: 1 }}><Text style={[styles.settingTitle, dark && { color: colors.ink }]}>Sounds</Text><Text style={[styles.settingMeta, dark && { color: colors.muted }]}>{on ? "Playful taps, page turns and send sounds" : "Off"}</Text></View>
+    <Switch accessibilityLabel="Sounds" value={on} onValueChange={(next) => { setSoundsEnabled(next); if (next) playUi("tap"); }} />
+  </Pressable>;
 }
 
 function AppLockRow() {

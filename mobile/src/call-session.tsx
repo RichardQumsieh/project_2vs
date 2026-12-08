@@ -15,8 +15,9 @@ import { encodeCallPayload } from "../../frontend/lib/chat-payload";
 import { api, openSignalingSocket, type Conversation } from "./api";
 import { deliverCallLog } from "./call-log-bridge";
 import { assertDtlsSrtp, shouldCreateGroupOffer } from "./call-media";
+import { playCallEnd, startCallLoop, stopCallLoop, type CallLoop } from "./sounds";
 import { configureCallPictureInPicture, dismissCallAlert, presentIncomingCall, presentOngoingCall, requestCallPictureInPicture, sophiaCall, subscribeCallEvents } from "./call-native";
-import { CallScreen, type CallControl } from "./call-screen";
+import { CallScreen, useCallClock, type CallControl } from "./call-screen";
 import { PressableScale } from "./motion";
 import { parseCallAction } from "./call-alert";
 import { rememberQuickReply } from "../../frontend/lib/notifications/reply-store";
@@ -191,6 +192,9 @@ export function CallProvider({ cookie, userId, children }: { cookie: string; use
   }, []);
 
   const stopMedia = useCallback(() => {
+    // Ended from either side (hang-up, decline, remote leave, failure): stop any ring and play the end tone once.
+    if (callRef.current) playCallEnd();
+    else stopCallLoop();
     if (timerRef.current) clearTimeout(timerRef.current);
     timerRef.current = null;
     directRef.current?.close();
@@ -889,6 +893,24 @@ export function CallProvider({ cookie, userId, children }: { cookie: string; use
     };
   }, [accept, cookie, decline, end, updateCall]);
 
+  // Ringback while we call out; in-app ringtone (with vibration) while a call rings in the foreground.
+  // In the background the native call service rings instead, with the same tone.
+  const rangRef = useRef<string | null>(null);
+  if (call?.direction === "outgoing" && call.phase === "ringing") rangRef.current = call.callId;
+  const answeredOut = Boolean(call && call.direction === "outgoing" && call.phase === "connecting" && rangRef.current === call.callId);
+  const ringKind: CallLoop | null = !call ? null
+    : call.direction === "incoming" ? (call.phase === "ringing" ? "ringtone" : null)
+      : call.phase === "ringing" || (call.phase === "connecting" && !answeredOut) ? "ringback" : null;
+  useEffect(() => {
+    if (!ringKind) {
+      stopCallLoop();
+      return;
+    }
+    if (ringKind === "ringtone" && AppState.currentState !== "active") return;
+    startCallLoop(ringKind);
+    return () => stopCallLoop();
+  }, [ringKind, call?.callId]);
+
   // Android may pull the call into picture-in-picture on its own when the user leaves the app.
   const ringingIn = Boolean(call && call.direction === "incoming" && call.phase === "ringing");
   useEffect(() => {
@@ -954,7 +976,9 @@ export function CallProvider({ cookie, userId, children }: { cookie: string; use
   ] : [];
   const status = !call ? "" : call.direction === "incoming" && call.phase === "ringing"
     ? `Incoming ${call.mode === "video" ? "video" : "voice"} call`
-    : call.phase === "active" ? "Connected" : call.phase === "ringing" ? "Calling…" : "Connecting…";
+    : call.phase === "active" ? "Connected"
+      : call.direction === "outgoing" && !answeredOut ? (call.phase === "ringing" ? "Ringing…" : "Calling…") : "Connecting…";
+  const clock = useCallClock(call?.phase === "active" ? connectedAt : null);
 
   return (
     <CallContext.Provider value={{ startCall, inCall: Boolean(call) && (!minimized || pip) }}>
@@ -965,7 +989,7 @@ export function CallProvider({ cookie, userId, children }: { cookie: string; use
             {call.mode === "video" && remoteUrl ? <RTCView streamURL={remoteUrl} style={StyleSheet.absoluteFill} objectFit="cover" /> : null}
             <View style={styles.miniDot} />
             <Text numberOfLines={1} style={styles.miniText}>{call.title}</Text>
-            <Text style={styles.miniStatus}>{status}</Text>
+            <Text style={styles.miniStatus}>{clock ?? status}</Text>
           </PressableScale>
           <PressableScale accessibilityRole="button" accessibilityLabel="End call" haptic pressedScale={0.88} onPress={end} style={styles.miniEnd}>
             <Ionicons name="call" size={18} color="#FFFFFF" />

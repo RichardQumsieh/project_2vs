@@ -4,6 +4,7 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.AudioManager
 import android.os.Build
 import android.provider.Settings
 import androidx.core.app.NotificationCompat
@@ -143,5 +144,16 @@ class SophiaCallModule(private val reactContext: ReactApplicationContext) : Reac
   fun isPictureInPictureSupported(promise: Promise) {
     val activity = reactContext.currentActivity
     promise.resolve(activity != null && SophiaCallPip.supported(activity))
+  }
+
+  /** "normal" | "vibrate" | "silent" so in-app ringtones and UI sounds follow the phone's ringer switch. */
+  @ReactMethod
+  fun getRingerMode(promise: Promise) {
+    val manager = reactContext.getSystemService(AudioManager::class.java)
+    promise.resolve(when (manager?.ringerMode) {
+      AudioManager.RINGER_MODE_SILENT -> "silent"
+      AudioManager.RINGER_MODE_VIBRATE -> "vibrate"
+      else -> "normal"
+    })
   }
 }

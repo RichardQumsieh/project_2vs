@@ -32,7 +32,8 @@ import {
 import { decodeAvatarImage, prepareAvatarGlb, type DecodedImage, type SkinImage, type SkinPlan, type TextureSlot } from "./avatar-textures";
 import { applySkin, makeSkinTexture, skinImagesFor, useBindPoseBounds, type SkinTextures } from "./avatar-skin";
 import { AVATAR_SKIN_SIDECARS } from "./avatar-skins.generated";
-import { DEFAULT_FILL_FRAME, fillCameraPose, framedCameraPose, type AvatarFrame } from "./avatar-framing";
+import { clampShot, DEFAULT_FILL_FRAME, fillCameraPose, framedCameraPose, type AvatarFrame } from "./avatar-framing";
+import { normaliseAvatar } from "./avatar-measure";
 import type { SophiaConductor } from "./sophia-conductor";
 import { withAlpha } from "./color";
 import { PersonBadge } from "./person-badge";
@@ -165,16 +166,9 @@ function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise
 }
 
 function configureCamera(model: Group, camera: PerspectiveCamera, width: number, height: number, mode: "compact" | "portrait" | "fill", frame: AvatarFrame = DEFAULT_FILL_FRAME) {
-  const box = new THREE.Box3().setFromObject(model);
-  const size = box.getSize(new Vector3());
-  if (!Number.isFinite(size.y) || size.y <= 0) throw new Error("The avatar model has no measurable height.");
-  model.scale.setScalar(1.75 / size.y);
-  model.updateMatrixWorld(true);
-  const scaledBox = new THREE.Box3().setFromObject(model);
-  const center = scaledBox.getCenter(new Vector3());
-  model.position.x -= center.x;
-  model.position.y -= scaledBox.min.y;
-  model.position.z -= center.z;
+  // Measure what is actually drawn (skinned vertices / skeleton in world space), never cached mesh bounds.
+  const measured = normaliseAvatar(model);
+  console.log(`[avatar] measured ${measured.rawHeight.toFixed(3)} m via ${measured.source}; scale ${measured.scale.toFixed(4)} -> ${measured.height.toFixed(3)} m`);
   camera.aspect = width / Math.max(1, height);
   if (mode === "fill") {
     const pose = fillCameraPose(camera.aspect, frame);
@@ -521,7 +515,7 @@ export function AvatarStage({
                     home.y += (pose.cameraY - home.y) * ease;
                     home.z += (avatar.position.z + pose.distance - home.z) * ease;
                     // Cinematic offset on top of the home framing; all-zero is exactly home.
-                    const shot = live?.camera;
+                    const shot = live?.camera ? clampShot(live.camera) : undefined;
                     if (shot && (shot.zoom !== 1 || shot.truckX || shot.yaw || shot.orbit || shot.roll)) {
                       const zoomed = framedCameraPose(camera.aspect, frameRef.current, shot.zoom);
                       const distance = home.z - avatar.position.z + (zoomed.distance - pose.distance);

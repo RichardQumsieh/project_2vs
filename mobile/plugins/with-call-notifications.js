@@ -43,6 +43,13 @@ function copyNative(config) {
         if (!file.endsWith(".kt")) continue;
         fs.copyFileSync(path.join(source, file), path.join(destination, file));
       }
+      // Sophia's own (synthesised) ringtone, played by CallForegroundService for incoming calls.
+      const raw = path.join(next.modRequest.platformProjectRoot, "app/src/main/res/raw");
+      const ringtone = path.join(next.modRequest.projectRoot, "assets/sounds/call-ringtone.wav");
+      if (fs.existsSync(ringtone)) {
+        fs.mkdirSync(raw, { recursive: true });
+        fs.copyFileSync(ringtone, path.join(raw, "sophia_ringtone.wav"));
+      }
       if (fs.existsSync(resolveGoogleServicesPath(next.modRequest.projectRoot))) {
         const firebase = path.join(next.modRequest.projectRoot, "native/call-firebase/SophiaFirebaseMessagingService.kt");
         if (fs.existsSync(firebase)) fs.copyFileSync(firebase, path.join(destination, "SophiaFirebaseMessagingService.kt"));
