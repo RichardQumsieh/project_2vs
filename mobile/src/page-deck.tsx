@@ -1,5 +1,6 @@
 import { Ionicons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
+import { playUi } from "./sounds";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { I18nManager, StyleSheet, useWindowDimensions, View } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
@@ -91,6 +92,7 @@ export function PageDeck({ side, onSideChange, canTurnFromApp, homeReservedBotto
     animateTo(target);
     if (changed) {
       void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => undefined);
+      playUi("page");
       onSideChange(target);
     }
   }, [animateTo, onSideChange]);

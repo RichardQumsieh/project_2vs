@@ -1,5 +1,6 @@
 import * as Haptics from "expo-haptics";
 import React, { useEffect, useState } from "react";
+import { playUi, type UiSound } from "./sounds";
 import { AccessibilityInfo, Pressable, type PressableProps, type StyleProp, type ViewStyle } from "react-native";
 import Animated, { useAnimatedStyle, useSharedValue, withSpring, withTiming, type WithSpringConfig } from "react-native-reanimated";
 
@@ -40,13 +41,15 @@ type PressableScaleProps = Omit<PressableProps, "style"> & {
   /** How far the control sinks while held. 0.96 for rows, 0.9 for round buttons. */
   pressedScale?: number;
   haptic?: boolean;
+  /** Toy-like press sound (respects the Sounds setting and silent mode). Defaults to a soft pop; false for none. */
+  sound?: UiSound | false;
 };
 
 /**
  * A Pressable that sinks under the finger and springs back, so no tap in the app is a cut.
  * Drop-in for Pressable: same props, including the `({ pressed }) => style` form.
  */
-export function PressableScale({ pressedScale = 0.95, haptic = false, style, onPressIn, onPressOut, onPress, children, ...rest }: PressableScaleProps) {
+export function PressableScale({ pressedScale = 0.95, haptic = false, sound = "tap", style, onPressIn, onPressOut, onPress, children, ...rest }: PressableScaleProps) {
   const scale = useSharedValue(1);
   const [pressed, setPressed] = useState(false);
   const animated = useAnimatedStyle(() => ({ transform: [{ scale: scale.value }] }));
@@ -66,6 +69,7 @@ export function PressableScale({ pressedScale = 0.95, haptic = false, style, onP
       }}
       onPress={(event) => {
         if (haptic) void Haptics.selectionAsync().catch(() => undefined);
+        if (sound) playUi(sound);
         onPress?.(event);
       }}
       style={[resolved, animated]}
