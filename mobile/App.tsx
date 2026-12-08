@@ -33,6 +33,7 @@ import Animated, { FadeIn as RFadeIn, FadeOut as RFadeOut, SlideInLeft, SlideInR
 import { PageDeck, type DeckSide } from "./src/page-deck";
 import { ChatDive, useDiveBackdropStyle, useDiveProgress, type DiveOrigin } from "./src/chat-dive";
 import { PressableScale, useReduceMotion } from "./src/motion";
+import { SophiaBookmark } from "./src/sophia-bookmark";
 import { messagePreviewText } from "../frontend/lib/chat-payload";
 import {
   applyAppLockSetting,
@@ -439,6 +440,7 @@ const token = currentPushToken();
       >
         <NativeChat conversation={activeConversation} cookie={cookie} />
       </ChatDive> : null}
+      <SophiaBookmark visible={deck === "app"} top={insets.top + 150} onOpen={() => { setChatOpen(false); setDeck("home"); }} />
       {lockGate}
     </View>
   </CallProvider></MobileThemeProvider>;
