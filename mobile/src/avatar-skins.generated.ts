@@ -7,10 +7,7 @@
 export type AvatarSkinSidecar = { module: number; sidecar: string; model: string };
 
 export const AVATAR_SKIN_SIDECARS: Record<string, AvatarSkinSidecar> = {
-  "embedded:13316181:image/jpeg": { module: require("../assets/avatars/cream-knit-image0-base-color-jpg.bin") as number, sidecar: "cream-knit-image0-base-color-jpg.bin", model: "01 - Cream Knit - Ultra-v14.glb" }, // baseColor; 4096x4096 -> 2048x2048; source sha256 5c9bb1698e915b7b
-  "embedded:1166373:image/png": { module: require("../assets/avatars/cream-knit-image1-metallic-roughness-png.bin") as number, sidecar: "cream-knit-image1-metallic-roughness-png.bin", model: "01 - Cream Knit - Ultra-v14.glb" }, // metallicRoughness; 2048x2048 -> 2048x2048; source sha256 6ff3ca73f190b3ca
-  "embedded:17081133:image/png": { module: require("../assets/avatars/cream-knit-image2-normal-png.bin") as number, sidecar: "cream-knit-image2-normal-png.bin", model: "01 - Cream Knit - Ultra-v14.glb" }, // normal; 4096x4096 -> 2048x2048; source sha256 4cfb962c867da0ca
-  "uri:companion-normal.png": { module: require("../assets/avatars/companion-normal-png.bin") as number, sidecar: "companion-normal-png.bin", model: "companion.glb" }, // normal
-  "uri:companion-albedo.jpg": { module: require("../assets/avatars/companion-albedo-png.bin") as number, sidecar: "companion-albedo-png.bin", model: "companion.glb" }, // baseColor
-  "uri:companion-metallic-roughness.png": { module: require("../assets/avatars/companion-metallic-roughness-png.bin") as number, sidecar: "companion-metallic-roughness-png.bin", model: "companion.glb" }, // metallicRoughness
+  "uri:cream-knit-image0.jpg": { module: require("../assets/avatars/cream-knit-image0-base-color-jpg.bin") as number, sidecar: "cream-knit-image0-base-color-jpg.bin", model: "cream-knit.glb" }, // baseColor; 4096x4096 -> 2048x2048; source sha256 5c9bb1698e915b7b
+  "uri:cream-knit-image1.png": { module: require("../assets/avatars/cream-knit-image1-metallic-roughness-png.bin") as number, sidecar: "cream-knit-image1-metallic-roughness-png.bin", model: "cream-knit.glb" }, // metallicRoughness; 2048x2048 -> 2048x2048; source sha256 6ff3ca73f190b3ca
+  "uri:cream-knit-image2.png": { module: require("../assets/avatars/cream-knit-image2-normal-png.bin") as number, sidecar: "cream-knit-image2-normal-png.bin", model: "cream-knit.glb" }, // normal; 4096x4096 -> 2048x2048; source sha256 4cfb962c867da0ca
 };

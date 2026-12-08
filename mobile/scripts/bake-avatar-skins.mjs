@@ -31,18 +31,14 @@ const MAX_SIZE = 2048;
 /** Bundled models: GLB file, sidecar prefix, and (for external URIs) the sidecar that already ships. */
 const MODELS = [
   {
-    glb: "01 - Cream Knit - Ultra-v14.glb",
+    // Runtime GLB (scripts/reduce-avatar.mjs) refers to `cream-knit-image<N>.<ext>`;
+    // the pixels come from the full-detail source, which is not bundled.
+    glb: "cream-knit.glb",
+    source: "../../avatar-source/01 - Cream Knit - Ultra-v14.glb",
     prefix: "cream-knit",
   },
-  {
-    glb: "companion.glb",
-    prefix: "companion",
-    external: {
-      "companion-albedo.jpg": "companion-albedo-png.bin",
-      "companion-normal.png": "companion-normal-png.bin",
-      "companion-metallic-roughness.png": "companion-metallic-roughness-png.bin",
-    },
-  },
+  // companion.glb is legacy and no longer bundled; add it back here (external
+  // URIs → companion-*-png.bin) only if the app requires it again.
 ];
 
 function readGlb(bytes) {
@@ -121,12 +117,13 @@ function halve(image, isNormal) {
 
 const entries = [];
 for (const model of MODELS) {
-  const file = path.join(avatars, model.glb);
+  const file = path.join(avatars, model.source ?? model.glb);
   if (!existsSync(file)) {
     console.warn(`skip ${model.glb}: not on disk`);
     continue;
   }
   const { json, binary } = readGlb(new Uint8Array(readFileSync(file)));
+  const runtimeUris = model.source ? new Set((readGlb(new Uint8Array(readFileSync(path.join(avatars, model.glb)))).json.images ?? []).map((image) => image.uri)) : null;
   const usage = slotsByImage(json);
   for (const [index, slots] of [...usage.entries()].sort((a, b) => a[0] - b[0])) {
     const image = json.images[index];
@@ -159,7 +156,12 @@ for (const model of MODELS) {
     }
     const sidecar = `${model.prefix}-image${index}-${role}-${ext}.bin`;
     writeFileSync(path.join(avatars, sidecar), out);
-    const key = `embedded:${viewDef.byteLength}:${image.mimeType}`;
+    let key = `embedded:${viewDef.byteLength}:${image.mimeType}`;
+    if (runtimeUris) {
+      const uri = `${model.prefix}-image${index}.${image.mimeType === "image/jpeg" ? "jpg" : "png"}`;
+      if (!runtimeUris.has(uri)) throw new Error(`${model.glb} does not reference ${uri}; rerun scripts/reduce-avatar.mjs.`);
+      key = `uri:${uri}`;
+    }
     entries.push({ key, sidecar, slots: slotList, model: model.glb, from: original, to: `${decoded.width}x${decoded.height}`, sha: createHash("sha256").update(bytes).digest("hex").slice(0, 16) });
     console.log(`${model.glb} image ${index} ${slotList.join(",")} ${original} -> ${decoded.width}x${decoded.height} ${sidecar} (${out.length} bytes)`);
   }

@@ -16,7 +16,7 @@ const root = new URL("../assets/avatars/", import.meta.url);
 const DEG = Math.PI / 180;
 
 export async function loadAvatar() {
-  const glb = new Uint8Array(readFileSync(new URL("companion.glb", root)));
+  const glb = new Uint8Array(readFileSync(new URL(process.env.SOPHIA_AVATAR_GLB ?? "cream-knit.glb", root)));
   const detached = detachGlbImageReferences(glb);
   const gltf = await new Promise<{ scene: Group; animations: AnimationClip[] }>((resolve, reject) => {
     new GLTFLoader().parse(detached.buffer as ArrayBuffer, "", (value) => resolve(value as never), reject);
@@ -241,5 +241,5 @@ export function renderSkinned(model: Object3D, camera: PerspectiveCamera, albedo
 }
 
 export function loadAlbedo() {
-  return decodeAvatarImage("companion-albedo-png.bin", new Uint8Array(readFileSync(new URL("companion-albedo-png.bin", root))));
+  return decodeAvatarImage("cream-knit-image0-base-color-jpg.bin", new Uint8Array(readFileSync(new URL("cream-knit-image0-base-color-jpg.bin", root))), "srgb");
 }

@@ -1,3 +1,5 @@
-Primary companion model: `01 - Cream Knit - Ultra-v14.glb` (Cream Knit Ultra-v14).
-Legacy `companion.glb` plus `.bin` texture sidecars remain as a Metro fallback and for older tooling.
+Bundled companion model: `cream-knit.glb` (Cream Knit Ultra-v14, reduced for phones by
+scripts/reduce-avatar.mjs) plus its `cream-knit-image*.bin` texture sidecars
+(scripts/bake-avatar-skins.mjs). The full-detail source is `mobile/avatar-source/` and is not bundled.
+Legacy `companion.glb` and `companion-*.bin` remain for tests and tooling only.
 Usage rights for inclusion in the Sophia app were confirmed by the user.

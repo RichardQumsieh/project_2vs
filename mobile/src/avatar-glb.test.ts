@@ -8,20 +8,14 @@ import { Box3, PerspectiveCamera, Vector3, type Group, type Object3D } from "thr
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { describe, expect, it } from "vitest";
 import { AVATAR_HEIGHT, DEFAULT_FILL_FRAME, fillCameraPose } from "./avatar-framing";
-import { avatarClipForAction, type AvatarAction } from "./avatar-director";
+import { resolveClipTable } from "./clip-resolve";
 import { detachGlbImageReferences } from "./avatar-textures";
 
 const root = new URL("../assets/avatars/", import.meta.url);
 
 async function parseAvatar() {
-  const cream = new URL("01 - Cream Knit - Ultra-v14.glb", root);
-  const fallback = new URL("companion.glb", root);
-  let bytes: Uint8Array;
-  try {
-    bytes = new Uint8Array(readFileSync(cream));
-  } catch {
-    bytes = new Uint8Array(readFileSync(fallback));
-  }
+  // The GLB the app actually bundles (companion-asset.ts), not a stand-in.
+  const bytes = new Uint8Array(readFileSync(new URL("cream-knit.glb", root)));
   const detached = detachGlbImageReferences(bytes);
   return new Promise<{ scene: Group; animations: Array<{ name: string }> }>((resolve, reject) => {
     new GLTFLoader().parse(detached.buffer as ArrayBuffer, "", (gltf) => resolve(gltf as never), reject);
@@ -40,8 +34,19 @@ describe("bundled avatar GLB", () => {
     expect(skinned).toBeGreaterThan(0);
     expect(bones).toBeGreaterThan(10);
     const names = loaded.animations.map((clip) => clip.name);
-    const actions: AvatarAction[] = ["idle", "walking", "listening", "talking", "dance", "hop", "wave"];
-    for (const action of actions) expect(names).toContain(avatarClipForAction(action));
+    expect(names.length).toBe(63);
+    const table = resolveClipTable(names);
+    for (const kind of ["idle", "walk", "walkBack", "listen", "talk", "dance", "hop", "wave", "greet", "point", "shrug", "celebrate"] as const) {
+      expect(table[kind], kind).not.toBeNull();
+    }
+    // Reduced for phones: ~250k triangles, not the 1.7M source.
+    let triangles = 0;
+    loaded.scene.traverse((object: Object3D) => {
+      const geometry = (object as { geometry?: { index: { count: number } | null } }).geometry;
+      if (geometry?.index) triangles += geometry.index.count / 3;
+    });
+    expect(triangles).toBeGreaterThan(150_000);
+    expect(triangles).toBeLessThan(300_000);
   });
 
   it("frames her head above the panel on 360dp and 412dp phones", async () => {

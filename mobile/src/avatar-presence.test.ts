@@ -124,7 +124,7 @@ describe("avatar presence on the shipped GLB", () => {
 });
 
 describe("pose layer", () => {
-  it("never accumulates offsets, even on tracks the mixer leaves untouched (Spine2 is constant in Idle_9)", async () => {
+  it("never accumulates offsets, even on tracks the mixer leaves untouched", async () => {
     const { loadAvatar } = await import("./avatar-test-harness");
     const { AvatarRig } = await import("./avatar-pose");
     const { AnimationMixer, Quaternion } = await import("three");
@@ -133,17 +133,16 @@ describe("pose layer", () => {
     const mixer = new AnimationMixer(model);
     mixer.clipAction(animations.find((clip) => clip.name === "Idle_9")!).play();
     const offset = [{ bone: "mixamorigSpine2", pitch: 0.05, yaw: 0, roll: 0 }];
-    let first: InstanceType<typeof Quaternion> | null = null;
     for (let frame = 0; frame < 300; frame += 1) {
       rig.restoreBase();
       mixer.update(1 / 60);
       rig.captureBase();
+      const clipPose = rig.deviation("mixamorigSpine2", new Quaternion());
       rig.applyOffsets(offset);
       const now = rig.deviation("mixamorigSpine2", new Quaternion());
-      first ??= now.clone();
-      expect(now.angleTo(first)).toBeLessThan(1e-5);
+      // Always exactly the 0.05 rad offset on top of this frame's clip pose: nothing integrates.
+      expect(now.angleTo(clipPose)).toBeCloseTo(0.05, 4);
     }
-    expect(2 * Math.acos(Math.min(1, Math.abs(first!.w)))).toBeCloseTo(0.05, 3);
   });
 
   it("maps character-space offsets onto Mixamo bones the documented way", async () => {
