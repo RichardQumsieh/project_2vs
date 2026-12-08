@@ -29,10 +29,9 @@ import { WebView } from "react-native-webview";
 import { KeyboardAvoidingView, KeyboardAwareScrollView, KeyboardProvider } from "react-native-keyboard-controller";
 import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import * as SystemUI from "expo-system-ui";
-import { BlurTargetView } from "expo-blur";
 import Animated, { FadeIn as RFadeIn, FadeOut as RFadeOut, SlideInLeft, SlideInRight, ZoomIn } from "react-native-reanimated";
 import { PageDeck, type DeckSide } from "./src/page-deck";
-import { ChatDive, useDiveBackdropStyle, useDiveProgress, type BlurTargetRef, type DiveOrigin } from "./src/chat-dive";
+import { ChatDive, useDiveBackdropStyle, useDiveProgress, type DiveOrigin } from "./src/chat-dive";
 import { PressableScale, useReduceMotion } from "./src/motion";
 import { messagePreviewText } from "../frontend/lib/chat-payload";
 import {
@@ -137,7 +136,6 @@ function AppContent() {
   const [chatOrigin, setChatOrigin] = useState<DiveOrigin | null>(null);
   const dive = useDiveProgress();
   const diveBackdrop = useDiveBackdropStyle(dive);
-  const shellTarget = useRef(null) as BlurTargetRef;
   const insets = useSafeAreaInsets();
   const reduceMotion = useReduceMotion();
   const [pushDirection, setPushDirection] = useState<"forward" | "back" | "tab">("tab");
@@ -361,7 +359,7 @@ const token = currentPushToken();
     />
   </View>;
 
-  const shell = <BlurTargetView ref={shellTarget} style={styles.fill}>
+  const shell = <View style={styles.fill}>
     <Animated.View style={[styles.fill, { backgroundColor: colors.bg }, diveBackdrop]}>
       {floating ? <FloatingBackdrop calm={calmMotion} /> : null}
       <View style={[styles.appHeader, { paddingTop: insets.top, backgroundColor: headerBg }, themedChrome && { borderBottomColor: colors.line }]}>
@@ -413,7 +411,7 @@ const token = currentPushToken();
         })}
       </View>}
     </Animated.View>
-  </BlurTargetView>;
+  </View>;
 
   return <MobileThemeProvider cookie={cookie}><CallProvider cookie={cookie} userId={profile.id}>
     <View style={[styles.fill, { backgroundColor: colors.bg }]}>
@@ -435,7 +433,6 @@ const token = currentPushToken();
         origin={chatOrigin}
         background={colors.bg}
         dive={dive}
-        backdropTarget={deck === "app" ? shellTarget : undefined}
         reduceMotion={reduceMotion}
         onClosed={() => setActiveConversation(null)}
         header={<ChatHeader conversation={activeConversation} onBack={() => setChatOpen(false)} />}
@@ -768,9 +765,20 @@ function ConversationRow({ conversation, preview, onPress }: { conversation: Con
   const rowRef = useRef<React.ComponentRef<typeof View>>(null);
   // Measure the row so the conversation can swell out of exactly where it was tapped.
   const open = () => {
-    const node = rowRef.current;
-    if (!node) { onPress(); return; }
-    node.measureInWindow((x: number, y: number, width: number, height: number) => onPress(width > 0 ? { x, y, width, height } : undefined));
+    let done = false;
+    const go = (origin?: DiveOrigin) => { if (done) return; done = true; onPress(origin); };
+    // Never let a slow or missing measurement swallow the tap.
+    const timer = setTimeout(() => go(), 120);
+    try {
+      rowRef.current?.measureInWindow((x: number, y: number, width: number, height: number) => {
+        clearTimeout(timer);
+        go(width > 0 && Number.isFinite(x) && Number.isFinite(y) ? { x, y, width, height } : undefined);
+      });
+    } catch {
+      clearTimeout(timer);
+      go();
+    }
+    if (!rowRef.current) { clearTimeout(timer); go(); }
   };
   const name = conversationName(conversation);
   const group = conversation.type === "GROUP";
