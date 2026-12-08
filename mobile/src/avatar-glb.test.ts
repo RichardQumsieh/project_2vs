@@ -14,8 +14,15 @@ import { detachGlbImageReferences } from "./avatar-textures";
 const root = new URL("../assets/avatars/", import.meta.url);
 
 async function parseAvatar() {
-  const glb = new Uint8Array(readFileSync(new URL("companion.glb", root)));
-  const detached = detachGlbImageReferences(glb);
+  const cream = new URL("01 - Cream Knit - Ultra-v14.glb", root);
+  const fallback = new URL("companion.glb", root);
+  let bytes: Uint8Array;
+  try {
+    bytes = new Uint8Array(readFileSync(cream));
+  } catch {
+    bytes = new Uint8Array(readFileSync(fallback));
+  }
+  const detached = detachGlbImageReferences(bytes);
   return new Promise<{ scene: Group; animations: Array<{ name: string }> }>((resolve, reject) => {
     new GLTFLoader().parse(detached.buffer as ArrayBuffer, "", (gltf) => resolve(gltf as never), reject);
   });

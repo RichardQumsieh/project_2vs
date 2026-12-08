@@ -1,2 +1,3 @@
-Character model and animation clips: user-provided Meshy GLBs, combined into one optimized GLB with bundled texture sidecars for Expo's native texture loader.
+Primary companion model: `01 - Cream Knit - Ultra-v14.glb` (Cream Knit Ultra-v14).
+Legacy `companion.glb` plus `.bin` texture sidecars remain as a Metro fallback and for older tooling.
 Usage rights for inclusion in the Sophia app were confirmed by the user.

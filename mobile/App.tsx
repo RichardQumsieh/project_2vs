@@ -49,7 +49,7 @@ import { wipeDecryptedCache } from "./src/media-cache";
 import { NativeThread } from "./src/native-thread";
 import { NotificationSettings } from "./src/notification-settings";
 import { registerBackgroundNotifications } from "./src/notification-task";
-import { currentPushToken, registerPushIfGranted } from "./src/push-registration";
+import { currentPushToken, registerPushOnSignIn } from "./src/push-registration";
 import { MobileThemeProvider, useMobileTheme } from "./src/theme-provider";
 import { ThemeStudio } from "./src/theme-studio";
 import { rememberQuickReply } from "../frontend/lib/notifications/reply-store";
@@ -217,7 +217,7 @@ const token = currentPushToken();
   useEffect(() => {
     if (!cookie) return;
     void registerBackgroundNotifications();
-    void registerPushIfGranted(cookie);
+    void registerPushOnSignIn(cookie);
     void api.clearNotificationBadge(cookie).then(() => Notifications.setBadgeCountAsync(0)).catch(() => undefined);
     const opened = Notifications.addNotificationResponseReceivedListener((response) => {
       const data = response.notification.request.content.data as { conversationId?: unknown; kind?: unknown };

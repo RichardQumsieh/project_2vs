@@ -38,9 +38,11 @@ import type { AvatarPerson } from "../../frontend/lib/avatar/config";
 import type { StudioScene } from "../../frontend/lib/sophia/studio-scene";
 import { StudioWeather } from "./studio-weather";
 import { AvatarRuntime } from "./avatar-runtime";
+import { COMPANION_GLB_MODULE } from "./companion-asset";
+import { pickSpeechMorphNames } from "./clip-resolve";
 import { initialTier } from "./studio-weather-math";
 
-const MODEL_ASSET = require("../assets/avatars/companion.glb");
+const MODEL_ASSET = COMPANION_GLB_MODULE;
 /**
  * `.bin` on purpose, see avatar-textures.ts: as `.jpg`/`.png` they became
  * Android drawables in release builds, which expo-asset cannot hand back as a
@@ -757,9 +759,22 @@ function applyFace(
 ) {
   clearMorphs(model);
   if (frame.blink > 0) applyMorph(model, /blink|eyeclose/i, frame.blink);
-  if (mouth === "morph") applyMorph(model, /jaw|mouth|viseme/i, frame.jaw);
+  if (mouth === "morph") {
+    // Drive every speech morph (visemes + jaw) for Cream Knit facial bones.
+    const morphs = new Set<string>();
+    model.traverse((object) => {
+      if (object instanceof Mesh && object.morphTargetDictionary) {
+        for (const name of pickSpeechMorphNames(Object.keys(object.morphTargetDictionary))) morphs.add(name);
+      }
+    });
+    if (morphs.size === 0) {
+      applyMorph(model, /jaw|mouth|viseme/i, frame.jaw);
+    } else {
+      for (const name of morphs) applyMorph(model, new RegExp(`^${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`), frame.jaw);
+    }
+  }
   if (mouth === "jaw-bone") {
-    const jaw = [...bones.entries()].find(([name]) => /jaw|chin/i.test(name))?.[1];
+    const jaw = [...bones.entries()].find(([name]) => /jaw|chin|mouth/i.test(name))?.[1];
     if (jaw) jaw.quaternion.multiply(new Quaternion().setFromEuler(new Euler(frame.jaw * 0.35, 0, 0, "YXZ")));
   }
 }

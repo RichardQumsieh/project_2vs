@@ -130,35 +130,16 @@ export function LinkSafetyText({ text }: { text: string }) {
                 ) : null}
                 {isClean ? (
                   <>
-                    {youtubeEmbed ? (
-                      <div className="basis-full space-y-2">
-                        <p className="text-emerald-700 dark:text-emerald-300">
-                          YouTube video · no known threat found
-                        </p>
-                        <iframe
-                          src={youtubeEmbed}
-                          title="YouTube video"
-                          loading="lazy"
-                          referrerPolicy="strict-origin-when-cross-origin"
-                          allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
-                          allowFullScreen
-                          className="aspect-video w-full rounded-lg border-0"
-                        />
-                      </div>
-                    ) : (
-                      <>
-                        <span className="text-emerald-700 dark:text-emerald-300">
-                          No known threat found
-                        </span>
-                        <button
-                          type="button"
-                          className="rounded-md bg-white/10 px-2 py-1 font-medium underline underline-offset-2 hover:bg-white/20"
-                          onClick={() => openCheckedUrl(link.url!)}
-                        >
-                          {`Open ${parsedUrl?.hostname ?? "checked link"}${parsedUrl?.protocol === "http:" ? " (insecure)…" : ""}`}
-                        </button>
-                      </>
-                    )}
+                    <span className="text-emerald-700 dark:text-emerald-300">
+                      {youtubeEmbed ? "YouTube video · no known threat found" : "No known threat found"}
+                    </span>
+                    <button
+                      type="button"
+                      className="rounded-md bg-white/10 px-2 py-1 font-medium underline underline-offset-2 hover:bg-white/20"
+                      onClick={() => openCheckedUrl(link.url!)}
+                    >
+                      {`Open ${parsedUrl?.hostname ?? "checked link"}${parsedUrl?.protocol === "http:" ? " (insecure)…" : ""}`}
+                    </button>
                     {parsedUrl?.protocol === "http:" ? (
                       <span className="w-full text-amber-700 dark:text-amber-200">
                         HTTP is not encrypted in transit.

@@ -106,6 +106,7 @@ import {
   InboxComposeLetter,
 } from "@/components/inbox-activity-panel";
 import { SophiaCommandHints } from "@/components/sophia-command-hints";
+import { LinkPreviewChrome } from "@/components/link-preview-chrome";
 import { ThreadMessageList } from "@/components/thread-message-list";
 import { emailApiPayload, type InboxActivityView } from "@/lib/inbox-activity";
 import { inboxHubHref, type InboxHub } from "@/lib/inbox-hub";
@@ -3979,6 +3980,14 @@ function ThreadConversation({
                   </div>
                 ) : null}
                 <SophiaApproveSuccess message={approveFlash} />
+                {(() => {
+                  const sourceItems = companionTurns
+                    .flatMap((turn) => turn.sources ?? [])
+                    .filter((source, index, all) => all.findIndex((item) => item.url === source.url) === index)
+                    .slice(0, 8)
+                    .map((source) => ({ url: source.url, title: source.title, kind: "web" as const }));
+                  return sourceItems.length ? <LinkPreviewChrome items={sourceItems} /> : null;
+                })()}
                 {companionTurns.map((turn) => (
                   <article
                     key={turn.id}
@@ -3997,27 +4006,6 @@ function ThreadConversation({
                           ? "Thinking…"
                           : "Response stopped.")}
                     </p>
-                    {turn.sources?.length ? (
-                      <div className="mt-3 border-t border-white/10 pt-2">
-                        <p className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-white/45">
-                          Web sources
-                        </p>
-                        <ol className="list-inside list-decimal space-y-1">
-                          {turn.sources.map((source, index) => (
-                            <li key={source.url} className="text-xs text-white/60">
-                              <a
-                                href={source.url}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="underline underline-offset-2 hover:text-white"
-                              >
-                                [{index + 1}] {source.title}
-                              </a>
-                            </li>
-                          ))}
-                        </ol>
-                      </div>
-                    ) : null}
                     {turn.role === "assistant" && turn.content ? (
                       <div className="mt-2 flex flex-wrap gap-2">
                         <button

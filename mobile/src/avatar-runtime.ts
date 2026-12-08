@@ -22,10 +22,10 @@ import {
   type SpeechDrive,
 } from "./avatar-motion";
 import { AvatarRig, Presence, makeInPlace, stepHeading } from "./avatar-pose";
+import { buildClipAliasMap, resolveClipName } from "./clip-resolve";
 
 const DEG = Math.PI / 180;
-const LOCOMOTION_CLIPS = [clipInfo("walk").name, clipInfo("walkBack").name, clipInfo("run").name];
-const DEFAULT_CLIP = clipInfo("idle").name;
+const LOCOMOTION_LOGICAL = ["walk", "walkBack", "run"] as const;
 
 export type RuntimeInput = {
   delta: number;
@@ -44,7 +44,9 @@ export class AvatarRuntime {
   readonly mixer: AnimationMixer;
   private readonly avatar: Object3D;
   private readonly clips: Map<string, AnimationClip>;
+  private readonly aliases: Map<string, string>;
   private readonly actions = new Map<string, AnimationAction>();
+  private readonly defaultClip: string;
   private currentAction: AnimationAction | null = null;
   private currentName = "";
   private motion: MotionState | null = null;
@@ -59,23 +61,36 @@ export class AvatarRuntime {
   constructor(avatar: Object3D, animations: readonly AnimationClip[], mixer = new AnimationMixer(avatar)) {
     this.avatar = avatar;
     this.mixer = mixer;
+    const available = animations.map((clip) => clip.name);
+    this.aliases = buildClipAliasMap(available);
+    this.defaultClip = resolveClipName("idle", available) ?? available[0] ?? clipInfo("idle").name;
+    const locomotionNames = new Set(
+      LOCOMOTION_LOGICAL.map((kind) => resolveClipName(kind, available)).filter((name): name is string => Boolean(name)),
+    );
     // Locomotion plays in place; the runtime moves her at the clip's stride speed.
-    for (const clip of animations) if (LOCOMOTION_CLIPS.includes(clip.name)) makeInPlace(clip);
+    for (const clip of animations) if (locomotionNames.has(clip.name)) makeInPlace(clip);
     this.clips = new Map(animations.map((clip) => [clip.name, clip]));
     for (const [name, clip] of this.clips) this.actions.set(name, mixer.clipAction(clip));
     this.baseX = avatar.position.x;
     this.baseZ = avatar.position.z;
     this.rig = new AvatarRig(avatar);
     // Idle from the very first frame, so she never shows the bind pose.
-    this.play(DEFAULT_CLIP, true, 1, 0);
+    this.play(this.defaultClip, true, 1, 0);
   }
 
   get playing() {
     return this.currentName;
   }
 
+  private resolveName(name: string) {
+    if (this.clips.has(name)) return name;
+    const aliased = this.aliases.get(name);
+    if (aliased && this.clips.has(aliased)) return aliased;
+    return this.defaultClip;
+  }
+
   private play(name: string, loop: boolean, speed: number, fade = 0.28) {
-    const clipName = this.clips.has(name) ? name : DEFAULT_CLIP;
+    const clipName = this.resolveName(name);
     const next = this.actions.get(clipName);
     if (!next) return;
     if (clipName === this.currentName) {

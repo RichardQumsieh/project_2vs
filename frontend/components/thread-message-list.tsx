@@ -1,6 +1,6 @@
 "use client";
 
-import { memo, useMemo } from "react";
+import { memo, useMemo, useState } from "react";
 import { Trash2 } from "lucide-react";
 import { EncryptedAlbum } from "@/components/encrypted-album";
 import { EncryptedFileAttachment } from "@/components/encrypted-file-attachment";
@@ -8,6 +8,7 @@ import { EncryptedLocation } from "@/components/encrypted-location";
 import { EncryptedPhoto } from "@/components/encrypted-photo";
 import { EncryptedVideo } from "@/components/encrypted-video";
 import { EncryptedVoiceNote } from "@/components/encrypted-voice-note";
+import { LinkPreviewChrome, useMessageLinkPreviews } from "@/components/link-preview-chrome";
 import { LinkSafetyText } from "@/components/link-safety-text";
 import { CallLogBlock } from "@/components/call-log";
 import { ReplyQuoteBlock } from "@/components/reply-quote";
@@ -47,8 +48,25 @@ export const ThreadMessageList = memo(function ThreadMessageList({
   onCancelDelete,
 }: ThreadMessageListProps) {
   const selected = useMemo(() => new Set(selectedReplyIds), [selectedReplyIds]);
+  const [hidePreviews, setHidePreviews] = useState(false);
+  const previewTexts = useMemo(
+    () =>
+      messages.flatMap((message) => {
+        const payload = parseChatPayload(message.plaintext);
+        if (payload.type === "text") return [payload.text];
+        if ("caption" in payload && typeof payload.caption === "string" && payload.caption.trim()) {
+          return [payload.caption];
+        }
+        return [];
+      }),
+    [messages],
+  );
+  const linkPreviews = useMessageLinkPreviews(previewTexts);
   return (
     <>
+      {!hidePreviews && linkPreviews.length > 0 ? (
+        <LinkPreviewChrome items={linkPreviews} onDismiss={() => setHidePreviews(true)} />
+      ) : null}
       {messages.map((message, index) => {
         const previous = messages[index - 1];
         const showPeer = Boolean(peer) && !message.fromMe && (!previous || previous.fromMe);

@@ -439,16 +439,38 @@ export function NativeMediaComposer({
     setMenuOpen(false);
     setError("");
     try {
-      const permission = await Location.requestForegroundPermissionsAsync();
-      if (!permission.granted) throw new Error("Location permission is required to share where you are.");
-      const position = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
+      const services = await Location.hasServicesEnabledAsync();
+      if (!services) throw new Error("Turn on location services, then try again.");
+      const existing = await Location.getForegroundPermissionsAsync();
+      const permission = existing.granted ? existing : await Location.requestForegroundPermissionsAsync();
+      if (!permission.granted) {
+        throw new Error(
+          permission.canAskAgain === false
+            ? "Location is blocked for Sophia. Enable it in system settings, then try again."
+            : "Allow location access when prompted so you can share where you are.",
+        );
+      }
+      const position = await Location.getCurrentPositionAsync({
+        accuracy: Location.Accuracy.High,
+      });
+      const lat = Number(position.coords.latitude.toFixed(6));
+      const lon = Number(position.coords.longitude.toFixed(6));
+      if (!Number.isFinite(lat) || !Number.isFinite(lon)) {
+        throw new Error("The device returned an invalid location.");
+      }
+      const accuracy = position.coords.accuracy;
+      const altitude = position.coords.altitude;
       const plaintext = encodeLocationPayload({
-        lat: position.coords.latitude,
-        lon: position.coords.longitude,
-        ...(position.coords.accuracy ? { accuracy: position.coords.accuracy } : {}),
-        ...(position.coords.altitude != null ? { altitude: position.coords.altitude } : {}),
+        lat,
+        lon,
+        ...(typeof accuracy === "number" && Number.isFinite(accuracy) && accuracy > 0
+          ? { accuracy: Math.min(accuracy, 100_000) }
+          : {}),
+        ...(typeof altitude === "number" && Number.isFinite(altitude)
+          ? { altitude }
+          : {}),
         name: "Shared location",
-        sharedAt: new Date().toISOString(),
+        sharedAt: new Date(position.timestamp || Date.now()).toISOString(),
       });
       setSending(true);
       await onSendPlaintext(plaintext);

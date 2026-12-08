@@ -1002,7 +1002,6 @@ export function AvatarRoom({
           onDismiss={() => { showMedia(null); setPickingChat(null); }}
         />
       ) : null}
-      {results ? <SearchResultCards results={results} onOpen={(url) => { tap(); void openInApp(url); }} onDismiss={() => setResults(null)} /> : null}
       {suggestConnect && onOpenConnectedApps ? (
         <Pressable
           accessibilityRole="button"
@@ -1164,6 +1163,15 @@ export function AvatarRoom({
           />
         </View>
       </View>
+      {results ? (
+        <View pointerEvents="box-none" style={[styles.linkChrome, { top: chrome.topBarTop + 56 }]}>
+          <SearchResultCards
+            results={results}
+            onOpen={(url) => { tap(); void openInApp(url); }}
+            onDismiss={() => setResults(null)}
+          />
+        </View>
+      ) : null}
       {/* Whichever one has the keyboard draws on top. */}
       {sophiaFocused ? <>{window}{panel}</> : <>{panel}{window}</>}
       {sceneEditing && scene ? (
@@ -1196,6 +1204,7 @@ function makeStyles(colors: Palette) {
   const field = withAlpha(colors.scheme === "dark" ? "#FFFFFF" : colors.ink, colors.scheme === "dark" ? 0.08 : 0.05);
   return StyleSheet.create({
     topBar: { position: "absolute", left: 16, right: 16, height: 48, flexDirection: "row", alignItems: "center", gap: 12 },
+    linkChrome: { position: "absolute", left: 12, right: 12, zIndex: 4, maxHeight: 168 },
     iconButton: {
       width: 44,
       height: 44,

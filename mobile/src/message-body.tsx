@@ -4,7 +4,7 @@ import { Image } from "expo-image";
 import { useVideoPlayer, VideoView } from "expo-video";
 import * as VideoThumbnails from "expo-video-thumbnails";
 import React, { useEffect, useState } from "react";
-import { ActivityIndicator, Linking, Pressable, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, Linking, Platform, Pressable, StyleSheet, Text, View } from "react-native";
 import {
   callLogLabel,
   parseChatPayload,
@@ -12,10 +12,16 @@ import {
   type CallChatPayload,
   type FileChatPayload,
   type ImageChatPayload,
+  type LocationChatPayload,
   type ReplyChatPayload,
   type VideoChatPayload,
   type VoiceChatPayload,
 } from "../../frontend/lib/chat-payload";
+import {
+  buildExternalMapsUrl,
+  describeLocationAccuracy,
+  formatCoordinate,
+} from "../../frontend/lib/location-share";
 import { api } from "./api";
 import { ImageViewer } from "./image-viewer";
 import { t } from "./i18n";
@@ -362,9 +368,33 @@ export function NativeMessageBody({
   }
 const ink = color ?? (fromMe ? "#FFFFFF" : colors.ink);
   if (payload.type === "location") {
-    return <Text style={[styles.body, { color: ink }]}>{payload.name?.trim() || "Shared location"}</Text>;
+    return <LocationView payload={payload} fromMe={fromMe} ink={ink} />;
   }
   return <Text selectable style={[styles.body, { color: ink }]}>{payload.text}</Text>;
+}
+
+function LocationView({ payload, fromMe, ink }: { payload: LocationChatPayload; fromMe: boolean; ink: string }) {
+  const colors = useColors();
+  const accuracy = describeLocationAccuracy(payload.accuracy);
+  const mapsUrl = buildExternalMapsUrl(payload.lat, payload.lon);
+  return (
+    <View style={styles.mediaBlock}>
+      <Text style={[styles.body, { color: ink }]}>{payload.name?.trim() || "Shared location"}</Text>
+      <Text style={[styles.meta, { color: fromMe ? "#DDD5EB" : colors.faint, fontFamily: Platform.select({ ios: "Menlo", default: "monospace" }) }]}>
+        {formatCoordinate(payload.lat)}, {formatCoordinate(payload.lon)}
+      </Text>
+      {accuracy ? <Text style={[styles.meta, { color: fromMe ? "#DDD5EB" : colors.faint }]}>{accuracy}</Text> : null}
+      <Pressable
+        accessibilityRole="link"
+        accessibilityLabel="Open shared location in OpenStreetMap"
+        onPress={() => void Linking.openURL(mapsUrl).catch(() => undefined)}
+        style={styles.retry}
+      >
+        <Text style={[styles.retryText, { color: fromMe ? "#FFFFFF" : colors.purple }]}>Open in OpenStreetMap</Text>
+      </Pressable>
+      {payload.caption?.trim() ? <Text style={[styles.caption, { color: ink }]}>{payload.caption.trim()}</Text> : null}
+    </View>
+  );
 }
 
 const styles = StyleSheet.create({
