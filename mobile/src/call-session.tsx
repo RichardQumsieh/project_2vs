@@ -41,6 +41,8 @@ type Description = { type: "offer" | "answer"; sdp: string };
 type Ice = { candidate: string; sdpMid?: string | null; sdpMLineIndex?: number | null };
 type CallContextValue = {
   startCall: (conversation: Conversation, mode: Mode) => Promise<void>;
+  /** A call screen or PiP window is up: chrome such as Sophia's bookmark steps aside. */
+  inCall: boolean;
 };
 
 const CallContext = createContext<CallContextValue | null>(null);
@@ -99,6 +101,10 @@ async function setSpeaker(enabled: boolean) {
       shouldRouteThroughEarpiece: !enabled,
     }).catch(() => undefined);
   }
+}
+
+export function useInCall() {
+  return useContext(CallContext)?.inCall ?? false;
 }
 
 export function useCallControls() {
@@ -951,7 +957,7 @@ export function CallProvider({ cookie, userId, children }: { cookie: string; use
     : call.phase === "active" ? "Connected" : call.phase === "ringing" ? "Calling…" : "Connecting…";
 
   return (
-    <CallContext.Provider value={{ startCall }}>
+    <CallContext.Provider value={{ startCall, inCall: Boolean(call) && (!minimized || pip) }}>
       {children}
       {call && minimized && !pip ? (
         <Animated.View entering={FadeIn} exiting={FadeOut} style={styles.mini}>

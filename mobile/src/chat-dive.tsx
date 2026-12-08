@@ -1,15 +1,13 @@
-import { BlurTargetView, BlurView } from "expo-blur";
-import React, { useEffect, useRef, useState, type ComponentRef } from "react";
-import { StyleSheet, useWindowDimensions, View } from "react-native";
-import Animated, { Easing, interpolate, useAnimatedProps, useAnimatedStyle, useSharedValue, withTiming, type SharedValue } from "react-native-reanimated";
+import { Ionicons } from "@expo/vector-icons";
+import React, { useEffect, useRef } from "react";
+import { Pressable, StyleSheet, Text, useWindowDimensions, View } from "react-native";
+import Animated, { Easing, interpolate, useAnimatedStyle, useSharedValue, withTiming, type SharedValue } from "react-native-reanimated";
 import { scheduleOnRN } from "react-native-worklets";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { MOTION } from "./motion";
 
-export type BlurTargetRef = React.RefObject<ComponentRef<typeof View> | null>;
 export type DiveOrigin = { x: number; y: number; width: number; height: number };
 
-const AnimatedBlurView = Animated.createAnimatedComponent(BlurView);
 const DIVE_EASE = Easing.bezier(0.22, 1, 0.36, 1);
 const SURFACE_EASE = Easing.bezier(0.4, 0, 0.6, 1);
 
@@ -18,12 +16,36 @@ export function useDiveProgress() {
   return useSharedValue(0);
 }
 
-/** Style for whatever sits behind the conversation: it rushes past and goes soft, like falling into a memory. */
+/** The list behind recedes as the conversation comes forward. Transform + opacity only: no live blur. */
 export function useDiveBackdropStyle(dive: SharedValue<number>) {
   return useAnimatedStyle(() => ({
-    opacity: interpolate(dive.value, [0, 1], [1, 0.25]),
-    transform: [{ scale: interpolate(dive.value, [0, 1], [1, 1.09]) }],
+    opacity: interpolate(dive.value, [0, 1], [1, 0.55], "clamp"),
+    transform: [{ scale: interpolate(dive.value, [0, 1], [1, 1.06], "clamp") }],
   }));
+}
+
+/** A conversation that fails to render must never take the whole app down with it. */
+export class ChatErrorBoundary extends React.Component<{ onClose: () => void; children: React.ReactNode }, { failed: boolean }> {
+  state = { failed: false };
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+  componentDidCatch(error: unknown) {
+    console.warn("[sophia-mobile] conversation failed to open", error instanceof Error ? error.message : error);
+  }
+  render() {
+    if (!this.state.failed) return this.props.children;
+    return (
+      <View style={styles.failed}>
+        <Ionicons name="alert-circle-outline" size={28} color="#C4B0F0" />
+        <Text style={styles.failedTitle}>This conversation couldn’t open</Text>
+        <Text style={styles.failedCopy}>Your messages are safe. Go back and try again.</Text>
+        <Pressable accessibilityRole="button" onPress={this.props.onClose} style={styles.failedButton}>
+          <Text style={styles.failedButtonText}>Back to chats</Text>
+        </Pressable>
+      </View>
+    );
+  }
 }
 
 type Props = {
@@ -32,8 +54,6 @@ type Props = {
   origin: DiveOrigin | null;
   background: string;
   dive: SharedValue<number>;
-  /** The list behind, so Android can blur it as we fall past. */
-  backdropTarget?: BlurTargetRef;
   header: React.ReactNode;
   children: React.ReactNode;
   onClosed: () => void;
@@ -41,75 +61,76 @@ type Props = {
 };
 
 /**
- * Opening a conversation is a dive: the tapped row swells into the screen, the conversation
- * comes up through a blur that clears, and the list behind rushes past. Closing reverses it
- * back into the row it came from.
+ * Opening a conversation: the tapped row swells into the screen (a plain card, shared-element
+ * style), then the conversation scales up and fades in over it while the list recedes. Closing
+ * reverses into the row. Only transforms and opacity animate, so it is cheap and safe on
+ * every Android device. A watchdog guarantees the transition always settles, even if an
+ * animation callback is dropped, so the overlay can never sit invisible over the app.
  */
-export function ChatDive({ open, origin, background, dive, backdropTarget, header, children, onClosed, reduceMotion = false }: Props) {
+export function ChatDive({ open, origin, background, dive, header, children, onClosed, reduceMotion = false }: Props) {
   const { width, height } = useWindowDimensions();
   const insets = useSafeAreaInsets();
-  const contentTarget = useRef<ComponentRef<typeof View> | null>(null);
-  const [transitioning, setTransitioning] = useState(true);
-  const originRef = useRef<DiveOrigin>(origin ?? { x: width * 0.08, y: height * 0.42, width: width * 0.84, height: 76 });
+  const fallback = { x: width * 0.08, y: height * 0.42, width: width * 0.84, height: 76 };
+  const originRef = useRef<DiveOrigin>(origin ?? fallback);
   if (origin) originRef.current = origin;
   const onClosedRef = useRef(onClosed);
   onClosedRef.current = onClosed;
-  const closed = useRef(() => onClosedRef.current()).current;
+  const closedOnce = useRef(false);
+  const closed = useRef(() => {
+    if (closedOnce.current) return;
+    closedOnce.current = true;
+    onClosedRef.current();
+  }).current;
 
   useEffect(() => {
-    setTransitioning(true);
-    const finish = (finished?: boolean) => {
+    const duration = reduceMotion ? MOTION.fadeMs : open ? MOTION.diveMs : MOTION.surfaceMs;
+    if (open) closedOnce.current = false;
+    dive.value = withTiming(open ? 1 : 0, { duration, easing: open ? DIVE_EASE : SURFACE_EASE }, (finished) => {
       "worklet";
-      if (!finished) return;
-      if (open) scheduleOnRN(setTransitioning, false);
-      else scheduleOnRN(closed);
-    };
-    dive.value = withTiming(open ? 1 : 0, {
-      duration: reduceMotion ? MOTION.fadeMs : open ? MOTION.diveMs : MOTION.surfaceMs,
-      easing: open ? DIVE_EASE : SURFACE_EASE,
-    }, finish);
+      if (finished && !open) scheduleOnRN(closed);
+    });
+    if (open) return;
+    // Watchdog: surface even if the animation callback never arrives.
+    const timer = setTimeout(() => { dive.value = 0; closed(); }, duration + 400);
+    return () => clearTimeout(timer);
   }, [closed, dive, open, reduceMotion]);
 
-  const from = originRef.current;
-  // The row grows into the screen as a plain card (no children), so non-uniform scale costs nothing.
+  // Plain numbers for the worklets (no objects captured from refs).
+  const fx = originRef.current.x;
+  const fy = originRef.current.y;
+  const fw = originRef.current.width;
+  const fh = originRef.current.height;
   const ghostStyle = useAnimatedStyle(() => {
-    const p = interpolate(dive.value, [0, 0.62], [0, 1], "clamp");
-    const sx = interpolate(p, [0, 1], [Math.max(0.05, from.width / width), 1]);
-    const sy = interpolate(p, [0, 1], [Math.max(0.02, from.height / height), 1]);
-    const cx = interpolate(p, [0, 1], [from.x + from.width / 2 - width / 2, 0]);
-    const cy = interpolate(p, [0, 1], [from.y + from.height / 2 - height / 2, 0]);
+    const p = interpolate(dive.value, [0, 0.6], [0, 1], "clamp");
+    const sx = interpolate(p, [0, 1], [Math.max(0.05, fw / width), 1]);
+    const sy = interpolate(p, [0, 1], [Math.max(0.02, fh / height), 1]);
+    const tx = interpolate(p, [0, 1], [fx + fw / 2 - width / 2, 0]);
+    const ty = interpolate(p, [0, 1], [fy + fh / 2 - height / 2, 0]);
     return {
-      opacity: reduceMotion ? 0 : interpolate(dive.value, [0, 0.08, 0.85, 1], [0, 1, 1, 0]),
-      borderRadius: interpolate(p, [0, 1], [22, 0]),
-      transform: [{ translateX: cx }, { translateY: cy }, { scaleX: sx }, { scaleY: sy }],
+      opacity: reduceMotion ? 0 : interpolate(dive.value, [0, 0.06, 0.9, 1], [0, 1, 1, 0], "clamp"),
+      transform: [{ translateX: tx }, { translateY: ty }, { scaleX: sx }, { scaleY: sy }],
     };
   });
   const contentStyle = useAnimatedStyle(() => {
-    const p = interpolate(dive.value, [0.3, 1], [0, 1], "clamp");
-    const oy = (from.y + from.height / 2 - height / 2) * (1 - p) * 0.35;
+    const p = interpolate(dive.value, [0.28, 1], [0, 1], "clamp");
+    const oy = (fy + fh / 2 - height / 2) * (1 - p) * 0.3;
     return {
       opacity: reduceMotion ? dive.value : p,
-      transform: reduceMotion ? [] : [{ translateY: oy }, { scale: interpolate(p, [0, 1], [0.9, 1]) }],
+      transform: reduceMotion ? [] : [{ translateY: oy }, { scale: interpolate(p, [0, 1], [0.92, 1]) }],
     };
   });
-  const contentBlur = useAnimatedProps(() => ({ intensity: interpolate(dive.value, [0.3, 0.92], [70, 0], "clamp") }));
-  const backdropBlur = useAnimatedProps(() => ({ intensity: interpolate(dive.value, [0, 0.7], [0, 55], "clamp") }));
+  // A static-colour dim stands in for blur: it reads as depth without any live blur pass.
+  const dimStyle = useAnimatedStyle(() => ({ opacity: interpolate(dive.value, [0, 1], [0, 0.45], "clamp") }));
 
-  const showBlur = transitioning && !reduceMotion;
   return (
     <View style={StyleSheet.absoluteFill} pointerEvents={open ? "auto" : "none"}>
-      {showBlur && backdropTarget ? (
-        <AnimatedBlurView pointerEvents="none" tint="dark" blurTarget={backdropTarget} blurMethod="dimezisBlurViewSdk31Plus" animatedProps={backdropBlur} style={StyleSheet.absoluteFill} />
-      ) : null}
+      <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.dim, dimStyle]} />
       <Animated.View pointerEvents="none" style={[styles.ghost, { width, height, backgroundColor: background }, ghostStyle]} />
-      <Animated.View style={[StyleSheet.absoluteFill, contentStyle]}>
-        <BlurTargetView ref={contentTarget} style={[styles.fill, { backgroundColor: background, paddingBottom: insets.bottom }]}>
-          <View style={{ paddingTop: insets.top, backgroundColor: background }}>{header}</View>
-          <View style={styles.fill}>{children}</View>
-        </BlurTargetView>
-        {showBlur ? (
-          <AnimatedBlurView pointerEvents="none" tint="default" blurTarget={contentTarget} blurMethod="dimezisBlurViewSdk31Plus" animatedProps={contentBlur} style={StyleSheet.absoluteFill} />
-        ) : null}
+      <Animated.View style={[StyleSheet.absoluteFill, { backgroundColor: background, paddingBottom: insets.bottom }, contentStyle]}>
+        <View style={{ paddingTop: insets.top, backgroundColor: background }}>{header}</View>
+        <View style={styles.fill}>
+          <ChatErrorBoundary onClose={closed}>{children}</ChatErrorBoundary>
+        </View>
       </Animated.View>
     </View>
   );
@@ -117,5 +138,11 @@ export function ChatDive({ open, origin, background, dive, backdropTarget, heade
 
 const styles = StyleSheet.create({
   fill: { flex: 1 },
-  ghost: { position: "absolute", left: 0, top: 0 },
+  dim: { backgroundColor: "#000000" },
+  ghost: { position: "absolute", left: 0, top: 0, borderRadius: 24 },
+  failed: { flex: 1, alignItems: "center", justifyContent: "center", gap: 10, padding: 28 },
+  failedTitle: { color: "#F4F1EA", fontSize: 17, fontWeight: "700", textAlign: "center" },
+  failedCopy: { color: "#B7B1C2", fontSize: 13, textAlign: "center" },
+  failedButton: { marginTop: 8, paddingHorizontal: 18, paddingVertical: 11, borderRadius: 14, backgroundColor: "#6D55A5" },
+  failedButtonText: { color: "#FFFFFF", fontWeight: "700" },
 });

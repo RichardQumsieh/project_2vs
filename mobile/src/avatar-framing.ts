@@ -6,20 +6,31 @@ export const DEFAULT_FILL_FRAME: AvatarFrame = { top: 0.1, bottom: 0.54 };
 /** Model height after normalisation in configureCamera. */
 export const AVATAR_HEIGHT = 1.75;
 
+/** Full body, crown to soles, with room for hair and a shadow under the feet (metres, after normalisation). */
+export const BODY_TOP = AVATAR_HEIGHT + 0.07;
+export const BODY_BOTTOM = -0.05;
+/** Width that must stay visible so open arms and gestures never clip (she is ~0.82 m wide in bind pose). */
+export const BODY_MIN_WIDTH = 1.2;
+/** Breathing room inside the frame band, above her head and below her feet. */
+export const FRAME_MARGIN = 0.06;
+
 /**
- * Head-and-shoulders framing for the full-screen room. The model is scaled to
- * 1.75 m; the waist-to-crown band (0.98 m to 1.8 m) is fitted into `frame`,
- * while at least ~1.05 m of width stays visible so gestures do not clip on a
- * tall phone. The camera looks straight ahead, so screen centre = cameraY.
+ * Home framing for the full-screen room: her whole body, crown to soles, fitted into the
+ * `frame` band with a margin top and bottom, on any aspect ratio. The fit is computed from her
+ * real height (the GLB is normalised to AVATAR_HEIGHT from its bind-pose bounds; the source is
+ * metres under a 0.01 Mixamo armature), the viewport aspect and the vertical FOV. Whichever
+ * of height or width is tighter wins, so tall 20:9 phones, small phones and tablets all fit.
+ * The camera looks straight ahead, so screen centre = cameraY. Cinematic zooms start from here.
  */
 export function fillCameraPose(aspect: number, frame: AvatarFrame = DEFAULT_FILL_FRAME, fov = 30) {
-  const bandBottom = 0.98;
-  const bandTop = 1.8;
-  const share = Math.max(0.2, Math.min(0.9, frame.bottom - frame.top));
+  const safeAspect = Number.isFinite(aspect) && aspect > 0 ? aspect : 9 / 19.5;
+  const share = Math.max(0.2, Math.min(0.96, frame.bottom - frame.top));
+  const usable = share * (1 - FRAME_MARGIN * 2);
   const tan = Math.tan(((fov / 2) * Math.PI) / 180);
-  const visibleHeight = Math.max((bandTop - bandBottom) / share, 1.05 / Math.max(0.2, aspect));
+  const bodyHeight = BODY_TOP - BODY_BOTTOM;
+  const visibleHeight = Math.max(bodyHeight / usable, BODY_MIN_WIDTH / safeAspect);
   const distance = visibleHeight / (2 * tan);
-  const bandCenter = (bandTop + bandBottom) / 2;
+  const bandCenter = (BODY_TOP + BODY_BOTTOM) / 2;
   const screenCenterOffset = 0.5 - (frame.top + frame.bottom) / 2;
   const cameraY = bandCenter - screenCenterOffset * visibleHeight;
   return { fov, distance, cameraY, visibleHeight };

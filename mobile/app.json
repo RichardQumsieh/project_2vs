@@ -51,7 +51,11 @@
         "android.permission.POST_NOTIFICATIONS",
         "android.permission.FOREGROUND_SERVICE_MICROPHONE",
         "android.permission.FOREGROUND_SERVICE_CAMERA"
-      ]
+      ],
+      "splash": {
+        "backgroundColor": "#05060F",
+        "resizeMode": "contain"
+      }
     },
     "plugins": [
       "expo-system-ui",
@@ -140,6 +144,10 @@
       }
     },
     "owner": "sophia-build",
-    "backgroundColor": "#070914"
+    "backgroundColor": "#05060F",
+    "splash": {
+      "backgroundColor": "#05060F",
+      "resizeMode": "contain"
+    }
   }
 }
