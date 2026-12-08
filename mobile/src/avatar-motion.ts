@@ -172,9 +172,21 @@ export const BONES = {
   headFront: "headfront",
 };
 
-/** Lower-case letters and digits only, so "mixamorig:Head" and "mixamorigHead" match. */
+/**
+ * One key per joint whatever the rig calls it. Lower-case letters and digits
+ * only (so "mixamorig:Head" and three's "mixamorigHead" match), without the
+ * Mixamo prefix, with Meshy/Blender spellings folded onto the Mixamo ones:
+ * Cream Knit ships "Head", "neck", "Spine01", "Spine02" and "head_end" where
+ * the companion rig has "mixamorig:Head", "mixamorig:Neck", "mixamorig:Spine1",
+ * "mixamorig:Spine2" and "mixamorig:HeadTop_End". Without this the gaze,
+ * gesture and joint-limit layers found no bones on Cream Knit and silently did nothing.
+ */
 export function canonicalBoneName(name: string) {
-  return name.replace(/[^a-z0-9]/gi, "").toLowerCase();
+  const key = name.replace(/[^a-z0-9]/gi, "").toLowerCase().replace(/^mixamorig\d*/, "");
+  const spine = /^spine0*(\d)$/.exec(key);
+  if (spine) return `spine${spine[1]}`;
+  if (key === "headend" || key === "headtop") return "headtopend";
+  return key;
 }
 
 export function registerProceduralAction(kind: string, handler: ProceduralHandler) {

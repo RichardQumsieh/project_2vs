@@ -184,7 +184,9 @@ export function renderSkinned(model: Object3D, camera: PerspectiveCamera, albedo
       vertex.project(camera);
       screen.set([(vertex.x * 0.5 + 0.5) * width, (0.5 - vertex.y * 0.5) * height, -view.z], index * 3);
     }
-    const uv = geometry.attributes.uv!;
+    const uv = geometry.attributes.uv;
+    // Untextured parts (eyes, teeth) render with their material colour.
+    const flat = (mesh.material as { color?: { r: number; g: number; b: number } }).color;
     const indexAttr = geometry.index!;
     for (let tri = 0; tri < indexAttr.count; tri += 3) {
       const a = indexAttr.getX(tri);
@@ -216,12 +218,18 @@ export function renderSkinned(model: Object3D, camera: PerspectiveCamera, albedo
           const pixel = y * width + x;
           if (z >= depth[pixel]!) continue;
           depth[pixel] = z;
+          const offset = pixel * 4;
+          if (!uv) {
+            pixels[offset] = Math.min(255, 255 * (flat?.r ?? 0.5) * shade);
+            pixels[offset + 1] = Math.min(255, 255 * (flat?.g ?? 0.5) * shade);
+            pixels[offset + 2] = Math.min(255, 255 * (flat?.b ?? 0.5) * shade);
+            continue;
+          }
           const u = w0 * uv.getX(a) + w1 * uv.getX(b) + w2 * uv.getX(c);
           const v = w0 * uv.getY(a) + w1 * uv.getY(b) + w2 * uv.getY(c);
           const sx = Math.min(albedo.width - 1, Math.max(0, Math.floor(u * albedo.width)));
           const sy = Math.min(albedo.height - 1, Math.max(0, Math.floor(v * albedo.height)));
           const source = (sy * albedo.width + sx) * 4;
-          const offset = pixel * 4;
           pixels[offset] = Math.min(255, albedo.rgba[source]! * shade);
           pixels[offset + 1] = Math.min(255, albedo.rgba[source + 1]! * shade);
           pixels[offset + 2] = Math.min(255, albedo.rgba[source + 2]! * shade);

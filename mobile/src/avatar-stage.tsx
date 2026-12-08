@@ -29,7 +29,9 @@ import {
   type MotionFrame,
   type SophiaActionDirective,
 } from "./avatar-motion";
-import { decodeAvatarImage, detachGlbImageReferences, type DecodedImage } from "./avatar-textures";
+import { decodeAvatarImage, prepareAvatarGlb, type DecodedImage, type SkinImage, type SkinPlan, type TextureSlot } from "./avatar-textures";
+import { applySkin, makeSkinTexture, skinImagesFor, useBindPoseBounds, type SkinTextures } from "./avatar-skin";
+import { AVATAR_SKIN_SIDECARS } from "./avatar-skins.generated";
 import { DEFAULT_FILL_FRAME, fillCameraPose, framedCameraPose, type AvatarFrame } from "./avatar-framing";
 import type { SophiaConductor } from "./sophia-conductor";
 import { withAlpha } from "./color";
@@ -43,24 +45,15 @@ import { pickSpeechMorphNames } from "./clip-resolve";
 import { initialTier } from "./studio-weather-math";
 
 const MODEL_ASSET = COMPANION_GLB_MODULE;
-/**
- * `.bin` on purpose, see avatar-textures.ts: as `.jpg`/`.png` they became
- * Android drawables in release builds, which expo-asset cannot hand back as a
- * file, so every release APK fell back to the initials badge.
- */
-const TEXTURE_ASSETS = {
-  albedo: require("../assets/avatars/companion-albedo-png.bin"),
-  normal: require("../assets/avatars/companion-normal-png.bin"),
-  metal: require("../assets/avatars/companion-metallic-roughness-png.bin"),
-} as const;
 
 const LOAD_TIMEOUT_MS = 60_000;
 
 export type AvatarLoadPhase = "model" | "skin" | "stage";
 
-let cachedModel: Promise<Uint8Array> | null = null;
-let cachedAlbedo: Promise<DecodedImage> | null = null;
-let cachedDetail: Promise<{ normal: DecodedImage; metal: DecodedImage }> | null = null;
+type PreparedModel = { glb: Uint8Array; plan: SkinPlan };
+
+let cachedModel: Promise<PreparedModel> | null = null;
+const cachedImages = new Map<string, Promise<DecodedImage>>();
 
 /** Lets the JS thread breathe between multi-second decodes so the loader keeps animating. */
 const breathe = () => new Promise<void>((resolve) => setTimeout(resolve, 16));
@@ -85,47 +78,74 @@ async function readBundledBytes(moduleId: number): Promise<Uint8Array> {
   throw new Error(`The avatar file ${asset.name}.${asset.type} is not readable on this device (${uri}).`);
 }
 
-function loadModelBytes() {
-  cachedModel ??= readBundledBytes(MODEL_ASSET).catch((error: unknown) => {
+/** Reads and prepares the GLB once (prepareAvatarGlb rewrites it in place, so never prepare twice). */
+function loadModel() {
+  cachedModel ??= readBundledBytes(MODEL_ASSET).then((bytes) => {
+    const own = bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength ? bytes : bytes.slice();
+    return prepareAvatarGlb(own);
+  }).catch((error: unknown) => {
     cachedModel = null;
     throw error;
   });
   return cachedModel;
 }
 
-function loadAlbedo() {
-  cachedAlbedo ??= (async () => {
-    const bytes = await readBundledBytes(TEXTURE_ASSETS.albedo);
-    await breathe();
-    return decodeAvatarImage("companion-albedo-png.bin", bytes);
-  })().catch((error: unknown) => {
-    cachedAlbedo = null;
-    throw error;
-  });
-  return cachedAlbedo;
+/**
+ * One GLB image, decoded. Baked `.bin` sidecars (scripts/bake-avatar-skins.mjs)
+ * are preferred: they are sized for phones and keyed by the exact image they
+ * replace. An embedded image without a sidecar still decodes from the GLB
+ * itself (slower), so a new model never borrows another model's skin.
+ */
+function loadSkinImage(model: PreparedModel, image: SkinImage) {
+  const cacheKey = `${image.key}|${image.colorSpace}`;
+  let pending = cachedImages.get(cacheKey);
+  if (!pending) {
+    pending = (async () => {
+      const sidecar = AVATAR_SKIN_SIDECARS[image.key];
+      if (sidecar) {
+        const bytes = await readBundledBytes(sidecar.module);
+        await breathe();
+        return decodeAvatarImage(sidecar.sidecar, bytes, image.colorSpace);
+      }
+      if (image.embedded) {
+        console.warn(`[avatar] No baked sidecar for ${image.key}; decoding the embedded image (run scripts/bake-avatar-skins.mjs).`);
+        const bytes = model.glb.subarray(image.embedded.start, image.embedded.start + image.embedded.length);
+        return decodeAvatarImage(image.key, bytes, image.colorSpace);
+      }
+      throw new Error(`The avatar texture ${image.uri ?? image.key} has no bundled sidecar.`);
+    })().catch((error: unknown) => {
+      cachedImages.delete(cacheKey);
+      throw error;
+    });
+    cachedImages.set(cacheKey, pending);
+  }
+  return pending;
 }
 
-/** Normal and metal/roughness maps refine the look after she is already on screen. */
-function loadDetail() {
-  cachedDetail ??= (async () => {
-    const normalBytes = await readBundledBytes(TEXTURE_ASSETS.normal);
+async function loadSkin(model: PreparedModel, slots: readonly TextureSlot[]) {
+  const decoded = new Map<number, DecodedImage>();
+  for (const image of skinImagesFor(model.plan, slots)) {
+    decoded.set(image.index, await loadSkinImage(model, image));
     await breathe();
-    const normal = decodeAvatarImage("companion-normal-png.bin", normalBytes);
-    await breathe();
-    const metalBytes = await readBundledBytes(TEXTURE_ASSETS.metal);
-    await breathe();
-    const metal = decodeAvatarImage("companion-metallic-roughness-png.bin", metalBytes);
-    return { normal, metal };
-  })().catch((error: unknown) => {
-    cachedDetail = null;
-    throw error;
-  });
-  return cachedDetail;
+  }
+  return decoded;
+}
+
+const COLOUR_SLOTS: readonly TextureSlot[] = ["baseColor"];
+const DETAIL_SLOTS: readonly TextureSlot[] = ["normal", "metallicRoughness"];
+
+function toTextures(plan: SkinPlan, decoded: Map<number, DecodedImage>, into: SkinTextures = new Map()) {
+  for (const [index, image] of decoded) {
+    if (into.has(index)) continue;
+    const slot = plan.materials.flatMap((material) => Object.values(material.slots)).find((entry) => entry?.image === index);
+    into.set(index, makeSkinTexture(image, slot));
+  }
+  return into;
 }
 
 /** Warm the model and skin while the boot screen is up so the Avatar Room opens fast. */
 export function preloadAvatar() {
-  void loadModelBytes().then(() => loadAlbedo()).catch(() => undefined);
+  void loadModel().then((model) => loadSkin(model, COLOUR_SLOTS)).catch(() => undefined);
 }
 
 function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
@@ -141,49 +161,6 @@ function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise
         reject(error);
       },
     );
-  });
-}
-
-function makeDataTexture(image: DecodedImage) {
-  const texture = new DataTexture(new Uint8Array(image.rgba), image.width, image.height, THREE.RGBAFormat);
-  texture.flipY = false;
-  texture.colorSpace = image.colorSpace === "srgb" ? THREE.SRGBColorSpace : THREE.NoColorSpace;
-  texture.magFilter = THREE.LinearFilter;
-  texture.minFilter = THREE.LinearFilter;
-  texture.generateMipmaps = false;
-  texture.wrapS = THREE.ClampToEdgeWrapping;
-  texture.wrapT = THREE.ClampToEdgeWrapping;
-  texture.needsUpdate = true;
-  return texture;
-}
-
-function presentMaterials(model: Group, maps: { albedo: DataTexture; normal?: DataTexture; metal?: DataTexture }) {
-  model.traverse((object) => {
-    if (!(object instanceof Mesh)) return;
-    const materials = Array.isArray(object.material) ? object.material : [object.material];
-    const hasVertexColors = Boolean(object.geometry.getAttribute("color"));
-    for (const material of materials) {
-      if (!(material instanceof MeshStandardMaterial)) continue;
-      material.map = maps.albedo;
-      material.map.colorSpace = THREE.SRGBColorSpace;
-      material.vertexColors = hasVertexColors;
-      if (maps.normal) {
-        material.normalMap = maps.normal;
-        material.normalMap.colorSpace = THREE.NoColorSpace;
-      }
-      if (maps.metal) {
-        material.metalnessMap = maps.metal;
-        material.roughnessMap = maps.metal;
-        material.metalnessMap.colorSpace = THREE.NoColorSpace;
-        material.metalness = 1;
-        material.roughness = 1;
-      } else {
-        // Without the metal/roughness map, metalness 1 renders the whole body as dark chrome.
-        material.metalness = 0;
-        material.roughness = 0.82;
-      }
-      material.needsUpdate = true;
-    }
   });
 }
 
@@ -438,18 +415,17 @@ export function AvatarStage({
           void (async () => {
             try {
               setPhase("model");
-              const modelBytes = await withTimeout(loadModelBytes(), LOAD_TIMEOUT_MS, "Reading Sophia's model");
+              const prepared = await withTimeout(loadModel(), LOAD_TIMEOUT_MS, "Reading Sophia's model");
               if (!alive) return;
               await breathe();
-              const detached = detachGlbImageReferences(modelBytes).buffer as ArrayBuffer;
               const loaded: unknown = await withTimeout(new Promise((resolve, reject) => {
-                new GLTFLoader().parse(detached, "", resolve, reject);
+                new GLTFLoader().parse(prepared.glb.buffer as ArrayBuffer, "", resolve, reject);
               }), LOAD_TIMEOUT_MS, "Parsing Sophia's model");
               if (!alive) return;
               if (!isLoadedAvatar(loaded)) throw new Error("The bundled avatar GLB could not be parsed.");
 
               setPhase("skin");
-              const albedo = await withTimeout(loadAlbedo(), LOAD_TIMEOUT_MS, "Decoding Sophia's colours");
+              const colours = await withTimeout(loadSkin(prepared, COLOUR_SLOTS), LOAD_TIMEOUT_MS, "Decoding Sophia's colours");
               if (!alive) return;
               setPhase("stage");
               await breathe();
@@ -457,8 +433,9 @@ export function AvatarStage({
 
               const avatar = loaded.scene;
               model = avatar;
-              const albedoMap = makeDataTexture(albedo);
-              presentMaterials(avatar, { albedo: albedoMap });
+              const textures = toTextures(prepared.plan, colours);
+              applySkin(avatar, prepared.plan, textures);
+              useBindPoseBounds(avatar);
               const scene = new Scene();
               scene.add(avatar);
               const avatarMixer = new AnimationMixer(avatar);
@@ -591,13 +568,9 @@ export function AvatarStage({
               };
               frameId = requestAnimationFrame(draw);
 
-              void loadDetail().then((detail) => {
+              void loadSkin(prepared, DETAIL_SLOTS).then((detail) => {
                 if (!alive) return;
-                presentMaterials(avatar, {
-                  albedo: albedoMap,
-                  normal: makeDataTexture(detail.normal),
-                  metal: makeDataTexture(detail.metal),
-                });
+                applySkin(avatar, prepared.plan, toTextures(prepared.plan, detail, textures));
               }).catch((error: unknown) => {
                 console.warn("[avatar] Detail maps are unavailable; keeping the colour-only look.", error);
               });
@@ -774,7 +747,7 @@ function applyFace(
     }
   }
   if (mouth === "jaw-bone") {
-    const jaw = [...bones.entries()].find(([name]) => /jaw|chin|mouth/i.test(name))?.[1];
+    const jaw = bones.get("jaw") ?? [...bones.entries()].find(([name]) => /jaw|chin/i.test(name))?.[1];
     if (jaw) jaw.quaternion.multiply(new Quaternion().setFromEuler(new Euler(frame.jaw * 0.35, 0, 0, "YXZ")));
   }
 }
