@@ -61,6 +61,8 @@ import {
   loadSession,
   loadVault,
   deleteRememberedVaultKey,
+  deleteAllRememberedVaultKeys,
+  VAULT_KEY_EXPORTABLE,
   saveDeviceId,
   saveAccountArchiveCache,
   savePendingArchiveRecoveryCode,
@@ -76,6 +78,7 @@ import {
 } from "./idb";
 
 import { api, type EncryptedBackupRecord } from "./api";
+import { appLockEnabled, setAppLockEnabled } from "./app-lock-policy";
 
 let identity:
   IdentityMaterial | null = null;
@@ -1064,6 +1067,19 @@ export function currentPublicIdentity(): {
   };
 }
 
+/**
+ * Stay unlocked: keep the vault key in the device keystore (native) or IndexedDB (web) so the
+ * password is never asked for again until sign-out. With the optional App lock ON nothing is
+ * kept, and any previously stored key is removed.
+ */
+async function rememberVaultKey(userId: string, key: CryptoKey) {
+  if (appLockEnabled()) {
+    await deleteRememberedVaultKey(userId);
+    return;
+  }
+  await saveRememberedVaultKey(userId, key);
+}
+
 export async function bootstrapDevice(
   password: string,
   recoveryCode?: string,
@@ -1112,12 +1128,13 @@ export async function bootstrapDevice(
     const restoredKey = await deriveVaultKey(
       password,
       b64ToBytes(existing.salt),
+      VAULT_KEY_EXPORTABLE,
     );
     onProgress?.("decrypting the messaging vault");
     const openedIdentity =
       await openVaultWithKey(restoredKey, existing);
 
-    await saveRememberedVaultKey(account.user.id, restoredKey);
+    await rememberVaultKey(account.user.id, restoredKey);
     identity = openedIdentity;
     deviceId =
       existingDeviceId;
@@ -1179,6 +1196,7 @@ export async function bootstrapDevice(
   const newVaultKey = await deriveVaultKey(
     password,
     b64ToBytes(vault.salt),
+    VAULT_KEY_EXPORTABLE,
   );
 
   onProgress?.("registering this secure device");
@@ -1199,7 +1217,7 @@ export async function bootstrapDevice(
     deviceId,
     account.user.id,
   );
-  await saveRememberedVaultKey(account.user.id, newVaultKey);
+  await rememberVaultKey(account.user.id, newVaultKey);
 
   identity = newIdentity;
   identityUserId = account.user.id;
@@ -1243,6 +1261,9 @@ export async function restoreRememberedDevice(account: {
   if (identityUserId && identityUserId !== account.user.id) {
     await lockDevice();
   }
+
+  // The optional App lock keeps no key on the device, so there is nothing to restore.
+  if (appLockEnabled()) return false;
 
   const rememberedKey = await loadRememberedVaultKey(account.user.id);
   if (!rememberedKey) {
@@ -1297,6 +1318,30 @@ export async function forgetRememberedDevice(userId: string) {
   await deleteRememberedVaultKey(userId);
   if (identityUserId === userId) {
     await lockDevice();
+  }
+}
+
+/** Sign-out or a revoked session: wipe every stay-unlocked key and the in-memory keys. */
+export async function wipeRememberedDevices() {
+  try {
+    await deleteAllRememberedVaultKeys();
+  } finally {
+    await lockDevice();
+  }
+}
+
+/**
+ * Turn the optional App lock on or off for the account that is unlocked right now.
+ * ON drops the stored key (the next lock or restart asks for the password).
+ * OFF stores the in-memory key again so the app stays unlocked from now on.
+ */
+export async function applyAppLockSetting(enabled: boolean) {
+  setAppLockEnabled(enabled);
+  if (!identityUserId) return;
+  if (enabled) {
+    await deleteRememberedVaultKey(identityUserId);
+  } else if (vaultKey) {
+    await saveRememberedVaultKey(identityUserId, vaultKey);
   }
 }
 

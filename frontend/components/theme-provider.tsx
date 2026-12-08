@@ -9,7 +9,9 @@ import {
   useState,
 } from "react";
 
-export type ThemePreference = "system" | "light" | "dark";
+export type ThemePreference = "floating" | "system" | "light" | "dark";
+
+export const DEFAULT_THEME_PREFERENCE: ThemePreference = "floating";
 
 type ThemeContextValue = {
   theme: ThemePreference;
@@ -21,11 +23,11 @@ const ThemeContext = createContext<ThemeContextValue | null>(null);
 const storageKey = "private-app-theme";
 
 function isThemePreference(value: string | null): value is ThemePreference {
-  return value === "system" || value === "light" || value === "dark";
+  return value === "floating" || value === "system" || value === "light" || value === "dark";
 }
 
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
-  const [theme, setThemeState] = useState<ThemePreference>("system");
+  const [theme, setThemeState] = useState<ThemePreference>(DEFAULT_THEME_PREFERENCE);
   const [persistenceError, setPersistenceError] = useState(false);
   const [themeReady, setThemeReady] = useState(false);
 
@@ -51,6 +53,37 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     if (!themeReady) return;
     document.documentElement.dataset.theme = theme;
   }, [theme, themeReady]);
+
+  useEffect(() => {
+    const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const reduceData = window.matchMedia("(prefers-reduced-data: reduce)");
+    const connection = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection;
+    let battery: { level: number; charging: boolean; addEventListener: (type: string, listener: () => void) => void; removeEventListener: (type: string, listener: () => void) => void } | null = null;
+    const apply = () => {
+      const lowPower = Boolean(battery && battery.level <= 0.2 && !battery.charging);
+      const calm = reduceMotion.matches || reduceData.matches || Boolean(connection?.saveData) || lowPower;
+      if (calm) document.documentElement.dataset.motion = "reduce";
+      else delete document.documentElement.dataset.motion;
+    };
+    apply();
+    reduceMotion.addEventListener("change", apply);
+    reduceData.addEventListener("change", apply);
+    const getter = (navigator as Navigator & { getBattery?: () => Promise<NonNullable<typeof battery>> }).getBattery;
+    if (getter) {
+      void getter.call(navigator).then((next) => {
+        battery = next;
+        next.addEventListener("levelchange", apply);
+        next.addEventListener("chargingchange", apply);
+        apply();
+      }).catch(() => undefined);
+    }
+    return () => {
+      reduceMotion.removeEventListener("change", apply);
+      reduceData.removeEventListener("change", apply);
+      battery?.removeEventListener("levelchange", apply);
+      battery?.removeEventListener("chargingchange", apply);
+    };
+  }, []);
 
   useEffect(() => {
     function syncTheme(event: StorageEvent) {

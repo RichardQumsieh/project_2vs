@@ -2,6 +2,10 @@ export function voiceCancelArmed(translationX: number, rtl: boolean, threshold =
   return rtl ? translationX > threshold : translationX < -threshold;
 }
 
+export function voiceLockArmed(translationY: number, threshold = 72) {
+  return translationY < -threshold;
+}
+
 export function meteringToLevel(db: number | null | undefined) {
   if (db == null || !Number.isFinite(db)) return 0.2;
   const clamped = Math.min(0, Math.max(-50, db));
@@ -26,4 +30,19 @@ export function formatDuration(seconds: number) {
   const minutes = Math.floor(total / 60);
   const remain = total % 60;
   return `${minutes}:${String(remain).padStart(2, "0")}`;
+}
+
+export type VoicePhase = "idle" | "holding" | "locked";
+export type VoiceEvent = "start" | "lock" | "release" | "send" | "discard" | "cancel" | "error";
+
+/**
+ * The recorder's whole UI state. Every way out of a recording (send, trash,
+ * slide-to-cancel, a failed start) lands on "idle", which is what brings back
+ * the attachment, emoji and mic buttons. Only a release while locked stays put.
+ */
+export function nextVoicePhase(phase: VoicePhase, event: VoiceEvent): VoicePhase {
+  if (event === "start") return phase === "idle" ? "holding" : phase;
+  if (event === "lock") return phase === "holding" ? "locked" : phase;
+  if (event === "release") return phase === "locked" ? "locked" : "idle";
+  return "idle";
 }

@@ -1,6 +1,8 @@
 import CookieManager from "@preeternal/react-native-cookie-manager";
 import * as SecureStore from "expo-secure-store";
 import { Platform } from "react-native";
+import { isMissingRoute } from "./sophia-errors";
+import { isSessionRejection, reportSessionRejected, SESSION_MAX_AGE_SECONDS } from "./session-guard";
 
 export const API_URL = (process.env.EXPO_PUBLIC_API_URL || "https://api.sophia-build.com").replace(/\/$/, "");
 export const WEB_URL = (process.env.EXPO_PUBLIC_SOPHIA_WEB_URL || "https://sophia.apps.grok.bot").replace(/\/$/, "");
@@ -40,7 +42,7 @@ async function persistCookieFromHeader(header: string | null) {
     secure: API_URL.startsWith("https://"),
     httpOnly: true,
     sameSite: API_URL.startsWith("https://") ? "none" : "lax",
-    maxAge: 7 * 24 * 60 * 60,
+    maxAge: SESSION_MAX_AGE_SECONDS,
   }, cookieOptions);
 }
 
@@ -55,7 +57,7 @@ export async function restoreApiCookie() {
     secure: API_URL.startsWith("https://"),
     httpOnly: true,
     sameSite: API_URL.startsWith("https://") ? "none" : "lax",
-    maxAge: 7 * 24 * 60 * 60,
+    maxAge: SESSION_MAX_AGE_SECONDS,
   }, cookieOptions);
   return token;
 }
@@ -89,10 +91,40 @@ export async function request<T>(path: string, options: RequestInit = {}, cookie
   try { data = text ? JSON.parse(text) : null; } catch { data = text || null; }
   await persistCookieFromHeader(response.headers.get("set-cookie"));
   if (!response.ok) {
+    if (isSessionRejection({ path, status: response.status, sentSession: Boolean(cookie ?? activeApiCookie) })) reportSessionRejected();
     const message = typeof data?.error === "string" ? data.error : `Request failed (${response.status})`;
-    throw new ApiError(message, response.status, typeof data?.code === "string" ? data.code : undefined);
+    const code = typeof data?.code === "string" ? data.code : isMissingRoute(response.status, data) ? "route_missing" : undefined;
+    throw new ApiError(message, response.status, code);
   }
   return data as T;
+}
+
+/** Authenticated binary download (Sophia's generated media). Bytes stay on the device. */
+/** Headers for authenticated media loads (expo-image / expo-video sources). */
+export function authHeaders(cookie?: string | null): Record<string, string> {
+  const session = cookie ?? activeApiCookie;
+  return { Origin: REQUEST_ORIGIN, ...(session ? { Cookie: `${COOKIE_NAME}=${session}` } : {}) };
+}
+
+export async function requestBytes(path: string, cookie?: string | null): Promise<{ bytes: Uint8Array; mime: string }> {
+  let response: Response;
+  try {
+    response = await fetch(`${API_URL}${path}`, {
+      headers: {
+        Origin: REQUEST_ORIGIN,
+        ...((cookie ?? activeApiCookie) ? { Cookie: `${COOKIE_NAME}=${cookie ?? activeApiCookie}` } : {}),
+      },
+    });
+  } catch {
+    throw new ApiError(`Can’t reach Sophia at ${new URL(API_URL).host}. Check your connection and try again.`, 0);
+  }
+  if (!response.ok) {
+    let message = `Download failed (${response.status})`;
+    try { const data = await response.json() as { error?: string }; if (data?.error) message = data.error; } catch { /* keep */ }
+    throw new ApiError(message, response.status);
+  }
+  const bytes = new Uint8Array(await response.arrayBuffer());
+  return { bytes, mime: response.headers.get("content-type")?.split(";")[0]?.trim() || "application/octet-stream" };
 }
 
 export type User = {
@@ -100,15 +132,12 @@ export type User = {
   username: string;
   displayName: string | null;
   avatarUrl: string | null;
-  avatarConfig?: unknown;
-  greetingText?: string | null;
-  greetingAnimation?: string | null;
 };
 export type TotpSetup = { setupRequired: true; setupToken: string; secret: string; otpauthUrl: string };
 export type SessionUser = User & { vaultVersion: number; interests: string[] };
 export type Conversation = {
   id: string; type: "DIRECT" | "GROUP"; title?: string | null; createdAt?: string; memberUserIds?: string[];
-  members?: { userId: string; username: string; displayName: string | null; avatarUrl?: string | null; avatarConfig?: unknown; greetingText?: string | null; greetingAnimation?: string | null; role: "ADMIN" | "MEMBER"; readCursor?: { blobId: string; createdAt: string } | null }[];
+  members?: { userId: string; username: string; displayName: string | null; avatarUrl?: string | null; role: "ADMIN" | "MEMBER"; readCursor?: { blobId: string; createdAt: string } | null }[];
   updatedAt: string; peer: User | null; lastMessageAt: string | null; unreadCount?: number;
 };
 export type Task = {
@@ -145,8 +174,6 @@ export const api = {
   confirmTotp: (body: { setupToken: string; code: string }) =>
     request<{ user: User; recoveryCodes: string[] }>("/auth/totp/confirm", { method: "POST", body: JSON.stringify(body) }),
   me: (cookie: string) => request<{ user: SessionUser; devices: { id: string; deviceName: string }[] }>("/me", {}, cookie),
-  updateAvatar: (cookie: string, body: { avatarConfig: unknown; greetingText: string | null; greetingAnimation: string | null }) =>
-    request<{ user: User }>("/me/avatar", { method: "PATCH", body: JSON.stringify(body) }, cookie),
   logout: (cookie: string) => request("/auth/logout", { method: "POST" }, cookie),
   conversations: (cookie: string) => request<{ conversations: Conversation[] }>("/conversations", {}, cookie),
   lookupPeople: (cookie: string, query: string) => request<{ users: User[] }>(`/users/lookup?q=${encodeURIComponent(query)}`, {}, cookie),
@@ -203,6 +230,7 @@ export const api = {
     }>(`/conversations/${encodeURIComponent(conversationId)}/media`, {
       method: "POST",
       body: JSON.stringify({ byteSize, kind }),
+      headers: { "X-Sophia-Client": "native-mobile" },
     }),
   mediaDownload: async (conversationId: string, mediaId: string) => {
     const result = await request<{ downloadUrl: string }>(
@@ -260,6 +288,8 @@ export const api = {
     request<{ app: { wallpaperOnly: boolean; theme: Record<string, unknown> } | null; chats: { conversationId: string; wallpaperOnly: boolean; theme: Record<string, unknown> }[] }>("/themes/applied", {}, cookie),
   applyTheme: (body: { themeId: string; scope: "app" | "chat"; conversationId?: string; wallpaperOnly?: boolean }, cookie?: string | null) =>
     request<{ ok: true }>("/themes/applied", { method: "PUT", body: JSON.stringify(body) }, cookie),
+  clearAppliedTheme: (body: { scope: "app" | "chat"; conversationId?: string }, cookie?: string | null) =>
+    request<{ ok: true }>("/themes/applied", { method: "DELETE", body: JSON.stringify(body) }, cookie),
   notificationSettings: (cookie?: string | null) =>
     request<{ hidePreviews: boolean; badgeCount: number }>("/notifications/settings", {}, cookie),
   saveNotificationSettings: (hidePreviews: boolean, cookie?: string | null) =>
@@ -276,6 +306,33 @@ export const api = {
     request<{ muted: boolean }>(`/notifications/mutes/${conversationId}`, { method: "PUT", body: JSON.stringify({ muted, mutedUntil: null }) }, cookie),
   callInvite: (callId: string, cookie?: string | null) =>
     request<{ invite: { callId: string; conversationId: string; senderId: string; mode: "audio" | "video"; scope: "direct" | "group"; offer?: { type: "offer"; sdp: string } } }>(`/calls/${callId}/invite`, {}, cookie),
+  avatarTurn: (cookie: string, text: string) =>
+    request<AvatarTurnResponse>("/sophia/avatar/turn", { method: "POST", body: JSON.stringify({ text }) }, cookie),
+  sophiaMemory: (cookie: string) => request<{ memories: SophiaMemoryItem[] }>("/sophia/memory", {}, cookie),
+  deleteSophiaMemory: (cookie: string, id?: string) =>
+    request<{ deleted: number }>(id ? `/sophia/memory/${encodeURIComponent(id)}` : "/sophia/memory", { method: "DELETE" }, cookie),
+};
+
+export type SophiaMemoryItem = {
+  id: string;
+  kind: "fact" | "preference" | "tone" | "interest";
+  text: string;
+  createdAt: string;
+};
+
+export type AvatarTurnResponse = {
+  reply: string;
+  actions: unknown[];
+  tools: unknown[];
+  /** Timed gesture track and camera cues (newer servers); parsed by sophia-performance.ts. */
+  performance?: unknown;
+  mode: "model" | "rules";
+  reason: "consent" | "unconfigured" | "model_error" | null;
+  /** Why the model did not answer, when it did not. */
+  failure?: { code: string; message: string } | null;
+  /** False when the memory tables are missing on the server. Sophia still answers. */
+  memoryAvailable?: boolean;
+  learned: number;
 };
 
 export function wsUrl() {

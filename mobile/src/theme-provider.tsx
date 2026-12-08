@@ -4,6 +4,8 @@ import { api } from "./api";
 import { publishGeneratedTheme } from "./generated-theme-store";
 import { parseGeneratedTheme, type GeneratedTheme, type ThemeWallpaper } from "../../frontend/lib/themes/tokens";
 import { bubbleColors } from "./theme-surface";
+import { useChromeTheme } from "./theme";
+import { chromeScheme } from "./theme-preference";
 
 type ChatTheme = { conversationId: string; wallpaperOnly: boolean; theme: GeneratedTheme };
 
@@ -26,7 +28,11 @@ const ThemeContext = createContext<ThemeValue>({
 });
 
 export function MobileThemeProvider({ cookie, children }: { cookie: string | null; children: React.ReactNode }) {
-  const scheme: "light" | "dark" = useColorScheme() === "dark" ? "dark" : "light";
+  // One scheme for the whole app. The chat screen used the system scheme while rows,
+  // composer and header used the chrome preference (floating = dark), so a light theme
+  // background got dark rows painted across it: the black bands behind messages.
+  const system: "light" | "dark" = useColorScheme() === "dark" ? "dark" : "light";
+  const scheme = chromeScheme(useChromeTheme(), system);
   const [appTheme, setAppTheme] = useState<GeneratedTheme | null>(null);
   const [appWallpaperOnly, setAppWallpaperOnly] = useState(false);
   const [chats, setChats] = useState<ChatTheme[]>([]);

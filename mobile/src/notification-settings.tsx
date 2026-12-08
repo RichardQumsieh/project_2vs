@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { Switch, Text, TextInput, View } from "react-native";
+import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
 import { api } from "./api";
 import { sophiaCall } from "./call-native";
 import { registerPushToken } from "./push-registration";
@@ -22,7 +23,7 @@ export function NotificationSettings({ cookie }: { cookie: string }) {
     void sophiaCall()?.canUseFullScreenIntent().then(setFullScreen).catch(() => setFullScreen(null));
   }, [cookie]);
 
-  return <View style={{ padding: 16, gap: 12 }}>
+  return <KeyboardAwareScrollView bottomOffset={24} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, gap: 12 }}>
     <Text style={{ fontSize: 22 }}>Notifications</Text>
     <Text>Sophia alerts you when a message or call arrives. The server sends a conversation id and a sender id, never the message text. A preview is shown only on this device when you allow it and the chat is already unlocked.</Text>
     <Text>Incoming calls use a full-screen Android alert with a ringtone, even on the lock screen. Sophia does not ask to draw over other apps.</Text>
@@ -46,5 +47,5 @@ export function NotificationSettings({ cookie }: { cookie: string }) {
     <ActionButton title="Mute chat" secondary onPress={() => void api.setConversationMute(conversationId.trim(), true, cookie).then(() => setNotice("Muted.")).catch((cause) => setError(message(cause)))} />
     {!!error && <Notice text={error} />}
     {!!notice && <Notice text={notice} tone="success" />}
-  </View>;
+  </KeyboardAwareScrollView>;
 }

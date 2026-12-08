@@ -1,0 +1,142 @@
+/** Client for Sophia's agent chat, studio scene and generated media. */
+
+import type { StudioScene } from "../../frontend/lib/sophia/studio-scene";
+import { request, requestBytes } from "./api";
+
+export type SophiaAppState = {
+  themeName?: string | null;
+  scheme?: "light" | "dark" | null;
+  sceneLabel?: string | null;
+  openChat?: { id: string; name: string } | null;
+  miniWindow?: "open" | "minimised" | "closed" | null;
+  autoSend?: boolean | null;
+  voiceMuted?: boolean | null;
+  avatarAutomatic?: boolean | null;
+  locale?: string | null;
+  localTime?: string | null;
+  lastMediaId?: string | null;
+  timeZone?: string | null;
+  connectedApps?: string[] | null;
+  deviceCalendar?: boolean | null;
+};
+
+export type ClientToolName =
+  | "list_chats" | "open_chat" | "close_chat" | "read_chat" | "draft_message"
+  | "send_message" | "send_media" | "wait_for_media" | "change_setting" | "start_call"
+  | "open_link" | "open_app" | "send_email" | "list_events" | "find_free_time" | "create_event" | "update_event";
+
+export type PendingClientCall = { id: string; name: ClientToolName; args: Record<string, unknown> };
+
+export type SophiaMedia = {
+  id: string;
+  kind: "image" | "video";
+  status: "pending" | "ready" | "failed";
+  progress: number;
+  prompt: string;
+  mime: string | null;
+  bytes: number | null;
+  durationSeconds: number | null;
+  error: string | null;
+  saved: boolean;
+  sendable: boolean;
+  fileUrl: string | null;
+  expiresAt: string;
+  createdAt: string;
+};
+
+export type ClientEffect =
+  | { type: "theme"; themeId: string; name: string; source: string }
+  | { type: "scene"; scene: StudioScene }
+  | { type: "media"; media: SophiaMedia }
+  | { type: "memory"; kind: string; text: string }
+  | { type: "results"; results: SearchResults };
+
+export type SearchResultItem = {
+  title: string;
+  url: string;
+  source: string;
+  publishedAt: string | null;
+  snippet: string;
+  author?: string | null;
+  handle?: string | null;
+  metrics?: { likes?: number; reposts?: number; replies?: number; views?: number } | null;
+};
+
+export type SearchResults = {
+  kind: "web" | "news" | "x" | "page";
+  query: string;
+  provider: string;
+  items: SearchResultItem[];
+  summary: string | null;
+  approximateMetrics: boolean;
+  note?: string;
+};
+
+export type ConnectionProvider = {
+  id: "google" | "microsoft";
+  label: string;
+  configured: boolean;
+  connected: boolean;
+  status: string | null;
+  email: string | null;
+  scopes: string[];
+  connectedAt: string | null;
+};
+
+export type CalendarEvent = { id: string; provider: string; title: string; start: string; end: string; allDay: boolean; location: string | null; attendees: string[]; link: string | null };
+
+export type EventPayload = { title?: string; start?: string; end?: string; timeZone?: string; location?: string; description?: string; attendees?: string[]; allDay?: boolean; provider?: "google" | "microsoft" };
+export type EmailPayload = { to: string[]; cc?: string[]; subject: string; body: string; replyToId?: string; provider?: "google" | "microsoft" };
+
+export type ToolEvent = { id: string; tool: string; ok: boolean; summary: string };
+
+export type AgentTurnResponse = {
+  conversationId: string;
+  title: string;
+  status: "final" | "awaiting_client";
+  reply: string | null;
+  actions: unknown[];
+  performance?: unknown;
+  pending: PendingClientCall[];
+  effects: ClientEffect[];
+  events: ToolEvent[];
+  mode: "model" | "rules";
+  reason: "consent" | "unconfigured" | "model_error" | null;
+  failure?: { code: string; message: string } | null;
+  memoryAvailable?: boolean;
+  learned: number;
+};
+
+export type ClientToolResult = { id: string; ok: boolean; summary: string; error?: string; data?: unknown };
+
+export type SophiaConversationSummary = { id: string; title: string; createdAt: string; updatedAt: string; messageCount: number };
+export type SophiaHistoryLine = { seq: number; role: "user" | "sophia" | "tool"; text: string; tool?: string; ok?: boolean };
+
+export const sophiaAgentApi = {
+  turn: (cookie: string, body: { conversationId?: string; text: string; appState: SophiaAppState }) =>
+    request<AgentTurnResponse>("/sophia/chat/turn", { method: "POST", body: JSON.stringify(body) }, cookie),
+  toolResults: (cookie: string, body: { conversationId: string; appState: SophiaAppState; results: ClientToolResult[] }) =>
+    request<AgentTurnResponse>("/sophia/chat/tool-results", { method: "POST", body: JSON.stringify(body) }, cookie),
+  conversations: (cookie: string) => request<{ conversations: SophiaConversationSummary[] }>("/sophia/conversations", {}, cookie),
+  newConversation: (cookie: string) => request<SophiaConversationSummary>("/sophia/conversations", { method: "POST", body: "{}" }, cookie),
+  history: (cookie: string, id: string) =>
+    request<{ conversation: SophiaConversationSummary; messages: SophiaHistoryLine[]; pending: { id: string; name: string }[] }>(`/sophia/conversations/${id}/messages`, {}, cookie),
+  rename: (cookie: string, id: string, title: string) =>
+    request<{ ok: true; title: string }>(`/sophia/conversations/${id}`, { method: "PATCH", body: JSON.stringify({ title }) }, cookie),
+  remove: (cookie: string, id: string) => request<{ deleted: number }>(`/sophia/conversations/${id}`, { method: "DELETE" }, cookie),
+  studio: (cookie: string) => request<{ scene: StudioScene }>("/sophia/studio", {}, cookie),
+  saveStudio: (cookie: string, scene: StudioScene) => request<{ scene: StudioScene }>("/sophia/studio", { method: "PUT", body: JSON.stringify({ scene }) }, cookie),
+  media: (cookie: string) => request<{ media: SophiaMedia[]; enabled: boolean }>("/sophia/media", {}, cookie),
+  mediaItem: (cookie: string, id: string) => request<{ media: SophiaMedia }>(`/sophia/media/${id}`, {}, cookie),
+  saveMedia: (cookie: string, id: string, saved: boolean) => request<{ media: SophiaMedia }>(`/sophia/media/${id}/save`, { method: "POST", body: JSON.stringify({ saved }) }, cookie),
+  deleteMedia: (cookie: string, id: string) => request<{ deleted: number }>(`/sophia/media/${id}`, { method: "DELETE" }, cookie),
+  mediaBytes: (cookie: string, id: string) => requestBytes(`/sophia/media/${id}/file`, cookie),
+  connections: (cookie: string) => request<{ enabled: boolean; providers: ConnectionProvider[] }>("/sophia/connections", {}, cookie),
+  startConnection: (cookie: string, provider: string) => request<{ url: string; returnUrl: string }>(`/sophia/connections/${provider}/start`, { method: "POST", body: "{}" }, cookie),
+  disconnect: (cookie: string, provider: string) => request<{ removed: boolean; revoked: boolean }>(`/sophia/connections/${provider}`, { method: "DELETE" }, cookie),
+  events: (cookie: string, from: string, to: string) =>
+    request<{ accounts: string[]; events: CalendarEvent[]; errors: Array<{ provider: string; error: string }> }>(`/sophia/connections/calendar/events?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`, {}, cookie),
+  createEvent: (cookie: string, body: EventPayload) => request<{ event: CalendarEvent }>("/sophia/connections/calendar/events", { method: "POST", body: JSON.stringify(body) }, cookie),
+  updateEvent: (cookie: string, id: string, body: EventPayload) => request<{ event: CalendarEvent }>(`/sophia/connections/calendar/events/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify(body) }, cookie),
+  sendEmail: (cookie: string, body: EmailPayload) => request<{ sent: true; provider: string; id: string | null }>("/sophia/connections/mail/send", { method: "POST", body: JSON.stringify(body) }, cookie),
+};

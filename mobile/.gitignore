@@ -2,3 +2,6 @@
 .expo-chat-export/
 web-build/
 eas-build/
+google-services.json
+GoogleService-Info.plist
+Meshy_AI_RiggedGameCharacter_20261203_animated_mixamo/

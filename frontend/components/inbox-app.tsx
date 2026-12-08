@@ -8,7 +8,6 @@ import { useParams, useRouter } from "next/navigation";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useForm, useWatch } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { ChatPresence } from "@/components/avatar/chat-presence";
 import { PersonAvatar } from "@/components/avatar/person-avatar";
 import { ExperimentalBadge } from "@/components/experimental-badge";
 import { outgoingTextDestination } from "@/lib/ai/chat-route";
@@ -17,7 +16,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { GroupThread, GroupUnavailable, NewGroupForm } from "@/components/group-thread";
 import { groupE2eeEnabled } from "@/lib/group-e2ee-flag";
-import { api } from "@/lib/api";
+import { api, ApiError } from "@/lib/api";
+import { loadWebAppLock } from "@/lib/app-lock-policy";
 import { useChatWallpaper } from "@/components/generated-theme-provider";
 import { forgetWebPushToken, storedWebPushToken } from "@/lib/notifications/web-push";
 import { BidiText, LtrIsolate } from "@/lib/i18n/bidi";
@@ -31,13 +31,13 @@ import {
   currentUserId,
   applyRemoteMessageDeletion,
   encryptOutgoing,
-  forgetRememberedDevice,
   getPendingArchiveRecoveryCode,
   getRecoveryBackupError,
   ingestWireMessages,
   isUnlocked,
   lockDevice,
   restoreRememberedDevice,
+  wipeRememberedDevices,
   syncConversationRecoveryHistory,
   syncConversationMessageDeletions,
   syncCurrentDeviceRecovery,
@@ -106,6 +106,7 @@ import {
   InboxComposeLetter,
 } from "@/components/inbox-activity-panel";
 import { SophiaCommandHints } from "@/components/sophia-command-hints";
+import { LinkPreviewChrome } from "@/components/link-preview-chrome";
 import { ThreadMessageList } from "@/components/thread-message-list";
 import { emailApiPayload, type InboxActivityView } from "@/lib/inbox-activity";
 import { inboxHubHref, type InboxHub } from "@/lib/inbox-hub";
@@ -376,15 +377,21 @@ export function InboxShell({
     enabled: Boolean(me.data) && unlocked && identityMatchesAccount,
   });
 
+  // Only a rejected session (401/403: signed out elsewhere or revoked by the server) ends the
+  // stay-unlocked state. A network or server hiccup keeps the user signed in and unlocked.
+  const sessionRejected =
+    me.error instanceof ApiError && (me.error.status === 401 || me.error.status === 403);
   useEffect(() => {
-    if (me.isError) {
-      void lockDevice().finally(() => {
-        setUnlockedUserId(null);
-        queryClient.clear();
-        router.replace("/login");
-      });
+    if (sessionRejected) {
+      void wipeRememberedDevices()
+        .catch(() => undefined)
+        .finally(() => {
+          setUnlockedUserId(null);
+          queryClient.clear();
+          router.replace("/login");
+        });
     }
-  }, [me.isError, queryClient, router]);
+  }, [sessionRejected, queryClient, router]);
 
   useEffect(() => {
     if (
@@ -396,6 +403,7 @@ export function InboxShell({
     }
 
     let cancelled = false;
+    loadWebAppLock();
     void restoreRememberedDevice(me.data)
       .then((restored) => {
         if (restored && !cancelled) {
@@ -434,7 +442,7 @@ export function InboxShell({
     let localForgetError: string | null = null;
     if (me.data?.user.id) {
       try {
-        await forgetRememberedDevice(me.data.user.id);
+        await wipeRememberedDevices();
       } catch {
         localForgetError =
           "Could not remove the saved local unlock key. Clear this browser's site data if you are giving the device away.";
@@ -481,6 +489,18 @@ export function InboxShell({
             : "Could not back up this device's encrypted message history.",
         );
       });
+  }
+
+  if (me.isError && !sessionRejected) {
+    return (
+      <main className="flex min-h-screen flex-col items-center justify-center gap-3 px-6 text-center">
+        <h1 className="text-xl font-semibold">{t("inbox.offlineTitle")}</h1>
+        <p className="text-sm text-white/50">{t("inbox.offlineBody")}</p>
+        <Button type="button" onClick={() => void me.refetch()}>
+          {t("inbox.retry")}
+        </Button>
+      </main>
+    );
   }
 
   if (me.isLoading) {
@@ -3543,15 +3563,7 @@ function ThreadConversation({
           >
             <ArrowLeft aria-hidden="true" className="size-4 rtl-flip" />
           </Button>
-          {conversation.peer && conversation.lastMessageAt ? (
-            <ChatPresence
-              person={conversation.peer}
-              contactId={conversation.peer.id}
-              conversationId={conversation.id}
-              isNew={false}
-              size={40}
-            />
-          ) : conversation.peer ? (
+          {conversation.peer ? (
             <PersonAvatar person={conversation.peer} size={40} />
           ) : null}
           <div className="min-w-0">
@@ -3968,6 +3980,14 @@ function ThreadConversation({
                   </div>
                 ) : null}
                 <SophiaApproveSuccess message={approveFlash} />
+                {(() => {
+                  const sourceItems = companionTurns
+                    .flatMap((turn) => turn.sources ?? [])
+                    .filter((source, index, all) => all.findIndex((item) => item.url === source.url) === index)
+                    .slice(0, 8)
+                    .map((source) => ({ url: source.url, title: source.title, kind: "web" as const }));
+                  return sourceItems.length ? <LinkPreviewChrome items={sourceItems} /> : null;
+                })()}
                 {companionTurns.map((turn) => (
                   <article
                     key={turn.id}
@@ -3986,27 +4006,6 @@ function ThreadConversation({
                           ? "Thinking…"
                           : "Response stopped.")}
                     </p>
-                    {turn.sources?.length ? (
-                      <div className="mt-3 border-t border-white/10 pt-2">
-                        <p className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-white/45">
-                          Web sources
-                        </p>
-                        <ol className="list-inside list-decimal space-y-1">
-                          {turn.sources.map((source, index) => (
-                            <li key={source.url} className="text-xs text-white/60">
-                              <a
-                                href={source.url}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="underline underline-offset-2 hover:text-white"
-                              >
-                                [{index + 1}] {source.title}
-                              </a>
-                            </li>
-                          ))}
-                        </ol>
-                      </div>
-                    ) : null}
                     {turn.role === "assistant" && turn.content ? (
                       <div className="mt-2 flex flex-wrap gap-2">
                         <button
@@ -4380,17 +4379,6 @@ function ThreadConversation({
           <p className="py-2 text-center text-xs text-white/30">
             Beginning of conversation
           </p>
-        ) : null}
-        {conversation.peer && !conversation.lastMessageAt ? (
-          <div className="flex justify-center py-8">
-            <ChatPresence
-              person={conversation.peer}
-              contactId={conversation.peer.id}
-              conversationId={conversation.id}
-              isNew
-              size={148}
-            />
-          </div>
         ) : null}
         {activitySheet ? null : (
           <ThreadMessageList

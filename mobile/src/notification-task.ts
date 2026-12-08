@@ -18,16 +18,18 @@ export function setNotificationPrivacy(next: { hidePreviews?: boolean; openConve
 Notifications.setNotificationHandler({
   handleNotification: async (notification) => {
     const data = notification.request.content.data as { conversationId?: string; senderId?: string; kind?: string };
+    const isCall = data.kind === "call";
+    // Messages and AI replies use the same E2EE-safe payload; only calls go full-screen.
     const copy = notificationCopy({
       hidePreviews,
       senderName: data.senderId ? senderNames[data.senderId] : null,
       conversationOpen: Boolean(data.conversationId && data.conversationId === openConversationId),
     });
     return {
-      shouldShowBanner: copy.show && data.kind !== "call",
-      shouldShowList: copy.show && data.kind !== "call",
-      shouldPlaySound: copy.show,
-      shouldSetBadge: data.kind !== "call",
+      shouldShowBanner: copy.show && !isCall,
+      shouldShowList: copy.show && !isCall,
+      shouldPlaySound: copy.show || isCall,
+      shouldSetBadge: !isCall,
     };
   },
 });

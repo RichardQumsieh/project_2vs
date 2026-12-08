@@ -1,0 +1,1333 @@
+import { Ionicons } from "@expo/vector-icons";
+import { BlurView } from "expo-blur";
+import * as Haptics from "expo-haptics";
+import * as WebBrowser from "expo-web-browser";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import {
+  AccessibilityInfo,
+  AppState,
+  type LayoutChangeEvent,
+  Linking,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Switch,
+  Text,
+  TextInput,
+  View,
+  useWindowDimensions,
+} from "react-native";
+import { useKeyboardState } from "react-native-keyboard-controller";
+import Animated, {
+  Easing as MotionEasing,
+  Keyframe,
+  ReduceMotion,
+  useAnimatedStyle,
+  useSharedValue,
+  withDelay,
+  withSequence,
+  withSpring,
+  withTiming,
+} from "react-native-reanimated";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { messagePreviewText } from "../../frontend/lib/chat-payload";
+import { memberLabel } from "../../frontend/lib/group-presentation";
+import { conversationPlaintext, isUnlocked } from "../../frontend/lib/session";
+import { normalizeScene, SCENE_PRESETS, type StudioScene } from "../../frontend/lib/sophia/studio-scene";
+import { api, type Conversation } from "./api";
+import { directiveFromSentiment, parseSophiaActions, type SophiaActionDirective } from "./avatar-motion";
+import { avatarChromeFrame } from "./avatar-tools";
+import { avatarRoomFrame, type AvatarFrame } from "./avatar-framing";
+import { useCallControls } from "./call-session";
+import type { CameraShot } from "./camera-director";
+import { withAlpha } from "./color";
+import { MiniChatWindow, type MiniWindowState } from "./mini-chat-window";
+import { prepareNativeChatMediaPlaintext } from "./prepare-chat-media";
+import { RevealText } from "./reveal-text";
+import { ScenePanel } from "./scene-panel";
+import {
+  sophiaAgentApi,
+  type AgentTurnResponse,
+  type ClientEffect,
+  type PendingClientCall,
+  type SophiaAppState,
+  type SophiaConversationSummary,
+  type SophiaMedia,
+  type ToolEvent,
+} from "./sophia-agent-api";
+import { buildToolHandlers, driveTurn, runClientTools, type ToolDeps } from "./sophia-agent-tools";
+import { DraftCard, MediaCard, SearchResultCards } from "./sophia-cards";
+import { createDeviceEvent, deviceCalendarEnabled, listDeviceEvents, updateDeviceEvent } from "./device-calendar";
+import type { SearchResults } from "./sophia-agent-api";
+import { chatLabel, ConfirmGate, type ConfirmRequest, type ReadableMessage } from "./sophia-client-tools";
+import type { SophiaConductor } from "./sophia-conductor";
+import { friendlyCodeMessage, friendlySophiaError, isRouteMissing, SERVER_OUT_OF_DATE } from "./sophia-errors";
+import { SophiaHistoryDrawer } from "./sophia-history-drawer";
+import { parsePerformance, type CameraCue, type GestureCue } from "./sophia-performance";
+import { encodeGeneratedMedia } from "./sophia-send-media";
+import { loadAutoSend, loadVoiceMuted, saveAutoSend, saveVoiceMuted, SOPHIA_RATE, speechEngine } from "./sophia-voice";
+import { useColors, type Palette } from "./theme";
+import { useMobileTheme } from "./theme-provider";
+import { threadHandle, waitForThread } from "./thread-bridge";
+
+type Line = { id: string; role: "user" | "sophia" | "event"; text: string; performanceId?: number; ok?: boolean };
+type MiniChat = { conversation: Conversation; state: MiniWindowState };
+type ChatDraft = { conversation: Conversation; text: string };
+
+const MAX_LINES = 40;
+const CHAT_CACHE_MS = 30_000;
+const MEDIA_POLL_MS = 2500;
+const MEDIA_WAIT_MS = 6 * 60_000;
+
+/** Her replies zoom up into place; yours swipe in from the composer side. */
+const SOPHIA_ENTER = new Keyframe({
+  0: { opacity: 0, transform: [{ translateY: 10 }, { scale: 0.92 }] },
+  100: { opacity: 1, transform: [{ translateY: 0 }, { scale: 1 }], easing: MotionEasing.out(MotionEasing.cubic) },
+}).duration(360).reduceMotion(ReduceMotion.System);
+const USER_ENTER = new Keyframe({
+  0: { opacity: 0, transform: [{ translateX: 40 }] },
+  100: { opacity: 1, transform: [{ translateX: 0 }], easing: MotionEasing.out(MotionEasing.exp) },
+}).duration(300).reduceMotion(ReduceMotion.System);
+
+const CHIPS: Array<{ label: string; icon: keyof typeof Ionicons.glyphMap; directive: SophiaActionDirective }> = [
+  { label: "Wave", icon: "hand-left-outline", directive: directiveFromSentiment("wave hello") },
+  { label: "Dance", icon: "musical-notes-outline", directive: directiveFromSentiment("dance") },
+  { label: "Listen", icon: "ear-outline", directive: directiveFromSentiment("yes, I'm listening") },
+];
+
+const WORKING: Record<string, string> = {
+  list_chats: "Looking through your chats…",
+  open_chat: "Opening the chat…",
+  close_chat: "Closing the chat…",
+  read_chat: "Reading the chat on your phone…",
+  draft_message: "Writing a draft…",
+  send_message: "Sending…",
+  send_media: "Encrypting and sending…",
+  wait_for_media: "Rendering your media…",
+  change_setting: "Changing that setting…",
+  start_call: "Getting the call ready…",
+  open_link: "Opening the page…",
+  open_app: "Opening the app…",
+  send_email: "Getting the email ready…",
+  list_events: "Checking your calendar…",
+  find_free_time: "Finding a free slot…",
+  create_event: "Adding it to your calendar…",
+  update_event: "Updating the event…",
+};
+
+const tap = () => void Haptics.selectionAsync().catch(() => undefined);
+const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+function historyToLines(messages: Array<{ seq: number; role: "user" | "sophia" | "tool"; text: string; ok?: boolean }>): Line[] {
+  return messages
+    .filter((message) => message.text.trim())
+    .map((message) => ({
+      id: `h-${message.seq}`,
+      role: message.role === "tool" ? "event" as const : message.role,
+      text: message.text,
+      ...(message.role === "tool" ? { ok: message.ok !== false } : {}),
+    }))
+    .slice(-MAX_LINES);
+}
+
+export function AvatarRoom({
+  onFrame,
+  cookie,
+  automatic,
+  onAutomaticChange,
+  onDirectives,
+  onExit,
+  conductor,
+  scene,
+  onSceneChange,
+  onOpenConnectedApps,
+}: {
+  /** Opens Settings > Connected apps (after a not-connected tool result). */
+  onOpenConnectedApps?: () => void;
+  /** Reports the band left for her face between the top bar and the panel. */
+  onFrame?: (frame: AvatarFrame) => void;
+  cookie: string;
+  automatic: boolean;
+  onAutomaticChange: (enabled: boolean) => void;
+  onDirectives: (directives: SophiaActionDirective[]) => void;
+  /** Shared with the 3D stage: voice, word timing, gesture track and camera cues. */
+  conductor: SophiaConductor;
+  /** Kept for callers; chats now open in the floating mini window instead. */
+  onOpenChat?: (conversation: Conversation) => void;
+  onExit: () => void;
+  /** Live 3D scene around her; null is the bare studio. */
+  scene: StudioScene | null;
+  onSceneChange: (scene: StudioScene | null) => void;
+}) {
+  const insets = useSafeAreaInsets();
+  const { width, height } = useWindowDimensions();
+  const calls = useCallControls();
+  const themes = useMobileTheme();
+  const colors = useColors();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
+  const keyboardHeight = useKeyboardState((state) => state.height);
+  const messagesRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
+  const [draft, setDraft] = useState("");
+  const [lines, setLines] = useState<Line[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [working, setWorking] = useState("");
+  const [notice, setNotice] = useState("");
+  const [offerCloud, setOfferCloud] = useState(false);
+  const [muted, setMuted] = useState(false);
+  const mutedRef = useRef(false);
+  const [autoSend, setAutoSend] = useState(false);
+  const autoSendRef = useRef(false);
+  const [reduceMotion, setReduceMotion] = useState(false);
+  const [speaking, setSpeaking] = useState(false);
+  const [sceneEditing, setSceneEditing] = useState<StudioScene | null>(null);
+  const [sophiaFocused, setSophiaFocused] = useState(false);
+  const [panelHeight, setPanelHeight] = useState(0);
+  // Persistent conversation with Sophia (resumable from the drawer).
+  const [conversationId, setConversationId] = useState<string | null>(null);
+  const conversationRef = useRef<string | null>(null);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [history, setHistory] = useState<SophiaConversationSummary[]>([]);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyError, setHistoryError] = useState("");
+  // Mini chat window, confirm gate, drafts and generated media.
+  const [mini, setMini] = useState<MiniChat | null>(null);
+  const miniRef = useRef<MiniChat | null>(null);
+  const gate = useRef(new ConfirmGate()).current;
+  const [results, setResults] = useState<SearchResults | null>(null);
+  const [suggestConnect, setSuggestConnect] = useState(false);
+  const connectedRef = useRef<string[]>([]);
+  const deviceCalendarRef = useRef(false);
+  useEffect(() => {
+    let live = true;
+    void sophiaAgentApi.connections(cookie)
+      .then((info) => { if (live) connectedRef.current = info.providers.filter((provider) => provider.connected && provider.status === "connected").map((provider) => provider.id); })
+      .catch(() => undefined);
+    void deviceCalendarEnabled().then((on) => { if (live) deviceCalendarRef.current = on; });
+    return () => { live = false; };
+  }, [cookie]);
+  const [confirm, setConfirm] = useState<ConfirmRequest | null>(null);
+  const [chatDraft, setChatDraft] = useState<ChatDraft | null>(null);
+  const [draftBusy, setDraftBusy] = useState(false);
+  const [media, setMedia] = useState<Record<string, SophiaMedia>>({});
+  const mediaRef = useRef<Record<string, SophiaMedia>>({});
+  const [activeMediaId, setActiveMediaId] = useState<string | null>(null);
+  const activeMediaRef = useRef<string | null>(null);
+  const [mediaSending, setMediaSending] = useState(false);
+  const [pickingChat, setPickingChat] = useState<Conversation[] | null>(null);
+  const polls = useRef(new Map<string, Promise<SophiaMedia>>());
+  const seenEvents = useRef(new Set<string>());
+  const chatCache = useRef<{ at: number; chats: Conversation[] } | null>(null);
+  const turnToken = useRef(0);
+  const alive = useRef(true);
+  // Long turns outlive renders: read live values through refs.
+  const sceneRef = useRef(scene);
+  sceneRef.current = scene;
+  const automaticRef = useRef(automatic);
+  automaticRef.current = automatic;
+  const panelX = useSharedValue(0);
+  const panelMotion = useAnimatedStyle(() => ({ transform: [{ translateX: panelX.value }] }));
+
+  useEffect(() => {
+    alive.current = true;
+    let live = true;
+    void loadVoiceMuted().then((value) => {
+      if (!live) return;
+      mutedRef.current = value;
+      setMuted(value);
+    });
+    void loadAutoSend().then((value) => {
+      if (!live) return;
+      autoSendRef.current = value;
+      setAutoSend(value);
+    });
+    void AccessibilityInfo.isReduceMotionEnabled().then((value) => {
+      if (!live) return;
+      setReduceMotion(value);
+      conductor.reduceMotion = value;
+    }).catch(() => undefined);
+    const motion = AccessibilityInfo.addEventListener("reduceMotionChanged", (value) => {
+      setReduceMotion(value);
+      conductor.reduceMotion = value;
+    });
+    const app = AppState.addEventListener("change", (state) => {
+      if (state !== "active") interrupt();
+    });
+    const unsubscribe = gate.subscribe(setConfirm);
+    return () => {
+      live = false;
+      alive.current = false;
+      turnToken.current += 1;
+      motion.remove();
+      app.remove();
+      unsubscribe();
+      // Leaving the room: nothing waits on a tap that can no longer happen.
+      gate.answer(false);
+      speechEngine().stop();
+      conductor.stop();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [conductor]);
+
+  // Her saved studio scene follows the account across phones.
+  useEffect(() => {
+    let live = true;
+    void sophiaAgentApi.studio(cookie).then((result) => {
+      if (live) onSceneChange(normalizeScene(result.scene));
+    }).catch(() => undefined);
+    return () => { live = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cookie]);
+
+  // The send button turns into a stop button while she talks.
+  useEffect(() => {
+    if (!speaking) return;
+    const timer = setInterval(() => {
+      if (!conductor.isSpeaking(performance.now())) setSpeaking(false);
+    }, 250);
+    return () => clearInterval(timer);
+  }, [conductor, speaking]);
+
+  useEffect(() => {
+    if (keyboardHeight > 0) messagesRef.current?.scrollToEnd({ animated: true });
+  }, [keyboardHeight, lines.length]);
+
+  // ------------------------------------------------------------ performance --
+
+  /** Starts the spoken performance for a reply and returns its id for the text reveal. */
+  function perform(reply: string, emotion: string | undefined, cues: { gestures: GestureCue[]; camera: CameraCue[] }) {
+    const engine = speechEngine();
+    engine.stop();
+    const plan = conductor.begin({ text: reply, emotion, gestures: cues.gestures, camera: cues.camera, rate: SOPHIA_RATE }, performance.now());
+    kickPanel(plan.shots);
+    setSpeaking(true);
+    if (!mutedRef.current) {
+      const id = plan.id;
+      const mine = () => conductor.current?.id === id;
+      engine.speak({
+        text: reply,
+        rate: SOPHIA_RATE,
+        onStart: () => { if (mine()) conductor.audioStarted(performance.now()); },
+        onBoundary: (charIndex) => { if (mine()) conductor.boundary(charIndex, performance.now()); },
+        onDone: () => { if (mine()) conductor.finish(performance.now()); },
+        // No voice on this phone: the silent performance carries on with the estimate.
+        onError: () => undefined,
+      });
+    }
+    return plan.id;
+  }
+
+  /** Stop talking now (typing, a new message, leaving); text completes, camera settles home. */
+  function interrupt() {
+    speechEngine().stop();
+    conductor.finish(performance.now());
+    setSpeaking(false);
+  }
+
+  /** The glass panel answers the camera: a small whip on whip pans and swipes. */
+  function kickPanel(shots: readonly CameraShot[]) {
+    if (reduceMotion) return;
+    const kick = shots.find((shot) => shot.move === "whip-pan" || shot.move === "swipe");
+    if (!kick) return;
+    const distance = -kick.direction * (kick.move === "swipe" ? 16 : 10);
+    panelX.value = withDelay(kick.atMs + kick.durationMs * 0.2, withSequence(
+      withTiming(distance, { duration: 150, easing: MotionEasing.out(MotionEasing.quad), reduceMotion: ReduceMotion.System }),
+      withSpring(0, { damping: 16, stiffness: 200, reduceMotion: ReduceMotion.System }),
+    ));
+  }
+
+  function setMutedValue(next: boolean) {
+    mutedRef.current = next;
+    setMuted(next);
+    void saveVoiceMuted(next);
+    // Muting mid-reply silences her; the words, gestures and camera keep going.
+    if (next) speechEngine().stop();
+  }
+
+  function toggleMute() {
+    tap();
+    setMutedValue(!mutedRef.current);
+  }
+
+  function changeAutoSend(next: boolean) {
+    autoSendRef.current = next;
+    setAutoSend(next);
+    void saveAutoSend(next);
+  }
+
+  function onDraftChange(value: string) {
+    setDraft(value);
+    if (value.length > 0 && conductor.isSpeaking(performance.now())) interrupt();
+  }
+
+  // ----------------------------------------------------------------- layout --
+
+  const chrome = useMemo(
+    () => avatarChromeFrame({ screenHeight: height, keyboardHeight, insetTop: insets.top, insetBottom: insets.bottom }),
+    [height, insets.bottom, insets.top, keyboardHeight],
+  );
+  const reportedFrame = useRef("");
+  function onPanelLayout(event: LayoutChangeEvent) {
+    const measured = event.nativeEvent.layout.height;
+    setPanelHeight((current) => (Math.abs(current - measured) > 2 ? measured : current));
+    const frame = avatarRoomFrame({
+      screenHeight: height,
+      topBarBottom: chrome.topBarBottom,
+      panelHeight: measured + chrome.bottom,
+    });
+    const key = `${frame.top.toFixed(3)}:${frame.bottom.toFixed(3)}`;
+    if (key === reportedFrame.current) return;
+    reportedFrame.current = key;
+    onFrame?.(frame);
+  }
+  const windowBounds = useMemo(
+    () => ({ width, height, top: chrome.topBarBottom + 8, bottom: height - insets.bottom - 8 }),
+    [chrome.topBarBottom, height, insets.bottom, width],
+  );
+
+  // ------------------------------------------------------------ scene panel --
+
+  function openSceneEditor() {
+    tap();
+    const start = scene ?? SCENE_PRESETS["studio-clean"]!;
+    setSceneEditing(start);
+    if (!scene) onSceneChange(start);
+  }
+
+  function finishScene(next: StudioScene) {
+    setSceneEditing(null);
+    onSceneChange(next);
+    void sophiaAgentApi.saveStudio(cookie, next).then((saved) => onSceneChange(normalizeScene(saved.scene))).catch((error: unknown) => {
+      setNotice(`The scene is showing but wasn't saved: ${friendlySophiaError(error)}`);
+    });
+  }
+
+  function cancelScene() {
+    const before = sceneEditing;
+    setSceneEditing(null);
+    if (before) onSceneChange(before);
+  }
+
+  // -------------------------------------------------------------- mini chat --
+
+  function openMini(conversation: Conversation, state: MiniWindowState = "open") {
+    const next = { conversation, state };
+    miniRef.current = next;
+    setMini(next);
+  }
+
+  function closeMini() {
+    miniRef.current = null;
+    setMini(null);
+    setChatDraft(null);
+    // Closing the window cancels a send that was waiting on it.
+    if (gate.current && gate.current.tool !== "start_call") gate.answer(false);
+  }
+
+  function setMiniState(state: MiniWindowState) {
+    if (!miniRef.current) return;
+    openMini(miniRef.current.conversation, state);
+  }
+
+  async function loadChats(force = false) {
+    const cached = chatCache.current;
+    if (!force && cached && Date.now() - cached.at < CHAT_CACHE_MS) return cached.chats;
+    const result = await api.conversations(cookie);
+    chatCache.current = { at: Date.now(), chats: result.conversations };
+    return result.conversations;
+  }
+
+  async function readMessages(conversation: Conversation, limit: number): Promise<ReadableMessage[]> {
+    const rows = await conversationPlaintext(conversation.id, Math.max(1, Math.min(30, limit)));
+    return [...rows]
+      .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+      .map((row) => ({
+        fromMe: row.fromMe,
+        sender: row.fromMe
+          ? "me"
+          : conversation.type === "GROUP"
+            ? memberLabel(conversation.members?.find((member) => member.userId === row.senderUserId))
+            : chatLabel(conversation),
+        text: messagePreviewText(row.plaintext),
+        at: row.createdAt,
+      }));
+  }
+
+  // ------------------------------------------------------------------ media --
+
+  function upsertMedia(item: SophiaMedia) {
+    mediaRef.current = { ...mediaRef.current, [item.id]: item };
+    setMedia(mediaRef.current);
+  }
+
+  function showMedia(id: string | null) {
+    activeMediaRef.current = id;
+    setActiveMediaId(id);
+  }
+
+  /** Poll one generated item until it is ready or failed (shared by the card and wait_for_media). */
+  function trackMedia(id: string): Promise<SophiaMedia> {
+    const existing = polls.current.get(id);
+    if (existing) return existing;
+    const run = (async () => {
+      const deadline = Date.now() + MEDIA_WAIT_MS;
+      let item = mediaRef.current[id] ?? (await sophiaAgentApi.mediaItem(cookie, id)).media;
+      upsertMedia(item);
+      while (item.status === "pending" && Date.now() < deadline && alive.current) {
+        await sleep(MEDIA_POLL_MS);
+        try {
+          item = (await sophiaAgentApi.mediaItem(cookie, id)).media;
+          upsertMedia(item);
+        } catch {
+          // A dropped poll is not a failure; try again on the next tick.
+        }
+      }
+      return item;
+    })().finally(() => { polls.current.delete(id); });
+    polls.current.set(id, run);
+    return run;
+  }
+
+  async function encodeFor(conversation: Conversation, item: SophiaMedia, caption: string) {
+    return encodeGeneratedMedia(conversation.id, item, caption, {
+      download: (id) => sophiaAgentApi.mediaBytes(cookie, id),
+      prepare: prepareNativeChatMediaPlaintext,
+    });
+  }
+
+  /** The person tapped Send on the media card (their tap is the confirm). */
+  async function sendMediaTo(conversation: Conversation) {
+    const item = activeMediaId ? media[activeMediaId] : null;
+    if (!item) return;
+    setPickingChat(null);
+    setMediaSending(true);
+    const name = chatLabel(conversation);
+    try {
+      openMini(conversation);
+      if (!isUnlocked()) {
+        setNotice("Finish setting up secure messages in the window, then tap Send again.");
+        return;
+      }
+      const thread = await waitForThread(conversation.id, 10_000);
+      if (!thread) throw new Error("The chat window didn't open in time.");
+      if (thread.isLocked()) {
+        setNotice("Finish setting up secure messages in the window, then tap Send again.");
+        return;
+      }
+      const status = await thread.send(await encodeFor(conversation, item, ""));
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => undefined);
+      setNotice(status === "sent" ? `Sent the ${item.kind} to ${name}, end-to-end encrypted.` : `The ${item.kind} for ${name} is encrypted and queued; it sends when you're back online.`);
+    } catch (error) {
+      setNotice(`Couldn't send the ${item.kind}: ${friendlySophiaError(error)}`);
+    } finally {
+      setMediaSending(false);
+    }
+  }
+
+  async function startMediaSend() {
+    tap();
+    if (miniRef.current) {
+      await sendMediaTo(miniRef.current.conversation);
+      return;
+    }
+    try {
+      setPickingChat((await loadChats()).slice(0, 8));
+    } catch (error) {
+      setNotice(friendlySophiaError(error));
+    }
+  }
+
+  async function toggleSaveMedia() {
+    const item = activeMediaId ? media[activeMediaId] : null;
+    if (!item) return;
+    tap();
+    try {
+      upsertMedia((await sophiaAgentApi.saveMedia(cookie, item.id, !item.saved)).media);
+    } catch (error) {
+      setNotice(friendlySophiaError(error));
+    }
+  }
+
+  function regenerateMedia() {
+    const item = activeMediaId ? media[activeMediaId] : null;
+    if (!item) return;
+    tap();
+    void runTurn(`Regenerate the ${item.kind} with a fresh take on the same idea: "${item.prompt}"`);
+  }
+
+  // ------------------------------------------------------------ chat drafts --
+
+  async function sendChatDraft() {
+    if (!chatDraft) return;
+    const { conversation, text } = chatDraft;
+    if (!text.trim()) return;
+    setDraftBusy(true);
+    try {
+      openMini(conversation);
+      const thread = await waitForThread(conversation.id, 10_000);
+      if (!thread) throw new Error("The chat window didn't open in time.");
+      if (thread.isLocked()) {
+        setNotice("Finish setting up secure messages in the window first.");
+        return;
+      }
+      const status = await thread.send(text.trim());
+      setChatDraft(null);
+      setNotice(status === "sent" ? `Sent to ${chatLabel(conversation)}.` : `Queued for ${chatLabel(conversation)}; it sends when you're back online.`);
+    } catch (error) {
+      setNotice(`Not sent: ${friendlySophiaError(error)}`);
+    } finally {
+      setDraftBusy(false);
+    }
+  }
+
+  function moveDraftToComposer() {
+    if (!chatDraft) return;
+    threadHandle(chatDraft.conversation.id)?.setDraft(chatDraft.text);
+    setChatDraft(null);
+  }
+
+  // -------------------------------------------------------------- the agent --
+
+  function appState(): SophiaAppState {
+    const open = miniRef.current;
+    return {
+      themeName: themes.theme?.name ?? null,
+      scheme: themes.scheme,
+      sceneLabel: sceneRef.current?.label ?? null,
+      openChat: open ? { id: open.conversation.id, name: chatLabel(open.conversation) } : null,
+      miniWindow: open?.state ?? "closed",
+      autoSend: autoSendRef.current,
+      voiceMuted: mutedRef.current,
+      avatarAutomatic: automaticRef.current,
+      locale: Intl.DateTimeFormat().resolvedOptions().locale,
+      localTime: new Date().toString(),
+      lastMediaId: activeMediaRef.current,
+      timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone ?? null,
+      connectedApps: connectedRef.current,
+      deviceCalendar: deviceCalendarRef.current,
+    };
+  }
+
+  const toolDeps: ToolDeps<Conversation> = {
+    loadChats: () => loadChats(),
+    openChatId: () => miniRef.current?.conversation.id ?? null,
+    openMini: (conversation) => openMini(conversation),
+    closeMini,
+    isUnlocked,
+    readMessages,
+    showDraft: (conversation, text) => setChatDraft({ conversation, text }),
+    confirm: async (request) => {
+      let latest = request;
+      const unsubscribe = gate.subscribe((current) => { if (current?.id === request.id) latest = current; });
+      try {
+        const approved = await gate.ask(request, autoSendRef.current);
+        return { approved, text: latest.text };
+      } finally {
+        unsubscribe();
+      }
+    },
+    waitForThread: (id) => waitForThread(id, 10_000),
+    getMedia: async (id) => {
+      const item = (await sophiaAgentApi.mediaItem(cookie, id)).media;
+      upsertMedia(item);
+      showMedia(item.id);
+      return item;
+    },
+    waitForMedia: (id) => {
+      showMedia(id);
+      return trackMedia(id);
+    },
+    encodeMedia: encodeFor,
+    setSetting: (key, value) => {
+      if (key === "avatarAutomatic") onAutomaticChange(value);
+      else setMutedValue(value);
+    },
+    startCall: (conversation, mode) => calls.startCall(conversation, mode),
+    openLink: (url) => openInApp(url),
+    linking: {
+      canOpenURL: (url) => Linking.canOpenURL(url),
+      openURL: (url) => Linking.openURL(url),
+      sendIntent: Platform.OS === "android" ? (action) => Linking.sendIntent(action) : undefined,
+    },
+    timeZone: () => Intl.DateTimeFormat().resolvedOptions().timeZone ?? "UTC",
+    connectedApps: () => connectedRef.current,
+    accountEvents: (from, to) => connectedRef.current.length ? sophiaAgentApi.events(cookie, from, to) : Promise.resolve({ accounts: [], events: [], errors: [] }),
+    deviceEvents: (from, to) => listDeviceEvents(from, to),
+    createAccountEvent: async (event) => (await sophiaAgentApi.createEvent(cookie, event)).event,
+    updateAccountEvent: async (id, event) => (await sophiaAgentApi.updateEvent(cookie, id, event)).event,
+    createDeviceEvent,
+    updateDeviceEvent,
+    sendEmail: (email) => sophiaAgentApi.sendEmail(cookie, email),
+    suggestConnect: () => setSuggestConnect(true),
+  };
+
+  async function openInApp(url: string) {
+    await WebBrowser.openBrowserAsync(url, {
+      toolbarColor: colors.bg,
+      controlsColor: colors.purple,
+      enableBarCollapsing: true,
+      showTitle: true,
+      presentationStyle: WebBrowser.WebBrowserPresentationStyle.PAGE_SHEET,
+    });
+  }
+
+  function applyEffects(effects: ClientEffect[]) {
+    for (const effect of effects) {
+      if (effect.type === "theme") {
+        themes.setPreview(null);
+        void themes.refresh();
+        setNotice(`"${effect.name}" is now your theme across Sophia.`);
+      } else if (effect.type === "scene") {
+        onSceneChange(normalizeScene(effect.scene));
+      } else if (effect.type === "media") {
+        upsertMedia(effect.media);
+        showMedia(effect.media.id);
+        if (effect.media.status === "pending") void trackMedia(effect.media.id).catch(() => undefined);
+      } else if (effect.type === "memory") {
+        setNotice(`Sophia will remember: ${effect.text}`);
+      } else if (effect.type === "results") {
+        setResults(effect.results.items.length ? effect.results : null);
+      }
+    }
+  }
+
+  function addEvents(events: ToolEvent[]) {
+    const fresh = events.filter((event) => !seenEvents.current.has(event.id));
+    if (fresh.length === 0) return;
+    fresh.forEach((event) => seenEvents.current.add(event.id));
+    setLines((current) => [...current, ...fresh.map((event) => ({ id: `e-${event.id}`, role: "event" as const, text: event.summary, ok: event.ok }))].slice(-MAX_LINES));
+  }
+
+  function rememberConversation(id: string) {
+    if (conversationRef.current === id) return;
+    conversationRef.current = id;
+    setConversationId(id);
+  }
+
+  function describeCalls(pending: PendingClientCall[]) {
+    return WORKING[pending[0]?.name ?? ""] ?? "Working on it…";
+  }
+
+  async function runTurn(text: string) {
+    // A new message supersedes a turn still waiting on tools or a tap.
+    const token = ++turnToken.current;
+    if (gate.current) gate.answer(false);
+    setNotice("");
+    setPickingChat(null);
+    interrupt();
+    const id = `${Date.now()}`;
+    setLines((current) => [...current, { id, role: "user", text } satisfies Line].slice(-MAX_LINES));
+    onDirectives([directiveFromSentiment(text)]);
+    setBusy(true);
+    setWorking("");
+    try {
+      const first = await sophiaAgentApi.turn(cookie, { conversationId: conversationRef.current ?? undefined, text, appState: appState() });
+      const final: AgentTurnResponse = await driveTurn(first, {
+        runTools: async (pending) => {
+          setWorking(describeCalls(pending));
+          return runClientTools(pending, buildToolHandlers(toolDeps));
+        },
+        submit: (conversation, results) => {
+          setWorking("Thinking…");
+          return sophiaAgentApi.toolResults(cookie, { conversationId: conversation, appState: appState(), results });
+        },
+        onStep: (response) => {
+          if (token !== turnToken.current) return;
+          rememberConversation(response.conversationId);
+          applyEffects(response.effects);
+          addEvents(response.events);
+        },
+        cancelled: () => token !== turnToken.current || !alive.current,
+      });
+      if (token !== turnToken.current || !alive.current) return;
+      const reply = final.reply?.trim()
+        || (final.status === "awaiting_client" ? "I stopped there because it was taking too many steps. Tell me what to do next." : "Done.");
+      const actions = parseSophiaActions(final.actions);
+      onDirectives(actions.length > 0 ? actions : [directiveFromSentiment(text)]);
+      const performanceId = perform(reply, actions[0]?.emotion, parsePerformance(final));
+      setLines((current) => [...current, { id: `${id}-sophia`, role: "sophia", text: reply, performanceId } satisfies Line].slice(-MAX_LINES));
+      setOfferCloud(final.reason === "consent");
+      if (final.mode === "rules") {
+        setNotice(final.reason === "consent"
+          ? "Cloud Sophia is off, so this reply stays on a simple reaction. Turn it on to get real answers from the AI."
+          : `${friendlyCodeMessage(final.failure?.code, "Sophia is reacting on this phone because the model is unavailable.")} Sophia is reacting on this phone for now.`);
+      } else if (final.memoryAvailable === false) {
+        setNotice("Sophia answered, but her memory isn't set up on the server yet, so she can't remember this.");
+      }
+    } catch (error) {
+      if (token !== turnToken.current || !alive.current) return;
+      if (isRouteMissing(error)) {
+        // The phone is newer than the API: the agent routes are not there yet. Answer
+        // through the older avatar route so she still talks, and say what to update.
+        try {
+          const legacy = await api.avatarTurn(cookie, text);
+          if (token !== turnToken.current || !alive.current) return;
+          const reply = legacy.reply?.trim() || "I'm here.";
+          const actions = parseSophiaActions(legacy.actions);
+          onDirectives(actions.length > 0 ? actions : [directiveFromSentiment(text)]);
+          const performanceId = perform(reply, actions[0]?.emotion, parsePerformance(legacy));
+          setLines((current) => [...current, { id: `${id}-sophia`, role: "sophia", text: reply, performanceId } satisfies Line].slice(-MAX_LINES));
+          setNotice(SERVER_OUT_OF_DATE);
+          return;
+        } catch {
+          // Fall through to the friendly failure below, still naming the out-of-date server.
+        }
+      }
+      const reply = "I couldn't reach my brain just now. I'm still here.";
+      const fallback = directiveFromSentiment(text);
+      onDirectives([fallback]);
+      const performanceId = perform(reply, fallback.emotion, { gestures: [], camera: [] });
+      setLines((current) => [...current, { id: `${id}-sophia`, role: "sophia", text: reply, performanceId } satisfies Line].slice(-MAX_LINES));
+      setNotice(friendlySophiaError(error));
+    } finally {
+      if (token === turnToken.current) {
+        setBusy(false);
+        setWorking("");
+      }
+    }
+  }
+
+  function send() {
+    const text = draft.trim();
+    if (!text) return;
+    setDraft("");
+    void runTurn(text);
+  }
+
+  /** The person taps this themselves. It records the same opt-in as the web setting. */
+  async function enableCloud() {
+    try {
+      const status = await api.cloudConsent(cookie);
+      await api.grantCloudConsent(cookie, status.purposeText, status.versionId);
+      setOfferCloud(false);
+      setNotice("Cloud Sophia is on. Say something and she'll answer with the AI.");
+    } catch (error) {
+      setNotice(friendlySophiaError(error));
+    }
+  }
+
+  // ----------------------------------------------------------------- drawer --
+
+  async function refreshHistory() {
+    setHistoryLoading(true);
+    setHistoryError("");
+    try {
+      setHistory((await sophiaAgentApi.conversations(cookie)).conversations);
+    } catch (error) {
+      setHistoryError(friendlySophiaError(error));
+    } finally {
+      setHistoryLoading(false);
+    }
+  }
+
+  function openDrawer() {
+    tap();
+    setDrawerOpen(true);
+    void refreshHistory();
+  }
+
+  function resetConversation() {
+    turnToken.current += 1;
+    if (gate.current) gate.answer(false);
+    interrupt();
+    conversationRef.current = null;
+    setConversationId(null);
+    seenEvents.current.clear();
+    setLines([]);
+    setBusy(false);
+    setWorking("");
+    setNotice("");
+  }
+
+  function newConversation() {
+    resetConversation();
+    setDrawerOpen(false);
+  }
+
+  async function resumeConversation(id: string) {
+    setDrawerOpen(false);
+    if (id === conversationRef.current) return;
+    resetConversation();
+    try {
+      const result = await sophiaAgentApi.history(cookie, id);
+      rememberConversation(id);
+      setLines(historyToLines(result.messages));
+      setNotice(`Back in "${result.conversation.title}". Sophia remembers this conversation.`);
+    } catch (error) {
+      setNotice(friendlySophiaError(error));
+    }
+  }
+
+  async function renameConversation(id: string, title: string) {
+    setHistory((current) => current.map((item) => (item.id === id ? { ...item, title } : item)));
+    try {
+      await sophiaAgentApi.rename(cookie, id, title);
+    } catch (error) {
+      setHistoryError(friendlySophiaError(error));
+      void refreshHistory();
+    }
+  }
+
+  async function deleteConversation(id: string) {
+    setHistory((current) => current.filter((item) => item.id !== id));
+    if (id === conversationRef.current) resetConversation();
+    try {
+      await sophiaAgentApi.remove(cookie, id);
+    } catch (error) {
+      setHistoryError(friendlySophiaError(error));
+      void refreshHistory();
+    }
+  }
+
+  // ----------------------------------------------------------------- render --
+
+  const tint = colors.scheme === "dark" ? "dark" : "light";
+  const activeMedia = activeMediaId ? media[activeMediaId] ?? null : null;
+  const confirmMedia = confirm?.mediaId ? media[confirm.mediaId] ?? null : null;
+  const miniOpen = mini?.state === "open";
+  const status = busy
+    ? working || "Thinking…"
+    : speaking ? (muted ? "Speaking (muted)" : "Speaking") : confirm || chatDraft ? "Waiting for you" : automatic ? "Moving on her own" : "Listening";
+
+  const confirmCard = confirm ? (
+    <DraftCard
+      key={`confirm-${confirm.id}`}
+      state={{ kind: "confirm", request: confirm }}
+      media={confirmMedia}
+      cookie={cookie}
+      onChangeText={(text) => gate.edit(text)}
+      onSend={() => { tap(); gate.answer(true); }}
+      onCancel={() => { tap(); gate.answer(false); }}
+    />
+  ) : null;
+  const draftCard = chatDraft ? (
+    <DraftCard
+      key="chat-draft"
+      state={{ kind: "draft", chatId: chatDraft.conversation.id, chatName: chatLabel(chatDraft.conversation), text: chatDraft.text }}
+      cookie={cookie}
+      busy={draftBusy}
+      onChangeText={(text) => setChatDraft((current) => (current ? { ...current, text } : current))}
+      onSend={() => { tap(); void sendChatDraft(); }}
+      onEdit={moveDraftToComposer}
+      onCancel={() => { tap(); setChatDraft(null); }}
+    />
+  ) : null;
+  // Chat cards sit in the window while it's open (start_call confirms stay on the panel).
+  // Chat confirms sit in the window; calls, emails, events and app hand-offs stay on the panel.
+  const cardsInWindow = miniOpen && (confirm ? confirm.tool === "send_message" || confirm.tool === "send_media" : true);
+  const windowCards = miniOpen ? (
+    <>
+      {cardsInWindow ? confirmCard : null}
+      {draftCard}
+      {activeMedia?.status === "pending" ? <MediaCard media={activeMedia} cookie={cookie} compact /> : null}
+    </>
+  ) : null;
+
+  const panel = (
+    <Animated.View
+      key="panel"
+      onLayout={onPanelLayout}
+      style={[styles.panel, { bottom: chrome.bottom, maxHeight: chrome.maxHeight }, panelMotion]}
+    >
+      <BlurView pointerEvents="none" intensity={50} tint={tint} style={StyleSheet.absoluteFill} />
+      <View pointerEvents="none" style={styles.neonEdge} />
+      <ScrollView
+        ref={messagesRef}
+        style={styles.messages}
+        contentContainerStyle={styles.messageContent}
+        keyboardShouldPersistTaps="handled"
+        onContentSizeChange={() => messagesRef.current?.scrollToEnd({ animated: true })}
+      >
+        {lines.length === 0 ? (
+          <Text style={styles.empty}>Say hello, ask her to change the studio to a rainy night, make an image, or send a message to a friend.</Text>
+        ) : null}
+        {lines.map((line) => (
+          line.role === "event" ? (
+            <Animated.View key={line.id} entering={SOPHIA_ENTER} style={styles.event}>
+              <Ionicons name={line.ok === false ? "alert-circle-outline" : "checkmark-circle-outline"} size={13} color={line.ok === false ? colors.amber : colors.green} />
+              <Text style={styles.eventText} numberOfLines={2}>{line.text}</Text>
+            </Animated.View>
+          ) : (
+            <Animated.View
+              key={line.id}
+              entering={line.role === "user" ? USER_ENTER : SOPHIA_ENTER}
+              style={[styles.bubble, line.role === "user" ? styles.mine : styles.hers]}
+            >
+              {line.role === "sophia" && line.performanceId !== undefined ? (
+                <RevealText
+                  text={line.text}
+                  conductor={conductor}
+                  performanceId={line.performanceId}
+                  reduceMotion={reduceMotion}
+                  style={styles.bubbleText}
+                  glow={withAlpha(colors.purple, 0.55)}
+                />
+              ) : (
+                <Text style={[styles.bubbleText, line.role === "user" && styles.mineText]}>{line.text}</Text>
+              )}
+            </Animated.View>
+          )
+        ))}
+      </ScrollView>
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        style={styles.chipRow}
+        contentContainerStyle={styles.chips}
+        keyboardShouldPersistTaps="handled"
+      >
+        {CHIPS.map((chip) => (
+          <Pressable
+            key={chip.label}
+            accessibilityRole="button"
+            accessibilityLabel={`Ask Sophia to ${chip.label.toLowerCase()}`}
+            onPress={() => { tap(); onDirectives([chip.directive]); }}
+            style={({ pressed }) => [styles.chip, pressed && styles.chipPressed]}
+          >
+            <Ionicons name={chip.icon} size={14} color={colors.purple} />
+            <Text style={styles.chipText}>{chip.label}</Text>
+          </Pressable>
+        ))}
+      </ScrollView>
+      {!cardsInWindow ? confirmCard : null}
+      {!miniOpen ? draftCard : null}
+      {activeMedia ? (
+        <MediaCard
+          media={activeMedia}
+          cookie={cookie}
+          sending={mediaSending}
+          onSave={() => void toggleSaveMedia()}
+          onRegenerate={regenerateMedia}
+          onSend={() => void startMediaSend()}
+          onDismiss={() => { showMedia(null); setPickingChat(null); }}
+        />
+      ) : null}
+      {suggestConnect && onOpenConnectedApps ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Open Connected apps"
+          onPress={() => { tap(); setSuggestConnect(false); onOpenConnectedApps(); }}
+          style={({ pressed }) => [styles.cloudButton, pressed && styles.pressed]}
+        >
+          <Ionicons name="apps-outline" size={14} color={colors.mineInk} />
+          <Text style={styles.cloudButtonText}>Connect email and calendar</Text>
+        </Pressable>
+      ) : null}
+      {pickingChat ? (
+        <View style={styles.picker}>
+          <Text style={styles.pickerTitle}>Send it to…</Text>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips} keyboardShouldPersistTaps="handled">
+            {pickingChat.map((conversation) => (
+              <Pressable
+                key={conversation.id}
+                accessibilityRole="button"
+                onPress={() => { tap(); void sendMediaTo(conversation); }}
+                style={({ pressed }) => [styles.chip, pressed && styles.chipPressed]}
+              >
+                <Ionicons name={conversation.type === "GROUP" ? "people-outline" : "person-outline"} size={14} color={colors.purple} />
+                <Text style={styles.chipText}>{chatLabel(conversation)}</Text>
+              </Pressable>
+            ))}
+            <Pressable accessibilityRole="button" onPress={() => setPickingChat(null)} style={({ pressed }) => [styles.chip, pressed && styles.chipPressed]}>
+              <Text style={styles.chipText}>Cancel</Text>
+            </Pressable>
+          </ScrollView>
+        </View>
+      ) : null}
+      {notice ? <Text style={styles.notice}>{notice}</Text> : null}
+      {offerCloud ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Turn on cloud Sophia"
+          onPress={() => void enableCloud()}
+          style={({ pressed }) => [styles.cloudButton, pressed && styles.pressed]}
+        >
+          <Ionicons name="sparkles" size={14} color={colors.mineInk} />
+          <Text style={styles.cloudButtonText}>Turn on cloud Sophia</Text>
+        </Pressable>
+      ) : null}
+      <View style={styles.composer}>
+        <TextInput
+          value={draft}
+          onChangeText={onDraftChange}
+          onFocus={() => setSophiaFocused(true)}
+          onBlur={() => setSophiaFocused(false)}
+          placeholder={busy ? "Type to change course…" : "Talk to Sophia"}
+          placeholderTextColor={colors.muted}
+          selectionColor={colors.purple}
+          style={styles.input}
+          maxLength={4000}
+          returnKeyType="send"
+          onSubmitEditing={send}
+        />
+        {speaking && !draft.trim() && !busy ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Stop Sophia speaking"
+            onPress={() => { tap(); interrupt(); }}
+            style={({ pressed }) => [styles.send, styles.stop, pressed && styles.pressed]}
+          >
+            <Ionicons name="stop" size={16} color={colors.purple} />
+          </Pressable>
+        ) : (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Send to Sophia"
+            disabled={!draft.trim()}
+            onPress={() => { tap(); send(); }}
+            style={({ pressed }) => [styles.send, !draft.trim() && styles.sendIdle, pressed && styles.pressed]}
+          >
+            <Ionicons name={busy && !draft.trim() ? "ellipsis-horizontal" : "arrow-up"} size={18} color={colors.mineInk} />
+          </Pressable>
+        )}
+      </View>
+    </Animated.View>
+  );
+
+  const window = mini ? (
+    <MiniChatWindow
+      key="mini"
+      conversation={mini.conversation}
+      cookie={cookie}
+      state={mini.state}
+      bounds={windowBounds}
+      keyboardHeight={sophiaFocused ? 0 : keyboardHeight}
+      cards={windowCards}
+      onMinimise={() => setMiniState("minimised")}
+      onRestore={() => setMiniState("open")}
+      onClose={closeMini}
+    />
+  ) : null;
+
+  return (
+    <View pointerEvents="box-none" style={StyleSheet.absoluteFill}>
+      <View pointerEvents="box-none" style={[styles.topBar, { top: chrome.topBarTop }]}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Go back"
+          hitSlop={8}
+          onPress={() => { tap(); onExit(); }}
+          style={({ pressed }) => [styles.iconButton, pressed && styles.pressed]}
+        >
+          <BlurView pointerEvents="none" intensity={40} tint={tint} style={StyleSheet.absoluteFill} />
+          <Ionicons name="chevron-back" size={22} color={colors.ink} />
+        </Pressable>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Past chats with Sophia"
+          hitSlop={8}
+          onPress={openDrawer}
+          style={({ pressed }) => [styles.iconButton, styles.voiceButton, pressed && styles.pressed]}
+        >
+          <BlurView pointerEvents="none" intensity={40} tint={tint} style={StyleSheet.absoluteFill} />
+          <Ionicons name="chatbubbles-outline" size={17} color={colors.purple} />
+        </Pressable>
+        <View style={styles.titleBlock}>
+          <Text accessibilityRole="header" style={styles.title}>Sophia</Text>
+          <View style={styles.statusRow}>
+            <View style={[styles.statusDot, busy && { backgroundColor: colors.amber }]} />
+            <Text numberOfLines={1} style={styles.statusText} accessibilityLiveRegion="polite">{status}</Text>
+          </View>
+        </View>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={muted ? "Unmute Sophia's voice" : "Mute Sophia's voice"}
+          accessibilityState={{ selected: !muted }}
+          hitSlop={8}
+          onPress={toggleMute}
+          style={({ pressed }) => [styles.iconButton, styles.voiceButton, !muted && styles.voiceOn, pressed && styles.pressed]}
+        >
+          <BlurView pointerEvents="none" intensity={40} tint={tint} style={StyleSheet.absoluteFill} />
+          <Ionicons name={muted ? "volume-mute-outline" : "volume-high-outline"} size={18} color={muted ? colors.muted : colors.purple} />
+        </Pressable>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Change the studio scene"
+          hitSlop={8}
+          onPress={openSceneEditor}
+          style={({ pressed }) => [styles.iconButton, styles.voiceButton, pressed && styles.pressed]}
+        >
+          <BlurView pointerEvents="none" intensity={40} tint={tint} style={StyleSheet.absoluteFill} />
+          <Ionicons name="partly-sunny-outline" size={18} color={colors.purple} />
+        </Pressable>
+        <View style={styles.autoPill}>
+          <BlurView pointerEvents="none" intensity={40} tint={tint} style={StyleSheet.absoluteFill} />
+          <Text style={styles.autoLabel}>Auto</Text>
+          <Switch
+            accessibilityLabel="Let Sophia move on her own"
+            value={automatic}
+            onValueChange={(value) => { tap(); onAutomaticChange(value); }}
+            trackColor={{ false: withAlpha(colors.muted, 0.35), true: withAlpha(colors.purple, 0.55) }}
+            thumbColor={automatic ? colors.purple : Platform.OS === "android" ? "#F4F4F5" : undefined}
+            style={styles.switch}
+          />
+        </View>
+      </View>
+      {results ? (
+        <View pointerEvents="box-none" style={[styles.linkChrome, { top: chrome.topBarTop + 56 }]}>
+          <SearchResultCards
+            results={results}
+            onOpen={(url) => { tap(); void openInApp(url); }}
+            onDismiss={() => setResults(null)}
+          />
+        </View>
+      ) : null}
+      {/* Whichever one has the keyboard draws on top. */}
+      {sophiaFocused ? <>{window}{panel}</> : <>{panel}{window}</>}
+      {sceneEditing && scene ? (
+        <ScenePanel scene={scene} onPreview={onSceneChange} onDone={finishScene} onCancel={cancelScene} bottom={chrome.bottom} />
+      ) : null}
+      {drawerOpen ? (
+        <SophiaHistoryDrawer
+          conversations={history}
+          activeId={conversationId}
+          loading={historyLoading}
+          error={historyError}
+          autoSend={autoSend}
+          top={chrome.topBarTop}
+          bottom={Math.max(insets.bottom, 12)}
+          onAutoSendChange={changeAutoSend}
+          onNew={newConversation}
+          onResume={(id) => void resumeConversation(id)}
+          onRename={(id, title) => void renameConversation(id, title)}
+          onDelete={(id) => void deleteConversation(id)}
+          onClose={() => setDrawerOpen(false)}
+        />
+      ) : null}
+    </View>
+  );
+}
+
+function makeStyles(colors: Palette) {
+  const glassFill = withAlpha(colors.scheme === "dark" ? "#0B1020" : "#FFFFFF", colors.scheme === "dark" ? 0.55 : 0.62);
+  const glassLine = withAlpha(colors.scheme === "dark" ? "#FFFFFF" : colors.ink, colors.scheme === "dark" ? 0.14 : 0.08);
+  const field = withAlpha(colors.scheme === "dark" ? "#FFFFFF" : colors.ink, colors.scheme === "dark" ? 0.08 : 0.05);
+  return StyleSheet.create({
+    topBar: { position: "absolute", left: 16, right: 16, height: 48, flexDirection: "row", alignItems: "center", gap: 12 },
+    linkChrome: { position: "absolute", left: 12, right: 12, zIndex: 4, maxHeight: 168 },
+    iconButton: {
+      width: 44,
+      height: 44,
+      borderRadius: 22,
+      overflow: "hidden",
+      alignItems: "center",
+      justifyContent: "center",
+      backgroundColor: glassFill,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: glassLine,
+    },
+    titleBlock: { flex: 1, minWidth: 0 },
+    title: { color: colors.ink, fontSize: 17, lineHeight: 22, fontWeight: "700", letterSpacing: 0.2 },
+    statusRow: { flexDirection: "row", alignItems: "center", gap: 6 },
+    statusDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: colors.green },
+    statusText: { color: colors.muted, fontSize: 12, lineHeight: 16 },
+    autoPill: {
+      height: 36,
+      borderRadius: 18,
+      overflow: "hidden",
+      paddingLeft: 12,
+      paddingRight: 4,
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 4,
+      backgroundColor: glassFill,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: glassLine,
+    },
+    autoLabel: { color: colors.ink, fontSize: 13, fontWeight: "600" },
+    switch: Platform.OS === "ios" ? { transform: [{ scale: 0.8 }] } : {},
+    panel: {
+      position: "absolute",
+      left: 12,
+      right: 12,
+      overflow: "hidden",
+      borderRadius: 24,
+      paddingHorizontal: 12,
+      paddingTop: 12,
+      paddingBottom: 12,
+      backgroundColor: glassFill,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: glassLine,
+    },
+    neonEdge: {
+      position: "absolute",
+      top: 0,
+      left: 24,
+      right: 24,
+      height: 2,
+      borderRadius: 1,
+      backgroundColor: withAlpha(colors.purple, 0.7),
+      shadowColor: colors.purple,
+      shadowOpacity: 0.8,
+      shadowRadius: 8,
+      shadowOffset: { width: 0, height: 0 },
+    },
+    messages: { flexGrow: 0, flexShrink: 1 },
+    messageContent: { gap: 8, paddingBottom: 4 },
+    empty: { color: colors.muted, fontSize: 13, lineHeight: 18 },
+    bubble: { maxWidth: "86%", borderRadius: 16, paddingHorizontal: 12, paddingVertical: 8 },
+    hers: { alignSelf: "flex-start", backgroundColor: field },
+    mine: { alignSelf: "flex-end", backgroundColor: colors.mine },
+    bubbleText: { color: colors.ink, fontSize: 15, lineHeight: 20 },
+    mineText: { color: colors.mineInk },
+    chipRow: { flexGrow: 0, flexShrink: 0, marginTop: 8 },
+    chips: { gap: 8, alignItems: "center" },
+    chip: {
+      height: 32,
+      borderRadius: 16,
+      paddingHorizontal: 12,
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 6,
+      backgroundColor: withAlpha(colors.purple, 0.12),
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: withAlpha(colors.purple, 0.35),
+    },
+    chipPressed: { backgroundColor: withAlpha(colors.purple, 0.24), transform: [{ scale: 0.97 }] },
+    chipText: { color: colors.ink, fontSize: 13, fontWeight: "600" },
+    confirm: { gap: 8, padding: 12, marginTop: 8, borderRadius: 16, backgroundColor: field },
+    confirmText: { color: colors.ink, fontSize: 13, lineHeight: 18 },
+    confirmRow: { flexDirection: "row", justifyContent: "flex-end", gap: 8 },
+    confirmNo: { minHeight: 36, justifyContent: "center", paddingHorizontal: 12 },
+    confirmNoText: { color: colors.muted, fontWeight: "700" },
+    confirmYes: { minHeight: 36, justifyContent: "center", backgroundColor: colors.purple, borderRadius: 18, paddingHorizontal: 16 },
+    confirmYesText: { color: colors.mineInk, fontWeight: "700" },
+    notice: { color: colors.muted, fontSize: 11, lineHeight: 16, marginTop: 8 },
+    cloudButton: {
+      alignSelf: "flex-start",
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 6,
+      minHeight: 36,
+      marginTop: 8,
+      paddingHorizontal: 14,
+      borderRadius: 18,
+      backgroundColor: colors.purple,
+    },
+    cloudButtonText: { color: colors.mineInk, fontSize: 13, fontWeight: "700" },
+    composer: { flexDirection: "row", alignItems: "center", gap: 8, marginTop: 8 },
+    input: {
+      flex: 1,
+      minHeight: 44,
+      borderRadius: 22,
+      paddingHorizontal: 16,
+      fontSize: 15,
+      backgroundColor: field,
+      color: colors.ink,
+    },
+    send: { width: 44, height: 44, borderRadius: 22, alignItems: "center", justifyContent: "center", backgroundColor: colors.mine },
+    sendIdle: { opacity: 0.45 },
+    stop: {
+      backgroundColor: withAlpha(colors.purple, 0.14),
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: withAlpha(colors.purple, 0.45),
+    },
+    voiceButton: { width: 36, height: 36, borderRadius: 18 },
+    event: { flexDirection: "row", alignItems: "center", gap: 6, alignSelf: "flex-start", maxWidth: "92%", paddingHorizontal: 4 },
+    eventText: { flexShrink: 1, color: colors.muted, fontSize: 12, lineHeight: 16 },
+    picker: { gap: 6, marginTop: 8 },
+    pickerTitle: { color: colors.muted, fontSize: 12, fontWeight: "700" },
+    voiceOn: { borderColor: withAlpha(colors.purple, 0.45) },
+    pressed: { opacity: 0.75 },
+  });
+}

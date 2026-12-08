@@ -19,8 +19,10 @@ import {
   decideCloudSophiaPath,
   executeCloudModelCall,
   prepareCloudCompletion,
+  readCloudModelReply,
   type CloudConsentSnapshot,
 } from "../src/cloud-sophia-policy.js";
+import { ModelStatusError, publicModelProviderFailure } from "../src/model-provider.js";
 import { recordActivitySchema, registerSchema } from "../src/schemas.js";
 
 const promptSentinel = "unique-prompt-sentinel-not-for-logs";
@@ -366,5 +368,29 @@ describe("account activity log", () => {
         versionId: CLOUD_SOPHIA_CONSENT_VERSION,
       },
     }).success, false);
+  });
+
+  it("reads Grok content-part replies and rejects prompts over 2000 characters", () => {
+    assert.equal(readCloudModelReply({
+      choices: [{ message: { content: [{ type: "text", text: "Meet at four." }, { type: "text", text: " Bring notes." }] } }],
+    }), "Meet at four. Bring notes.");
+    const tooLong = prepareCloudCompletion({
+      body: { prompt: "a".repeat(2001) },
+      sessionUserId: "user-a",
+      consent: activeConsent,
+      apiKey: "test-key",
+      baseUrl: "https://model.test/v1",
+    });
+    assert.equal(tooLong.ok, false);
+    if (!tooLong.ok) {
+      assert.equal(tooLong.code, "cloud_sophia_prompt_too_long");
+      assert.equal(tooLong.status, 400);
+    }
+  });
+
+  it("maps a 402 from the agent model to a billing error", () => {
+    const failure = publicModelProviderFailure(new ModelStatusError(402));
+    assert.equal(failure.code, "model_rate_limited_or_no_credits");
+    assert.match(failure.error, /billing/i);
   });
 });

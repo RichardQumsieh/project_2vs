@@ -1,5 +1,7 @@
+import { BlurView } from "expo-blur";
 import { Ionicons } from "@expo/vector-icons";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { KeyboardStickyView, useKeyboardState } from "react-native-keyboard-controller";
 import {
   ActivityIndicator,
   AppState,
@@ -52,7 +54,6 @@ import {
   type PendingDirectSend,
 } from "../../frontend/lib/idb";
 import { api, openSignalingSocket, setApiCookie, type Conversation } from "./api";
-import { asActivityState, currentLockDelayMs, createLockController, externalActivityActive, subscribeExternalActivity } from "./app-lock";
 import { registerCallLogSender, takeQueuedCallLogs } from "./call-log-bridge";
 import { consumeQuickReply } from "../../frontend/lib/notifications/reply-store";
 import { appLocale, t } from "./i18n";
@@ -66,12 +67,18 @@ import { deleteScopes, type DeleteScope } from "./message-actions";
 import { encodeSystemPayload, encodeWaitingPayload, isSystemPlaintext, isWaitingPlaintext, messagePreviewText } from "../../frontend/lib/chat-payload";
 import { addReplyTarget, removeReplyTarget, toggleReplyTarget } from "./reply-selection";
 import { SwipeableMessage } from "./swipeable-message";
+import { registerThread, type ThreadSendStatus } from "./thread-bridge";
 import { buildThreadRows, type ThreadRow } from "./thread-rows";
-import { useColors } from "./theme";
-import { ChatGreeting } from "./chat-greeting";
-import { ActionButton, C, Input, Notice } from "./ui";
+import { withAlpha } from "./color";
+import { useColors, useThemedStyles, type Palette } from "./theme";
+import { ActionButton, Input, Notice } from "./ui";
 
-type Props = { conversation: Conversation; cookie: string };
+type Props = {
+  conversation: Conversation;
+  cookie: string;
+  /** Inside the Avatar Studio mini window: the window itself avoids the keyboard. */
+  embedded?: boolean;
+};
 
 type GroupStatus = {
   joined: boolean;
@@ -110,8 +117,9 @@ function mergeMessages(current: LocalMessage[], next: LocalMessage[]) {
   );
 }
 
-export function NativeThread({ conversation, cookie }: Props) {
+export function NativeThread({ conversation, cookie, embedded = false }: Props) {
   const colors = useColors();
+  const styles = useThemedStyles(makeStyles);
   const mobileTheme = useMobileTheme();
   const screen = screenColors(mobileTheme.theme, mobileTheme.scheme);
   const wallpaper = mobileTheme.wallpaperFor(conversation.id);
@@ -488,45 +496,22 @@ export function NativeThread({ conversation, cookie }: Props) {
       await flushPending();
       await refreshConversation();
     };
-    const controller = createLockController({
-      now: () => Date.now(),
-      delayMs: () => currentLockDelayMs(),
-      externalActivity: externalActivityActive,
-      appState: () => asActivityState(AppState.currentState),
-      onLock: () => {
-        if (!alive || !isUnlocked()) return;
-        Keyboard.dismiss();
-        void wipeDecryptedCache();
-        void lockDevice().finally(() => {
-          if (alive) setLocked(true);
-        });
-      },
-      schedule: (lockAt, fire) => {
-        const timer = setTimeout(fire, Math.max(0, lockAt - Date.now()));
-        return () => clearTimeout(timer);
-      },
-    });
     const appState = AppState.addEventListener("change", (state) => {
-      controller.evaluate(asActivityState(state));
       if (state === "active") {
         void sweepDecryptedCache();
         void run();
       }
     });
-    const unsubscribe = subscribeExternalActivity(() => {
-      controller.evaluate(asActivityState(AppState.currentState));
-    });
     return () => {
       alive = false;
       appState.remove();
-      unsubscribe();
-      controller.dispose();
     };
   }, [flushPending, locked, refreshConversation]);
 
-  async function sendPlaintext(plaintext: string) {
+  async function sendPlaintext(plaintext: string): Promise<ThreadSendStatus | undefined> {
     const text = plaintext.trim();
-    if (!text || sending || locked || !isUnlocked()) return;
+    if (!text || sending || locked || !isUnlocked()) return undefined;
+    let status: ThreadSendStatus = "sent";
     setSending(true);
     setSendError("");
     setSendQueued(false);
@@ -543,7 +528,7 @@ export function NativeThread({ conversation, cookie }: Props) {
         };
         await savePendingDirectSend(queued);
         setPendingSends((current) => [...current.filter((item) => item.id !== queued.id), queued]);
-        await sendPending(queued);
+        if (!await sendPending(queued)) status = "queued";
         await refreshLocal();
       } else {
         const userId = currentUserId();
@@ -562,6 +547,7 @@ export function NativeThread({ conversation, cookie }: Props) {
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => undefined);
       setReplyIds([]);
       setSelectingReplies(false);
+      return status;
     } catch (error) {
       setSendError(friendlyError(error));
       setSendQueued(false);
@@ -570,6 +556,20 @@ export function NativeThread({ conversation, cookie }: Props) {
       setSending(false);
     }
   }
+
+  // Sophia (in the Avatar Studio) sends through this same path via the bridge.
+  const sendRef = useRef(sendPlaintext);
+  sendRef.current = sendPlaintext;
+  useEffect(() => registerThread({
+    conversationId: conversation.id,
+    isLocked: () => !isUnlocked(),
+    send: async (plaintext) => {
+      const status = await sendRef.current(plaintext);
+      if (!status) throw new Error("The chat is busy sending another message. Try again in a moment.");
+      return status;
+    },
+    setDraft: (text) => setReplySeed(text),
+  }), [conversation.id]);
 
   async function openWritableGroup() {
     const userId = currentUserId();
@@ -726,6 +726,11 @@ export function NativeThread({ conversation, cookie }: Props) {
     [displayMessages],
   );
 
+  const keyboardPad = useKeyboardState((state) => state.height);
+  useEffect(() => {
+    if (keyboardPad > 0 && !awayRef.current) listRef.current?.scrollToOffset({ offset: 0, animated: true });
+  }, [keyboardPad]);
+
   useEffect(() => {
     const newest = displayMessages[displayMessages.length - 1];
     if (!newest) return;
@@ -755,9 +760,9 @@ export function NativeThread({ conversation, cookie }: Props) {
 
   const unlockView = (
     <View style={[styles.unlockRoot, { backgroundColor: colors.bg }]}>
-      <View style={styles.unlockIcon}><Ionicons name="lock-closed" size={23} color={C.green} /></View>
-      <Text style={[styles.unlockTitle, { color: colors.ink }]}>Unlock your encrypted chats</Text>
-      <Text style={[styles.unlockCopy, { color: colors.muted }]}>Enter your Sophia messaging vault password. This device will join your secure account and restore the history available to you.</Text>
+      <View style={styles.unlockIcon}><Ionicons name="lock-closed" size={23} color={colors.green} /></View>
+      <Text style={[styles.unlockTitle, { color: colors.ink }]}>Finish setting up secure messages</Text>
+      <Text style={[styles.unlockCopy, { color: colors.muted }]}>One-time setup for this device: enter your Sophia password to create or restore your encryption keys. After this you will not be asked again until you sign out.</Text>
       <Input
         label="MESSAGING VAULT PASSWORD"
         value={vaultPassword}
@@ -796,28 +801,19 @@ if (locked && !hasSession.current) return unlockView;
   return <View style={[styles.root, { backgroundColor: screen?.backgroundColor ?? colors.bg }]}>
     {wallpaper ? <ThemeWallpaper wallpaper={wallpaper} scrim={screen?.backgroundColor ?? colors.bg} /> : null}
     {!!recoveryCode && <View style={styles.recoveryCard}>
-      <View style={styles.recoveryTitleRow}><Ionicons name="key-outline" size={17} color={C.amber} /><Text style={styles.recoveryTitle}>Save your history recovery code</Text></View>
+      <View style={styles.recoveryTitleRow}><Ionicons name="key-outline" size={17} color={colors.amber} /><Text style={styles.recoveryTitle}>Save your history recovery code</Text></View>
       <Text style={styles.recoveryCopy}>Keep this code somewhere private. It can restore your encrypted chat history if you forget your messaging vault password. Press and hold the code to copy it.</Text>
       <Text selectable style={styles.recoveryCode}>{recoveryCode}</Text>
       <ActionButton title="I've saved it" icon="checkmark" onPress={() => {
         void acknowledgeArchiveRecoveryCode().then(() => setRecoveryCode("")).catch((error) => setHistoryError(friendlyError(error)));
       }} secondary />
     </View>}
-    {historyBusy && <View style={styles.syncBanner}><ActivityIndicator color={C.purple} size="small" /><Text style={styles.syncBannerText}>Restoring encrypted history for this device…</Text></View>}
+    {historyBusy && <View style={styles.syncBanner}><ActivityIndicator color={colors.purple} size="small" /><Text style={styles.syncBannerText}>Restoring encrypted history for this device…</Text></View>}
     {!!historyError && <View style={styles.inlineNotice}><Notice text={`Some history could not be restored: ${historyError}`} tone="info" />{!!unlockDiagnostic && <Text selectable style={styles.unlockDiagnostic}>{unlockDiagnostic}</Text>}</View>}
     {!!syncError && <View style={styles.inlineNotice}><Notice text={syncError} tone="info" />{!!unlockDiagnostic && <Text selectable style={styles.unlockDiagnostic}>{unlockDiagnostic}</Text>}</View>}
     {conversation.type === "GROUP" && groupStatus && !groupStatus.joined && <View style={styles.inlineNotice}><Notice text="This device is waiting for an existing group member to add it securely. Group history already available to your account can still be restored." tone="info" /></View>}
     {conversation.type === "GROUP" && groupStatus?.error && <View style={styles.inlineNotice}><Notice text={groupStatus.error} tone="info" /></View>}
     {!!leftNotice && <View style={styles.inlineNotice}><Notice text={leftNotice} tone="info" /></View>}
-    {conversation.type === "DIRECT" && conversation.peer ? (
-      <ChatGreeting
-        person={conversation.peer}
-        contactId={conversation.peer.id}
-        conversationId={conversation.id}
-        isNew={!conversation.lastMessageAt}
-        size={conversation.lastMessageAt ? 96 : 180}
-      />
-    ) : null}
     {conversation.type === "GROUP" ? (
       <Pressable accessibilityRole="button" accessibilityLabel={t("groupInfo")} onPress={() => setInfoOpen(true)} style={styles.groupHeader}>
         <View style={[styles.groupAvatar, { backgroundColor: memberColor(conversation.id) }]}>
@@ -835,7 +831,7 @@ if (locked && !hasSession.current) return unlockView;
         ref={listRef}
         inverted
         style={styles.list}
-        contentContainerStyle={styles.listContent}
+        contentContainerStyle={[styles.listContent, keyboardPad && !embedded ? { paddingTop: keyboardPad } : null]}
         data={rows}
         keyExtractor={(item) => item.id}
         keyboardShouldPersistTaps="handled"
@@ -855,11 +851,11 @@ if (locked && !hasSession.current) return unlockView;
         ListEmptyComponent={<View style={styles.emptyMessages}><View style={[styles.emptyIcon, { backgroundColor: colors.lilac }]}><Ionicons name="chatbubble-ellipses-outline" size={21} color={colors.purple} /></View><Text style={[styles.emptyTitle, { color: colors.ink }]}>{t("emptyTitle")}</Text><Text style={[styles.emptyCopy, { color: colors.muted }]}>{t("emptyCopy")}</Text></View>}
         renderItem={({ item }) => item.kind === "date" ? (
           <View style={styles.dateRow} accessibilityRole="header">
-            <View style={[styles.datePill, { backgroundColor: colors.lilac }]}><Text style={[styles.dateText, { color: colors.muted }]}>{item.label}</Text></View>
+            <View style={styles.datePill}><BlurView pointerEvents="none" intensity={24} tint={colors.scheme === "dark" ? "dark" : "light"} style={StyleSheet.absoluteFill} /><Text style={styles.dateText}>{item.label}</Text></View>
           </View>
         ) : isSystemPlaintext(item.message.plaintext) ? (
           <View style={styles.dateRow} accessibilityRole="text">
-            <View style={[styles.datePill, { backgroundColor: colors.lilac }]}><Text style={[styles.dateText, { color: colors.muted }]}>{messagePreviewText(item.message.plaintext)}</Text></View>
+            <View style={styles.datePill}><BlurView pointerEvents="none" intensity={24} tint={colors.scheme === "dark" ? "dark" : "light"} style={StyleSheet.absoluteFill} /><Text style={styles.dateText}>{messagePreviewText(item.message.plaintext)}</Text></View>
           </View>
         ) : (
           <SwipeableMessage
@@ -885,9 +881,12 @@ if (locked && !hasSession.current) return unlockView;
           setAwayFromLatest(false);
           awayRef.current = false;
           listRef.current?.scrollToOffset({ offset: 0, animated: true });
-        }} style={[styles.jump, { backgroundColor: colors.paper, borderColor: colors.line }]}>
-          <Ionicons name="chevron-down" size={18} color={colors.purple} />
-          {unreadBelow > 0 ? <View style={[styles.jumpBadge, { backgroundColor: colors.purple }]}><Text style={styles.jumpBadgeText}>{unreadBelow > 99 ? "99+" : unreadBelow}</Text></View> : null}
+        }} hitSlop={8} style={({ pressed }) => [styles.jump, pressed && styles.jumpPressed]}>
+          <View style={styles.jumpGlass}>
+            <BlurView pointerEvents="none" intensity={36} tint={colors.scheme === "dark" ? "dark" : "light"} style={StyleSheet.absoluteFill} />
+            <Ionicons name="chevron-down" size={18} color={colors.ink} />
+          </View>
+          {unreadBelow > 0 ? <View style={styles.jumpBadge}><Text style={styles.jumpBadgeText}>{unreadBelow > 99 ? "99+" : unreadBelow}</Text></View> : null}
         </Pressable>
       ) : null}
     </View>
@@ -900,6 +899,7 @@ if (locked && !hasSession.current) return unlockView;
       </View>
     ) : null}
     {conversation.type === "GROUP" && groupStatus && !groupStatus.joined ? null : (
+      <KeyboardStickyView enabled={!embedded} offset={{ closed: 0, opened: 8 }}>
       <NativeMediaComposer
         key={conversation.id}
         conversationId={conversation.id}
@@ -917,6 +917,7 @@ if (locked && !hasSession.current) return unlockView;
         members={conversation.members}
         conversationType={conversation.type}
       />
+      </KeyboardStickyView>
     )}
     {conversation.type === "GROUP" ? (
       <GroupInfoScreen
@@ -984,7 +985,8 @@ if (locked && !hasSession.current) return unlockView;
   </View>;
 }
 
-const styles = StyleSheet.create({
+function makeStyles(C: Palette) {
+  return StyleSheet.create({
   root: { flex: 1, backgroundColor: C.bg },
   unlockRoot: { flex: 1, justifyContent: "center", paddingHorizontal: 24, paddingBottom: 28, gap: 15 },
   unlockIcon: { width: 52, height: 52, borderRadius: 18, alignItems: "center", justifyContent: "center", backgroundColor: C.greenWash },
@@ -995,11 +997,11 @@ const styles = StyleSheet.create({
   syncBanner: { minHeight: 38, paddingHorizontal: 18, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 9, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: C.line, backgroundColor: C.paper },
   syncBannerText: { color: C.muted, fontSize: 12 },
   inlineNotice: { paddingHorizontal: 12, paddingTop: 8 },
-  recoveryCard: { marginHorizontal: 12, marginTop: 10, padding: 13, gap: 9, borderRadius: 16, backgroundColor: C.amberWash, borderWidth: 1, borderColor: "#EEDDC4" },
+  recoveryCard: { marginHorizontal: 12, marginTop: 10, padding: 13, gap: 9, borderRadius: 16, backgroundColor: C.amberWash, borderWidth: 1, borderColor: withAlpha(C.amber, 0.3) },
   recoveryTitleRow: { flexDirection: "row", alignItems: "center", gap: 7 },
-  recoveryTitle: { color: "#8C652E", fontSize: 12, fontWeight: "700" },
-  recoveryCopy: { color: "#8C652E", fontSize: 10, lineHeight: 15 },
-  recoveryCode: { padding: 10, borderRadius: 10, backgroundColor: "rgba(255,255,255,0.72)", color: C.ink, fontFamily: Platform.OS === "ios" ? "Menlo" : "monospace", fontSize: 12, textAlign: "center" },
+  recoveryTitle: { color: C.amber, fontSize: 12, fontWeight: "700" },
+  recoveryCopy: { color: C.ink, fontSize: 10, lineHeight: 15 },
+  recoveryCode: { padding: 10, borderRadius: 10, backgroundColor: C.paper, color: C.ink, fontFamily: Platform.OS === "ios" ? "Menlo" : "monospace", fontSize: 12, textAlign: "center" },
   callBar: { flexDirection: "row", justifyContent: "flex-end", gap: 8, paddingHorizontal: 12, paddingTop: 8 },
   callButton: { minHeight: 34, paddingHorizontal: 12, borderRadius: 999, borderWidth: 1, borderColor: C.line, backgroundColor: C.paper, flexDirection: "row", alignItems: "center", gap: 6 },
   callText: { color: C.ink, fontSize: 12, fontWeight: "700" },
@@ -1009,9 +1011,9 @@ const styles = StyleSheet.create({
   deleteChoice: { minHeight: 34, paddingHorizontal: 10, borderRadius: 999, backgroundColor: C.bg, justifyContent: "center" },
   deleteChoiceText: { color: "#B42318", fontSize: 12, fontWeight: "700" },
   deleteCancel: { color: C.muted, fontSize: 12, fontWeight: "700" },
-  undoBar: { marginHorizontal: 12, marginTop: 8, minHeight: 40, borderRadius: 14, backgroundColor: "#241C33", paddingHorizontal: 12, flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
+  undoBar: { marginHorizontal: 12, marginTop: 8, minHeight: 40, borderRadius: 14, backgroundColor: C.scheme === "dark" ? C.lilac2 : "#241C33", paddingHorizontal: 12, flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
   undoText: { color: "#FFFFFF", fontSize: 12 },
-  undoAction: { color: "#E4D7FF", fontSize: 12, fontWeight: "800" },
+  undoAction: { color: C.scheme === "dark" ? C.purple : "#E4D7FF", fontSize: 12, fontWeight: "800" },
   listWrap: { flex: 1 },
   list: { flex: 1 },
   listContent: { flexGrow: 1, paddingHorizontal: 12, paddingTop: 8, paddingBottom: 12 },
@@ -1021,11 +1023,44 @@ const styles = StyleSheet.create({
   groupHeaderText: { flex: 1 },
   groupTitle: { fontSize: 16, fontWeight: "700" },
   dateRow: { alignItems: "center", marginVertical: 10 },
-  datePill: { borderRadius: 999, paddingHorizontal: 10, paddingVertical: 4 },
-  dateText: { fontSize: 12, fontWeight: "700" },
-  jump: { position: "absolute", end: 16, bottom: 12, width: 44, height: 44, borderRadius: 22, borderWidth: 1, alignItems: "center", justifyContent: "center" },
-  jumpBadge: { position: "absolute", top: -4, end: -4, minWidth: 18, height: 18, borderRadius: 9, alignItems: "center", justifyContent: "center", paddingHorizontal: 4 },
-  jumpBadgeText: { color: "#FFFFFF", fontSize: 10, fontWeight: "700" },
+  datePill: {
+    overflow: "hidden",
+    borderRadius: 999,
+    paddingHorizontal: 12,
+    paddingVertical: 4,
+    backgroundColor: withAlpha(C.scheme === "dark" ? "#FFFFFF" : C.paper, C.scheme === "dark" ? 0.1 : 0.55),
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: withAlpha(C.scheme === "dark" ? "#FFFFFF" : C.ink, C.scheme === "dark" ? 0.16 : 0.08),
+  },
+  dateText: { color: C.muted, fontSize: 11, lineHeight: 16, fontWeight: "600", letterSpacing: 0.3 },
+  // Small glass FAB tucked into the corner above the composer: blurred and translucent,
+  // so any text under it stays readable, with a soft shadow instead of a hard disc.
+  jump: {
+    position: "absolute",
+    end: 12,
+    bottom: 16,
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    shadowColor: "#000000",
+    shadowOpacity: 0.16,
+    shadowRadius: 10,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 3,
+  },
+  jumpPressed: { transform: [{ scale: 0.94 }], opacity: 0.85 },
+  jumpGlass: {
+    flex: 1,
+    borderRadius: 20,
+    overflow: "hidden",
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: withAlpha(C.scheme === "dark" ? "#FFFFFF" : C.paper, C.scheme === "dark" ? 0.12 : 0.6),
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: withAlpha(C.scheme === "dark" ? "#FFFFFF" : C.ink, C.scheme === "dark" ? 0.2 : 0.1),
+  },
+  jumpBadge: { position: "absolute", top: -6, end: -4, minWidth: 18, height: 18, borderRadius: 9, alignItems: "center", justifyContent: "center", paddingHorizontal: 4, backgroundColor: C.mine },
+  jumpBadgeText: { color: C.mineInk, fontSize: 10, fontWeight: "700" },
   lockOverlay: { ...StyleSheet.absoluteFill },
   scrim: { flex: 1 },
   sheet: { borderTopStartRadius: 22, borderTopEndRadius: 22, paddingHorizontal: 16, paddingTop: 8, paddingBottom: 24 },
@@ -1046,12 +1081,13 @@ const styles = StyleSheet.create({
   messageRowMine: { justifyContent: "flex-end" },
   messageRowPeer: { justifyContent: "flex-start" },
   messageBubble: { maxWidth: "84%", minWidth: 84, borderRadius: 19, paddingHorizontal: 13, paddingTop: 10, paddingBottom: 7 },
-  messageBubbleMine: { backgroundColor: C.purple, borderBottomRightRadius: 6 },
+  messageBubbleMine: { backgroundColor: C.mine, borderBottomRightRadius: 6 },
   messageBubblePeer: { backgroundColor: C.paper, borderWidth: 1, borderColor: C.line, borderBottomLeftRadius: 6 },
   senderName: { color: C.purple, fontSize: 11, fontWeight: "700", marginBottom: 4 },
   messageText: { color: C.ink, fontSize: 15, lineHeight: 21 },
-  messageTextMine: { color: "#FFFFFF" },
+  messageTextMine: { color: C.mineInk },
   messageMeta: { flexDirection: "row", justifyContent: "flex-end", alignItems: "center", gap: 4, marginTop: 4 },
   messageTime: { color: C.faint, fontSize: 10 },
-  messageTimeMine: { color: "#DDD5EB" },
+  messageTimeMine: { color: withAlpha(C.mineInk, 0.78) },
 });
+}

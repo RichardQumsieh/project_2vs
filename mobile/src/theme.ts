@@ -1,7 +1,8 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useColorScheme } from "react-native";
 import type { GeneratedTheme } from "../../frontend/lib/themes/tokens";
 import { readGeneratedTheme, subscribeGeneratedTheme } from "./generated-theme-store";
+import { chromeScheme, loadChromeTheme, readChromeTheme, subscribeChromeTheme, type ChromeTheme } from "./theme-preference";
 
 export type Palette = {
   scheme: "light" | "dark";
@@ -51,6 +52,30 @@ export const lightPalette: Palette = {
   scrim: "rgba(35,31,44,0.42)",
 };
 
+export const floatingPalette: Palette = {
+  scheme: "dark",
+  statusBar: "light-content",
+  bg: "#070914",
+  paper: "rgba(16, 22, 42, 0.78)",
+  ink: "#F4F7FF",
+  muted: "#C5D0EA",
+  faint: "#9AA8C4",
+  line: "rgba(186, 230, 253, 0.28)",
+  purple: "#67E8F9",
+  purpleDark: "#22D3EE",
+  lilac: "rgba(30, 24, 58, 0.88)",
+  lilac2: "rgba(49, 40, 82, 0.9)",
+  green: "#86EFAC",
+  greenWash: "rgba(20, 48, 36, 0.9)",
+  amber: "#FDE68A",
+  amberWash: "rgba(58, 40, 16, 0.9)",
+  red: "#FECDD3",
+  redWash: "rgba(68, 24, 32, 0.9)",
+  mine: "#4338CA",
+  mineInk: "#F7F8FF",
+  scrim: "rgba(4, 6, 16, 0.62)",
+};
+
 export const darkPalette: Palette = {
   scheme: "dark",
   statusBar: "light-content",
@@ -96,11 +121,33 @@ function paintPalette(base: Palette, theme: GeneratedTheme, scheme: "light" | "d
   };
 }
 
+export function useChromeTheme(): ChromeTheme {
+  const [preference, setPreference] = useState<ChromeTheme>(readChromeTheme());
+  useEffect(() => subscribeChromeTheme(() => setPreference(readChromeTheme())), []);
+  useEffect(() => {
+    void loadChromeTheme().catch(() => undefined);
+  }, []);
+  return preference;
+}
+
 export function useColors() {
-  const scheme = useColorScheme() === "dark" ? "dark" : "light";
-  const base = scheme === "dark" ? darkPalette : lightPalette;
+  const system = useColorScheme() === "dark" ? "dark" : "light";
+  const preference = useChromeTheme();
+  const scheme = chromeScheme(preference, system);
   const [, bump] = useState(0);
   useEffect(() => subscribeGeneratedTheme(() => bump((value) => value + 1)), []);
   const generated = readGeneratedTheme();
+  const base = preference === "floating" && !generated ? floatingPalette : scheme === "dark" ? darkPalette : lightPalette;
   return generated ? paintPalette(base, generated, scheme) : base;
+}
+
+/**
+ * Build a StyleSheet from the active palette. Memoised on the palette's values,
+ * so a repainted (AI-generated) palette rebuilds styles only when a colour changes.
+ */
+export function useThemedStyles<T>(factory: (colors: Palette) => T): T {
+  const colors = useColors();
+  const signature = JSON.stringify(colors);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  return useMemo(() => factory(colors), [signature]);
 }

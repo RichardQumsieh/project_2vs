@@ -1,7 +1,6 @@
 import { Image } from "expo-image";
 import React, { useState } from "react";
-import { avatarForPerson, personInitials, type AvatarPerson } from "../../frontend/lib/avatar/config";
-import { thumbnailDataUrl } from "../../frontend/lib/avatar/thumbnail";
+import { personInitials, type AvatarPerson } from "../../frontend/lib/avatar/config";
 import { Avatar } from "./ui";
 
 export function PersonBadge({
@@ -13,18 +12,8 @@ export function PersonBadge({
   size: number;
   title?: string;
 }) {
-  const config = avatarForPerson(person);
   const label = title || personInitials(person, "S");
   const [photoFailed, setPhotoFailed] = useState(false);
-  if (config) {
-    return (
-      <Image
-        accessibilityElementsHidden
-        source={{ uri: thumbnailDataUrl(config) }}
-        style={{ width: size, height: size, borderRadius: size / 2, backgroundColor: "#F0ECF7" }}
-      />
-    );
-  }
   if (person?.avatarUrl && !photoFailed) {
     return (
       <Image

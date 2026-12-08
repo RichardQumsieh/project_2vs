@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { cleanApiKey } from "./sophia-errors.js";
 import { parseDailyBriefEnabled } from "./daily-brief-flag.js";
 import { parseGroupE2eeEnabled } from "./group-e2ee-flag.js";
 import { parseSafetyNumbersEnabled } from "./safety-numbers.js";
@@ -113,6 +114,32 @@ const envSchema = z.object({
   PAYPAL_PLAN_TEAM_SEAT: optionalEnvironmentValue,
   BRAVE_SEARCH_API_KEY: optionalEnvironmentValue,
   /**
+   * Sophia live search (search_x, search_web). auto: xAI's own x_search /
+   * web_search when SOPHIA_MODEL_BASE_URL is api.x.ai, Brave for web and news
+   * otherwise or as a fallback. xai or brave forces one; off disables search.
+   */
+  SOPHIA_SEARCH_PROVIDER: z.preprocess(
+    (value) => typeof value !== "string" || value.trim() === "" ? "auto" : value.trim().toLowerCase(),
+    z.enum(["auto", "xai", "brave", "off"]).catch("auto"),
+  ),
+  /** Model used for the nested search call. Defaults to SOPHIA_MODEL_NAME. */
+  SOPHIA_SEARCH_MODEL: optionalEnvironmentValue,
+  /** Sophia connected apps (per-user mail and calendar). On unless exactly "false". */
+  SOPHIA_CONNECTED_APPS_ENABLED: z.preprocess((value) => value === "false" ? false : true, z.boolean()),
+  GOOGLE_OAUTH_CLIENT_ID: optionalEnvironmentValue,
+  GOOGLE_OAUTH_CLIENT_SECRET: optionalEnvironmentValue,
+  MS_OAUTH_CLIENT_ID: optionalEnvironmentValue,
+  MS_OAUTH_CLIENT_SECRET: optionalEnvironmentValue,
+  MS_OAUTH_TENANT: z.preprocess(
+    (value) => typeof value !== "string" || value.trim() === "" ? "common" : value.trim(),
+    z.string().regex(/^[A-Za-z0-9.-]{1,80}$/).catch("common"),
+  ),
+  /** Defaults to ${API_PUBLIC_ORIGIN}/sophia/connections/callback. */
+  SOPHIA_OAUTH_REDIRECT_URL: z.preprocess(
+    (value) => value === "" ? undefined : value,
+    z.string().url().optional(),
+  ),
+  /**
    * Sophia agent kill switch. On unless the value is exactly "false".
    * When off, tool execution and model turns for the agent are refused.
    */
@@ -121,15 +148,57 @@ const envSchema = z.object({
     z.boolean(),
   ),
   /** Hosted Sophia model. Both key and HTTPS base URL are required before any call. */
-  SOPHIA_MODEL_API_KEY: optionalEnvironmentValue,
+  // Trimmed, unquoted, and stripped of a pasted "Bearer " so a stray space or
+  // Windows line ending in .env cannot break the Authorization header.
+  SOPHIA_MODEL_API_KEY: z.preprocess(
+    (value) => typeof value === "string" ? cleanApiKey(value) : value,
+    z.string().min(1).optional(),
+  ),
   SOPHIA_MODEL_BASE_URL: z.preprocess(
-    (value) => value === undefined || value === "" ? "https://api.x.ai/v1" : value,
+    (value) => typeof value !== "string" || value.trim() === "" ? "https://api.x.ai/v1" : value.trim().replace(/^["']+|["']+$/g, ""),
     z.string().url(),
   ),
   SOPHIA_MODEL_NAME: z.preprocess(
-    (value) => value === undefined || value === "" ? "grok-4.7" : value,
+    (value) => typeof value !== "string" || value.trim() === "" ? "grok-4.7" : value.trim().replace(/^["']+|["']+$/g, ""),
     z.string().min(1),
   ),
+  /** Grok 4.3+ thinks at "high" by default, which is slow. low keeps replies quick. off sends nothing. */
+  SOPHIA_MODEL_REASONING_EFFORT: z.preprocess(
+    (value) => typeof value !== "string" || value.trim() === "" ? "low" : value.trim().toLowerCase(),
+    z.enum(["low", "medium", "high", "xhigh", "off"]).catch("low"),
+  ),
+  /** In production the diagnostics URL needs a signed-in session unless this is "true". */
+  SOPHIA_DIAGNOSTICS_PUBLIC: z.preprocess(
+    (value) => value === "true",
+    z.boolean(),
+  ),
+  /**
+   * Sophia image and video generation. The key and base URL default to the
+   * SOPHIA_MODEL_* values (xAI serves both). SOPHIA_MEDIA_ENABLED=false turns it off.
+   */
+  SOPHIA_MEDIA_ENABLED: z.preprocess((value) => value === "false" ? false : true, z.boolean()),
+  SOPHIA_MEDIA_API_KEY: z.preprocess(
+    (value) => typeof value === "string" ? cleanApiKey(value) : value,
+    z.string().min(1).optional(),
+  ),
+  SOPHIA_MEDIA_BASE_URL: z.preprocess(
+    (value) => typeof value !== "string" || value.trim() === "" ? undefined : value.trim().replace(/^["']+|["']+$/g, ""),
+    z.string().url().optional(),
+  ),
+  SOPHIA_IMAGE_MODEL: z.preprocess(
+    (value) => typeof value !== "string" || value.trim() === "" ? "grok-imagine-image-2.0" : value.trim(),
+    z.string().min(1),
+  ),
+  SOPHIA_VIDEO_MODEL: z.preprocess(
+    (value) => typeof value !== "string" || value.trim() === "" ? "grok-imagine-video-1.5" : value.trim(),
+    z.string().min(1),
+  ),
+  SOPHIA_VIDEO_RESOLUTION: z.preprocess(
+    (value) => typeof value !== "string" || value.trim() === "" ? "480p" : value.trim().toLowerCase(),
+    z.enum(["480p", "720p", "1080p"]).catch("480p"),
+  ),
+  /** Temporary folder for generated media. Defaults to the OS temp dir. */
+  SOPHIA_MEDIA_DIR: optionalEnvironmentValue,
   SAFE_BROWSING_API_KEY: optionalEnvironmentValue,
   TURN_URLS: optionalEnvironmentValue,
   TURN_SHARED_SECRET: z.preprocess(

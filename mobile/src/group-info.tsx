@@ -1,9 +1,9 @@
 import { Ionicons } from "@expo/vector-icons";
 import React, { useEffect, useState } from "react";
-import { Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { Modal, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
+import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
 import { mediaMessages, memberColor, memberInitials, memberLabel } from "../../frontend/lib/group-presentation";
 import type { LocalMessage } from "../../frontend/lib/crypto/types";
-import { ChatGreeting } from "./chat-greeting";
 import { PersonBadge } from "./person-badge";
 import { api, type Conversation } from "./api";
 import { NativeMessageBody } from "./message-body";
@@ -76,9 +76,6 @@ export function GroupInfoScreen({
         username: person.username,
         displayName: person.displayName,
         avatarUrl: person.avatarUrl,
-        avatarConfig: person.avatarConfig,
-        greetingText: person.greetingText,
-        greetingAnimation: person.greetingAnimation,
         role: "MEMBER" as const,
       }]);
       setQuery("");
@@ -97,7 +94,7 @@ export function GroupInfoScreen({
           </Pressable>
           <Text style={[styles.title, { color: colors.ink }]}>{t("groupInfo")}</Text>
         </View>
-        <ScrollView contentContainerStyle={styles.content}>
+        <KeyboardAwareScrollView bottomOffset={24} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
           <View style={styles.hero}>
             <View style={[styles.avatar, { backgroundColor: memberColor(conversation.id) }]}>
               <Text style={styles.avatarText}>{memberInitials(heading)}</Text>
@@ -114,7 +111,7 @@ export function GroupInfoScreen({
             </View>
           ) : null}
           <Text style={[styles.section, { color: colors.muted }]}>{t("members")}</Text>
-          {focusedId ? <ChatGreeting person={members.find((member) => member.userId === focusedId)} contactId={focusedId} size={140} /> : null}
+          {focusedId ? <PersonBadge person={members.find((member) => member.userId === focusedId)} size={140} /> : null}
           {members.map((member) => {
             const label = memberLabel(member);
             return (
@@ -166,7 +163,7 @@ export function GroupInfoScreen({
           <Pressable accessibilityRole="button" accessibilityLabel={t("leaveGroup")} onPress={() => void onLeave(me?.displayName?.trim() || me?.username || "A member")} style={styles.leave}>
             <Text style={styles.danger}>{t("leaveGroup")}</Text>
           </Pressable>
-        </ScrollView>
+        </KeyboardAwareScrollView>
       </View>
     </Modal>
   );

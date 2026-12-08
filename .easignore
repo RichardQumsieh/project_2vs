@@ -1,0 +1,92 @@
+# Dependencies
+node_modules/
+**/node_modules/
+
+# Next.js / frontend build
+.next/
+**/.next/
+out/
+build/
+dist/
+**/dist/
+
+# Native / binary artifacts
+*.node
+*.dll
+*.so
+*.dylib
+
+# Env and secrets
+.env
+.env.*
+!.env.example
+!.env.production.example
+**/.env
+**/.env.*
+!**/.env.example
+!**/.env.production.example
+*.pem
+*.p12
+*.pfx
+*.key
+*.keystore
+*.kdbx
+id_rsa
+id_rsa.*
+id_ed25519
+id_ed25519.*
+credentials.json
+service-account*.json
+**/secrets/
+
+# Logs and caches
+*.log
+npm-debug.log*
+yarn-error.log*
+.pnpm-debug.log*
+.turbo/
+.cache/
+**/.vitest-cache/
+**/coverage/
+coverage/
+.eslintcache
+playwright-report/
+test-results/
+reports/
+
+# OS / editor
+.DS_Store
+Thumbs.db
+*.swp
+.idea/
+.vscode/
+*.iml
+
+# Media / local data
+backend/media/
+*.sqlite
+*.db
+
+# Package manager noise
+package-lock.json.backup
+tsbuildinfo
+*.tsbuildinfo
+
+# Generated Expo and native build files
+.expo/
+**/.expo/
+.expo-chat-export/
+**/.expo-chat-export/
+eas-build/
+web-build/
+.kotlin/
+**/.kotlin/
+
+# Original user-provided GLBs; the optimized runtime model is in mobile/assets.
+Meshy_AI_RiggedGameCharacter_20261203_animated_mixamo/
+Meshy_AI_RiggedGameCharacter_20261203_animated_mixamo/**
+**/Meshy_AI_RiggedGameCharacter_20261203_animated_mixamo/
+**/Meshy_AI_RiggedGameCharacter_20261203_animated_mixamo/**
+mobile/Meshy_AI_RiggedGameCharacter_20261203_animated_mixamo/
+mobile/Meshy_AI_RiggedGameCharacter_20261203_animated_mixamo/**
+backend/prisma/schema.prisma.before-theme-merge

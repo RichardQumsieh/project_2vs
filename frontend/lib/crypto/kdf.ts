@@ -165,7 +165,14 @@ export async function fingerprint(
   );
 }
 
-export async function deriveVaultKey(password: string, salt: Uint8Array) {
+/**
+ * Derives the AES-GCM vault key from a password.
+ *
+ * `extractable` is false everywhere except the native app, which has to export the raw key once
+ * to seal it in the hardware-backed keystore (see `remembered-vault-key.ts`). Web keeps the key
+ * non-extractable and stores the CryptoKey object itself in IndexedDB.
+ */
+export async function deriveVaultKey(password: string, salt: Uint8Array, extractable = false) {
   const material = await crypto.subtle.importKey(
     "raw",
     asBufferSource(utf8ToBytes(password)),
@@ -178,7 +185,7 @@ export async function deriveVaultKey(password: string, salt: Uint8Array) {
     material,
     256,
   );
-  return crypto.subtle.importKey("raw", bits, "AES-GCM", false, ["encrypt", "decrypt"]);
+  return crypto.subtle.importKey("raw", bits, "AES-GCM", extractable, ["encrypt", "decrypt"]);
 }
 
 export async function x3dhSecret(parts: Uint8Array[]) {

@@ -9,6 +9,10 @@
  * metadata may be attached only after an active grant for that same user.
  */
 
+import { readModelText } from "./model-provider.js";
+import { effortFor } from "./model-catalog.js";
+import { classifyUpstream, redact } from "./sophia-errors.js";
+
 export const CLOUD_SOPHIA_PURPOSE =
   "Sophia may read authorized mail, calendar, connected work items, and messages the user has allowed, in order to propose actions";
 
@@ -16,7 +20,7 @@ export const CLOUD_SOPHIA_CONSENT_VERSION = "cloud-sophia-v1";
 
 export const CLOUD_SOPHIA_CONSENT_ERROR = "Cloud Sophia consent is required.";
 export const CLOUD_SOPHIA_UNCONFIGURED_ERROR =
-  "Cloud Sophia is not configured on this server.";
+  "Cloud Sophia is not configured on this server. Set SOPHIA_MODEL_API_KEY and restart the API. An empty SOPHIA_MODEL_BASE_URL uses https://api.x.ai/v1, and SOPHIA_MODEL_NAME defaults to grok-4.7.";
 export const CLOUD_SOPHIA_PROVIDER_ERROR =
   "Sophia could not connect to the configured model provider. Check the backend provider settings and network access.";
 export const CLOUD_SOPHIA_UNEXPECTED_ERROR =
@@ -165,7 +169,12 @@ export function cloudCallLogFields(input: CloudCallLogFields): CloudCallLogField
   };
 }
 
-function cloudProviderFailure(status: number) {
+function cloudProviderFailure(rawStatus: number, body = "") {
+  // xAI answers a wrong key with 400, so read the body before trusting the status.
+  const kind = classifyUpstream(rawStatus, body);
+  const status = rawStatus === 400 || rawStatus === 422
+    ? (kind === "model_auth_failed" ? 401 : kind === "model_rate_limited_or_no_credits" ? 402 : kind === "model_not_found" ? 404 : rawStatus)
+    : rawStatus;
   if (status === 401 || status === 403) {
     return {
       error: "The model provider rejected Sophia's API key. Check SOPHIA_MODEL_API_KEY in the backend deployment settings.",
@@ -242,13 +251,16 @@ export function buildCloudModelPayload(input: {
   model: string;
   prompt: string;
   contextLines: string[];
+  reasoningEffort?: string;
 }) {
+  const effort = effortFor({ reasoningEffort: input.reasoningEffort }, input.model);
   const context = input.contextLines.length
     ? input.contextLines.join("\n")
     : "None.";
   return {
     model: input.model,
     temperature: 0.2,
+    ...(effort ? { reasoning_effort: effort } : {}),
     messages: [
       { role: "system" as const, content: systemPrompt },
       {
@@ -268,8 +280,7 @@ export function readCloudModelReply(payload: unknown): string | null {
   const message = (choices[0] as { message?: unknown }).message;
   if (!message || typeof message !== "object") return null;
   const content = (message as { content?: unknown }).content;
-  if (typeof content !== "string") return null;
-  const trimmed = content.trim();
+  const trimmed = readModelText(content).trim();
   if (!trimmed) return null;
   return trimmed.slice(0, 4_000);
 }
@@ -303,8 +314,11 @@ export function prepareCloudCompletion(input: {
     return invalid(CLOUD_SOPHIA_INVALID_ERROR, "cloud_sophia_invalid");
   }
   const prompt = record.prompt.trim();
-  if (!prompt || prompt.length > 2_000) {
+  if (!prompt) {
     return invalid(CLOUD_SOPHIA_INVALID_ERROR, "cloud_sophia_invalid");
+  }
+  if (prompt.length > 2_000) {
+    return invalid("Cloud Sophia prompts are limited to 2000 characters.", "cloud_sophia_prompt_too_long");
   }
   const gate = evaluateCloudGate(input);
   if (!gate.ok) {
@@ -326,6 +340,7 @@ export async function executeCloudModelCall(input: {
   apiKey: string | undefined;
   baseUrl: string | undefined;
   model: string;
+  reasoningEffort?: string;
   prompt: string;
   contextLines: string[];
   fetchImpl: (url: string, init: RequestInit) => Promise<Response>;
@@ -349,6 +364,7 @@ export async function executeCloudModelCall(input: {
     model: input.model,
     prompt: input.prompt,
     contextLines: input.contextLines,
+    reasoningEffort: input.reasoningEffort,
   });
   const url = cloudChatCompletionsUrl(input.baseUrl!);
   let response: Response;
@@ -382,7 +398,9 @@ export async function executeCloudModelCall(input: {
   }
 
   if (!response.ok) {
-    const failure = cloudProviderFailure(response.status);
+    const upstream = redact(await response.text().catch(() => ""), 400);
+    console.warn("[sophia] cloud model request failed", JSON.stringify({ upstreamStatus: response.status, upstreamBody: upstream }));
+    const failure = cloudProviderFailure(response.status, upstream);
     input.log(cloudCallLogFields({
       userId: input.sessionUserId,
       outcome: "provider_error",

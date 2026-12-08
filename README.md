@@ -158,7 +158,15 @@ Set these in the **repo-root** `.env` that production Compose interpolates. For 
 
 - `SOPHIA_MODEL_API_KEY`
 - `SOPHIA_MODEL_BASE_URL` (HTTPS, for example `https://api.x.ai/v1`)
-- `SOPHIA_MODEL_NAME` (optional; defaults to `grok-4`)
+- `SOPHIA_MODEL_NAME` (optional; defaults to `grok-4.7`, and a 404 falls back to `grok-4.3`, then `grok-4.20-0309-non-reasoning`)
+- `SOPHIA_MODEL_REASONING_EFFORT` (optional; `low` by default, or `medium`, `high`, `xhigh`, `off`)
+
+#### If Sophia says she is not reachable
+
+1. Run `npx prisma db push` in `backend/`. It creates the memory, theme, notification and consent tables and regenerates the Prisma client. Restart the API afterwards.
+2. Open `http://localhost:3001/sophia/diagnostics` (or `GET /health` for a short version). It reports whether the key is present, the model name, the provider host, which tables exist, and the result of a tiny live model call cached for 60 seconds. Add `?ping=0` to skip the live call. In production the page needs a signed-in session unless `SOPHIA_DIAGNOSTICS_PUBLIC=true`.
+3. The API answers with a JSON `code`: `config_missing_key`, `config_invalid_key`, `model_auth_failed`, `model_not_found`, `model_rate_limited_or_no_credits`, `model_unreachable`, `model_bad_response`, `db_schema_missing` or `sophia_internal`. The server log carries the upstream status and a redacted body on lines tagged `[sophia]`.
+4. xAI answers a wrong key with HTTP 400 "Incorrect API key provided", not 401, so a 400 is usually a bad key.
 
 The adapter does not send a training opt-in, and it does not write prompt bodies to application logs. Connected mail, calendar, GitHub, and Linear metadata the person already linked can be included only while consent is on. Decrypted private messages are not sent. This product has no per-thread or per-send authorization that would allow that, and this slice does not decrypt chat for the model.
 

@@ -31,7 +31,11 @@ services:
     pull_policy: build
     build:
       context: ./backend
+    # The repo-root .env is read first so SOPHIA_MODEL_API_KEY works from either
+    # file. A value set in backend/.env wins, including an empty one.
     env_file:
+      - path: ./.env
+        required: false
       - path: ./backend/.env
         required: false
     command: sh -c "npx prisma db push && npx tsx watch src/index.ts"

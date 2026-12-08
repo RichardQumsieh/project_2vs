@@ -74,7 +74,9 @@ export async function mediaRoutes(app: FastifyInstance) {
 
       const mediaId = randomUUID();
       const objectKey = `media/${randomUUID()}`;
-      await ensureBucketCors();
+      if (request.headers["x-sophia-client"] !== "native-mobile") {
+        await ensureBucketCors();
+      }
       const uploadUrl = await createMediaUploadUrl(
         objectKey,
         parsed.data.byteSize,

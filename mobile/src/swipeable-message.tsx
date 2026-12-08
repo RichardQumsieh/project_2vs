@@ -1,7 +1,7 @@
 import { Ionicons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
 import React, { useEffect, useMemo, useRef } from "react";
-import { I18nManager, Pressable, StyleSheet, Text, View } from "react-native";
+import { I18nManager, Pressable, StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import Animated, { useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
 import { memberColor } from "../../frontend/lib/group-presentation";
@@ -69,6 +69,7 @@ export function SwipeableMessage({
 }: Props) {
   const colors = useColors();
   const bubble = useBubbleStyle(message.fromMe);
+  const { width: screenWidth } = useWindowDimensions();
   const tx = useSharedValue(0);
   const tripped = useRef(false);
   const rtl = I18nManager.isRTL;
@@ -128,13 +129,20 @@ export function SwipeableMessage({
   const tail = cluster === "single" || cluster === "last";
   const mine = Boolean(message.fromMe);
   const name = senderName(message, conversation);
+  const mediaWidth = Math.max(
+    96,
+    Math.min(
+      232,
+      screenWidth * 0.78 - 24 - (mine ? 0 : 36) - (selecting ? 30 : 0),
+    ),
+  );
   const color = memberColor(message.senderUserId || message.senderDeviceId || message.id);
   const group = conversation.type === "GROUP";
 
   return (
     <View
       collapsable={false}
-      style={[styles.clip, { marginBottom: clusterSpacing(cluster), backgroundColor: colors.bg }]}
+      style={[styles.clip, { marginBottom: clusterSpacing(cluster) }]}
     >
       <Animated.View
         pointerEvents="none"
@@ -155,7 +163,7 @@ export function SwipeableMessage({
         </View>
       </Animated.View>
       <GestureDetector gesture={gesture}>
-        <Animated.View style={[styles.foreground, { backgroundColor: colors.bg }, travelStyle]}>
+        <Animated.View style={[styles.foreground, travelStyle]}>
           <Pressable
             accessibilityRole={selecting ? "checkbox" : "button"}
             accessibilityState={selecting ? { checked: selected } : undefined}
@@ -193,7 +201,7 @@ export function SwipeableMessage({
               ]}
             >
               {showSender && group ? <Text style={[styles.sender, { color }]}>{name}</Text> : null}
-              <NativeMessageBody conversationId={conversation.id} plaintext={message.plaintext} fromMe={mine} onRetry={onRetry} color={bubble?.color} />
+              <NativeMessageBody conversationId={conversation.id} plaintext={message.plaintext} fromMe={mine} onRetry={onRetry} color={bubble?.color} mediaWidth={mediaWidth} />
               <View style={styles.meta}>
                 <Text style={[styles.time, { color: bubble?.color ?? (mine ? colors.mineInk : colors.faint) }]}>{pending ? "…" : time}</Text>
                 {mine && !pending && !group ? <Ionicons name="checkmark-done" size={13} color={bubble?.color ?? colors.mineInk} /> : null}
@@ -210,7 +218,9 @@ export function SwipeableMessage({
 
 const styles = StyleSheet.create({
   clip: { width: "100%", overflow: "hidden" },
-  reveal: { position: "absolute", top: 0, bottom: 0, width: 0, opacity: 0, overflow: "hidden", justifyContent: "center" },
+  // Rows are transparent so the chat wallpaper and theme show through; the swipe
+  // actions are inset pills revealed only while the row travels.
+  reveal: { position: "absolute", top: 2, bottom: 2, width: 0, opacity: 0, overflow: "hidden", justifyContent: "center", borderRadius: 16 },
   revealStart: { left: 0 },
   revealEnd: { right: 0 },
   action: { width: ACTION, flex: 1, alignItems: "center", justifyContent: "center", gap: 4 },
