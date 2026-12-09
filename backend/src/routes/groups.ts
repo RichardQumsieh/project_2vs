@@ -192,6 +192,29 @@ export async function groupRoutes(app: FastifyInstance) {
     return { ok: true, blobId: blob?.id ?? null };
   });
 
+  // Delete a chat. 1:1: removes the conversation and its encrypted history for both people.
+  // Group: an admin deletes the group for everyone; any other member leaves it. Ciphertext only, E2EE untouched.
+  app.delete("/conversations/:id", async (request, reply) => {
+    const session = await requireUser(request, reply);
+    if (!session) return;
+    const { id } = request.params as { id: string };
+    const conversation = await prisma.conversation.findFirst({
+      where: { id, members: { some: { userId: session.sub } } },
+      include: { members: { select: { userId: true, role: true } } },
+    });
+    if (!conversation) return reply.code(404).send({ error: "Conversation not found" });
+    const me = conversation.members.find((member) => member.userId === session.sub);
+    const everyone = conversation.members.map((member) => member.userId);
+    if (conversation.type === "GROUP" && me?.role !== "ADMIN") {
+      await revokeGroupCallMembership(id, session.sub);
+      await prisma.conversationMember.delete({ where: { conversationId_userId: { conversationId: id, userId: session.sub } } });
+      return { ok: true, action: "left" };
+    }
+    if (conversation.type === "GROUP") await Promise.all(everyone.map((userId) => revokeGroupCallMembership(id, userId)));
+    await prisma.conversation.delete({ where: { id } });
+    return { ok: true, action: "deleted" };
+  });
+
   app.delete("/conversations/:id/members/:userId", async (request, reply) => {
     const enabled = gateGroupE2ee(groupE2eeEnabled);
     if (!enabled.ok) return deny(reply, enabled);

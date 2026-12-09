@@ -44,7 +44,7 @@ import {
   restoreRememberedDevice,
   wipeRememberedDevices,
 } from "../frontend/lib/session";
-import { api, API_URL, ApiError, clearApiCookie, restoreApiCookie, setApiCookie, WEB_URL, type Conversation, type DailyBrief, type SessionUser, type Task, type TotpSetup, type User, type Workspace, type WorkspaceInvite, type WorkspaceMember } from "./src/api";
+import { api, API_URL, ApiError, clearApiCookie, restoreApiCookie, setApiCookie, WEB_URL, type Conversation, type DailyBrief, type SessionUser, type Task, type TotpSetup, type User } from "./src/api";
 import { appLockEnabled } from "../frontend/lib/app-lock-policy";
 import { AppLockGate } from "./src/app-lock-gate";
 import { currentLockDelayMs, subscribeAppLockSetting, type LockDelayMs } from "./src/app-lock";
@@ -78,13 +78,12 @@ import { ActionButton, Avatar, C, Card, EmptyState, Eyebrow, FadeIn, Heading, In
 
 const NativeWebView: any = WebView;
 
-type Tab = "today" | "inbox" | "plan" | "spaces" | "you";
+type Tab = "today" | "inbox" | "plan" | "you";
 type Page = Tab | "assistant" | "chat" | "web" | "themes" | "notifications" | "avatar" | "sophia-memory" | "connected-apps";
 const TABS: { id: Tab; title: string; icon: keyof typeof Ionicons.glyphMap; selected: keyof typeof Ionicons.glyphMap }[] = [
   { id: "today", title: "Today", icon: "sunny-outline", selected: "sunny" },
   { id: "inbox", title: "Inbox", icon: "chatbubbles-outline", selected: "chatbubbles" },
   { id: "plan", title: "Plan", icon: "checkbox-outline", selected: "checkbox" },
-  { id: "spaces", title: "Spaces", icon: "people-outline", selected: "people" },
   { id: "you", title: "You", icon: "person-outline", selected: "person" },
 ];
 const CONSENT_VERSION = "cloud-sophia-v1";
@@ -390,7 +389,6 @@ const token = currentPushToken();
           {page === "today" && <Today cookie={cookie} profile={profile} onAsk={() => navigate("assistant")} onPlan={() => navigate("plan")} />}
           {page === "inbox" && <Inbox cookie={cookie} onOpen={openConversation} />}
           {page === "plan" && <Plan cookie={cookie} />}
-          {page === "spaces" && <Spaces cookie={cookie} myUserId={profile.id} onOpenConversation={openConversation} />}
           {page === "you" && <You profile={profile} cookie={cookie} onSignOut={signOut} onAsk={() => navigate("assistant")} onTools={() => navigate("web")} onThemes={() => navigate("themes")} onNotifications={() => navigate("notifications")} onAvatar={() => navigate("avatar")} onMemory={() => navigate("sophia-memory")} onConnectedApps={() => navigate("connected-apps")} />}
           {page === "assistant" && <AskSophia cookie={cookie} />}
           {page === "themes" && <ThemeStudio cookie={cookie} />}
@@ -457,7 +455,7 @@ function ChatHeader({ conversation, onBack }: { conversation: Conversation; onBa
     </PressableScale>
     {conversation.type === "GROUP" ? <Avatar title={name} group size={34} /> : <PersonBadge person={conversation.peer} title={name} size={34} />}
     <Text numberOfLines={1} style={[styles.chatHeaderTitle, { color: colors.ink }]}>{name}</Text>
-    <ChatHeaderActions conversation={conversation} />
+    <ChatHeaderActions conversation={conversation} onDeleted={onBack} />
   </View>;
 }
 
@@ -477,7 +475,7 @@ function Startup() {
   return <><StatusBar barStyle="light-content" /><LoadingExperience /></>;
 }
 
-function ChatHeaderActions({ conversation }: { conversation: Conversation }) {
+function ChatHeaderActions({ conversation, onDeleted }: { conversation: Conversation; onDeleted: () => void }) {
   const calls = useCallControls();
   const colors = useColors();
   return <View style={styles.headerActions}>
@@ -486,6 +484,9 @@ function ChatHeaderActions({ conversation }: { conversation: Conversation }) {
     </Pressable>
     <Pressable accessibilityRole="button" accessibilityLabel={t("videoCall")} onPress={() => void calls.startCall(conversation, "video")} style={styles.headerIcon}>
       <Ionicons name="videocam-outline" size={20} color={colors.purple} />
+    </Pressable>
+    <Pressable accessibilityRole="button" accessibilityLabel="Delete chat" onPress={() => confirmDeleteChat(conversation, onDeleted)} style={styles.headerIcon}>
+      <Ionicons name="trash-outline" size={19} color="#FB7185" />
     </Pressable>
     <View style={styles.securePill}><Ionicons name="shield-checkmark" size={13} color={C.green} /><Text style={styles.securePillText}>{t("private")}</Text></View>
   </View>;
@@ -743,7 +744,7 @@ function Inbox({ cookie, onOpen }: { cookie: string; onOpen: (conversation: Conv
     <ScrollPage refreshing={refreshing} onRefresh={() => { setRefreshing(true); void load(); }} contentStyle={styles.inboxPage}>
       <FadeIn><Heading title="Your people." subtitle="A quieter place for the conversations that matter." right={<RoundAction icon="create-outline" accessibilityLabel="Start a conversation" active onPress={() => setShowPeople(true)} />} />
         <View style={styles.encryptionCallout}><Ionicons name="lock-closed" size={16} color={C.green} /><Text style={styles.encryptionCopy}>Private conversations are end-to-end encrypted. Only you and the people in them can read messages.</Text></View>
-        {loading ? <InboxSkeleton /> : error ? <Notice text={error} /> : rows.length ? <View style={[styles.conversationList, { backgroundColor: colors.paper, borderColor: colors.line }]}>{rows.map((row) => <ConversationRow key={row.id} conversation={row} preview={previews[row.id]} onPress={(origin) => onOpen(row, origin)} />)}</View> : <Card><EmptyState icon="chatbubbles-outline" title="Your inbox starts here" detail="Find someone you trust and start a private conversation." action={<Pressable accessibilityRole="button" style={styles.emptyAction} onPress={() => setShowPeople(true)}><Text style={styles.emptyActionText}>Find someone</Text></Pressable>} /></Card>}
+        {loading ? <InboxSkeleton /> : error ? <Notice text={error} /> : rows.length ? <View style={[styles.conversationList, { backgroundColor: colors.paper, borderColor: colors.line }]}>{rows.map((row) => <ConversationRow key={row.id} onDelete={() => confirmDeleteChat(row, () => { setRows((current) => current.filter((item) => item.id !== row.id)); })} conversation={row} preview={previews[row.id]} onPress={(origin) => onOpen(row, origin)} />)}</View> : <Card><EmptyState icon="chatbubbles-outline" title="Your inbox starts here" detail="Find someone you trust and start a private conversation." action={<Pressable accessibilityRole="button" style={styles.emptyAction} onPress={() => setShowPeople(true)}><Text style={styles.emptyActionText}>Find someone</Text></Pressable>} /></Card>}
         <Text style={styles.inboxFootnote}>Messages are encrypted on your device before they leave it.</Text>
       </FadeIn>
     </ScrollPage>
@@ -764,7 +765,24 @@ function InboxSkeleton() {
   </View>;
 }
 
-function ConversationRow({ conversation, preview, onPress }: { conversation: Conversation; preview?: string; onPress: (origin?: DiveOrigin) => void }) {
+/** Asks first, then deletes (1:1: the chat for both people; group: admins delete it, members leave). */
+function confirmDeleteChat(conversation: Conversation, done: () => void) {
+  const group = conversation.type === "GROUP";
+  Alert.alert(
+    group ? "Delete or leave this group?" : "Delete this chat?",
+    group
+      ? `If you are the admin, “${conversationName(conversation)}” is deleted for everyone. Otherwise you leave the group. This can't be undone.`
+      : `The conversation with ${conversationName(conversation)} and its encrypted messages are deleted for both of you. This can't be undone.`,
+    [
+      { text: "Cancel", style: "cancel" },
+      { text: group ? "Delete / leave" : "Delete chat", style: "destructive", onPress: () => {
+        api.deleteConversation(conversation.id).then(done, (error: unknown) => Alert.alert("Couldn't delete the chat", message(error)));
+      } },
+    ],
+  );
+}
+
+function ConversationRow({ conversation, preview, onPress, onDelete }: { conversation: Conversation; preview?: string; onPress: (origin?: DiveOrigin) => void; onDelete?: () => void }) {
   const colors = useColors();
   const rowRef = useRef<React.ComponentRef<typeof View>>(null);
   // Measure the row so the conversation can swell out of exactly where it was tapped.
@@ -787,7 +805,7 @@ function ConversationRow({ conversation, preview, onPress }: { conversation: Con
   const name = conversationName(conversation);
   const group = conversation.type === "GROUP";
   const subtitle = preview || (group ? "Family & team space" : conversation.peer?.username ? `@${conversation.peer.username}` : "Private conversation");
-  return <View ref={rowRef} collapsable={false}><PressableScale accessibilityRole="button" accessibilityLabel={name} haptic sound="open" pressedScale={0.97} onPress={open} style={({ pressed }) => [styles.conversationRow, pressed && styles.rowPressed]}>
+  return <View ref={rowRef} collapsable={false}><PressableScale accessibilityRole="button" accessibilityLabel={name} accessibilityHint="Long press to delete this chat" haptic sound="open" pressedScale={0.97} onPress={open} onLongPress={onDelete} style={({ pressed }) => [styles.conversationRow, pressed && styles.rowPressed]}>
     {group ? <Avatar title={name} group size={52} /> : <PersonBadge person={conversation.peer} title={name} size={52} />}
     <View style={styles.conversationCopy}><View style={styles.conversationTitleRow}><Text numberOfLines={1} style={[styles.conversationTitle, { color: colors.ink }]}>{name}</Text><Text style={[styles.conversationTime, { color: colors.faint }]}>{conversation.lastMessageAt ? prettyTime(conversation.lastMessageAt) : ""}</Text></View>
       <View style={styles.conversationSubRow}><Text style={[styles.conversationSubtitle, { color: colors.muted }]} numberOfLines={1}>{subtitle}</Text>{!!conversation.unreadCount && <View style={styles.unreadBadge}><Text style={styles.unreadText}>{conversation.unreadCount > 99 ? "99+" : conversation.unreadCount}</Text></View>}</View>
@@ -841,6 +859,7 @@ function PeopleSheet({ visible, cookie, onClose, onOpen }: { visible: boolean; c
     <KeyboardAvoidingView behavior="padding" style={styles.sheetScrim}><Pressable style={StyleSheet.absoluteFill} onPress={onClose} accessibilityLabel="Close" /><View style={styles.sheet}>
       <View style={styles.sheetHandle} /><View style={styles.sheetHeader}><View><Eyebrow>MAKE A CONNECTION</Eyebrow><Text style={styles.sheetTitle}>Find your people</Text></View><RoundAction icon="close" accessibilityLabel="Close search" onPress={onClose} /></View>
       <View style={styles.groupModeRow}>{(["direct", "group"] as const).map((choice) => <Pressable key={choice} onPress={() => { setMode(choice); setError(""); }} style={[styles.groupModeButton, mode === choice && styles.groupModeButtonActive]}><Ionicons name={choice === "direct" ? "person-outline" : "people-outline"} size={15} color={mode === choice ? C.purple : C.muted} /><Text style={[styles.groupModeText, mode === choice && styles.groupModeTextActive]}>{choice === "direct" ? "One to one" : "Group chat"}</Text></Pressable>)}</View>
+      {mode === "group" && <View style={{ flexDirection: "row", gap: 8, marginBottom: 10 }}>{[{ name: "Family 🏡", label: "Family", icon: "home-outline" }, { name: "Work 💼", label: "Work", icon: "briefcase-outline" }].map((idea) => <PressableScale key={idea.label} accessibilityRole="button" accessibilityLabel={`Create a ${idea.label} group`} pressedScale={0.94} onPress={() => setGroupTitle(idea.name)} style={[styles.groupModeButton, groupTitle === idea.name && styles.groupModeButtonActive, { flex: 1, flexDirection: "row", gap: 6, justifyContent: "center" }]}><Ionicons name={idea.icon as keyof typeof Ionicons.glyphMap} size={16} color={C.purple} /><Text style={{ color: C.purple, fontWeight: "700" }}>{idea.label}</Text></PressableScale>)}</View>}
       {mode === "group" && <Input value={groupTitle} onChangeText={setGroupTitle} placeholder="Group name (optional)" maxLength={80} />}
       <Input autoFocus value={query} onChangeText={setQuery} placeholder="Search by name or username" autoCapitalize="none" returnKeyType="search" />
       <View style={{ minHeight: 210, marginTop: 16 }}>
@@ -889,225 +908,6 @@ function Plan({ cookie }: { cookie: string }) {
   </ScrollPage>;
 }
 
-function Spaces({ cookie, myUserId, onOpenConversation }: { cookie: string; myUserId: string; onOpenConversation: (conversation: Conversation) => void }) {
-  const [spaces, setSpaces] = useState<Workspace[]>([]);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [members, setMembers] = useState<WorkspaceMember[]>([]);
-  const [invites, setInvites] = useState<WorkspaceInvite[]>([]);
-  const [newInvite, setNewInvite] = useState<{ code: string; path: string } | null>(null);
-  const [selectedMemberIds, setSelectedMemberIds] = useState<string[]>([]);
-  const [memberSearch, setMemberSearch] = useState("");
-  const [memberResults, setMemberResults] = useState<User[]>([]);
-  const [memberSearchBusy, setMemberSearchBusy] = useState(false);
-  const [memberNotice, setMemberNotice] = useState("");
-  const [loading, setLoading] = useState(true);
-  const [detailLoading, setDetailLoading] = useState(false);
-  const [refreshing, setRefreshing] = useState(false);
-  const [error, setError] = useState("");
-  const [name, setName] = useState("");
-  const [groupTitle, setGroupTitle] = useState("");
-  const [kind, setKind] = useState<Workspace["kind"]>("FAMILY");
-  const [busy, setBusy] = useState(false);
-  const [creating, setCreating] = useState(false);
-
-  const selected = spaces.find((space) => space.id === selectedId) ?? null;
-  const canInvite = selected?.role === "OWNER" || selected?.role === "ADMIN";
-  const addableMemberResults = memberResults.filter((person) =>
-    !members.some((member) => member.userId === person.id),
-  );
-
-  const load = useCallback(async (preferredId?: string) => {
-    setError("");
-    try {
-      const result = await api.workspaces(cookie);
-      setSpaces(result.workspaces);
-      setSelectedId((current) => preferredId ?? (current && result.workspaces.some((space) => space.id === current) ? current : result.workspaces[0]?.id ?? null));
-    } catch (e) { setError(message(e)); }
-    finally { setLoading(false); setRefreshing(false); }
-  }, [cookie]);
-
-  const loadDetail = useCallback(async (id: string) => {
-    setDetailLoading(true);
-    setError("");
-    try {
-      const result = await api.workspaceDetail(cookie, id);
-      setSpaces((current) => current.map((space) => space.id === id ? result.workspace : space));
-      setMembers(result.members);
-      setInvites(result.invites);
-    } catch (e) { setError(message(e)); }
-    finally { setDetailLoading(false); }
-  }, [cookie]);
-
-  useEffect(() => { void load(); }, [load]);
-  useEffect(() => {
-    setNewInvite(null);
-    setSelectedMemberIds([]);
-    setMemberSearch("");
-    setMemberResults([]);
-    setMemberNotice("");
-    if (selectedId) void loadDetail(selectedId);
-    else { setMembers([]); setInvites([]); }
-  }, [loadDetail, selectedId]);
-
-  useEffect(() => {
-    const query = memberSearch.trim();
-    if (!canInvite || query.length < 2) {
-      setMemberResults([]);
-      setMemberSearchBusy(false);
-      return;
-    }
-    let active = true;
-    setMemberResults([]);
-    setMemberSearchBusy(true);
-    const timer = setTimeout(() => {
-      void api.lookupPeople(cookie, query)
-        .then((result) => { if (active) setMemberResults(result.users); })
-        .catch((caught) => { if (active) setError(message(caught)); })
-        .finally(() => { if (active) setMemberSearchBusy(false); });
-    }, 250);
-    return () => { active = false; clearTimeout(timer); };
-  }, [canInvite, cookie, memberSearch]);
-
-  async function create() {
-    if (!name.trim()) return;
-    setBusy(true);
-    setError("");
-    try {
-      const result = await api.createWorkspace(cookie, name.trim(), kind);
-      setName(""); setCreating(false); setSelectedId(result.workspace.id);
-      await load(result.workspace.id);
-    } catch (e) { setError(message(e)); }
-    finally { setBusy(false); }
-  }
-
-  async function createInvite() {
-    if (!selected) return;
-    setBusy(true); setError("");
-    try {
-      const result = await api.createWorkspaceInvite(cookie, selected.id);
-      setNewInvite(result.invite);
-      await Share.share({ message: `Join ${selected.name} on Sophia:\n${WEB_URL}${result.invite.path}` });
-      await loadDetail(selected.id);
-    } catch (e) { setError(message(e)); }
-    finally { setBusy(false); }
-  }
-
-  async function revokeInvite(inviteId: string) {
-    if (!selected) return;
-    setBusy(true); setError("");
-    try { await api.revokeWorkspaceInvite(cookie, selected.id, inviteId); await loadDetail(selected.id); }
-    catch (e) { setError(message(e)); }
-    finally { setBusy(false); }
-  }
-
-  async function startDirect(member: WorkspaceMember) {
-    if (!selected) return;
-    setBusy(true); setError("");
-    try { onOpenConversation(await api.workspaceDirect(cookie, selected.id, member.username)); }
-    catch (e) { setError(message(e)); }
-    finally { setBusy(false); }
-  }
-
-  async function addWorkspaceMember(person: User) {
-    if (!selected) return;
-    setBusy(true);
-    setError("");
-    setMemberNotice("");
-    try {
-      await api.addWorkspaceMember(cookie, selected.id, person.username);
-      setMemberSearch("");
-      setMemberResults([]);
-      setMemberNotice(`Added ${person.displayName || `@${person.username}`} to ${selected.name}.`);
-      await Promise.all([loadDetail(selected.id), load(selected.id)]);
-    } catch (caught) {
-      setError(message(caught));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function startGroup() {
-    if (!selected || selectedMemberIds.length === 0) return;
-    setBusy(true); setError("");
-    try {
-      onOpenConversation(await api.workspaceGroup(cookie, selected.id, {
-        memberUserIds: selectedMemberIds,
-        ...(groupTitle.trim() ? { title: groupTitle.trim() } : {}),
-      }));
-      setSelectedMemberIds([]); setGroupTitle("");
-    } catch (e) { setError(message(e)); }
-    finally { setBusy(false); }
-  }
-
-  function toggleGroupMember(userId: string) {
-    setError("");
-    setSelectedMemberIds((current) => {
-      if (current.includes(userId)) return current.filter((id) => id !== userId);
-      if (current.length >= 8) {
-        setError("A group chat can include up to 8 other people from this space.");
-        return current;
-      }
-      return [...current, userId];
-    });
-  }
-
-  return <ScrollPage refreshing={refreshing} onRefresh={() => { setRefreshing(true); void load(); if (selectedId) void loadDetail(selectedId); }}>
-    <FadeIn><Heading title="Your circles." subtitle="Family and work, with room for both." right={<RoundAction icon="add" accessibilityLabel="Create a space" onPress={() => setCreating(!creating)} active />} />
-      {!!error && <Notice text={error} />}
-      {creating && <Card style={styles.createSpaceCard}><Eyebrow>START A SHARED SPACE</Eyebrow><Input label="NAME" value={name} onChangeText={setName} placeholder={kind === "FAMILY" ? "The Qumsieh family" : "Studio team"} />
-        <View style={styles.kindRow}>{(["FAMILY", "TEAM"] as const).map((choice) => <Pressable key={choice} onPress={() => setKind(choice)} style={[styles.kindOption, kind === choice && styles.kindOptionActive]}><Ionicons name={choice === "FAMILY" ? "home-outline" : "briefcase-outline"} size={16} color={kind === choice ? C.purple : C.muted} /><Text style={[styles.kindLabel, kind === choice && { color: C.purple }]}>{choice === "FAMILY" ? "Family" : "Team"}</Text></Pressable>)}</View>
-        <ActionButton title="Create space" icon="arrow-forward" onPress={create} busy={busy} disabled={!name.trim()} />
-      </Card>}
-      {loading ? <Card><LoadingLine label="Loading your spaces" /></Card> : spaces.length ? <View style={{ gap: 9 }}>{spaces.map((space) => <Pressable key={space.id} accessibilityRole="button" accessibilityState={{ selected: space.id === selectedId }} onPress={() => setSelectedId(space.id)} style={[styles.spaceCard, space.id === selectedId && styles.spaceCardSelected]}>
-        <View style={styles.spaceTop}><View style={styles.spaceIcon}><Ionicons name={space.kind === "FAMILY" ? "home" : "briefcase"} size={18} color={C.purple} /></View><View style={{ flex: 1 }}><Text style={styles.spaceName}>{space.name}</Text><Text style={styles.spaceMeta}>{space.kind === "FAMILY" ? "Family" : "Team"} · {space.role.toLowerCase()}</Text></View><Ionicons name={space.id === selectedId ? "checkmark-circle" : "chevron-forward"} size={18} color={space.id === selectedId ? C.purple : C.faint} /></View>
-        <View style={styles.spaceDivider} /><View style={styles.spaceBottom}><Text style={styles.spaceMeta}>{space.seatCount}{space.seatLimit ? ` / ${space.seatLimit}` : ""} people</Text><Text style={styles.spaceMeta}>{space.dailyBrief ? "Daily Brief included" : "Private conversations"}</Text></View>
-      </Pressable>)}</View> : <Card><EmptyState icon="people-outline" title="Good things, together" detail="Create a family or team space to coordinate and start private conversations." action={<ActionButton title="Create a space" icon="add" onPress={() => setCreating(true)} secondary />} /></Card>}
-
-      {selected && <Card style={styles.workspaceDetailCard}>
-        <View style={styles.workspaceDetailHeading}><View style={{ flex: 1 }}><Eyebrow>{selected.kind === "FAMILY" ? "FAMILY SPACE" : "TEAM WORKSPACE"}</Eyebrow><Text style={styles.workspaceDetailName}>{selected.name}</Text><Text style={styles.spaceMeta}>{selected.seatCount} of {selected.seatLimit || "unlimited"} seats · {selected.role.toLowerCase()}</Text></View>{canInvite && <RoundAction icon="person-add-outline" accessibilityLabel="Invite people" onPress={() => void createInvite()} active />}</View>
-        {newInvite && <View style={styles.workspaceInviteNotice}><Text style={styles.workspaceInviteTitle}>Invite ready to share</Text><Text selectable style={styles.workspaceInviteLink}>{WEB_URL}{newInvite.path}</Text><Text style={styles.workspaceInviteHint}>This link contains a one-time invite. Share it with the person joining this space.</Text></View>}
-        {canInvite && <ActionButton title="Create and share invite" icon="share-outline" onPress={() => void createInvite()} busy={busy} secondary />}
-        {canInvite && <View style={styles.workspaceAddMembers}>
-          <Eyebrow>ADD AN EXISTING SOPHIA MEMBER</Eyebrow>
-          <Input label="NAME OR USERNAME" value={memberSearch} onChangeText={setMemberSearch} placeholder="Search people by name" autoCapitalize="none" autoCorrect={false} />
-          {!!memberNotice && <Text accessibilityRole="alert" style={styles.workspaceMemberNotice}>{memberNotice}</Text>}
-          {memberSearch.trim().length === 1 && <Text style={styles.spaceMeta}>Type at least 2 characters to search.</Text>}
-          {memberSearchBusy && <LoadingLine label="Searching people" />}
-          {!memberSearchBusy && memberSearch.trim().length >= 2 && addableMemberResults.length === 0 && <Text style={styles.spaceMeta}>No new Sophia accounts found.</Text>}
-          {addableMemberResults.map((person) => <View key={person.id} style={styles.workspaceAddMemberRow}>
-            <Avatar title={person.displayName || person.username} size={36} />
-            <View style={{ flex: 1 }}><Text style={styles.workspaceMemberName}>{person.displayName || person.username}</Text><Text style={styles.spaceMeta}>@{person.username}</Text></View>
-            <Pressable accessibilityRole="button" accessibilityLabel={`Add ${person.displayName || person.username} to ${selected.name}`} disabled={busy} onPress={() => void addWorkspaceMember(person)} style={[styles.workspaceMessageButton, busy && { opacity: 0.5 }]}>
-              <Ionicons name="person-add-outline" size={16} color={C.purple} /><Text style={styles.workspaceMessageLabel}>Add</Text>
-            </Pressable>
-          </View>)}
-        </View>}
-        {detailLoading ? <LoadingLine label="Loading members" /> : <>
-          <View style={styles.workspaceSectionHead}><Text style={styles.workspaceSectionTitle}>Members</Text><Text style={styles.spaceMeta}>{members.length}</Text></View>
-          <Text style={styles.workspaceHelp}>Tap a member to include them in a group chat. Use Message for a private 1:1 chat.</Text>
-          {members.map((member) => {
-            const isMe = member.userId === myUserId;
-            const selectedForGroup = selectedMemberIds.includes(member.userId);
-            return <View key={member.userId} style={styles.workspaceMemberRow}>
-              <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: selectedForGroup }} disabled={isMe} onPress={() => toggleGroupMember(member.userId)} style={styles.workspaceMemberSelect}>
-                <View style={[styles.memberCheck, selectedForGroup && styles.memberCheckOn]}>{selectedForGroup && <Ionicons name="checkmark" size={14} color="white" />}</View>
-                <Avatar title={member.displayName || member.username} size={38} />
-                <View style={{ flex: 1 }}><Text style={styles.workspaceMemberName}>{member.displayName || member.username}{isMe ? " · you" : ""}</Text><Text style={styles.spaceMeta}>@{member.username} · {member.role.toLowerCase()}</Text></View>
-              </Pressable>
-              {!isMe && <Pressable accessibilityRole="button" accessibilityLabel={`Message ${member.displayName || member.username}`} disabled={busy} onPress={() => void startDirect(member)} style={styles.workspaceMessageButton}><Ionicons name="chatbubble-ellipses-outline" size={17} color={C.purple} /><Text style={styles.workspaceMessageLabel}>Message</Text></Pressable>}
-            </View>;
-          })}
-          {selectedMemberIds.length > 0 && <View style={styles.workspaceGroupComposer}><Input label="GROUP NAME (OPTIONAL)" value={groupTitle} onChangeText={setGroupTitle} placeholder="A name for this conversation" maxLength={80} /><ActionButton title={`Start group chat · ${selectedMemberIds.length + 1}`} icon="chatbubbles-outline" onPress={() => void startGroup()} busy={busy} /></View>}
-        </>}
-        {canInvite && invites.some((invite) => !invite.revokedAt && !invite.consumedAt && Date.parse(invite.expiresAt) > Date.now()) && <View style={styles.workspaceInvites}>
-          <Text style={styles.workspaceSectionTitle}>Pending invites</Text>
-          {invites.filter((invite) => !invite.revokedAt && !invite.consumedAt && Date.parse(invite.expiresAt) > Date.now()).map((invite) => <View key={invite.id} style={styles.workspaceInviteRow}><Text style={styles.spaceMeta}>Code ending {invite.hint} · expires {new Date(invite.expiresAt).toLocaleDateString()}</Text><Pressable accessibilityRole="button" disabled={busy} onPress={() => void revokeInvite(invite.id)}><Text style={styles.revokeInviteLabel}>Revoke</Text></Pressable></View>)}
-        </View>}
-      </Card>}
-    </FadeIn>
-  </ScrollPage>;
-}
-
 function ChromeThemeRow({ cookie }: { cookie: string }) {
   const colors = useColors();
   const chrome = useChromeTheme();
@@ -1145,7 +945,6 @@ function You({ profile, cookie, onSignOut, onAsk, onTools, onThemes, onNotificat
         <View style={styles.verifiedMark}><Ionicons name="shield-checkmark" size={17} color={C.green} /></View>
       </Card>
       <Eyebrow>YOUR SOPHIA</Eyebrow>
-      <Pressable style={styles.settingRow} onPress={onAsk}><View style={[styles.settingIcon,{backgroundColor:C.lilac}]}><Ionicons name="sparkles-outline" size={18} color={C.purple} /></View><View style={{flex:1}}><Text style={[styles.settingTitle, colors.bg === "#070914" && { color: colors.ink }]}>Cloud Sophia</Text><Text style={[styles.settingMeta, colors.bg === "#070914" && { color: colors.muted }]}>Consent and personal context</Text></View><Ionicons name="chevron-forward" size={17} color={C.faint} /></Pressable>
       <Pressable accessibilityRole="button" style={styles.settingRow} onPress={onAvatar}><View style={[styles.settingIcon,{backgroundColor:C.lilac}]}><Ionicons name="body-outline" size={18} color={C.purple} /></View><View style={{flex:1}}><Text style={[styles.settingTitle, colors.bg === "#070914" && { color: colors.ink }]}>Talk with Sophia</Text><Text style={[styles.settingMeta, colors.bg === "#070914" && { color: colors.muted }]}>Full-length avatar, face to face</Text></View><Ionicons name="chevron-forward" size={17} color={C.faint} /></Pressable>
       <Pressable accessibilityRole="button" style={styles.settingRow} onPress={onMemory}><View style={[styles.settingIcon,{backgroundColor:C.lilac}]}><Ionicons name="book-outline" size={18} color={C.purple} /></View><View style={{flex:1}}><Text style={[styles.settingTitle, colors.bg === "#070914" && { color: colors.ink }]}>What Sophia remembers</Text><Text style={[styles.settingMeta, colors.bg === "#070914" && { color: colors.muted }]}>View or delete notes from your talks with her</Text></View><Ionicons name="chevron-forward" size={17} color={C.faint} /></Pressable>
       <Pressable accessibilityRole="button" style={styles.settingRow} onPress={onConnectedApps}><View style={[styles.settingIcon,{backgroundColor:C.lilac}]}><Ionicons name="apps-outline" size={18} color={C.purple} /></View><View style={{flex:1}}><Text style={[styles.settingTitle, colors.bg === "#070914" && { color: colors.ink }]}>Connected apps</Text><Text style={[styles.settingMeta, colors.bg === "#070914" && { color: colors.muted }]}>Gmail, Outlook and calendars Sophia can use</Text></View><Ionicons name="chevron-forward" size={17} color={C.faint} /></Pressable>
