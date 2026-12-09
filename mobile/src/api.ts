@@ -200,6 +200,7 @@ export const api = {
     envelopes: { recipientDeviceId: string; ciphertext: string; nonce: string; ratchetHeader: unknown }[];
     archiveEnvelopes: { ownerUserId: string; recipientPublicKey: string; ephemeralPublicKey: string; nonce: string; ciphertext: string }[];
   }) => request<{ logicalMessageId: string; createdAt: string }>(`/conversations/${encodeURIComponent(conversationId)}/messages`, { method: "POST", body: JSON.stringify(body) }),
+  deleteConversation: (conversationId: string) => request<{ ok: true; action: "deleted" | "left" }>(`/conversations/${encodeURIComponent(conversationId)}`, { method: "DELETE" }),
   deleteMessage: (conversationId: string, logicalMessageId: string) => request<{ ok: true; logicalMessageId: string }>(`/conversations/${encodeURIComponent(conversationId)}/messages/${encodeURIComponent(logicalMessageId)}`, { method: "DELETE" }),
   deletedMessages: (conversationId: string, after?: string) => request<{ deletions: { logicalMessageId: string; messageRecordIds: string[] }[] }>(`/conversations/${encodeURIComponent(conversationId)}/message-deletions?limit=100${after ? `&after=${encodeURIComponent(after)}` : ""}`),
   tasks: (cookie: string) => request<{ tasks: Task[] }>("/tasks", {}, cookie),
