@@ -7,6 +7,8 @@ import * as Haptics from "expo-haptics";
 import { playUi } from "./sounds";
 import * as ImagePicker from "expo-image-picker";
 import * as Location from "expo-location";
+import { encodeMiniAppPayload } from "../../frontend/lib/living/ui-spec";
+import { MiniAppPicker } from "./mini-app-card";
 import * as VideoThumbnails from "expo-video-thumbnails";
 import React, { useEffect, useMemo, useState } from "react";
 import {
@@ -102,6 +104,7 @@ export function NativeMediaComposer({
   const [sending, setSending] = useState(false);
   const [error, setError] = useState("");
   const [menuOpen, setMenuOpen] = useState(false);
+  const [appPickerOpen, setAppPickerOpen] = useState(false);
   const [emojiOpen, setEmojiOpen] = useState(false);
   const [photos, setPhotos] = useState<NativeMediaAsset[]>([]);
   const [video, setVideo] = useState<NativeMediaAsset | null>(null);
@@ -597,8 +600,11 @@ export function NativeMediaComposer({
           { icon: "document-text", label: "File", color: "#92400E", onPress: () => void pickDocument() },
           { icon: "location", label: "Location", color: "#065F46", onPress: () => void shareLocation() },
           { icon: "person", label: "Contact", color: "#5B21B6", onPress: () => void shareContact() },
+          { icon: "cube", label: "Mini-app", color: "#0E7490", onPress: () => { setMenuOpen(false); setAppPickerOpen(true); } },
         ]}
       />
+
+      <MiniAppPicker open={appPickerOpen} onClose={() => setAppPickerOpen(false)} onPick={(app) => { void onSendPlaintext(encodeMiniAppPayload(app)); }} />
 
       {recordingPreview ? <VoiceRecordingBar preview={recordingPreview} /> : null}
       <View style={styles.composer}>

@@ -24,6 +24,8 @@ import {
 } from "../../frontend/lib/location-share";
 import { api } from "./api";
 import { ImageViewer } from "./image-viewer";
+import { parseMiniAppPayload } from "../../frontend/lib/living/ui-spec";
+import { MiniAppCard } from "./mini-app-card";
 import { t } from "./i18n";
 import { readRemoteCiphertext, writeDecryptedFile } from "./media-cache";
 import { decryptAesGcmBytes, extensionForMime, sanitizeCacheFileName } from "./media-bytes";
@@ -345,6 +347,8 @@ export function NativeMessageBody({
   mediaWidth?: number;
 }) {
   const colors = useColors();
+  const miniApp = parseMiniAppPayload(plaintext);
+  if (miniApp) return <MiniAppCard app={miniApp} conversationId={conversationId} autoStart={fromMe || miniApp.author === "builtin"} width={Math.max(mediaWidth + 50, 270)} />;
   const payload = parseChatPayload(plaintext);
   if (payload.type === "image") return <EncryptedPhotoView conversationId={conversationId} payload={payload} fromMe={fromMe} displayWidth={mediaWidth} />;
   if (payload.type === "album") return <EncryptedAlbumView conversationId={conversationId} payload={payload} fromMe={fromMe} mediaWidth={mediaWidth} />;

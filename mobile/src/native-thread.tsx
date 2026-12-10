@@ -59,6 +59,7 @@ import { consumeQuickReply } from "../../frontend/lib/notifications/reply-store"
 import { appLocale, t } from "./i18n";
 import { sweepDecryptedCache, wipeDecryptedCache } from "./media-cache";
 import { GroupInfoScreen } from "./group-info";
+import { takeLivingShares } from "./living-store";
 import { NativeMediaComposer } from "./media-composer";
 import { screenColors } from "./theme-surface";
 import { useMobileTheme } from "./theme-provider";
@@ -660,6 +661,9 @@ export function NativeThread({ conversation, cookie, embedded = false }: Props) 
     });
     const queued = takeQueuedCallLogs(conversation.id);
     for (const item of queued) void sendPlaintext(item.plaintext).catch(() => undefined);
+    // Mini-apps shared from the Living canvas go down this chat's normal E2EE send path.
+    const shares = takeLivingShares(conversation.id);
+    void (async () => { for (const plaintext of shares) { await sendPlaintext(plaintext).catch(() => undefined); } })();
     return unregister;
   }, [conversation.id, locked]);
 

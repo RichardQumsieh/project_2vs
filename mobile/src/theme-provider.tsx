@@ -6,6 +6,9 @@ import { parseGeneratedTheme, type GeneratedTheme, type ThemeWallpaper } from ".
 import { bubbleColors } from "./theme-surface";
 import { useChromeTheme } from "./theme";
 import { chromeScheme } from "./theme-preference";
+import { vibeMotion, vibeSound } from "../../frontend/lib/themes/vibe";
+import { setMotionVibe } from "./motion";
+import { setUiSoundVibe } from "./sounds";
 
 type ChatTheme = { conversationId: string; wallpaperOnly: boolean; theme: GeneratedTheme };
 
@@ -65,6 +68,12 @@ export function MobileThemeProvider({ cookie, children }: { cookie: string | nul
     publishGeneratedTheme(theme);
   }, [theme]);
   useEffect(() => () => publishGeneratedTheme(null), []);
+  // A theme's vibe changes how every press springs and how the toy sounds play.
+  useEffect(() => {
+    const vibe = theme?.vibe ?? null;
+    setMotionVibe(vibe ? vibeMotion(vibe) : null);
+    setUiSoundVibe(vibe ? vibeSound(vibe) : { muted: false, rate: 1, volume: 1 });
+  }, [theme?.vibe]);
   const wallpaperFor = useMemo(() => (conversationId?: string | null) => {
     if (preview) return preview.wallpaper;
     const chat = conversationId ? chats.find((item) => item.conversationId === conversationId) : undefined;
