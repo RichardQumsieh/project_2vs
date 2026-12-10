@@ -75,13 +75,14 @@ import { SophiaMemoryScreen } from "./src/sophia-memory-screen";
 import { ConnectedAppsScreen } from "./src/connected-apps-screen";
 import { LoadingExperience } from "./src/loading-experience";
 import { LivingStudio } from "./src/living-studio";
+import { AgentPersonaScreen, NegotiationsScreen } from "./src/agent-screens";
 import type { NavTarget } from "../frontend/lib/living/ui-spec";
 import { ActionButton, Avatar, C, Card, EmptyState, Eyebrow, FadeIn, Heading, Input, LoadingLine, Notice, RoundAction } from "./src/ui";
 
 const NativeWebView: any = WebView;
 
 type Tab = "today" | "inbox" | "plan" | "you";
-type Page = Tab | "assistant" | "chat" | "web" | "themes" | "notifications" | "avatar" | "sophia-memory" | "connected-apps" | "living";
+type Page = Tab | "assistant" | "chat" | "web" | "themes" | "notifications" | "avatar" | "sophia-memory" | "connected-apps" | "living" | "agent" | "negotiations";
 const TABS: { id: Tab; title: string; icon: keyof typeof Ionicons.glyphMap; selected: keyof typeof Ionicons.glyphMap }[] = [
   { id: "today", title: "Today", icon: "sunny-outline", selected: "sunny" },
   { id: "inbox", title: "Inbox", icon: "chatbubbles-outline", selected: "chatbubbles" },
@@ -283,7 +284,7 @@ const token = currentPushToken();
   useEffect(() => { void SystemUI.setBackgroundColorAsync(colors.bg).catch(() => undefined); }, [colors.bg]);
 
   const subpageParent = (current: Page): Page => current === "assistant" ? "today" : "you";
-  const isSubpage = page === "assistant" || page === "web" || page === "themes" || page === "notifications" || page === "sophia-memory" || page === "connected-apps" || page === "living";
+  const isSubpage = page === "assistant" || page === "web" || page === "themes" || page === "notifications" || page === "sophia-memory" || page === "connected-apps" || page === "living" || page === "agent" || page === "negotiations";
   useEffect(() => {
     if (Platform.OS !== "android") return;
     const sub = BackHandler.addEventListener("hardwareBackPress", () => {
@@ -313,7 +314,16 @@ const token = currentPushToken();
     setChatOpen(false);
     setDeck("app");
     if (to === "inbox" || to === "today" || to === "plan" || to === "you" || to === "themes" || to === "notifications") navigate(to);
+    else if (to === "agent" || to === "negotiations") navigate(to);
     else navigate("living");
+  }
+
+  function openConversationById(conversationId: string) {
+    if (!cookie) return;
+    void api.conversations(cookie).then((result) => {
+      const found = result.conversations.find((conversation) => conversation.id === conversationId);
+      if (found) openConversation(found);
+    }).catch(() => undefined);
   }
 
   function goBack() {
@@ -334,7 +344,7 @@ const token = currentPushToken();
   if (bootError) return <OfflineStart onRetry={() => { setBooting(true); setBootAttempt((value) => value + 1); }} />;
   if (!cookie || !profile) return <Login onSignedIn={signIn} />;
   const themedChrome = page === "inbox";
-  const title = page === "assistant" ? "Ask Sophia" : page === "themes" ? "Themes" : page === "notifications" ? "Notifications" : page === "sophia-memory" ? "What Sophia remembers" : page === "connected-apps" ? "Connected apps" : page === "living" ? "Living canvas" : page === "web" ? "Connected tools" : null;
+  const title = page === "assistant" ? "Ask Sophia" : page === "themes" ? "Themes" : page === "notifications" ? "Notifications" : page === "sophia-memory" ? "What Sophia remembers" : page === "connected-apps" ? "Connected apps" : page === "living" ? "Living canvas" : page === "agent" ? "Your agent" : page === "negotiations" ? "Negotiations" : page === "web" ? "Connected tools" : null;
   const floating = chrome === "floating";
   const dark = colors.scheme === "dark";
   const headerBg = themedChrome ? colors.bg : floating ? "transparent" : colors.bg;
@@ -400,12 +410,14 @@ const token = currentPushToken();
           {page === "today" && <Today cookie={cookie} profile={profile} onAsk={() => navigate("assistant")} onPlan={() => navigate("plan")} />}
           {page === "inbox" && <Inbox cookie={cookie} onOpen={openConversation} />}
           {page === "plan" && <Plan cookie={cookie} />}
-          {page === "you" && <You profile={profile} cookie={cookie} onSignOut={signOut} onAsk={() => navigate("assistant")} onTools={() => navigate("web")} onThemes={() => navigate("themes")} onNotifications={() => navigate("notifications")} onAvatar={() => navigate("avatar")} onMemory={() => navigate("sophia-memory")} onConnectedApps={() => navigate("connected-apps")} onLiving={() => navigate("living")} />}
+          {page === "you" && <You profile={profile} cookie={cookie} onSignOut={signOut} onAsk={() => navigate("assistant")} onTools={() => navigate("web")} onThemes={() => navigate("themes")} onNotifications={() => navigate("notifications")} onAvatar={() => navigate("avatar")} onMemory={() => navigate("sophia-memory")} onConnectedApps={() => navigate("connected-apps")} onLiving={() => navigate("living")} onAgent={() => navigate("agent")} />}
           {page === "assistant" && <AskSophia cookie={cookie} />}
           {page === "themes" && <ThemeStudio cookie={cookie} />}
           {page === "notifications" && <NotificationSettings cookie={cookie} />}
           {page === "sophia-memory" && <SophiaMemoryScreen cookie={cookie} />}
           {page === "connected-apps" && <ConnectedAppsScreen cookie={cookie} />}
+          {page === "agent" && <AgentPersonaScreen onOpenNegotiations={() => navigate("negotiations")} />}
+          {page === "negotiations" && <NegotiationsScreen onOpenChat={openConversationById} />}
           {page === "living" && <LivingStudio cookie={cookie} onNavigate={navigateTo} onOpenConversation={(conversation) => openConversation(conversation)} />}
           {page === "web" && <NativeWebPage path="/settings/integrations" />}
         </Animated.View>
@@ -943,7 +955,7 @@ function ChromeThemeRow({ cookie }: { cookie: string }) {
   ])}><View style={[styles.settingIcon, { backgroundColor: C.lilac }]}><Ionicons name="color-wand-outline" size={18} color={C.purple} /></View><View style={{ flex: 1 }}><Text style={[styles.settingTitle, colors.bg === "#070914" && { color: colors.ink }]}>App theme</Text><Text style={[styles.settingMeta, colors.bg === "#070914" && { color: colors.muted }]}>{label}</Text></View><Ionicons name="chevron-forward" size={17} color={C.faint} /></Pressable>;
 }
 
-function You({ profile, cookie, onSignOut, onAsk, onTools, onThemes, onNotifications, onAvatar, onMemory, onConnectedApps, onLiving }: { profile: SessionUser; cookie: string; onSignOut: () => void; onAsk: () => void; onTools: () => void; onThemes: () => void; onNotifications: () => void; onAvatar: () => void; onMemory: () => void; onConnectedApps: () => void; onLiving: () => void }) {
+function You({ profile, cookie, onSignOut, onAsk, onTools, onThemes, onNotifications, onAvatar, onMemory, onConnectedApps, onLiving, onAgent }: { profile: SessionUser; cookie: string; onSignOut: () => void; onAsk: () => void; onTools: () => void; onThemes: () => void; onNotifications: () => void; onAvatar: () => void; onMemory: () => void; onConnectedApps: () => void; onLiving: () => void; onAgent: () => void }) {
   const colors = useColors();
   const [busy, setBusy] = useState(false);
   async function signOut() {
@@ -958,6 +970,7 @@ function You({ profile, cookie, onSignOut, onAsk, onTools, onThemes, onNotificat
       </Card>
       <Eyebrow>YOUR SOPHIA</Eyebrow>
       <PressableScale accessibilityRole="button" style={styles.settingRow} onPress={onLiving}><View style={[styles.settingIcon,{backgroundColor:C.lilac}]}><Ionicons name="sparkles" size={18} color={C.purple} /></View><View style={{flex:1}}><Text style={[styles.settingTitle, colors.bg === "#070914" && { color: colors.ink }]}>Living canvas</Text><Text style={[styles.settingMeta, colors.bg === "#070914" && { color: colors.muted }]}>Sophia builds screens, themes and mini-apps on the fly</Text></View><Ionicons name="chevron-forward" size={17} color={C.faint} /></PressableScale>
+      <PressableScale accessibilityRole="button" style={styles.settingRow} onPress={onAgent}><View style={[styles.settingIcon,{backgroundColor:C.lilac}]}><Ionicons name="git-compare" size={18} color={C.purple} /></View><View style={{flex:1}}><Text style={[styles.settingTitle, colors.bg === "#070914" && { color: colors.ink }]}>Negotiating agent</Text><Text style={[styles.settingMeta, colors.bg === "#070914" && { color: colors.muted }]}>Rules for times and money; you approve anything binding</Text></View><Ionicons name="chevron-forward" size={17} color={C.faint} /></PressableScale>
       <Pressable accessibilityRole="button" style={styles.settingRow} onPress={onAvatar}><View style={[styles.settingIcon,{backgroundColor:C.lilac}]}><Ionicons name="body-outline" size={18} color={C.purple} /></View><View style={{flex:1}}><Text style={[styles.settingTitle, colors.bg === "#070914" && { color: colors.ink }]}>Talk with Sophia</Text><Text style={[styles.settingMeta, colors.bg === "#070914" && { color: colors.muted }]}>Full-length avatar, face to face</Text></View><Ionicons name="chevron-forward" size={17} color={C.faint} /></Pressable>
       <Pressable accessibilityRole="button" style={styles.settingRow} onPress={onMemory}><View style={[styles.settingIcon,{backgroundColor:C.lilac}]}><Ionicons name="book-outline" size={18} color={C.purple} /></View><View style={{flex:1}}><Text style={[styles.settingTitle, colors.bg === "#070914" && { color: colors.ink }]}>What Sophia remembers</Text><Text style={[styles.settingMeta, colors.bg === "#070914" && { color: colors.muted }]}>View or delete notes from your talks with her</Text></View><Ionicons name="chevron-forward" size={17} color={C.faint} /></Pressable>
       <Pressable accessibilityRole="button" style={styles.settingRow} onPress={onConnectedApps}><View style={[styles.settingIcon,{backgroundColor:C.lilac}]}><Ionicons name="apps-outline" size={18} color={C.purple} /></View><View style={{flex:1}}><Text style={[styles.settingTitle, colors.bg === "#070914" && { color: colors.ink }]}>Connected apps</Text><Text style={[styles.settingMeta, colors.bg === "#070914" && { color: colors.muted }]}>Gmail, Outlook and calendars Sophia can use</Text></View><Ionicons name="chevron-forward" size={17} color={C.faint} /></Pressable>
