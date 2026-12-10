@@ -157,15 +157,15 @@ function validateNode(value: unknown, depth: number, ctx: Ctx): UiNode | null {
   switch (value.type) {
     case "stack": {
       const align = oneOf(value.align, ["start", "center", "end", "stretch"] as const);
-      return strip({ type: "stack", gap, padding: clampNum(value.padding, 0, 32), align, children: children(value.children, depth, ctx) });
+      return strip({ type: "stack" as const, gap, padding: clampNum(value.padding, 0, 32), align, children: children(value.children, depth, ctx) });
     }
     case "row": {
-      return strip({ type: "row", gap, justify: oneOf(value.justify, ["start", "center", "end", "between"] as const), align: oneOf(value.align, ["start", "center", "end"] as const), wrap: typeof value.wrap === "boolean" ? value.wrap : undefined, children: children(value.children, depth, ctx) });
+      return strip({ type: "row" as const, gap, justify: oneOf(value.justify, ["start", "center", "end", "between"] as const), align: oneOf(value.align, ["start", "center", "end"] as const), wrap: typeof value.wrap === "boolean" ? value.wrap : undefined, children: children(value.children, depth, ctx) });
     }
-    case "grid": return strip({ type: "grid", columns: Math.round(clampNum(value.columns, 1, 4) ?? 2), gap, children: children(value.children, depth, ctx) });
+    case "grid": return strip({ type: "grid" as const, columns: Math.round(clampNum(value.columns, 1, 4) ?? 2), gap, children: children(value.children, depth, ctx) });
     case "card": {
       const action = value.action === undefined ? undefined : validateAction(value.action) ?? undefined;
-      return strip({ type: "card", title: label("title"), subtitle: label("subtitle", 200), emoji: label("emoji", 8), glow: typeof value.glow === "boolean" ? value.glow : undefined, action, children: children(value.children, depth, ctx) });
+      return strip({ type: "card" as const, title: label("title"), subtitle: label("subtitle", 200), emoji: label("emoji", 8), glow: typeof value.glow === "boolean" ? value.glow : undefined, action, children: children(value.children, depth, ctx) });
     }
     case "tabs": {
       if (!Array.isArray(value.tabs)) return null;
@@ -178,29 +178,29 @@ function validateNode(value: unknown, depth: number, ctx: Ctx): UiNode | null {
     }
     case "sheet": {
       const name = label("label");
-      return name ? strip({ type: "sheet", label: name, title: label("title"), icon, children: children(value.children, depth, ctx) }) : null;
+      return name ? strip({ type: "sheet" as const, label: name, title: label("title"), icon, children: children(value.children, depth, ctx) }) : null;
     }
     case "text": {
       const text = cleanText(value.value);
       if (text === null) return null;
-      return strip({ type: "text", value: text, variant: oneOf(value.variant, TEXT_VARIANTS), tone: oneOf(value.tone, TONES), align: oneOf(value.align, ["start", "center", "end"] as const) });
+      return strip({ type: "text" as const, value: text, variant: oneOf(value.variant, TEXT_VARIANTS), tone: oneOf(value.tone, TONES), align: oneOf(value.align, ["start", "center", "end"] as const) });
     }
     case "button": {
       const name = label("label");
       const action = validateAction(value.action);
       if (!name || !action) { ctx.warnings.push("Dropped a button without a label or a valid action."); return null; }
-      return strip({ type: "button", label: name, icon, variant: oneOf(value.variant, BUTTON_VARIANTS), action, disabled: value.disabled === true ? true : undefined });
+      return strip({ type: "button" as const, label: name, icon, variant: oneOf(value.variant, BUTTON_VARIANTS), action, disabled: value.disabled === true ? true : undefined });
     }
     case "input": {
       if (typeof value.id !== "string" || !ID.test(value.id)) return null;
       const submit = value.submit === undefined ? undefined : validateAction(value.submit) ?? undefined;
-      return strip({ type: "input", id: value.id, label: label("label"), placeholder: label("placeholder", 120), kind: oneOf(value.kind, ["text", "number"] as const), value: cleanText(value.value, 500) ?? undefined, submit });
+      return strip({ type: "input" as const, id: value.id, label: label("label"), placeholder: label("placeholder", 120), kind: oneOf(value.kind, ["text", "number"] as const), value: cleanText(value.value, 500) ?? undefined, submit });
     }
     case "toggle": {
       const name = label("label");
       if (typeof value.id !== "string" || !ID.test(value.id) || !name) return null;
       const action = value.action === undefined ? undefined : validateAction(value.action) ?? undefined;
-      return strip({ type: "toggle", id: value.id, label: name, value: value.value === true, action });
+      return strip({ type: "toggle" as const, id: value.id, label: name, value: value.value === true, action });
     }
     case "list": {
       if (!Array.isArray(value.items)) return null;
@@ -225,7 +225,7 @@ function validateNode(value: unknown, depth: number, ctx: Ctx): UiNode | null {
     case "progress": {
       const amount = clampNum(value.value, 0, 1);
       if (amount === undefined) return null;
-      return strip({ type: "progress", value: amount, label: label("label"), tone: oneOf(value.tone, TONES) });
+      return strip({ type: "progress" as const, value: amount, label: label("label"), tone: oneOf(value.tone, TONES) });
     }
     case "chart": {
       if (!Array.isArray(value.data)) return null;
@@ -236,23 +236,23 @@ function validateNode(value: unknown, depth: number, ctx: Ctx): UiNode | null {
         return name !== null && amount !== undefined ? [{ label: name, value: amount }] : [];
       });
       if (!data.length) return null;
-      return strip({ type: "chart", kind: oneOf(value.kind, CHART_KINDS) ?? "bar", data, max: clampNum(value.max, 0, 1e9), label: label("label") });
+      return strip({ type: "chart" as const, kind: oneOf(value.kind, CHART_KINDS) ?? "bar", data, max: clampNum(value.max, 0, 1e9), label: label("label") });
     }
     case "image": {
       const uri = typeof value.uri === "string" ? value.uri.trim() : "";
       if (!/^https:\/\/[^\s"'<>]{4,900}$/.test(uri)) { ctx.warnings.push("Dropped an image that is not a secure https link."); return null; }
-      return strip({ type: "image", uri, alt: label("alt", 200) ?? "Image", aspect: clampNum(value.aspect, 0.3, 3) });
+      return strip({ type: "image" as const, uri, alt: label("alt", 200) ?? "Image", aspect: clampNum(value.aspect, 0.3, 3) });
     }
     case "emoji": {
       const emoji = cleanText(value.value, 16);
-      return emoji ? strip({ type: "emoji", value: emoji, size: clampNum(value.size, 12, 120) }) : null;
+      return emoji ? strip({ type: "emoji" as const, value: emoji, size: clampNum(value.size, 12, 120) }) : null;
     }
     case "badge": {
       const name = label("label", 40);
-      return name ? strip({ type: "badge", label: name, tone: oneOf(value.tone, TONES) }) : null;
+      return name ? strip({ type: "badge" as const, label: name, tone: oneOf(value.tone, TONES) }) : null;
     }
     case "divider": return { type: "divider" };
-    case "spacer": return strip({ type: "spacer", size: clampNum(value.size, 2, 64) });
+    case "spacer": return strip({ type: "spacer" as const, size: clampNum(value.size, 2, 64) });
     default:
       ctx.warnings.push("Dropped an unknown part type " + String(value.type).slice(0, 20) + ".");
       return null;
