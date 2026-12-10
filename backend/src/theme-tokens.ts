@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { VIBE_MOTIONS, VIBE_SOUNDS, parseThemeVibe } from "./theme-vibe.js";
 import {
   TEXT_CONTRAST,
   UI_CONTRAST,
@@ -109,6 +110,14 @@ export const DEFAULT_THEME_FINISH = {
   glow: "#67e8f9",
 } as const;
 
+export const vibeSchema = z.object({
+  motion: z.enum(VIBE_MOTIONS),
+  speed: z.number().min(0.6).max(1.6),
+  sound: z.enum(VIBE_SOUNDS),
+  pitch: z.number().min(0.7).max(1.4),
+  volume: z.number().min(0).max(1),
+}).strict();
+
 export const generatedThemeSchema = z.object({
   name: z.string().trim().min(1).max(32),
   emoji: z.string().trim().min(1).max(8),
@@ -121,6 +130,7 @@ export const generatedThemeSchema = z.object({
   wallpaper: wallpaperSchema,
   gradient: gradientSchema,
   finish: finishSchema,
+  vibe: vibeSchema.optional(),
 }).strict();
 
 export type ThemePalette = z.infer<typeof paletteSchema>;
@@ -319,6 +329,7 @@ export function normalizeThemeInput(value: unknown): { ok: true; value: unknown 
       wallpaper,
       gradient,
       finish: coerceFinish(record.finish, typeof record.iconAccent === "string" ? record.iconAccent : DEFAULT_THEME_FINISH.glow),
+      ...(record.vibe !== undefined ? { vibe: parseThemeVibe(record.vibe) } : {}),
     },
   };
 }

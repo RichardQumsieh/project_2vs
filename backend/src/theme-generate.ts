@@ -1,5 +1,6 @@
 import type { ModelClientConfig } from "./model-provider.js";
 import { resolveModelMode } from "./model-provider.js";
+import { vibeForPrompt } from "./theme-vibe.js";
 import { SophiaModelError } from "./sophia-errors.js";
 import { callSophiaModel, type SophiaLogger } from "./sophia-model.js";
 import { relativeLuminance } from "./contrast.js";
@@ -313,6 +314,7 @@ function mergeModelTheme(base: GeneratedTheme, parsed: unknown): unknown {
     wallpaper,
     gradient: record.gradient ?? base.gradient,
     finish: record.finish ?? base.finish,
+    ...(record.vibe !== undefined ? { vibe: record.vibe } : base.vibe ? { vibe: base.vibe } : {}),
   };
 }
 
@@ -353,7 +355,14 @@ function interpretModelTheme(content: string, prompt: string, tweak?: string, pr
   return acceptTheme(mergeModelTheme(base, parsed));
 }
 
-export async function generateThemeForUser(input: {
+/** Generate a theme and give it a vibe (motion + sound) that matches the request. */
+export async function generateThemeForUser(input: Parameters<typeof generateThemeCore>[0]): Promise<GenerateThemeResult> {
+  const result = await generateThemeCore(input);
+  if (!result.ok || result.theme.vibe) return result;
+  return { ...result, theme: { ...result.theme, vibe: vibeForPrompt([input.prompt, input.tweak ?? ""].join(" ")) } };
+}
+
+async function generateThemeCore(input: {
   userId: string;
   prompt: string;
   tweak?: string;

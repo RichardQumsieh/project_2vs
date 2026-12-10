@@ -1,3 +1,4 @@
+import { parseThemeVibe } from "./vibe";
 import { TEXT_CONTRAST, UI_CONTRAST, contrastRatio, mixHex } from "../appearance/contrast";
 export const THEME_FONT_WEIGHTS = ["regular", "medium", "semibold", "bold"] as const;
 export const THEME_MOTIFS = ["gradient", "dots", "waves", "grid", "rings", "rays", "diagonal"] as const;
@@ -36,6 +37,8 @@ export type ThemeWallpaper = {
   colors: string[];
 };
 
+export type { ThemeVibe } from "./vibe";
+
 export type GeneratedTheme = {
   name: string;
   emoji: string;
@@ -48,6 +51,8 @@ export type GeneratedTheme = {
   wallpaper: ThemeWallpaper;
   gradient: ThemeGradient;
   finish: ThemeFinish;
+  /** Optional motion and sound personality (older themes have none). */
+  vibe?: import("./vibe").ThemeVibe;
 };
 
 export function bubbleRadius(theme: Pick<GeneratedTheme, "cornerRadius" | "bubbleStyle">): number {
@@ -144,6 +149,7 @@ export function parseGeneratedTheme(value: unknown): GeneratedTheme | null {
     wallpaper: parsedWallpaper,
     gradient,
     finish: readFinish(record.finish),
+    ...(parseThemeVibe(record.vibe) ? { vibe: parseThemeVibe(record.vibe) } : {}),
   };
 }
 
