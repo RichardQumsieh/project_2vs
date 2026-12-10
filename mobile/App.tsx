@@ -75,6 +75,7 @@ import { SophiaMemoryScreen } from "./src/sophia-memory-screen";
 import { ConnectedAppsScreen } from "./src/connected-apps-screen";
 import { LoadingExperience } from "./src/loading-experience";
 import { LivingStudio } from "./src/living-studio";
+import { requestChatInfo } from "./src/chat-info-bridge";
 import { AgentPersonaScreen, NegotiationsScreen } from "./src/agent-screens";
 import type { NavTarget } from "../frontend/lib/living/ui-spec";
 import { ActionButton, Avatar, C, Card, EmptyState, Eyebrow, FadeIn, Heading, Input, LoadingLine, Notice, RoundAction } from "./src/ui";
@@ -503,6 +504,9 @@ function ChatHeaderActions({ conversation, onDeleted }: { conversation: Conversa
   const calls = useCallControls();
   const colors = useColors();
   return <View style={styles.headerActions}>
+    <Pressable accessibilityRole="button" accessibilityLabel="Chat info" onPress={() => { requestChatInfo(conversation.id, "board"); }} style={styles.headerIcon}>
+      <Ionicons name="information-circle-outline" size={21} color={colors.purple} />
+    </Pressable>
     <Pressable accessibilityRole="button" accessibilityLabel={t("voiceCall")} onPress={() => void calls.startCall(conversation, "audio")} style={styles.headerIcon}>
       <Ionicons name="call-outline" size={20} color={colors.purple} />
     </Pressable>
