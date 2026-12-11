@@ -4,7 +4,7 @@ import { Asset, requestPermissionsAsync } from "expo-media-library";
 import * as Sharing from "expo-sharing";
 import React, { useState } from "react";
 import { Modal, Pressable, StyleSheet, Text, View } from "react-native";
-import { Gesture, GestureDetector } from "react-native-gesture-handler";
+import { Gesture, GestureDetector, GestureHandlerRootView } from "react-native-gesture-handler";
 import Animated, { useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
 import { withExternalActivity } from "./app-lock";
 import { t } from "./i18n";
@@ -93,6 +93,7 @@ export function ImageViewer({ uri, mime, onClose }: Props) {
   const chrome = useViewerChrome();
   return (
     <Modal visible={Boolean(uri)} animationType="fade" transparent statusBarTranslucent navigationBarTranslucent onRequestClose={onClose}>
+      <GestureHandlerRootView style={{ flex: 1 }}>
       <View style={[styles.root, { backgroundColor: "#0C0B10", paddingBottom: chrome.paddingBottom }]}>
         <View style={[styles.toolbar, { paddingTop: chrome.paddingTop, paddingLeft: chrome.paddingLeft, paddingRight: chrome.paddingRight }]}>
           <Pressable accessibilityRole="button" accessibilityLabel={t("cancel")} onPress={onClose} style={styles.iconBtn}>
@@ -114,6 +115,7 @@ export function ImageViewer({ uri, mime, onClose }: Props) {
         </GestureDetector>
         {notice ? <Text style={[styles.notice, { color: colors.mineInk }]}>{notice}</Text> : null}
       </View>
+      </GestureHandlerRootView>
     </Modal>
   );
 }

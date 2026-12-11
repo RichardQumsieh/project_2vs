@@ -12,7 +12,7 @@ import {
   View,
 } from "react-native";
 import { KeyboardAvoidingView } from "react-native-keyboard-controller";
-import { Gesture, GestureDetector } from "react-native-gesture-handler";
+import { Gesture, GestureDetector, GestureHandlerRootView } from "react-native-gesture-handler";
 import Svg, { Polyline } from "react-native-svg";
 import { captureRef } from "react-native-view-shot";
 import { getPhotoEditorDimensions } from "../../frontend/lib/photo-editor-utils";
@@ -160,6 +160,7 @@ export function NativePhotoEditor({ asset, onCancel, onSave }: Props) {
   const chrome = useViewerChrome();
   return (
     <Modal visible animationType="slide" presentationStyle="fullScreen" statusBarTranslucent onRequestClose={onCancel}>
+      <GestureHandlerRootView style={{ flex: 1 }}>
       <KeyboardAvoidingView behavior="padding" style={[styles.root, { paddingBottom: chrome.paddingBottom }]} keyboardVerticalOffset={8}>
         <View style={[styles.header, { paddingTop: chrome.paddingTop }]}>
           <Pressable accessibilityRole="button" accessibilityLabel="Cancel photo edit" onPress={onCancel} style={styles.headerBtn}>
@@ -253,6 +254,7 @@ export function NativePhotoEditor({ asset, onCancel, onSave }: Props) {
         <Text style={styles.hint}>{mode === "draw" ? "Draw with your finger. Tap Move text to drag, pinch or twist the caption." : "Drag the caption, pinch to resize, twist to rotate. Tap Draw to sketch again."} Rotate and crop reset drawings. Edits stay on this device until you send the encrypted photo.</Text>
         {!!error && <Text style={styles.error}>{error}</Text>}
       </KeyboardAvoidingView>
+      </GestureHandlerRootView>
     </Modal>
   );
 }

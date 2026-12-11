@@ -2,7 +2,7 @@ import { Ionicons } from "@expo/vector-icons";
 import React, { useRef, useState } from "react";
 import { ActivityIndicator, Alert, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from "react-native";
 import { KeyboardAvoidingView } from "react-native-keyboard-controller";
-import { Gesture, GestureDetector } from "react-native-gesture-handler";
+import { Gesture, GestureDetector, GestureHandlerRootView } from "react-native-gesture-handler";
 import Svg, { Polyline, Rect } from "react-native-svg";
 import { captureRef } from "react-native-view-shot";
 import { sketchFallbackApp } from "../../frontend/lib/studio/sketch-scenes";
@@ -86,6 +86,7 @@ export function SketchComposer({ open, conversationId, onClose, onSend }: { open
 
   const visible = draft ? [...strokes, draft] : strokes;
   return <Modal visible={open} animationType="slide" presentationStyle="fullScreen" statusBarTranslucent onRequestClose={close}>
+      <GestureHandlerRootView style={{ flex: 1 }}>
     <KeyboardAvoidingView behavior="padding" style={[styles.root, { paddingTop: chrome.paddingTop, paddingBottom: chrome.paddingBottom }]}>
       <View style={styles.header}>
         <Pressable accessibilityRole="button" accessibilityLabel="Close sketch" onPress={close} style={styles.headerBtn}><Ionicons name="close" size={24} color="#E8ECF5" /></Pressable>
@@ -121,7 +122,8 @@ export function SketchComposer({ open, conversationId, onClose, onSend }: { open
         <Text style={styles.hint}>The sketch goes to Sophia to build the scene, then it's shared end-to-end encrypted. Everyone can spin it with a finger and pinch to zoom. It's also saved in your Studio.</Text>
       </ScrollView>
     </KeyboardAvoidingView>
-  </Modal>;
+    </GestureHandlerRootView>
+    </Modal>;
 }
 
 const styles = StyleSheet.create({
