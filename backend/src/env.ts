@@ -172,6 +172,11 @@ const envSchema = z.object({
     (value) => typeof value !== "string" || value.trim() === "" ? "low" : value.trim().toLowerCase(),
     z.enum(["low", "medium", "high", "xhigh", "off"]).catch("low"),
   ),
+  /** Comma-separated user ids allowed to see everyone's usage at GET /admin/usage. Empty = nobody. */
+  SOPHIA_ADMIN_USER_IDS: z.preprocess(
+    (value) => typeof value === "string" ? value.trim() : "",
+    z.string(),
+  ),
   /** In production the diagnostics URL needs a signed-in session unless this is "true". */
   SOPHIA_DIAGNOSTICS_PUBLIC: z.preprocess(
     (value) => value === "true",

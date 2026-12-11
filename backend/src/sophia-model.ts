@@ -12,6 +12,7 @@
 
 import { DEFAULT_MODEL, FALLBACK_MODELS, effortFor } from "./model-catalog.js";
 import { chatCompletionsUrl, readModelText, type ModelClientConfig } from "./model-provider.js";
+import { meterUsage, tokensFromPayload } from "./usage-meter.js";
 import {
   SophiaModelError,
   classifyUpstream,
@@ -185,6 +186,7 @@ export async function callSophiaCompletion(input: SophiaModelRequest): Promise<S
           throw new SophiaModelError("model_bad_response", response.status, `empty content finish_reason=${String(choice?.finish_reason ?? "none")}`);
         }
         workingModels.set(cacheKey, model);
+        meterUsage({ feature: "ai:" + input.purpose, kind: "ai", ...tokensFromPayload(payload, JSON.stringify(input.messages).length, text.length + JSON.stringify(toolCalls).length) });
         return { text, toolCalls, model, finishReason: String(choice?.finish_reason ?? "stop") };
       }
 

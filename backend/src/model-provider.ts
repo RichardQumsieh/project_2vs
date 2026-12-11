@@ -13,6 +13,7 @@ import {
   sophiaErrorBody,
   type SophiaErrorCode,
 } from "./sophia-errors.js";
+import { estimateTokens as estimateUsageTokens, meterUsage } from "./usage-meter.js";
 import { FALLBACK_MODELS, effortFor } from "./model-catalog.js";
 
 export const DEFAULT_TIMEOUT_MS = 20_000;
@@ -132,6 +133,7 @@ export async function completeChat(input: {
     signal: input.signal,
     onDelta: input.onDelta,
   });
+  meterUsage({ feature: "ai:agent", kind: "ai", inputTokens: budgeted.estimated, outputTokens: estimateUsageTokens((real.content ?? "").length + JSON.stringify(real.toolCalls).length), estimated: true });
   return { ...real, mode, estimatedInputTokens: budgeted.estimated };
 }
 

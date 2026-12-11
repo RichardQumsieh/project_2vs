@@ -9,6 +9,7 @@ import {
   createMediaUploadUrl,
 } from "../media-storage.js";
 
+import { meterUsage } from "../usage-meter.js";
 import {
   createMediaUploadSchema,
   mediaIdParamSchema,
@@ -90,6 +91,7 @@ export async function mediaRoutes(app: FastifyInstance) {
           byteSize: parsed.data.byteSize,
         },
       });
+      meterUsage({ feature: "upload:media", kind: "upload", bytes: parsed.data.byteSize, userId: session.sub });
 
       return {
         mediaId,
