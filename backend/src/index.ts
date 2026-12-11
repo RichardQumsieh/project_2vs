@@ -46,6 +46,7 @@ import { liveModelConfig } from "./routes/sophia-avatar.js";
 import { requireUser } from "./auth.js";
 import { themeRoutes } from "./routes/themes.js";
 import { livingRoutes } from "./routes/living.js";
+import { dealRoomRoutes } from "./routes/deal-rooms.js";
 import { notificationRoutes } from "./routes/notifications.js";
 
 const app = Fastify({
@@ -212,6 +213,7 @@ await app.register(waitlistRoutes);
 await app.register(billingWebhookRoutes);
 await app.register(themeRoutes);
 await app.register(livingRoutes);
+await app.register(dealRoomRoutes);
 await app.register(notificationRoutes);
 startDailyBriefScheduler((fields) => {
   app.log.info(fields, "daily brief scheduler");
