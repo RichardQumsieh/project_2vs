@@ -19,6 +19,8 @@ import { getPhotoEditorDimensions } from "../../frontend/lib/photo-editor-utils"
 import { readUriBytes } from "./media-io";
 import { centeredCrop, rotatedSize, type CropAspect } from "./photo-edit-math";
 import type { NativeMediaAsset } from "./prepare-chat-media";
+import { useViewerChrome } from "./viewer-chrome";
+import { CAPTION_START, captionTransformStyle, initialCaption, panCaption, pinchCaption, rotateCaption, type CaptionTransform } from "./caption-transform";
 
 type Stroke = { color: string; width: number; points: string };
 
@@ -48,6 +50,30 @@ export function NativePhotoEditor({ asset, onCancel, onSave }: Props) {
   const [strokes, setStrokes] = useState<Stroke[]>([]);
   const [draftStroke, setDraftStroke] = useState<Stroke | null>(null);
   const [caption, setCaption] = useState("");
+  const [mode, setMode] = useState<"draw" | "text">("draw");
+  const [captionT, setCaptionT] = useState<CaptionTransform>(CAPTION_START);
+  const [captionColor, setCaptionColor] = useState("#FFFFFF");
+  const [frame, setFrame] = useState({ width: 320, height: 420 });
+  const captionStart = useRef<CaptionTransform>(CAPTION_START);
+  const placed = useRef(false);
+
+  function onCaptionChange(value: string) {
+    const next = value.slice(0, 140);
+    if (next.trim() && !placed.current) { placed.current = true; setCaptionT(initialCaption(frame)); setMode("text"); }
+    setCaption(next);
+  }
+
+  // Text sticker: drag with one finger, pinch to resize, twist with two fingers to rotate.
+  const moveText = Gesture.Pan().runOnJS(true).enabled(mode === "text").averageTouches(true)
+    .onBegin(() => { captionStart.current = captionT; })
+    .onUpdate((event) => setCaptionT((current) => ({ ...panCaption(captionStart.current, event.translationX, event.translationY, frame), scale: current.scale, rotation: current.rotation })));
+  const scaleText = Gesture.Pinch().runOnJS(true).enabled(mode === "text")
+    .onBegin(() => { captionStart.current = captionT; })
+    .onUpdate((event) => setCaptionT((current) => ({ ...current, scale: pinchCaption(captionStart.current, event.scale).scale })));
+  const turnText = Gesture.Rotation().runOnJS(true).enabled(mode === "text")
+    .onBegin(() => { captionStart.current = captionT; })
+    .onUpdate((event) => setCaptionT((current) => ({ ...current, rotation: rotateCaption(captionStart.current, event.rotation).rotation })));
+  const textGesture = Gesture.Simultaneous(moveText, scaleText, turnText);
 
   async function applyFrame(nextRotation: number, nextCrop: CropAspect) {
     setBusy(true);
@@ -89,6 +115,7 @@ export function NativePhotoEditor({ asset, onCancel, onSave }: Props) {
 
   const draw = Gesture.Pan()
     .runOnJS(true)
+    .enabled(mode === "draw")
     .minDistance(0)
     .onBegin((event) => appendPoint(event.x, event.y, true))
     .onUpdate((event) => appendPoint(event.x, event.y, false))
@@ -106,6 +133,9 @@ export function NativePhotoEditor({ asset, onCancel, onSave }: Props) {
       let savedUri = uri;
       if (previewRef.current && (strokes.length > 0 || caption.trim() || draftStroke)) {
         try {
+          // Hide the dashed "editing" outline around the caption before flattening.
+          setMode("draw");
+          await new Promise((resolve) => setTimeout(resolve, 80));
           savedUri = await (captureRef as (target: unknown, options: { format: "jpg"; quality: number; result: "tmpfile" }) => Promise<string>)(previewRef.current, { format: "jpg", quality: 0.85, result: "tmpfile" });
         } catch {
           savedUri = uri;
@@ -127,10 +157,11 @@ export function NativePhotoEditor({ asset, onCancel, onSave }: Props) {
   }
 
   const visible = draftStroke ? [...strokes, draftStroke] : strokes;
+  const chrome = useViewerChrome();
   return (
-    <Modal visible animationType="slide" presentationStyle="fullScreen" onRequestClose={onCancel}>
-      <KeyboardAvoidingView behavior="padding" style={styles.root} keyboardVerticalOffset={8}>
-        <View style={styles.header}>
+    <Modal visible animationType="slide" presentationStyle="fullScreen" statusBarTranslucent onRequestClose={onCancel}>
+      <KeyboardAvoidingView behavior="padding" style={[styles.root, { paddingBottom: chrome.paddingBottom }]} keyboardVerticalOffset={8}>
+        <View style={[styles.header, { paddingTop: chrome.paddingTop }]}>
           <Pressable accessibilityRole="button" accessibilityLabel="Cancel photo edit" onPress={onCancel} style={styles.headerBtn}>
             <Text style={styles.headerBtnText}>Cancel</Text>
           </Pressable>
@@ -139,10 +170,10 @@ export function NativePhotoEditor({ asset, onCancel, onSave }: Props) {
             {busy ? <ActivityIndicator color="#C4B5FD" /> : <Text style={[styles.headerBtnText, styles.save]}>Save</Text>}
           </Pressable>
         </View>
-        <View ref={(node) => { previewRef.current = node; }} collapsable={false} style={styles.previewWrap}>
+        <View ref={(node) => { previewRef.current = node; }} collapsable={false} style={styles.previewWrap} onLayout={(event) => setFrame({ width: event.nativeEvent.layout.width, height: event.nativeEvent.layout.height })}>
           <Image source={{ uri }} style={styles.preview} resizeMode="contain" accessibilityLabel="Photo preview" />
           <GestureDetector gesture={draw}>
-            <View style={styles.drawLayer} accessibilityLabel="Draw on photo">
+            <View style={styles.drawLayer} pointerEvents={mode === "draw" ? "auto" : "none"} accessibilityLabel="Draw on photo">
               <Svg style={StyleSheet.absoluteFill as never}>
                 {visible.map((stroke, index) => (
                   <Polyline
@@ -158,7 +189,13 @@ export function NativePhotoEditor({ asset, onCancel, onSave }: Props) {
               </Svg>
             </View>
           </GestureDetector>
-          {caption.trim() ? <Text style={styles.overlayCaption}>{caption}</Text> : null}
+          {caption.trim() ? <View style={styles.captionLayer} pointerEvents={mode === "text" ? "box-none" : "none"}>
+            <GestureDetector gesture={textGesture}>
+              <View collapsable={false} style={[styles.captionBox, { transform: captionTransformStyle(captionT) }, mode === "text" && styles.captionBoxActive]} accessibilityLabel="Caption. Drag to move, pinch to resize, twist to rotate.">
+                <Text style={[styles.overlayCaption, { color: captionColor }]}>{caption}</Text>
+              </View>
+            </GestureDetector>
+          </View> : null}
         </View>
         <View style={styles.tools}>
           {CROPS.map((item) => (
@@ -180,8 +217,19 @@ export function NativePhotoEditor({ asset, onCancel, onSave }: Props) {
           </Pressable>
         </View>
         <View style={styles.tools}>
+          <Pressable accessibilityRole="button" accessibilityState={{ selected: mode === "draw" }} accessibilityLabel="Draw mode" onPress={() => setMode("draw")} style={[styles.chip, mode === "draw" && styles.chipOn]}>
+            <Ionicons name="brush" size={15} color="#E8ECF5" /><Text style={styles.chipText}>Draw</Text>
+          </Pressable>
+          <Pressable accessibilityRole="button" accessibilityState={{ selected: mode === "text" }} accessibilityLabel="Move text mode" onPress={() => setMode("text")} style={[styles.chip, mode === "text" && styles.chipOn]}>
+            <Ionicons name="text" size={15} color="#E8ECF5" /><Text style={styles.chipText}>Move text</Text>
+          </Pressable>
+          <Pressable accessibilityRole="button" accessibilityLabel="Undo last stroke" disabled={strokes.length === 0} onPress={() => setStrokes((list) => list.slice(0, -1))} style={[styles.chip, strokes.length === 0 && { opacity: 0.4 }]}>
+            <Ionicons name="arrow-undo" size={15} color="#E8ECF5" /><Text style={styles.chipText}>Undo</Text>
+          </Pressable>
+        </View>
+        <View style={styles.tools}>
           {COLORS.map((item) => (
-            <Pressable key={item} accessibilityRole="button" accessibilityLabel={`Paint color ${item}`} onPress={() => setColor(item)} style={[styles.swatch, { backgroundColor: item }, color === item && styles.swatchOn]} />
+            <Pressable key={item} accessibilityRole="button" accessibilityLabel={(mode === "text" ? "Text color " : "Paint color ") + item} onPress={() => (mode === "text" ? setCaptionColor(item) : setColor(item))} style={[styles.swatch, { backgroundColor: item }, (mode === "text" ? captionColor : color) === item && styles.swatchOn]} />
           ))}
           <Pressable accessibilityRole="button" accessibilityLabel="Smaller brush" onPress={() => setBrush((size) => Math.max(3, size - 4))} style={styles.chip}>
             <Text style={styles.chipText}>Thin</Text>
@@ -195,14 +243,14 @@ export function NativePhotoEditor({ asset, onCancel, onSave }: Props) {
         </View>
         <TextInput
           value={caption}
-          onChangeText={(value) => setCaption(value.slice(0, 140))}
+          onChangeText={onCaptionChange}
           placeholder="Add a caption on the photo"
           placeholderTextColor="#8E95A8"
           style={styles.caption}
           accessibilityLabel="Photo caption"
           maxLength={140}
         />
-        <Text style={styles.hint}>Rotate and crop reset drawings. Edits stay on this device until you send the encrypted photo.</Text>
+        <Text style={styles.hint}>{mode === "draw" ? "Draw with your finger. Tap Move text to drag, pinch or twist the caption." : "Drag the caption, pinch to resize, twist to rotate. Tap Draw to sketch again."} Rotate and crop reset drawings. Edits stay on this device until you send the encrypted photo.</Text>
         {!!error && <Text style={styles.error}>{error}</Text>}
       </KeyboardAvoidingView>
     </Modal>
@@ -219,11 +267,10 @@ const styles = StyleSheet.create({
   previewWrap: { flex: 1, marginHorizontal: 12, borderRadius: 18, overflow: "hidden", backgroundColor: "#151821" },
   preview: { width: "100%", height: "100%" },
   drawLayer: { ...StyleSheet.absoluteFill },
+  captionLayer: { ...StyleSheet.absoluteFill, alignItems: "center", justifyContent: "center" },
+  captionBox: { maxWidth: "90%", paddingHorizontal: 8, paddingVertical: 4, borderRadius: 10, borderWidth: 1, borderColor: "transparent" },
+  captionBoxActive: { borderColor: "rgba(255,255,255,0.55)", borderStyle: "dashed" },
   overlayCaption: {
-    position: "absolute",
-    left: 12,
-    right: 12,
-    bottom: 16,
     textAlign: "center",
     color: "#FFFFFF",
     fontSize: 22,

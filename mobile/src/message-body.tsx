@@ -1,7 +1,5 @@
 import { Ionicons } from "@expo/vector-icons";
-import { createAudioPlayer, type AudioPlayer } from "expo-audio";
 import { Image } from "expo-image";
-import { useVideoPlayer, VideoView } from "expo-video";
 import * as VideoThumbnails from "expo-video-thumbnails";
 import React, { useEffect, useState } from "react";
 import { ActivityIndicator, Linking, Platform, Pressable, StyleSheet, Text, View } from "react-native";
@@ -27,6 +25,7 @@ import { ImageViewer } from "./image-viewer";
 import { parseMiniAppFileRef, parseMiniAppPayload } from "../../frontend/lib/living/ui-spec";
 import { MiniAppCard } from "./mini-app-card";
 import { MiniAppFileCard } from "./mini-app-file-card";
+import { ChatVideoPlayer, VoiceNotePlayer } from "./media-players";
 import { parseStudioShare } from "../../frontend/lib/studio/spec";
 import { StudioShareCard } from "./studio-card";
 import { parseNegotiationPayload } from "../../frontend/lib/agents/negotiation";
@@ -159,14 +158,6 @@ function EncryptedAlbumView({ conversationId, payload, fromMe, mediaWidth }: { c
   );
 }
 
-function ChatVideo({ uri, width }: { uri: string; width: number }) {
-  const player = useVideoPlayer(uri, (next) => {
-    next.loop = false;
-    next.play();
-  });
-  return <VideoView player={player} style={[styles.video, { width, height: width * 9 / 16 }]} nativeControls contentFit="contain" />;
-}
-
 function EncryptedVideoView({ conversationId, payload, fromMe, mediaWidth }: { conversationId: string; payload: VideoChatPayload; fromMe: boolean; mediaWidth: number }) {
   const file = usePlainFile({
     conversationId,
@@ -195,7 +186,7 @@ function EncryptedVideoView({ conversationId, payload, fromMe, mediaWidth }: { c
     <View style={styles.mediaBlock}>
       <MediaFrame loading={file.phase === "loading"} failed={file.phase === "failed"} label={t("video")} onRetry={file.retry} fromMe={fromMe} width={mediaWidth} aspectRatio={16 / 9}>
         {playing && file.uri ? (
-          <ChatVideo uri={file.uri} width={mediaWidth} />
+          <ChatVideoPlayer uri={file.uri} width={mediaWidth} />
         ) : (
           <Pressable accessibilityRole="button" accessibilityLabel={t("video")} onPress={() => setPlaying(true)} style={[styles.video, { width: mediaWidth, height: mediaWidth * 9 / 16 }]}>
             {poster ? <Image source={{ uri: poster }} style={StyleSheet.absoluteFill} contentFit="cover" /> : null}
@@ -219,49 +210,12 @@ function EncryptedVoiceView({ conversationId, payload, fromMe, mediaWidth }: { c
     nonce: payload.n,
     fileName: `voice-${payload.id}.${extensionForMime(payload.mime)}`,
   });
-  const [playing, setPlaying] = useState(false);
-  const playerRef = React.useRef<AudioPlayer | null>(null);
-  useEffect(() => () => {
-    playerRef.current?.remove();
-    playerRef.current = null;
-  }, []);
-
-  async function toggle() {
-    if (!file.uri) return;
-    const existing = playerRef.current;
-    if (existing) {
-      if (existing.playing) {
-        existing.pause();
-        setPlaying(false);
-        return;
-      }
-      existing.play();
-      setPlaying(true);
-      return;
-    }
-    const created = createAudioPlayer(file.uri);
-    created.addListener("playbackStatusUpdate", (status) => {
-      if (!status.isLoaded) return;
-      setPlaying(status.playing);
-      if (status.didJustFinish) setPlaying(false);
-    });
-    playerRef.current = created;
-    created.play();
-    setPlaying(true);
-  }
-
   return (
     <View style={styles.mediaBlock}>
       <MediaFrame loading={file.phase === "loading"} failed={file.phase === "failed"} label={t("voiceNote")} onRetry={file.retry} fromMe={fromMe} width={mediaWidth}>
-        <Pressable accessibilityRole="button" accessibilityLabel={playing ? t("voiceNote") : t("voiceNote")} onPress={() => void toggle()} style={[styles.voiceBtn, { width: mediaWidth, backgroundColor: fromMe ? "rgba(255,255,255,0.16)" : colors.lilac }]}>
-          <Ionicons name={playing ? "pause" : "play"} size={16} color={fromMe ? "#FFFFFF" : colors.purple} />
-          <View style={styles.waveRow}>
-            {(payload.wave?.length ? payload.wave : [0.3, 0.6, 0.4, 0.8, 0.5, 0.7, 0.35]).slice(0, 32).map((level, index) => (
-              <View key={`${payload.id}-${index}`} style={[styles.waveBar, { height: 4 + level * 16, backgroundColor: fromMe ? "#FFFFFF" : colors.purple }]} />
-            ))}
-          </View>
-          <Text style={[styles.voiceLabel, { color: fromMe ? "#FFFFFF" : colors.ink }]}>{Math.round(payload.duration)}s</Text>
-        </Pressable>
+        <View style={[styles.voiceBox, { width: mediaWidth, backgroundColor: fromMe ? "rgba(255,255,255,0.16)" : colors.lilac }]}>
+          <VoiceNotePlayer uri={file.uri} duration={payload.duration} wave={payload.wave ?? []} ink={fromMe ? "#FFFFFF" : colors.purple} accent={fromMe ? "rgba(255,255,255,0.28)" : colors.purple} track={fromMe ? "rgba(255,255,255,0.3)" : "rgba(109,85,165,0.25)"} />
+        </View>
       </MediaFrame>
       <Caption text={payload.caption} fromMe={fromMe} />
     </View>
@@ -417,6 +371,7 @@ function LocationView({ payload, fromMe, ink }: { payload: LocationChatPayload; 
 }
 
 const styles = StyleSheet.create({
+  voiceBox: { borderRadius: 16 },
   mediaBlock: { gap: 6 },
   frame: { minHeight: 132, borderRadius: 14, alignItems: "center", justifyContent: "center", gap: 8, padding: 12 },
   frameLabel: { fontSize: 13, fontWeight: "600", textAlign: "center" },

@@ -9,6 +9,7 @@ import { BottomSheet } from "./studio-screen";
 import { formatBytes, memoryStudioFs, type StudioAppMeta, type StudioPermissions } from "./studio-store";
 import { nativeLoadStudioShare, nativeStudioSharePlaintext } from "./studio-transfer-native";
 import { StudioRunner, type StudioRunnerData } from "./studio-webview";
+import { useViewerChrome } from "./viewer-chrome";
 import { useColors } from "./theme";
 
 const ACCENT = "#67E8F9";
@@ -88,8 +89,9 @@ function StudioPreviewModal({ bundle, onClose, onRemix }: { bundle: StudioBundle
   }, [bundle]);
   const runnerData = useMemo(() => ({ ...data, permissions }), [data, permissions]);
   useEffect(() => { setPermissions({}); }, [bundle]);
-  return <Modal visible={Boolean(bundle)} animationType="slide" onRequestClose={onClose}>
-    <View style={[styles.modal, { backgroundColor: colors.bg }]}>
+  const chrome = useViewerChrome();
+  return <Modal visible={Boolean(bundle)} animationType="slide" statusBarTranslucent onRequestClose={onClose}>
+    <View style={[styles.modal, { backgroundColor: colors.bg, paddingTop: chrome.paddingTop, paddingBottom: chrome.paddingBottom }]}>
       <View style={styles.modalBar}>
         <Text style={styles.emoji}>{bundle?.emoji}</Text>
         <Text numberOfLines={1} style={[styles.name, { color: colors.ink, flex: 1 }]}>{bundle?.name}</Text>
