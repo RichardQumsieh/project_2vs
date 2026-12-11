@@ -269,4 +269,9 @@ export const STUDIO_BRIDGE_DOC = [
   "sophia.sensors.motion(callback) -> unsubscribe function; callback gets { x, y, z, alpha, beta, gamma } from the accelerometer and gyroscope (asks first).",
   "sophia.net.fetch(url, { method?, headers?, body?, as?: 'text' | 'json' | 'base64' }) -> { ok, status, headers, body }; https only, asks the user for network access first, no cookies.",
   "sophia.toast(text) shows a short native notice.",
+  "3D: load the bundled three.js with <script src=\"sophia:three\"><\/script> (global THREE, r166, core only: no addons, no ES module imports). For touch camera controls add <script src=\"sophia:orbit\"><\/script>:",
+  "const orbit = SophiaOrbit.attach(camera, renderer.domElement, { target?: {x,y,z}, distance?: 4, autoRotate?: true, autoRotateSpeed?: 0.6, minDistance?, maxDistance? }); call orbit.update(dt) every frame. One finger rotates, two fingers pinch-zoom, double-tap resets; auto-rotate pauses while touched. orbit.setAutoRotate(on), orbit.autoRotate, orbit.reset().",
 ].join("\n");
+
+/** Libraries the phone's Studio runtime injects for <script src="sophia:NAME"><\/script>. */
+export const STUDIO_RUNTIME_LIBS = ["three", "orbit"] as const;

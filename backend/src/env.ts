@@ -162,6 +162,11 @@ const envSchema = z.object({
     (value) => typeof value !== "string" || value.trim() === "" ? "grok-4.7" : value.trim().replace(/^["']+|["']+$/g, ""),
     z.string().min(1),
   ),
+  /** Optional image-capable model for Sketch to 3D. Defaults to SOPHIA_MODEL_NAME (Grok 4 models read images). */
+  SOPHIA_VISION_MODEL: z.preprocess(
+    (value) => typeof value !== "string" || value.trim() === "" ? undefined : value.trim().replace(/^["']+|["']+$/g, ""),
+    z.string().min(1).optional(),
+  ),
   /** Grok 4.3+ thinks at "high" by default, which is slow. low keeps replies quick. off sends nothing. */
   SOPHIA_MODEL_REASONING_EFFORT: z.preprocess(
     (value) => typeof value !== "string" || value.trim() === "" ? "low" : value.trim().toLowerCase(),

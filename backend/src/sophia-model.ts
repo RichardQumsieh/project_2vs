@@ -33,8 +33,12 @@ export const consoleLogger: SophiaLogger = {
 export type ResponseFormat = { type: "json_object" } | { type: "json_schema"; json_schema: unknown } | null;
 
 /** OpenAI-compatible chat message, including native tool calls and tool results. */
+/** OpenAI-compatible multimodal content (text plus images as data: or https URLs). */
+export type ChatContentPart = { type: "text"; text: string } | { type: "image_url"; image_url: { url: string; detail?: "low" | "high" | "auto" } };
+
 export type ChatMessage =
-  | { role: "system" | "user"; content: string }
+  | { role: "system"; content: string }
+  | { role: "user"; content: string | ChatContentPart[] }
   | { role: "assistant"; content: string | null; tool_calls?: ChatToolCall[] }
   | { role: "tool"; tool_call_id: string; content: string };
 
