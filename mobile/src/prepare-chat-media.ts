@@ -44,6 +44,11 @@ async function uploadCiphertext(
   return upload.mediaId;
 }
 
+/** Uploads an already-encrypted file attachment (used for mini-apps too big to send inline). */
+export function uploadEncryptedFileCiphertext(conversationId: string, ciphertext: Uint8Array) {
+  return uploadCiphertext(conversationId, ciphertext, "file");
+}
+
 /** Encrypt media on-device, upload ciphertext, return chat plaintext for E2EE send. */
 export async function prepareNativeChatMediaPlaintext(
   conversationId: string,

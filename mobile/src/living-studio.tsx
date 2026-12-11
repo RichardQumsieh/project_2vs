@@ -3,11 +3,12 @@ import React, { useEffect, useState } from "react";
 import { ActivityIndicator, Alert, FlatList, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import Animated, { FadeIn, FadeInDown, FadeInUp } from "react-native-reanimated";
 import { BUILTIN_MINI_APPS } from "../../frontend/lib/living/builtins";
-import { encodeMiniAppPayload, validateMiniAppDefinition, validateUiScreen, type MiniAppDefinition, type NavTarget, type UiAction, type UiScreen } from "../../frontend/lib/living/ui-spec";
+import { validateMiniAppDefinition, validateUiScreen, type MiniAppDefinition, type NavTarget, type UiAction, type UiScreen } from "../../frontend/lib/living/ui-spec";
 import { parseGeneratedTheme, type GeneratedTheme } from "../../frontend/lib/themes/tokens";
 import { api, type Conversation } from "./api";
 import { LivingView } from "./living-renderer";
 import { nativeLivingKv } from "./living-kv";
+import { nativeMiniAppPlaintext } from "./mini-app-transfer-native";
 import { libraryItemId, loadLibrary, queueLivingShare, removeLibraryItem, saveLibraryItem, subscribeLibrary, type LibraryItem } from "./living-store";
 import { MiniAppCard } from "./mini-app-card";
 import { PressableScale } from "./motion";
@@ -223,6 +224,7 @@ function SmallButton({ icon, label, onPress }: { icon: keyof typeof Ionicons.gly
 function ShareSheet({ cookie, app, onClose, onShared }: { cookie: string; app: MiniAppDefinition | null; onClose: () => void; onShared: (conversation: Conversation) => void }) {
   const colors = useColors();
   const [conversations, setConversations] = useState<Conversation[] | null>(null);
+  const [sending, setSending] = useState(false);
   useEffect(() => {
     if (!app) return;
     setConversations(null);
@@ -237,10 +239,14 @@ function ShareSheet({ cookie, app, onClose, onShared }: { cookie: string; app: M
         data={conversations}
         keyExtractor={(item) => item.id}
         ListEmptyComponent={<Text style={{ color: colors.muted }}>No chats yet.</Text>}
-        renderItem={({ item }) => <PressableScale accessibilityRole="button" accessibilityLabel={"Share to " + name(item)} onPress={() => {
-          if (!app) return;
-          queueLivingShare(item.id, encodeMiniAppPayload(app));
-          onShared(item);
+        renderItem={({ item }) => <PressableScale accessibilityRole="button" accessibilityLabel={"Share to " + name(item)} disabled={sending} onPress={() => {
+          if (!app || sending) return;
+          // Big apps are encrypted and uploaded as an attachment first; small ones go inline.
+          setSending(true);
+          nativeMiniAppPlaintext(item.id, app).then((plaintext) => {
+            queueLivingShare(item.id, plaintext);
+            onShared(item);
+          }, (cause: unknown) => Alert.alert("Couldn't share the mini-app", cause instanceof Error ? cause.message : "Try again.")).finally(() => setSending(false));
         }} style={[styles.screenRow, { borderColor: colors.line }]}>
           <Ionicons name={item.type === "GROUP" ? "people" : "person"} size={16} color="#67E8F9" />
           <Text style={[styles.tileName, { color: colors.ink, flex: 1 }]}>{name(item)}</Text>

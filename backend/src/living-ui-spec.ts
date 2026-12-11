@@ -292,7 +292,12 @@ export function inputIds(node: UiNode): string[] {
 
 // ---------------------------------------------------------------- mini-apps
 
-export const MINI_APP_LIMITS = { source: 12_000, name: 40, description: 200, state: 6_000 } as const;
+/**
+ * source: the most code a mini-app may have (the sandbox parses up to the same size).
+ * inline: the largest PM1APP: chat payload. Bigger apps travel as an encrypted file
+ * attachment (PM1APPF:) through the normal E2EE media pipeline instead.
+ */
+export const MINI_APP_LIMITS = { source: 32_000, inline: 12_000, name: 40, description: 200, state: 6_000 } as const;
 export const MINI_APP_PREFIX = "PM1APP:";
 
 export type MiniAppDefinition = {
@@ -331,6 +336,11 @@ export function encodeMiniAppPayload(app: MiniAppDefinition): string {
   return MINI_APP_PREFIX + JSON.stringify(app);
 }
 
+/** True when the app is too big to send inline and must go as an encrypted attachment. */
+export function miniAppNeedsAttachment(app: MiniAppDefinition) {
+  return encodeMiniAppPayload(app).length > MINI_APP_LIMITS.inline;
+}
+
 export function parseMiniAppPayload(plaintext: string): MiniAppDefinition | null {
   if (typeof plaintext !== "string" || !plaintext.startsWith(MINI_APP_PREFIX)) return null;
   try {
@@ -339,4 +349,67 @@ export function parseMiniAppPayload(plaintext: string): MiniAppDefinition | null
   } catch {
     return null;
   }
+}
+
+// ---------------------------------------------------------------- mini-apps sent as attachments
+
+export const MINI_APP_FILE_PREFIX = "PM1APPF:";
+/** Encrypted JSON of a whole MiniAppDefinition: far below the file pipeline's limits. */
+export const MINI_APP_FILE_MAX_BYTES = 256_000;
+
+/** A card for a mini-app whose code is in an encrypted attachment (key and nonce stay inside the E2EE message). */
+export type MiniAppFileRef = {
+  v: 1;
+  id: string;
+  name: string;
+  emoji: string;
+  description?: string;
+  author?: "builtin" | "sophia" | "person";
+  file: { id: string; k: string; n: string; bytes: number };
+};
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const B64 = /^[A-Za-z0-9+/]+={0,2}$/;
+
+export function validateMiniAppFileRef(value: unknown): MiniAppFileRef | null {
+  if (!isObj(value) || value.v !== 1) return null;
+  if (typeof value.id !== "string" || !ID.test(value.id)) return null;
+  const name = cleanText(value.name, MINI_APP_LIMITS.name)?.trim();
+  if (!name) return null;
+  const file = value.file;
+  if (!isObj(file)) return null;
+  if (typeof file.id !== "string" || !UUID.test(file.id)) return null;
+  if (typeof file.k !== "string" || file.k.length !== 44 || !B64.test(file.k)) return null;
+  if (typeof file.n !== "string" || file.n.length !== 16 || !B64.test(file.n)) return null;
+  if (typeof file.bytes !== "number" || !Number.isInteger(file.bytes) || file.bytes < 17 || file.bytes > MINI_APP_FILE_MAX_BYTES + 16) return null;
+  const emoji = cleanText(value.emoji, 8)?.trim() || "✨";
+  const description = cleanText(value.description, MINI_APP_LIMITS.description)?.trim() || undefined;
+  const author = oneOf(value.author, ["builtin", "sophia", "person"] as const);
+  return strip({ v: 1 as const, id: value.id, name, emoji, description, author, file: { id: file.id, k: file.k, n: file.n, bytes: file.bytes } });
+}
+
+export function encodeMiniAppFileRef(ref: MiniAppFileRef): string {
+  return MINI_APP_FILE_PREFIX + JSON.stringify(ref);
+}
+
+export function parseMiniAppFileRef(plaintext: string): MiniAppFileRef | null {
+  if (typeof plaintext !== "string" || !plaintext.startsWith(MINI_APP_FILE_PREFIX)) return null;
+  try {
+    return validateMiniAppFileRef(JSON.parse(plaintext.slice(MINI_APP_FILE_PREFIX.length)));
+  } catch {
+    return null;
+  }
+}
+
+/** The attachment's plaintext bytes are this JSON; parse it back and check it belongs to the card. */
+export function miniAppFromAttachmentText(text: string, ref: Pick<MiniAppFileRef, "id">): MiniAppValidation {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return { ok: false, error: "The mini-app attachment is not valid JSON." };
+  }
+  const result = validateMiniAppDefinition(parsed);
+  if (result.ok && result.app.id !== ref.id) return { ok: false, error: "The mini-app attachment does not match its card." };
+  return result;
 }
