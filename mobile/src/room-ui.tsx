@@ -357,7 +357,7 @@ export function RoomScreen({ roomId, visible, onClose }: { roomId: string; visib
             <PressableScale accessibilityRole="button" onPress={() => consent(true)} style={styles.primary}><Text style={styles.primaryText}>I consent</Text></PressableScale>
             <PressableScale accessibilityRole="button" onPress={() => consent(false)} style={[styles.secondary, { borderColor: colors.line }]}><Text style={[styles.chipText, { color: colors.ink }]}>Decline</Text></PressableScale>
           </View> : null}
-          {me?.isSubject && room.consent.status === "granted" ? <Text style={[styles.meta, { color: colors.muted }]}>To withdraw consent, tell the room and mark it complete; agents stop researching.</Text> : null}
+          {me?.isSubject && room.consent.status === "granted" ? <PressableScale accessibilityRole="button" onPress={() => consent(false)} style={[styles.secondary, { borderColor: colors.line }]}><Text style={[styles.chipText, { color: colors.ink }]}>Withdraw consent</Text></PressableScale> : null}
         </View> : null}
 
         {!me && agentId ? <View style={[styles.box, { borderColor: NEON }]}>
