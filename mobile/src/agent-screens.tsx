@@ -11,6 +11,7 @@ import { PressableScale } from "./motion";
 import { DealComposer, ThreadActionBar, humanMove, statusLine } from "./negotiation-bubble";
 import { listThreads, loadPersona, loadTrust, removeThread, savePersona, subscribeNegotiations } from "./negotiation-store";
 import { RoomsList } from "./room-ui";
+import { TimeField } from "./date-time-picker";
 import { useColors } from "./theme";
 
 const NEON = "#67E8F9";
@@ -88,9 +89,9 @@ export function AgentPersonaScreen({ onOpenNegotiations, onOpenKnowledge }: { on
     {card(<>
       {label("Hours it may agree to")}
       <View style={styles.row}>
-        {input(hours.start, (start) => setHours((h) => ({ ...h, start })), "09:00", "Earliest time", { style: [styles.input, styles.half, { color: colors.ink, borderColor: colors.line }] })}
+        <View style={styles.half}><TimeField value={hours.start} onChange={(start) => { setSaved(false); setHours((h) => ({ ...h, start })); }} label="Earliest time" clearable={false} quick={["07:00", "08:00", "09:00", "10:00", "12:00"]} /></View>
         <Text style={{ color: colors.muted }}>to</Text>
-        {input(hours.end, (end) => setHours((h) => ({ ...h, end })), "21:00", "Latest time", { style: [styles.input, styles.half, { color: colors.ink, borderColor: colors.line }] })}
+        <View style={styles.half}><TimeField value={hours.end} onChange={(end) => { setSaved(false); setHours((h) => ({ ...h, end })); }} label="Latest time" clearable={false} quick={["17:00", "19:00", "21:00", "22:00", "23:00"]} /></View>
       </View>
       {label("Days")}
       <View style={styles.chips}>
