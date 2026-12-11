@@ -10,9 +10,10 @@
  */
 
 export const NEGOTIATION_PREFIX = "PM1NEG:";
-export const NEGOTIATION_KINDS = ["proposal", "counter", "accept", "decline", "escalate", "commit"] as const;
+/** "note" is a person's own free-text message to the other side inside a deal; it never changes the terms. */
+export const NEGOTIATION_KINDS = ["proposal", "counter", "accept", "decline", "escalate", "commit", "note"] as const;
 export type NegotiationKind = (typeof NEGOTIATION_KINDS)[number];
-export const NEGOTIATION_LIMITS = { messages: 24, title: 120, place: 120, note: 500, summary: 200, reason: 200, maxAmount: 10_000_000, maxSlotHours: 168 } as const;
+export const NEGOTIATION_LIMITS = { messages: 24, title: 120, place: 120, note: 500, summary: 200, reason: 200, text: 500, goal: 200, maxAmount: 10_000_000, maxSlotHours: 168 } as const;
 
 export type Money = { amount: number; currency: string };
 export type TimeSlot = { start: string; end: string };
@@ -28,7 +29,12 @@ export type NegotiationMessage = {
   agentName?: string;
   terms: NegotiationTerms;
   summary: string;
+  /** The agent's (or person's) short plain-language reasoning for this move. */
   reason?: string;
+  /** Free text from a person (kind "note" only). */
+  text?: string;
+  /** What the proposer wants out of the deal (proposal only): shown as the scenario at the top of the thread. */
+  goal?: string;
   replyTo?: string;
   at: string;
   /** Present only on commit: the human tap that made it binding. */
@@ -51,6 +57,8 @@ export type NegotiationThread = {
   agreed?: NegotiationTerms;
   committedByMe?: boolean;
   committedByThem?: boolean;
+  /** When this phone last nudged the other side to open the chat (ISO). */
+  nudgedAt?: string;
   updatedAt: string;
 };
 
@@ -74,6 +82,11 @@ export type AgentPersona = {
   trustEnabled: boolean;
   /** Below this trust score the agent always hands over. */
   minTrust: number;
+  /**
+   * When the other person steps in personally (their own counter), may the agent still answer on its own?
+   * Off by default: a person's move is authoritative and waits for the owner.
+   */
+  answerHumans: boolean;
 };
 
 export const DEFAULT_PERSONA: AgentPersona = {
@@ -88,6 +101,7 @@ export const DEFAULT_PERSONA: AgentPersona = {
   autoAccept: true,
   trustEnabled: false,
   minTrust: 30,
+  answerHumans: false,
 };
 
 const ID = /^[A-Za-z0-9_-]{4,64}$/;
@@ -172,6 +186,14 @@ export function validateNegotiationMessage(value: unknown): { ok: true; message:
   if (agentName) message.agentName = agentName;
   const reason = cleanText(value.reason, NEGOTIATION_LIMITS.reason);
   if (reason) message.reason = reason;
+  const text = cleanText(value.text, NEGOTIATION_LIMITS.text);
+  if (kind === "note") {
+    if (message.by !== "human") return { ok: false, error: "only a person can send a note" };
+    if (!text) return { ok: false, error: "a note needs text" };
+  }
+  if (text && kind === "note") message.text = text;
+  const goal = cleanText(value.goal, NEGOTIATION_LIMITS.goal);
+  if (goal && kind === "proposal") message.goal = goal;
   if (value.replyTo !== undefined) {
     if (typeof value.replyTo !== "string" || !ID.test(value.replyTo)) return { ok: false, error: "bad replyTo" };
     message.replyTo = value.replyTo;
@@ -247,6 +269,7 @@ export function describeMessage(kind: NegotiationKind, terms: NegotiationTerms, 
     kind === "accept" ? "Agrees in principle: " + text :
     kind === "decline" ? "Declines" + (reason ? " — " + reason : "") :
     kind === "escalate" ? "Asks a human to decide" + (reason ? " — " + reason : "") :
+    kind === "note" ? "Message" + (reason ? ": " + reason : "") :
     "Committed: " + text;
   return label.slice(0, NEGOTIATION_LIMITS.summary);
 }
@@ -317,6 +340,9 @@ export function applyNegotiation(thread: NegotiationThread | null, conversationI
     case "decline":
       next.status = "declined";
       break;
+    case "note":
+      // A person's message: the terms and the status stay as they were.
+      break;
     case "escalate":
       next.status = "escalated";
       break;
@@ -357,6 +383,7 @@ export function validatePersona(value: unknown): AgentPersona {
     autoAccept: value.autoAccept !== false,
     trustEnabled: value.trustEnabled === true,
     minTrust: typeof value.minTrust === "number" && Number.isFinite(value.minTrust) ? Math.min(100, Math.max(0, Math.round(value.minTrust))) : base.minTrust,
+    answerHumans: value.answerHumans === true,
   };
 }
 
@@ -451,6 +478,8 @@ export function agentRespond(persona: AgentPersona, thread: NegotiationThread, i
   if (thread.entries.length >= NEGOTIATION_LIMITS.messages - 1) return null;
   const { message } = incoming;
   if (message.kind !== "proposal" && message.kind !== "counter") return null;
+  // A person who steps in personally is authoritative: without the owner's OK the agent waits.
+  if (isHumanIntervention(message) && !persona.answerHumans) return null;
   const myCounters = thread.entries.filter((entry) => entry.fromMe && entry.message.kind === "counter").length;
   const check = checkDelegation(persona, message.terms, { trust: context.trust, offsetMinutes: context.offsetMinutes });
   if (check.ok) {
@@ -464,8 +493,33 @@ export function agentRespond(persona: AgentPersona, thread: NegotiationThread, i
   return reply(thread, message, persona, "counter", check.counter, context, check.reason);
 }
 
+/**
+ * A person stepping into a negotiation themselves: their own counter or a free-text note.
+ * (A proposal by hand is just how a deal starts; accept/decline/commit are decisions, not moves to answer.)
+ */
+export function isHumanIntervention(message: NegotiationMessage) {
+  return message.by === "human" && (message.kind === "counter" || message.kind === "note");
+}
+
+export type TermChange = { field: "title" | "time" | "price" | "place" | "note"; from?: string; to?: string };
+
+/** What changed between two sets of terms, in plain words (for the timeline's diff chips). */
+export function diffTerms(before: NegotiationTerms | null, after: NegotiationTerms, offsetMinutes?: number): TermChange[] {
+  if (!before) return [];
+  const out: TermChange[] = [];
+  const add = (field: TermChange["field"], from: string | undefined, to: string | undefined) => {
+    if ((from ?? "") !== (to ?? "")) out.push({ field, ...(from ? { from } : {}), ...(to ? { to } : {}) });
+  };
+  add("title", before.title, after.title);
+  add("time", before.slot ? formatSlot(before.slot, offsetMinutes) : undefined, after.slot ? formatSlot(after.slot, offsetMinutes) : undefined);
+  add("price", before.price ? formatMoney(before.price) : undefined, after.price ? formatMoney(after.price) : undefined);
+  add("place", before.place, after.place);
+  add("note", before.note, after.note);
+  return out;
+}
+
 /** A person's own move (proposal or any reply); commit carries the approval tap. */
-export function humanMessage(thread: NegotiationThread | null, kind: NegotiationKind, terms: NegotiationTerms, context: { now: string; newId: () => string; threadId?: string; reason?: string; offsetMinutes?: number }): NegotiationMessage {
+export function humanMessage(thread: NegotiationThread | null, kind: NegotiationKind, terms: NegotiationTerms, context: { now: string; newId: () => string; threadId?: string; reason?: string; offsetMinutes?: number; text?: string; goal?: string }): NegotiationMessage {
   const last = thread ? lastEntry(thread) : null;
   const message: NegotiationMessage = {
     v: 1,
@@ -480,6 +534,11 @@ export function humanMessage(thread: NegotiationThread | null, kind: Negotiation
   };
   if (last && kind !== "proposal") message.replyTo = last.message.id;
   if (context.reason) message.reason = context.reason;
+  if (kind === "note" && context.text) {
+    message.text = context.text.slice(0, NEGOTIATION_LIMITS.text);
+    message.summary = ("Message: " + message.text).slice(0, NEGOTIATION_LIMITS.summary);
+  }
+  if (kind === "proposal" && context.goal) message.goal = context.goal.slice(0, NEGOTIATION_LIMITS.goal);
   if (kind === "commit") message.approval = { by: "human", at: context.now };
   return message;
 }
