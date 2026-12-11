@@ -10,6 +10,7 @@ import * as Location from "expo-location";
 import { encodeMiniAppPayload } from "../../frontend/lib/living/ui-spec";
 import { MiniAppPicker } from "./mini-app-card";
 import { NewDealSheet } from "./negotiation-bubble";
+import { NewRoomSheet } from "./room-ui";
 import * as VideoThumbnails from "expo-video-thumbnails";
 import React, { useEffect, useMemo, useState } from "react";
 import {
@@ -107,6 +108,7 @@ export function NativeMediaComposer({
   const [menuOpen, setMenuOpen] = useState(false);
   const [appPickerOpen, setAppPickerOpen] = useState(false);
   const [dealOpen, setDealOpen] = useState(false);
+  const [roomOpen, setRoomOpen] = useState(false);
   const [emojiOpen, setEmojiOpen] = useState(false);
   const [photos, setPhotos] = useState<NativeMediaAsset[]>([]);
   const [video, setVideo] = useState<NativeMediaAsset | null>(null);
@@ -604,9 +606,11 @@ export function NativeMediaComposer({
           { icon: "person", label: "Contact", color: "#5B21B6", onPress: () => void shareContact() },
           { icon: "cube", label: "Mini-app", color: "#0E7490", onPress: () => { setMenuOpen(false); setAppPickerOpen(true); } },
           { icon: "git-compare", label: "Agent deal", color: "#155E75", onPress: () => { setMenuOpen(false); setDealOpen(true); } },
+          { icon: "search", label: "Deal room", color: "#0F766E", onPress: () => { setMenuOpen(false); setRoomOpen(true); } },
         ]}
       />
 
+      <NewRoomSheet open={roomOpen} conversationId={conversationId} onClose={() => setRoomOpen(false)} />
       <NewDealSheet open={dealOpen} conversationId={conversationId} onClose={() => setDealOpen(false)} />
       <MiniAppPicker open={appPickerOpen} onClose={() => setAppPickerOpen(false)} onPick={(app) => { void onSendPlaintext(encodeMiniAppPayload(app)); }} />
 
