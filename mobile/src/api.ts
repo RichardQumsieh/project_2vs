@@ -277,6 +277,8 @@ export const api = {
     request<{ ok: true; kind: "screen" | "miniapp" | "theme"; screen?: unknown; app?: unknown; theme?: unknown; warnings: string[]; source: "model" | "mock" | "fallback"; notice: string | null }>("/living/generate", { method: "POST", body: JSON.stringify(body) }, cookie),
   studioGenerate: (body: { prompt: string; name?: string; files?: Record<string, string>; history?: { role: "user" | "assistant"; text: string }[] }, cookie?: string | null) =>
     request<{ ok: true; mode: "create" | "edit"; name: string; emoji: string; description: string; reply: string; edit: { files?: Record<string, string>; patches?: { path: string; find: string; replace: string }[]; delete?: string[] }; bytes: number; warnings: string[]; source: "model" | "mock" | "fallback"; notice: string | null }>("/studio/generate", { method: "POST", body: JSON.stringify(body) }, cookie),
+  studioSketch3d: (body: { prompt?: string; image: string }, cookie?: string | null) =>
+    request<{ ok: true; mode: "create"; name: string; emoji: string; description: string; reply: string; edit: { files?: Record<string, string> }; bytes: number; warnings: string[]; source: "model" | "mock" | "fallback"; notice: string | null }>("/studio/sketch3d", { method: "POST", body: JSON.stringify(body) }, cookie),
   generateTheme: (body: { prompt: string; tweak?: string; previous?: unknown }, cookie?: string | null) =>
     request<{ theme: unknown; adjustments: { path: string }[]; source: "model" | "mock" | "fallback"; notice: string | null }>("/themes/generate", { method: "POST", body: JSON.stringify(body) }, cookie),
   saveTheme: (body: { prompt: string; theme: unknown }, cookie?: string | null) =>

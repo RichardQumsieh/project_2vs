@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 import Fastify from "fastify";
 import { STUDIO_BRIDGE_DOC, STUDIO_RUNTIME_LIBS, missingStudioReferences, remoteStudioReferences, validateStudioFiles } from "../src/studio-spec.js";
@@ -18,7 +19,13 @@ const sceneReply = JSON.stringify({
   },
 });
 
+const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
+
 describe("sketch to 3D: spec and runtime contract", () => {
+  it("server and phone copies of the offline scenes never drift", () => {
+    assert.equal(read("../src/studio-sketch-scenes.ts"), read("../../frontend/lib/studio/sketch-scenes.ts"));
+  });
+
   it("documents the bundled three.js and touch orbit libs", () => {
     assert.deepEqual([...STUDIO_RUNTIME_LIBS], ["three", "orbit"]);
     assert.match(STUDIO_BRIDGE_DOC, /sophia:three/);
