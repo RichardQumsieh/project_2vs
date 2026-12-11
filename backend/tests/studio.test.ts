@@ -83,6 +83,7 @@ describe("studio: generation", () => {
     assert.match(files["app.js"]!, /sophia\.camera\.snapshot/);
     assert.match(files["index.html"]!, /Brightness/);
     assert.equal(validateStudioFiles(files).ok, true);
+    assert.doesNotThrow(() => new Function(files["app.js"]!), "the template script parses");
     assert.deepEqual(missingStudioReferences(files), []);
     assert.equal(pickStudioTemplate("a todo list").name, "a todo list");
   });

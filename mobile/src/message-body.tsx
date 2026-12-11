@@ -27,6 +27,8 @@ import { ImageViewer } from "./image-viewer";
 import { parseMiniAppFileRef, parseMiniAppPayload } from "../../frontend/lib/living/ui-spec";
 import { MiniAppCard } from "./mini-app-card";
 import { MiniAppFileCard } from "./mini-app-file-card";
+import { parseStudioShare } from "../../frontend/lib/studio/spec";
+import { StudioShareCard } from "./studio-card";
 import { parseNegotiationPayload } from "../../frontend/lib/agents/negotiation";
 import { NegotiationBubble } from "./negotiation-bubble";
 import { parseRoomPayload } from "../../frontend/lib/agents/deal-room";
@@ -352,6 +354,8 @@ export function NativeMessageBody({
   mediaWidth?: number;
 }) {
   const colors = useColors();
+  const studioShare = parseStudioShare(plaintext);
+  if (studioShare) return <StudioShareCard conversationId={conversationId} shareRef={studioShare} fromMe={fromMe} width={Math.max(mediaWidth + 50, 280)} />;
   const miniApp = parseMiniAppPayload(plaintext);
   if (miniApp) return <MiniAppCard app={miniApp} conversationId={conversationId} autoStart={fromMe || miniApp.author === "builtin"} width={Math.max(mediaWidth + 50, 270)} />;
   const miniAppFile = parseMiniAppFileRef(plaintext);

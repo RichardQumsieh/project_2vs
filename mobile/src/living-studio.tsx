@@ -16,6 +16,7 @@ import { playUi } from "./sounds";
 import { useColors } from "./theme";
 import { markQuest } from "./quest-store";
 import { useMobileTheme } from "./theme-provider";
+import { requestOpenStudio } from "./studio-nav";
 
 type Kind = "auto" | "screen" | "miniapp" | "theme";
 type Result =
@@ -149,6 +150,15 @@ export function LivingStudio({ cookie, onNavigate, onOpenConversation }: { cooki
         </PressableScale>)}
       </ScrollView>
     </Animated.View>
+
+    <PressableScale accessibilityRole="button" accessibilityLabel="Open Living Studio" onPress={() => requestOpenStudio(null)} style={[styles.screenRow, { borderColor: "#67E8F9", backgroundColor: colors.scheme === "dark" ? "rgba(103,232,249,0.08)" : colors.paper }]}>
+      <Ionicons name="construct" size={18} color="#67E8F9" />
+      <View style={{ flex: 1, paddingVertical: 8 }}>
+        <Text style={[styles.tileName, { color: colors.ink }]}>Want a real app? Open Living Studio</Text>
+        <Text style={[styles.tileMeta, { color: colors.muted }]}>Camera, microphone, games, files: full apps you can keep improving.</Text>
+      </View>
+      <Ionicons name="chevron-forward" size={16} color={colors.muted} />
+    </PressableScale>
 
     {error ? <Text style={styles.error}>{error}</Text> : null}
 
