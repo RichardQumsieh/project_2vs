@@ -374,6 +374,15 @@ function livingPreview(plaintext: string): string | null {
       return "Mini-app";
     }
   }
+  if (plaintext.startsWith("PM1STU:")) {
+    try {
+      const value = JSON.parse(plaintext.slice(7)) as { name?: unknown; emoji?: unknown };
+      const name = typeof value.name === "string" ? value.name.trim().slice(0, 40) : "";
+      return (typeof value.emoji === "string" ? value.emoji.slice(0, 8) + " " : "") + (name ? "Studio app: " + name : "Studio app");
+    } catch {
+      return "Studio app";
+    }
+  }
   if (plaintext.startsWith("PM1ROOM:")) {
     try {
       const value = JSON.parse(plaintext.slice(8)) as { kind?: unknown; agentName?: unknown; open?: { goal?: unknown }; findings?: unknown[] };

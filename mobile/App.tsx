@@ -76,6 +76,8 @@ import { SophiaMemoryScreen } from "./src/sophia-memory-screen";
 import { ConnectedAppsScreen } from "./src/connected-apps-screen";
 import { LoadingExperience } from "./src/loading-experience";
 import { LivingStudio } from "./src/living-studio";
+import { LivingStudioBuilder } from "./src/studio-screen";
+import { requestOpenStudio, subscribeOpenStudio } from "./src/studio-nav";
 import { requestChatInfo, type InfoTabRequest } from "./src/chat-info-bridge";
 import { headerActions, menuItems, type MenuItem } from "./src/chat-header-model";
 import { AgentPersonaScreen, NegotiationsScreen } from "./src/agent-screens";
@@ -89,7 +91,7 @@ import { ActionButton, Avatar, C, Card, EmptyState, Eyebrow, FadeIn, Heading, In
 const NativeWebView: any = WebView;
 
 type Tab = "today" | "inbox" | "plan" | "you";
-type Page = Tab | "assistant" | "chat" | "web" | "themes" | "notifications" | "avatar" | "sophia-memory" | "connected-apps" | "living" | "agent" | "negotiations" | "knowledge" | "quests";
+type Page = Tab | "assistant" | "chat" | "web" | "themes" | "notifications" | "avatar" | "sophia-memory" | "connected-apps" | "living" | "studio" | "agent" | "negotiations" | "knowledge" | "quests";
 const TABS: { id: Tab; title: string; icon: keyof typeof Ionicons.glyphMap; selected: keyof typeof Ionicons.glyphMap }[] = [
   { id: "today", title: "Today", icon: "sunny-outline", selected: "sunny" },
   { id: "inbox", title: "Inbox", icon: "chatbubbles-outline", selected: "chatbubbles" },
@@ -145,6 +147,10 @@ function AppContent() {
   const [deck, setDeck] = useState<DeckSide>("home");
   const [activeConversation, setActiveConversation] = useState<Conversation | null>(null);
   const [chatOpen, setChatOpen] = useState(false);
+  // Chat cards, the attach menu and You → Living Studio open the Studio page from anywhere.
+  const openStudioRef = useRef<() => void>(() => undefined);
+  openStudioRef.current = () => { setChatOpen(false); setDeck("app"); navigate("studio"); };
+  useEffect(() => subscribeOpenStudio(() => openStudioRef.current()), []);
   const [chatOrigin, setChatOrigin] = useState<DiveOrigin | null>(null);
   const dive = useDiveProgress();
   const diveBackdrop = useDiveBackdropStyle(dive);
@@ -291,7 +297,7 @@ const token = currentPushToken();
   useEffect(() => { void SystemUI.setBackgroundColorAsync(colors.bg).catch(() => undefined); }, [colors.bg]);
 
   const subpageParent = (current: Page): Page => current === "assistant" ? "today" : current === "knowledge" ? "agent" : "you";
-  const isSubpage = page === "assistant" || page === "web" || page === "themes" || page === "notifications" || page === "sophia-memory" || page === "connected-apps" || page === "living" || page === "agent" || page === "negotiations" || page === "knowledge" || page === "quests";
+  const isSubpage = page === "assistant" || page === "web" || page === "themes" || page === "notifications" || page === "sophia-memory" || page === "connected-apps" || page === "living" || page === "studio" || page === "agent" || page === "negotiations" || page === "knowledge" || page === "quests";
   useEffect(() => {
     if (Platform.OS !== "android") return;
     const sub = BackHandler.addEventListener("hardwareBackPress", () => {
@@ -306,7 +312,7 @@ const token = currentPushToken();
   });
 
   function goQuest(id: QuestId) {
-    const target: Record<QuestId, Page> = { message: "inbox", avatar: "avatar", miniapp: "living", agent: "agent", dealroom: "agent", theme: "themes" };
+    const target: Record<QuestId, Page> = { message: "inbox", avatar: "avatar", miniapp: "studio", agent: "agent", dealroom: "agent", theme: "themes" };
     navigate(target[id]);
   }
 
@@ -356,7 +362,7 @@ const token = currentPushToken();
   if (bootError) return <OfflineStart onRetry={() => { setBooting(true); setBootAttempt((value) => value + 1); }} />;
   if (!cookie || !profile) return <Login onSignedIn={signIn} />;
   const themedChrome = page === "inbox";
-  const title = page === "assistant" ? "Ask Sophia" : page === "themes" ? "Themes" : page === "notifications" ? "Notifications" : page === "sophia-memory" ? "What Sophia remembers" : page === "connected-apps" ? "Connected apps" : page === "living" ? "Living canvas" : page === "agent" ? "Your agent" : page === "negotiations" ? "Negotiations" : page === "knowledge" ? "Agent knowledge" : page === "quests" ? "Quests" : page === "web" ? "Connected tools" : null;
+  const title = page === "assistant" ? "Ask Sophia" : page === "themes" ? "Themes" : page === "notifications" ? "Notifications" : page === "sophia-memory" ? "What Sophia remembers" : page === "connected-apps" ? "Connected apps" : page === "living" ? "Living canvas" : page === "studio" ? "Living Studio" : page === "agent" ? "Your agent" : page === "negotiations" ? "Negotiations" : page === "knowledge" ? "Agent knowledge" : page === "quests" ? "Quests" : page === "web" ? "Connected tools" : null;
   const floating = chrome === "floating";
   const dark = colors.scheme === "dark";
   const headerBg = themedChrome ? colors.bg : floating ? "transparent" : colors.bg;
@@ -432,6 +438,7 @@ const token = currentPushToken();
           {page === "knowledge" && <KnowledgeScreen />}
           {page === "quests" && <QuestsScreen onGo={goQuest} />}
           {page === "negotiations" && <NegotiationsScreen onOpenChat={openConversationById} />}
+          {page === "studio" && <LivingStudioBuilder cookie={cookie} onOpenConversation={(conversation) => openConversation(conversation)} />}
           {page === "living" && <LivingStudio cookie={cookie} onNavigate={navigateTo} onOpenConversation={(conversation) => openConversation(conversation)} />}
           {page === "web" && <NativeWebPage path="/settings/integrations" />}
         </Animated.View>
@@ -1034,6 +1041,7 @@ function You({ profile, cookie, onSignOut, onAsk, onTools, onThemes, onNotificat
         <View style={styles.verifiedMark}><Ionicons name="shield-checkmark" size={17} color={C.green} /></View>
       </Card>
       <Eyebrow>YOUR SOPHIA</Eyebrow>
+      <PressableScale accessibilityRole="button" style={styles.settingRow} onPress={() => requestOpenStudio(null)}><View style={[styles.settingIcon,{backgroundColor:C.lilac}]}><Ionicons name="construct" size={18} color={C.purple} /></View><View style={{flex:1}}><Text style={[styles.settingTitle, colors.bg === "#070914" && { color: colors.ink }]}>Living Studio</Text><Text style={[styles.settingMeta, colors.bg === "#070914" && { color: colors.muted }]}>Build real apps with Sophia: camera, mic, games and more</Text></View><Ionicons name="chevron-forward" size={17} color={C.faint} /></PressableScale>
       <PressableScale accessibilityRole="button" style={styles.settingRow} onPress={onLiving}><View style={[styles.settingIcon,{backgroundColor:C.lilac}]}><Ionicons name="sparkles" size={18} color={C.purple} /></View><View style={{flex:1}}><Text style={[styles.settingTitle, colors.bg === "#070914" && { color: colors.ink }]}>Living canvas</Text><Text style={[styles.settingMeta, colors.bg === "#070914" && { color: colors.muted }]}>Sophia builds screens, themes and mini-apps on the fly</Text></View><Ionicons name="chevron-forward" size={17} color={C.faint} /></PressableScale>
       <PressableScale accessibilityRole="button" style={styles.settingRow} onPress={onAgent}><View style={[styles.settingIcon,{backgroundColor:C.lilac}]}><Ionicons name="git-compare" size={18} color={C.purple} /></View><View style={{flex:1}}><Text style={[styles.settingTitle, colors.bg === "#070914" && { color: colors.ink }]}>Negotiating agent</Text><Text style={[styles.settingMeta, colors.bg === "#070914" && { color: colors.muted }]}>Rules for times and money; you approve anything binding</Text></View><Ionicons name="chevron-forward" size={17} color={C.faint} /></PressableScale>
       <Pressable accessibilityRole="button" style={styles.settingRow} onPress={onAvatar}><View style={[styles.settingIcon,{backgroundColor:C.lilac}]}><Ionicons name="body-outline" size={18} color={C.purple} /></View><View style={{flex:1}}><Text style={[styles.settingTitle, colors.bg === "#070914" && { color: colors.ink }]}>Talk with Sophia</Text><Text style={[styles.settingMeta, colors.bg === "#070914" && { color: colors.muted }]}>Full-length avatar, face to face</Text></View><Ionicons name="chevron-forward" size={17} color={C.faint} /></Pressable>
