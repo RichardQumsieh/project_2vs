@@ -33,7 +33,9 @@ describe("living app: sandbox and spec", () => {
     assert.equal(validateUiScreen({ root: { type: "text", value: "hi" } }).ok, true);
     assert.equal(validateUiScreen({ root: { type: "iframe", src: "x" } }).ok, false);
     assert.equal(validateMiniAppDefinition({ id: "ok", name: "Ok", source: "function render() { return 'x'; }" }).ok, true);
-    assert.equal(validateMiniAppDefinition({ id: "ok", name: "Ok", source: "x".repeat(20_000) }).ok, false);
+    // Apps over the 12 KB inline limit are allowed (they travel as encrypted attachments) up to 32k characters.
+    assert.equal(validateMiniAppDefinition({ id: "ok", name: "Ok", source: "x".repeat(20_000) }).ok, true);
+    assert.equal(validateMiniAppDefinition({ id: "ok", name: "Ok", source: "x".repeat(40_000) }).ok, false);
   });
 
   it("checkMiniApp rejects apps that cannot render", () => {
