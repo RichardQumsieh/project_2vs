@@ -1,14 +1,14 @@
 import { Ionicons } from "@expo/vector-icons";
 import React, { useCallback, useEffect, useState } from "react";
-import { Alert, Modal, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from "react-native";
+import { Alert, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from "react-native";
 import Animated, { FadeInDown } from "react-native-reanimated";
 import {
-  DEFAULT_PERSONA, currentTerms, describeTerms, validateMoney, validatePersona,
+  DEFAULT_PERSONA, validateMoney, validatePersona,
   type AgentPersona, type AgentTone, type NegotiationThread, type TrustRecord,
 } from "../../frontend/lib/agents/negotiation";
 import { nativeLivingKv } from "./living-kv";
 import { PressableScale } from "./motion";
-import { DealComposer, ThreadActionBar, humanMove, statusLine } from "./negotiation-bubble";
+import { NegotiationListRow, NegotiationThreadScreen } from "./negotiation-thread-screen";
 import { listThreads, loadPersona, loadTrust, removeThread, savePersona, subscribeNegotiations } from "./negotiation-store";
 import { RoomsList } from "./room-ui";
 import { TimeField } from "./date-time-picker";
@@ -119,6 +119,13 @@ export function AgentPersonaScreen({ onOpenNegotiations, onOpenKnowledge }: { on
         <Text style={[styles.body, { color: colors.ink }]}>Agree in principle when it fits</Text>
         <Switch value={persona.autoAccept} onValueChange={(autoAccept) => patch({ autoAccept })} accessibilityLabel="Agree in principle when it fits" trackColor={{ true: NEON }} />
       </View>
+      <View style={styles.rowBetween}>
+        <View style={{ flex: 1 }}>
+          <Text style={[styles.body, { color: colors.ink }]}>Answer people who step in</Text>
+          <Text style={[styles.meta, { color: colors.muted }]}>When the other person sends their own counter, your agent normally waits for you.</Text>
+        </View>
+        <Switch value={persona.answerHumans} onValueChange={(answerHumans) => patch({ answerHumans })} accessibilityLabel="Let my agent answer people who step in personally" trackColor={{ true: NEON }} />
+      </View>
     </>, "rules")}
     {card(<>
       <View style={styles.rowBetween}>
@@ -155,7 +162,6 @@ export function NegotiationsScreen({ onOpenChat }: { onOpenChat: (conversationId
   const colors = useColors();
   const [threads, setThreads] = useState<NegotiationThread[] | null>(null);
   const [openId, setOpenId] = useState<string | null>(null);
-  const [counterOpen, setCounterOpen] = useState(false);
   const [tab, setTab] = useState<"deals" | "rooms">("deals");
   useEffect(() => {
     let alive = true;
@@ -176,36 +182,9 @@ export function NegotiationsScreen({ onOpenChat }: { onOpenChat: (conversationId
         <Text style={[styles.body, { color: colors.ink }]}>No negotiations yet</Text>
         <Text style={[styles.meta, { color: colors.muted }]}>In any chat, tap + then "Agent deal" to propose a time or price. Your agents talk; you approve.</Text>
       </View> : null}
-      {threads?.map((thread) => <PressableScale key={thread.id} accessibilityRole="button" accessibilityLabel={thread.title} onPress={() => setOpenId(thread.id)} onLongPress={() => Alert.alert("Remove from this phone?", thread.title, [{ text: "Cancel", style: "cancel" }, { text: "Remove", style: "destructive", onPress: () => void removeThread(nativeLivingKv, thread.id) }])} style={[styles.card, { borderColor: thread.status === "escalated" || (thread.status === "agreed" && !thread.committedByMe) ? NEON : colors.line }]}>
-        <View style={styles.rowBetween}>
-          <Text style={[styles.body, { color: colors.ink, flex: 1 }]} numberOfLines={1}>{thread.title}</Text>
-          <Text style={[styles.badge, { color: NEON }]}>{thread.status}</Text>
-        </View>
-        <Text style={[styles.meta, { color: colors.muted }]} numberOfLines={1}>{describeTerms(currentTerms(thread) ?? { title: thread.title })}</Text>
-        <Text style={[styles.meta, { color: colors.muted }]}>{statusLine(thread)} · {thread.entries.length} moves</Text>
-      </PressableScale>)}
+      {threads?.map((thread) => <NegotiationListRow key={thread.id} thread={thread} onPress={() => setOpenId(thread.id)} onLongPress={() => Alert.alert("Remove from this phone?", thread.title, [{ text: "Cancel", style: "cancel" }, { text: "Remove", style: "destructive", onPress: () => void removeThread(nativeLivingKv, thread.id) }])} />)}
     </ScrollView>}
-    <Modal visible={Boolean(open)} animationType="slide" onRequestClose={() => setOpenId(null)}>
-      <View style={[styles.page, { backgroundColor: colors.scheme === "dark" ? "#070914" : colors.paper, paddingTop: 48 }]}>
-        <View style={[styles.rowBetween, { paddingHorizontal: 18 }]}>
-          <Pressable accessibilityRole="button" accessibilityLabel="Close" onPress={() => setOpenId(null)} hitSlop={12}><Ionicons name="chevron-down" size={24} color={colors.ink} /></Pressable>
-          <Text style={[styles.h1, { color: colors.ink, flex: 1, marginLeft: 10 }]} numberOfLines={1}>{open?.title}</Text>
-          {open ? <Pressable accessibilityRole="button" accessibilityLabel="Open chat" onPress={() => { setOpenId(null); onOpenChat(open.conversationId); }} hitSlop={12}><Ionicons name="chatbubble-ellipses" size={22} color={NEON} /></Pressable> : null}
-        </View>
-        <ScrollView contentContainerStyle={styles.content}>
-          {open?.entries.map(({ message, fromMe }) => <View key={message.id} style={[styles.move, { alignSelf: fromMe ? "flex-end" : "flex-start", borderColor: fromMe ? NEON + "88" : colors.line }]}>
-            <Text style={[styles.badge, { color: fromMe ? NEON : colors.muted }]}>{fromMe ? "You" : "Them"}{message.by === "agent" ? " · " + (message.agentName ?? "agent") + " (agent)" : ""} · {new Date(message.at).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" })}</Text>
-            <Text style={[styles.body, { color: colors.ink }]}>{message.summary}</Text>
-            {message.reason ? <Text style={[styles.meta, { color: colors.muted }]}>Why: {message.reason}</Text> : null}
-          </View>)}
-          {open ? <>
-            <Text style={[styles.badge, { color: NEON, marginTop: 8 }]}>{statusLine(open)}</Text>
-            <ThreadActionBar thread={open} onCounter={() => setCounterOpen(true)} />
-          </> : null}
-        </ScrollView>
-      </View>
-      {open ? <DealComposer open={counterOpen} title="Counter-offer" initial={currentTerms(open)} onClose={() => setCounterOpen(false)} onSubmit={async (terms) => { setCounterOpen(false); await humanMove(open, "counter", terms); }} /> : null}
-    </Modal>
+    <NegotiationThreadScreen threadId={openId} visible={Boolean(open)} onClose={() => setOpenId(null)} onOpenChat={onOpenChat} />
   </View>;
 }
 

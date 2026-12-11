@@ -107,7 +107,7 @@ export function ingestNegotiation(kv: LivingKv, conversationId: string, message:
     }
     changed();
     let reply: NegotiationMessage | null = null;
-    if (!fromMe && now - Date.parse(message.at) < AGENT_FRESH_MS && now - Date.parse(message.at) > -AGENT_FRESH_MS) {
+    if (!fromMe && now - Date.parse(message.at) < AGENT_FRESH_MS && now - Date.parse(message.at) > -AGENT_FRESH_MS && !claimed.has(message.id)) {
       const persona = await loadPersona(kv);
       const trust = persona.trustEnabled ? await trustFor(kv, conversationId) : undefined;
       reply = agentRespond(persona, thread, thread.entries[thread.entries.length - 1], {
@@ -116,8 +116,60 @@ export function ingestNegotiation(kv: LivingKv, conversationId: string, message:
         trust,
         offsetMinutes: deviceOffsetMinutes(now),
       });
+      if (reply) claimed.add(message.id);
     }
     return { thread, reply };
+  });
+}
+
+/**
+ * Each incoming move gets at most one agent answer per app run, even when the chat bubble and the
+ * thread screen both look at it at once.
+ */
+const claimed = new Set<string>();
+export function resetReplyClaimsForTests() {
+  claimed.clear();
+}
+
+/**
+ * The agent's answer to the latest move when it hasn't answered yet (the chat was closed when it
+ * arrived, or the owner just let the agent continue). "force" skips the freshness window: only for
+ * an explicit tap. Returns null whenever the rules say the agent should stay quiet.
+ */
+export function pendingAgentReply(kv: LivingKv, threadId: string, options: { now?: number; force?: boolean; ownerOk?: boolean } = {}) {
+  return serial(async () => {
+    const now = options.now ?? Date.now();
+    const thread = (await loadThreads(kv))[threadId];
+    const last = thread?.entries[thread.entries.length - 1];
+    if (!thread || !last || last.fromMe) return null;
+    const age = now - Date.parse(last.message.at);
+    if (!options.force && (age > AGENT_FRESH_MS || age < -AGENT_FRESH_MS)) return null;
+    if (claimed.has(last.message.id)) return null;
+    const saved = await loadPersona(kv);
+    // The owner's explicit tap is the OK to answer a person who stepped in.
+    const persona = options.ownerOk ? { ...saved, answerHumans: true } : saved;
+    const trust = persona.trustEnabled ? await trustFor(kv, thread.conversationId) : undefined;
+    const reply = agentRespond(persona, thread, last, { now: new Date(now).toISOString(), newId: makeId, trust, offsetMinutes: deviceOffsetMinutes(now) });
+    if (reply) claimed.add(last.message.id);
+    return reply;
+  });
+}
+
+/** "Let my agent continue": un-pause, then let it answer the latest move if the rules allow. */
+export async function resumeAgent(kv: LivingKv, threadId: string, now = Date.now()) {
+  await setTakenOver(kv, threadId, false);
+  return pendingAgentReply(kv, threadId, { now, force: true, ownerOk: true });
+}
+
+export function markNudged(kv: LivingKv, threadId: string, at = new Date().toISOString()) {
+  return serial(async () => {
+    const threads = await loadThreads(kv);
+    const thread = threads[threadId];
+    if (!thread) return null;
+    threads[threadId] = { ...thread, nudgedAt: at };
+    await saveThreads(kv, threads);
+    changed();
+    return threads[threadId];
   });
 }
 
