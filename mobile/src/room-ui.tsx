@@ -18,6 +18,7 @@ import { roomMessage, runResearchRound, safeRoomPayload, shareKnowledgeItem, typ
 import { getRoom, ingestRoomMessage, listRooms, removeRoom, roomAgentId, subscribeRooms } from "./room-store";
 import { playUi } from "./sounds";
 import { useColors } from "./theme";
+import { markQuest } from "./quest-store";
 import { threadHandle } from "./thread-bridge";
 
 const NEON = "#67E8F9";
@@ -245,6 +246,7 @@ export function NewRoomSheet({ open, conversationId, onClose }: { open: boolean;
 export function RoomScreen({ roomId, visible, onClose }: { roomId: string; visible: boolean; onClose: () => void }) {
   const colors = useColors();
   const room = useRoom(visible ? roomId : null);
+  useEffect(() => { if (visible) markQuest("dealroom"); }, [visible]);
   const agentId = useAgentId();
   const [busy, setBusy] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);

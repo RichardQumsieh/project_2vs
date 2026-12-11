@@ -11,6 +11,7 @@ import { queueLivingShare } from "./living-store";
 import { PressableScale } from "./motion";
 import { getThread, ingestNegotiation, makeId, negotiationPlaintext, setTakenOver, subscribeNegotiations } from "./negotiation-store";
 import { playUi } from "./sounds";
+import { DateField, TimeField } from "./date-time-picker";
 import { useColors } from "./theme";
 import { threadHandle } from "./thread-bridge";
 
@@ -170,7 +171,7 @@ export function formToTerms(form: ReturnType<typeof formFromTerms>): { ok: true;
     const d = /^(\d{4})-(\d{2})-(\d{2})$/.exec(form.date.trim());
     const t = /^(\d{1,2}):(\d{2})$/.exec(form.time.trim());
     const hours = Number(form.hours);
-    if (!d || !t) return { ok: false, error: "Use a date like 2026-12-24 and a time like 19:30." };
+    if (!d || !t) return { ok: false, error: "Pick both a date and a start time, or clear both." };
     if (!Number.isFinite(hours) || hours <= 0 || hours > 168) return { ok: false, error: "Length must be between a few minutes and 7 days." };
     const start = new Date(Number(d[1]), Number(d[2]) - 1, Number(d[3]), Number(t[1]), Number(t[2]));
     raw.slot = { start: start.toISOString(), end: new Date(start.getTime() + hours * 3_600_000).toISOString() };
@@ -200,8 +201,16 @@ export function DealComposer({ open, title, initial, onClose, onSubmit }: { open
           <Text style={[styles.hint, { color: colors.muted }]}>Your agent negotiates inside your rules. Nothing is binding until you tap Approve.</Text>
           {field("title", "What", "Dinner on Friday")}
           <View style={styles.rowFields}>
-            {field("date", "Date", "2026-12-24", { autoCapitalize: "none" })}
-            {field("time", "Start", "19:30", { autoCapitalize: "none" })}
+            <View style={styles.field}>
+              <Text style={[styles.label, { color: colors.muted }]}>Date</Text>
+              <DateField value={form.date} onChange={(date) => setForm((prev) => ({ ...prev, date }))} label="Date" placeholder="Any day" />
+            </View>
+          </View>
+          <View style={styles.rowFields}>
+            <View style={styles.field}>
+              <Text style={[styles.label, { color: colors.muted }]}>Start</Text>
+              <TimeField value={form.time} onChange={(time) => setForm((prev) => ({ ...prev, time }))} label="Start" placeholder="Any time" />
+            </View>
             {field("hours", "Hours", "2", { keyboardType: "decimal-pad" })}
           </View>
           <View style={styles.rowFields}>

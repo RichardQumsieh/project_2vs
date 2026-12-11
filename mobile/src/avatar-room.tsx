@@ -69,6 +69,7 @@ import { parsePerformance, type CameraCue, type GestureCue } from "./sophia-perf
 import { encodeGeneratedMedia } from "./sophia-send-media";
 import { loadAutoSend, loadVoiceMuted, saveAutoSend, saveVoiceMuted, SOPHIA_RATE, speechEngine } from "./sophia-voice";
 import { useColors, type Palette } from "./theme";
+import { markQuest } from "./quest-store";
 import { useMobileTheme } from "./theme-provider";
 import { threadHandle, waitForThread } from "./thread-bridge";
 
@@ -792,6 +793,7 @@ export function AvatarRoom({
     const text = draft.trim();
     if (!text) return;
     setDraft("");
+    markQuest("avatar");
     void runTurn(text);
   }
 
@@ -982,7 +984,7 @@ export function AvatarRoom({
             key={chip.label}
             accessibilityRole="button"
             accessibilityLabel={`Ask Sophia to ${chip.label.toLowerCase()}`}
-            onPress={() => { tap(); onDirectives([chip.directive]); }}
+            onPress={() => { tap(); markQuest("avatar"); onDirectives([chip.directive]); }}
             style={({ pressed }) => [styles.chip, pressed && styles.chipPressed]}
           >
             <Ionicons name={chip.icon} size={14} color={colors.purple} />

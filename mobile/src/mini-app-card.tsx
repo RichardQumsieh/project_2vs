@@ -13,6 +13,7 @@ import { loadLibrary, loadMiniStore, saveLibraryItem, saveMiniStore, subscribeLi
 import { PressableScale } from "./motion";
 import { playUi } from "./sounds";
 import { useColors } from "./theme";
+import { markQuest } from "./quest-store";
 import { threadHandle } from "./thread-bridge";
 
 /**
@@ -59,6 +60,7 @@ export function MiniAppCard({
       const next = new MiniAppSession(app, store);
       session.current = next;
       setView(next.render());
+      markQuest("miniapp");
     });
     return () => { alive = false; };
   }, [app, kv, started]);

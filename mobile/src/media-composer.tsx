@@ -7,8 +7,8 @@ import * as Haptics from "expo-haptics";
 import { playUi } from "./sounds";
 import * as ImagePicker from "expo-image-picker";
 import * as Location from "expo-location";
-import { encodeMiniAppPayload } from "../../frontend/lib/living/ui-spec";
 import { MiniAppPicker } from "./mini-app-card";
+import { nativeMiniAppPlaintext } from "./mini-app-transfer-native";
 import { NewDealSheet } from "./negotiation-bubble";
 import { NewRoomSheet } from "./room-ui";
 import * as VideoThumbnails from "expo-video-thumbnails";
@@ -612,7 +612,7 @@ export function NativeMediaComposer({
 
       <NewRoomSheet open={roomOpen} conversationId={conversationId} onClose={() => setRoomOpen(false)} />
       <NewDealSheet open={dealOpen} conversationId={conversationId} onClose={() => setDealOpen(false)} />
-      <MiniAppPicker open={appPickerOpen} onClose={() => setAppPickerOpen(false)} onPick={(app) => { void onSendPlaintext(encodeMiniAppPayload(app)); }} />
+      <MiniAppPicker open={appPickerOpen} onClose={() => setAppPickerOpen(false)} onPick={(app) => { void nativeMiniAppPlaintext(conversationId, app).then(onSendPlaintext).catch((cause: unknown) => setError(cause instanceof Error ? cause.message : "Could not send the mini-app.")); }} />
 
       {recordingPreview ? <VoiceRecordingBar preview={recordingPreview} /> : null}
       <View style={styles.composer}>

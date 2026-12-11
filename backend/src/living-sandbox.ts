@@ -27,7 +27,7 @@ export type HostFunction = (...args: JsonValue[]) => unknown;
 export type HostNamespace = { [name: string]: HostFunction | number | string | boolean | null };
 
 export const SANDBOX_LIMITS = {
-  sourceChars: 16_000,
+  sourceChars: 32_000,
   steps: 250_000,
   callDepth: 64,
   arrayLength: 5_000,

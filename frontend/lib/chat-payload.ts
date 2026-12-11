@@ -365,9 +365,9 @@ export function parseChatPayload(plaintext: string): ChatPayload {
 }
 
 function livingPreview(plaintext: string): string | null {
-  if (plaintext.startsWith("PM1APP:")) {
+  if (plaintext.startsWith("PM1APP:") || plaintext.startsWith("PM1APPF:")) {
     try {
-      const value = JSON.parse(plaintext.slice(7)) as { name?: unknown; emoji?: unknown };
+      const value = JSON.parse(plaintext.slice(plaintext.indexOf(":") + 1)) as { name?: unknown; emoji?: unknown };
       const name = typeof value.name === "string" ? value.name.trim().slice(0, 40) : "";
       return (typeof value.emoji === "string" ? value.emoji.slice(0, 8) + " " : "") + (name ? "Mini-app: " + name : "Mini-app");
     } catch {

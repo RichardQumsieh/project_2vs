@@ -24,6 +24,7 @@ import {
   Text,
   TextInput,
   View,
+  useWindowDimensions,
 } from "react-native";
 import { WebView } from "react-native-webview";
 import { KeyboardAvoidingView, KeyboardAwareScrollView, KeyboardProvider } from "react-native-keyboard-controller";
@@ -75,16 +76,20 @@ import { SophiaMemoryScreen } from "./src/sophia-memory-screen";
 import { ConnectedAppsScreen } from "./src/connected-apps-screen";
 import { LoadingExperience } from "./src/loading-experience";
 import { LivingStudio } from "./src/living-studio";
-import { requestChatInfo } from "./src/chat-info-bridge";
+import { requestChatInfo, type InfoTabRequest } from "./src/chat-info-bridge";
+import { headerActions, menuItems, type MenuItem } from "./src/chat-header-model";
 import { AgentPersonaScreen, NegotiationsScreen } from "./src/agent-screens";
 import { KnowledgeScreen } from "./src/knowledge-screen";
+import { ProgressRing, QuestCard, QuestToast, QuestsScreen, useQuests } from "./src/quests-ui";
+import { markQuest } from "./src/quest-store";
+import { questProgress, type QuestId } from "./src/quests";
 import type { NavTarget } from "../frontend/lib/living/ui-spec";
 import { ActionButton, Avatar, C, Card, EmptyState, Eyebrow, FadeIn, Heading, Input, LoadingLine, Notice, RoundAction } from "./src/ui";
 
 const NativeWebView: any = WebView;
 
 type Tab = "today" | "inbox" | "plan" | "you";
-type Page = Tab | "assistant" | "chat" | "web" | "themes" | "notifications" | "avatar" | "sophia-memory" | "connected-apps" | "living" | "agent" | "negotiations" | "knowledge";
+type Page = Tab | "assistant" | "chat" | "web" | "themes" | "notifications" | "avatar" | "sophia-memory" | "connected-apps" | "living" | "agent" | "negotiations" | "knowledge" | "quests";
 const TABS: { id: Tab; title: string; icon: keyof typeof Ionicons.glyphMap; selected: keyof typeof Ionicons.glyphMap }[] = [
   { id: "today", title: "Today", icon: "sunny-outline", selected: "sunny" },
   { id: "inbox", title: "Inbox", icon: "chatbubbles-outline", selected: "chatbubbles" },
@@ -286,7 +291,7 @@ const token = currentPushToken();
   useEffect(() => { void SystemUI.setBackgroundColorAsync(colors.bg).catch(() => undefined); }, [colors.bg]);
 
   const subpageParent = (current: Page): Page => current === "assistant" ? "today" : current === "knowledge" ? "agent" : "you";
-  const isSubpage = page === "assistant" || page === "web" || page === "themes" || page === "notifications" || page === "sophia-memory" || page === "connected-apps" || page === "living" || page === "agent" || page === "negotiations" || page === "knowledge";
+  const isSubpage = page === "assistant" || page === "web" || page === "themes" || page === "notifications" || page === "sophia-memory" || page === "connected-apps" || page === "living" || page === "agent" || page === "negotiations" || page === "knowledge" || page === "quests";
   useEffect(() => {
     if (Platform.OS !== "android") return;
     const sub = BackHandler.addEventListener("hardwareBackPress", () => {
@@ -300,9 +305,14 @@ const token = currentPushToken();
     return () => sub.remove();
   });
 
+  function goQuest(id: QuestId) {
+    const target: Record<QuestId, Page> = { message: "inbox", avatar: "avatar", miniapp: "living", agent: "agent", dealroom: "agent", theme: "themes" };
+    navigate(target[id]);
+  }
+
   function navigate(next: Page) {
     void Haptics.selectionAsync().catch(() => undefined);
-    if (next === "avatar") { setDeck("home"); return; }
+    if (next === "avatar") { setDeck("home"); markQuest("avatar"); return; }
     if (next === "chat") { if (activeConversation) setChatOpen(true); return; }
     const tab = TABS.some((item) => item.id === next);
     setPushDirection(tab ? "tab" : "forward");
@@ -346,7 +356,7 @@ const token = currentPushToken();
   if (bootError) return <OfflineStart onRetry={() => { setBooting(true); setBootAttempt((value) => value + 1); }} />;
   if (!cookie || !profile) return <Login onSignedIn={signIn} />;
   const themedChrome = page === "inbox";
-  const title = page === "assistant" ? "Ask Sophia" : page === "themes" ? "Themes" : page === "notifications" ? "Notifications" : page === "sophia-memory" ? "What Sophia remembers" : page === "connected-apps" ? "Connected apps" : page === "living" ? "Living canvas" : page === "agent" ? "Your agent" : page === "negotiations" ? "Negotiations" : page === "knowledge" ? "Agent knowledge" : page === "web" ? "Connected tools" : null;
+  const title = page === "assistant" ? "Ask Sophia" : page === "themes" ? "Themes" : page === "notifications" ? "Notifications" : page === "sophia-memory" ? "What Sophia remembers" : page === "connected-apps" ? "Connected apps" : page === "living" ? "Living canvas" : page === "agent" ? "Your agent" : page === "negotiations" ? "Negotiations" : page === "knowledge" ? "Agent knowledge" : page === "quests" ? "Quests" : page === "web" ? "Connected tools" : null;
   const floating = chrome === "floating";
   const dark = colors.scheme === "dark";
   const headerBg = themedChrome ? colors.bg : floating ? "transparent" : colors.bg;
@@ -409,10 +419,10 @@ const token = currentPushToken();
 
       <View style={[styles.main, { backgroundColor: floating ? "transparent" : colors.bg }]}>
         <Animated.View key={page} entering={entering} exiting={RFadeOut.duration(120)} style={styles.fill}>
-          {page === "today" && <Today cookie={cookie} profile={profile} onAsk={() => navigate("assistant")} onPlan={() => navigate("plan")} />}
-          {page === "inbox" && <Inbox cookie={cookie} onOpen={openConversation} />}
+          {page === "today" && <Today cookie={cookie} profile={profile} onAsk={() => navigate("assistant")} onPlan={() => navigate("plan")} onQuest={goQuest} onQuests={() => navigate("quests")} />}
+          {page === "inbox" && <Inbox cookie={cookie} onOpen={openConversation} onQuest={goQuest} onQuests={() => navigate("quests")} />}
           {page === "plan" && <Plan cookie={cookie} />}
-          {page === "you" && <You profile={profile} cookie={cookie} onSignOut={signOut} onAsk={() => navigate("assistant")} onTools={() => navigate("web")} onThemes={() => navigate("themes")} onNotifications={() => navigate("notifications")} onAvatar={() => navigate("avatar")} onMemory={() => navigate("sophia-memory")} onConnectedApps={() => navigate("connected-apps")} onLiving={() => navigate("living")} onAgent={() => navigate("agent")} />}
+          {page === "you" && <You profile={profile} cookie={cookie} onSignOut={signOut} onAsk={() => navigate("assistant")} onTools={() => navigate("web")} onThemes={() => navigate("themes")} onNotifications={() => navigate("notifications")} onAvatar={() => navigate("avatar")} onMemory={() => navigate("sophia-memory")} onConnectedApps={() => navigate("connected-apps")} onLiving={() => navigate("living")} onAgent={() => navigate("agent")} onQuests={() => navigate("quests")} />}
           {page === "assistant" && <AskSophia cookie={cookie} />}
           {page === "themes" && <ThemeStudio cookie={cookie} />}
           {page === "notifications" && <NotificationSettings cookie={cookie} />}
@@ -420,6 +430,7 @@ const token = currentPushToken();
           {page === "connected-apps" && <ConnectedAppsScreen cookie={cookie} />}
           {page === "agent" && <AgentPersonaScreen onOpenNegotiations={() => navigate("negotiations")} onOpenKnowledge={() => navigate("knowledge")} />}
           {page === "knowledge" && <KnowledgeScreen />}
+          {page === "quests" && <QuestsScreen onGo={goQuest} />}
           {page === "negotiations" && <NegotiationsScreen onOpenChat={openConversationById} />}
           {page === "living" && <LivingStudio cookie={cookie} onNavigate={navigateTo} onOpenConversation={(conversation) => openConversation(conversation)} />}
           {page === "web" && <NativeWebPage path="/settings/integrations" />}
@@ -438,6 +449,7 @@ const token = currentPushToken();
           </PressableScale>;
         })}
       </View>}
+      <QuestToast bottom={insets.bottom + (isSubpage ? 24 : 84)} />
     </Animated.View>
   </View>;
 
@@ -475,15 +487,79 @@ const token = currentPushToken();
 
 function ChatHeader({ conversation, onBack }: { conversation: Conversation; onBack: () => void }) {
   const colors = useColors();
+  const calls = useCallControls();
+  const { width } = useWindowDimensions();
+  const [menu, setMenu] = useState(false);
   const name = conversationName(conversation);
+  const group = conversation.type === "GROUP";
+  const inline = headerActions(width);
+  const openInfo = (tab: InfoTabRequest) => { requestChatInfo(conversation.id, tab); };
+  const run = (item: MenuItem) => {
+    setMenu(false);
+    if (item === "video") void calls.startCall(conversation, "video");
+    else if (item === "info") openInfo("board");
+    else if (item === "media") openInfo("media");
+    else if (item === "members") openInfo("members");
+    else if (item === "delete") confirmDeleteChat(conversation, onBack);
+  };
   return <View style={[styles.chatHeader, { borderBottomColor: colors.line }]}>
-    <PressableScale accessibilityRole="button" accessibilityLabel="Go back" haptic pressedScale={0.88} hitSlop={8} onPress={onBack} style={styles.chatBack}>
+    <PressableScale accessibilityRole="button" accessibilityLabel="Go back" haptic pressedScale={0.88} hitSlop={4} onPress={onBack} style={styles.chatBack}>
       <Ionicons name="chevron-back" size={22} color={colors.ink} />
     </PressableScale>
-    {conversation.type === "GROUP" ? <Avatar title={name} group size={34} /> : <PersonBadge person={conversation.peer} title={name} size={34} />}
-    <Text numberOfLines={1} style={[styles.chatHeaderTitle, { color: colors.ink }]}>{name}</Text>
-    <ChatHeaderActions conversation={conversation} onDeleted={onBack} />
+    <Pressable accessibilityRole="button" accessibilityLabel={name + ", chat info"} onPress={() => openInfo("board")} style={styles.chatIdentity}>
+      {group ? <Avatar title={name} group size={34} /> : <PersonBadge person={conversation.peer} title={name} size={34} />}
+      <View style={styles.chatIdentityText}>
+        <Text numberOfLines={1} ellipsizeMode="tail" style={[styles.chatHeaderTitle, { color: colors.ink }]}>{name}</Text>
+        <View style={styles.chatSubtitle}>
+          <Ionicons name="shield-checkmark" size={11} color={C.green} />
+          <Text numberOfLines={1} style={[styles.chatSubtitleText, { color: colors.muted }]}>{t("private")}</Text>
+        </View>
+      </View>
+    </Pressable>
+    <View style={styles.headerActions}>
+      {inline.includes("info") && <Pressable accessibilityRole="button" accessibilityLabel="Chat info" onPress={() => openInfo("board")} style={styles.headerIcon}>
+        <Ionicons name="information-circle-outline" size={21} color={colors.purple} />
+      </Pressable>}
+      {inline.includes("audio") && <Pressable accessibilityRole="button" accessibilityLabel={t("voiceCall")} onPress={() => void calls.startCall(conversation, "audio")} style={styles.headerIcon}>
+        <Ionicons name="call-outline" size={20} color={colors.purple} />
+      </Pressable>}
+      {inline.includes("video") && <Pressable accessibilityRole="button" accessibilityLabel={t("videoCall")} onPress={() => void calls.startCall(conversation, "video")} style={styles.headerIcon}>
+        <Ionicons name="videocam-outline" size={20} color={colors.purple} />
+      </Pressable>}
+      <Pressable accessibilityRole="button" accessibilityLabel="More chat options" onPress={() => setMenu(true)} style={styles.headerIcon}>
+        <Ionicons name="ellipsis-horizontal" size={20} color={colors.purple} />
+      </Pressable>
+    </View>
+    <ChatHeaderMenu visible={menu} items={menuItems(width, group)} group={group} onClose={() => setMenu(false)} onPick={run} />
   </View>;
+}
+
+const MENU_COPY: Record<MenuItem, { label: string; icon: keyof typeof Ionicons.glyphMap }> = {
+  video: { label: "Video call", icon: "videocam-outline" },
+  info: { label: "Chat info", icon: "information-circle-outline" },
+  media: { label: "Shared media", icon: "images-outline" },
+  members: { label: "Members", icon: "people-outline" },
+  delete: { label: "Delete chat", icon: "trash-outline" },
+};
+
+/** The "⋯" menu: a small card under the header's right edge; tapping outside closes it. */
+function ChatHeaderMenu({ visible, items, group, onClose, onPick }: { visible: boolean; items: MenuItem[]; group: boolean; onClose: () => void; onPick: (item: MenuItem) => void }) {
+  const colors = useColors();
+  const insets = useSafeAreaInsets();
+  return <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose} statusBarTranslucent>
+    <Pressable accessibilityLabel="Close menu" style={StyleSheet.absoluteFill} onPress={onClose} />
+    <View style={[styles.chatMenu, { top: insets.top + 54, backgroundColor: colors.paper, borderColor: colors.line }]}>
+      {items.map((item) => {
+        const copy = MENU_COPY[item];
+        const danger = item === "delete";
+        const label = danger && group ? "Delete or leave group" : copy.label;
+        return <Pressable key={item} accessibilityRole="menuitem" accessibilityLabel={label} onPress={() => onPick(item)} style={({ pressed }) => [styles.chatMenuItem, danger && { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.line }, pressed && { opacity: 0.6 }]}>
+          <Ionicons name={copy.icon} size={19} color={danger ? "#FB7185" : colors.purple} />
+          <Text numberOfLines={1} style={[styles.chatMenuText, { color: danger ? "#FB7185" : colors.ink }]}>{label}</Text>
+        </Pressable>;
+      })}
+    </View>
+  </Modal>;
 }
 
 function OfflineStart({ onRetry }: { onRetry: () => void }) {
@@ -502,25 +578,6 @@ function Startup() {
   return <><StatusBar barStyle="light-content" /><LoadingExperience /></>;
 }
 
-function ChatHeaderActions({ conversation, onDeleted }: { conversation: Conversation; onDeleted: () => void }) {
-  const calls = useCallControls();
-  const colors = useColors();
-  return <View style={styles.headerActions}>
-    <Pressable accessibilityRole="button" accessibilityLabel="Chat info" onPress={() => { requestChatInfo(conversation.id, "board"); }} style={styles.headerIcon}>
-      <Ionicons name="information-circle-outline" size={21} color={colors.purple} />
-    </Pressable>
-    <Pressable accessibilityRole="button" accessibilityLabel={t("voiceCall")} onPress={() => void calls.startCall(conversation, "audio")} style={styles.headerIcon}>
-      <Ionicons name="call-outline" size={20} color={colors.purple} />
-    </Pressable>
-    <Pressable accessibilityRole="button" accessibilityLabel={t("videoCall")} onPress={() => void calls.startCall(conversation, "video")} style={styles.headerIcon}>
-      <Ionicons name="videocam-outline" size={20} color={colors.purple} />
-    </Pressable>
-    <Pressable accessibilityRole="button" accessibilityLabel="Delete chat" onPress={() => confirmDeleteChat(conversation, onDeleted)} style={styles.headerIcon}>
-      <Ionicons name="trash-outline" size={19} color="#FB7185" />
-    </Pressable>
-    <View style={styles.securePill}><Ionicons name="shield-checkmark" size={13} color={C.green} /><Text style={styles.securePillText}>{t("private")}</Text></View>
-  </View>;
-}
 
 function Brand({ large = false }: { large?: boolean }) {
   const colors = useColors();
@@ -649,7 +706,7 @@ function ScrollPage({ children, refreshing, onRefresh, contentStyle }: { childre
   return <KeyboardAwareScrollView bottomOffset={28} contentContainerStyle={[styles.pageContent, contentStyle]} keyboardShouldPersistTaps="handled" refreshControl={onRefresh ? <RefreshControl refreshing={!!refreshing} onRefresh={onRefresh} tintColor={C.purple} colors={[C.purple]} /> : undefined}>{children}</KeyboardAwareScrollView>;
 }
 
-function Today({ cookie, profile, onAsk, onPlan }: { cookie: string; profile: SessionUser; onAsk: () => void; onPlan: () => void }) {
+function Today({ cookie, profile, onAsk, onPlan, onQuest, onQuests }: { cookie: string; profile: SessionUser; onAsk: () => void; onPlan: () => void; onQuest: (id: QuestId) => void; onQuests: () => void }) {
   const [brief, setBrief] = useState<DailyBrief | null>(null);
   const [tasks, setTasks] = useState<Task[]>([]);
   const [loading, setLoading] = useState(true);
@@ -686,6 +743,7 @@ function Today({ cookie, profile, onAsk, onPlan }: { cookie: string; profile: Se
   }
   const firstName = profile.displayName?.trim().split(/\s+/)[0] || profile.username;
   return <ScrollPage refreshing={refreshing} onRefresh={() => { setRefreshing(true); void load(true); }}>
+    <QuestCard onGo={onQuest} onOpenAll={onQuests} />
     <FadeIn>
       <View style={styles.dateLine}><Eyebrow color={C.purple}>{dateLabel().toLocaleUpperCase()}</Eyebrow><View style={styles.todayDot} /></View>
       <Text style={styles.todayGreeting}>{greeting()},</Text><Text style={styles.todayName}>{firstName}.</Text>
@@ -737,7 +795,7 @@ function TaskRow({ task, cookie, onChanged }: { task: Task; cookie: string; onCh
   </View>;
 }
 
-function Inbox({ cookie, onOpen }: { cookie: string; onOpen: (conversation: Conversation, origin?: DiveOrigin) => void }) {
+function Inbox({ cookie, onOpen, onQuest, onQuests }: { cookie: string; onOpen: (conversation: Conversation, origin?: DiveOrigin) => void; onQuest: (id: QuestId) => void; onQuests: () => void }) {
   const colors = useColors();
   const [rows, setRows] = useState<Conversation[]>([]);
   const [previews, setPreviews] = useState<Record<string, string>>({});
@@ -772,6 +830,7 @@ function Inbox({ cookie, onOpen }: { cookie: string; onOpen: (conversation: Conv
   }, [rows]);
   return <View style={[styles.fill, { backgroundColor: colors.bg }]}>
     <ScrollPage refreshing={refreshing} onRefresh={() => { setRefreshing(true); void load(); }} contentStyle={styles.inboxPage}>
+      <QuestCard onGo={onQuest} onOpenAll={onQuests} />
       <FadeIn><Heading title="Your people." subtitle="A quieter place for the conversations that matter." right={<RoundAction icon="create-outline" accessibilityLabel="Start a conversation" active onPress={() => setShowPeople(true)} />} />
         <View style={styles.encryptionCallout}><Ionicons name="lock-closed" size={16} color={C.green} /><Text style={styles.encryptionCopy}>Private conversations are end-to-end encrypted. Only you and the people in them can read messages.</Text></View>
         {loading ? <InboxSkeleton /> : error ? <Notice text={error} /> : rows.length ? <View style={[styles.conversationList, { backgroundColor: colors.paper, borderColor: colors.line }]}>{rows.map((row) => <ConversationRow key={row.id} onDelete={() => confirmDeleteChat(row, () => { setRows((current) => current.filter((item) => item.id !== row.id)); })} conversation={row} preview={previews[row.id]} onPress={(origin) => onOpen(row, origin)} />)}</View> : <Card><EmptyState icon="chatbubbles-outline" title="Your inbox starts here" detail="Find someone you trust and start a private conversation." action={<Pressable accessibilityRole="button" style={styles.emptyAction} onPress={() => setShowPeople(true)}><Text style={styles.emptyActionText}>Find someone</Text></Pressable>} /></Card>}
@@ -961,7 +1020,7 @@ function ChromeThemeRow({ cookie }: { cookie: string }) {
   ])}><View style={[styles.settingIcon, { backgroundColor: C.lilac }]}><Ionicons name="color-wand-outline" size={18} color={C.purple} /></View><View style={{ flex: 1 }}><Text style={[styles.settingTitle, colors.bg === "#070914" && { color: colors.ink }]}>App theme</Text><Text style={[styles.settingMeta, colors.bg === "#070914" && { color: colors.muted }]}>{label}</Text></View><Ionicons name="chevron-forward" size={17} color={C.faint} /></Pressable>;
 }
 
-function You({ profile, cookie, onSignOut, onAsk, onTools, onThemes, onNotifications, onAvatar, onMemory, onConnectedApps, onLiving, onAgent }: { profile: SessionUser; cookie: string; onSignOut: () => void; onAsk: () => void; onTools: () => void; onThemes: () => void; onNotifications: () => void; onAvatar: () => void; onMemory: () => void; onConnectedApps: () => void; onLiving: () => void; onAgent: () => void }) {
+function You({ profile, cookie, onSignOut, onAsk, onTools, onThemes, onNotifications, onAvatar, onMemory, onConnectedApps, onLiving, onAgent, onQuests }: { profile: SessionUser; cookie: string; onSignOut: () => void; onAsk: () => void; onTools: () => void; onThemes: () => void; onNotifications: () => void; onAvatar: () => void; onMemory: () => void; onConnectedApps: () => void; onLiving: () => void; onAgent: () => void; onQuests: () => void }) {
   const colors = useColors();
   const [busy, setBusy] = useState(false);
   async function signOut() {
@@ -984,6 +1043,7 @@ function You({ profile, cookie, onSignOut, onAsk, onTools, onThemes, onNotificat
       <ChromeThemeRow cookie={cookie} />
       <Pressable style={styles.settingRow} onPress={onThemes}><View style={[styles.settingIcon,{backgroundColor:C.lilac}]}><Ionicons name="color-palette-outline" size={18} color={C.purple} /></View><View style={{flex:1}}><Text style={[styles.settingTitle, colors.bg === "#070914" && { color: colors.ink }]}>Themes</Text><Text style={[styles.settingMeta, colors.bg === "#070914" && { color: colors.muted }]}>Generate a palette and wallpaper</Text></View><Ionicons name="chevron-forward" size={17} color={C.faint} /></Pressable>
       <Pressable style={styles.settingRow} onPress={onNotifications}><View style={[styles.settingIcon,{backgroundColor:C.greenWash}]}><Ionicons name="notifications-outline" size={18} color={C.green} /></View><View style={{flex:1}}><Text style={[styles.settingTitle, colors.bg === "#070914" && { color: colors.ink }]}>Notifications</Text><Text style={[styles.settingMeta, colors.bg === "#070914" && { color: colors.muted }]}>Alerts without message text</Text></View><Ionicons name="chevron-forward" size={17} color={C.faint} /></Pressable>
+      <QuestsRow onPress={onQuests} />
       <AppLockRow />
       <SoundsRow />
       <Pressable style={styles.settingRow} onPress={onTools}><View style={[styles.settingIcon,{backgroundColor:C.amberWash}]}><Ionicons name="link-outline" size={18} color={C.amber} /></View><View style={{flex:1}}><Text style={[styles.settingTitle, colors.bg === "#070914" && { color: colors.ink }]}>Connected tools</Text><Text style={[styles.settingMeta, colors.bg === "#070914" && { color: colors.muted }]}>Calendar, email, work apps</Text></View><Ionicons name="chevron-forward" size={17} color={C.faint} /></Pressable>
@@ -992,6 +1052,16 @@ function You({ profile, cookie, onSignOut, onAsk, onTools, onThemes, onNotificat
       <Text style={styles.versionText}>Sophia Mobile · Connected to Sophia securely</Text>
     </FadeIn>
   </ScrollPage>;
+}
+
+function QuestsRow({ onPress }: { onPress: () => void }) {
+  const colors = useColors();
+  const progress = questProgress(useQuests());
+  return <Pressable accessibilityRole="button" accessibilityLabel={"Tutorial and quests, " + progress.done + " of " + progress.total + " done"} style={styles.settingRow} onPress={onPress}>
+    <ProgressRing ratio={progress.ratio} size={36} stroke={4} />
+    <View style={{flex:1}}><Text style={[styles.settingTitle, colors.bg === "#070914" && { color: colors.ink }]}>Tutorial & quests</Text><Text style={[styles.settingMeta, colors.bg === "#070914" && { color: colors.muted }]}>{progress.complete ? "All done. Replay any time" : progress.done + " of " + progress.total + " done. Skip or replay any time"}</Text></View>
+    <Ionicons name="chevron-forward" size={17} color={C.faint} />
+  </Pressable>;
 }
 
 function SoundsRow() {
@@ -1134,7 +1204,7 @@ const styles = StyleSheet.create({
   avatarRoomHeader: { height: 350, minHeight: 350, alignItems: "center", paddingHorizontal: 20 },
   brandRow: { flexDirection: "row", alignItems: "center", gap: 12 }, brandMark: { width: 30, height: 30, borderRadius: 11, backgroundColor: C.purple, alignItems: "center", justifyContent: "center" }, brandLetter: { color: "white", fontFamily: "Georgia", fontStyle: "italic", fontSize: 22, marginTop: -2 }, brandLarge: { color: C.ink, fontFamily: "Georgia", fontSize: 25, letterSpacing: -0.6 }, headerWordmark: { color: C.ink, fontFamily: "Georgia", fontSize: 20, letterSpacing: -0.5, marginLeft: 1, marginRight: "auto" }, profileImage: { width: 36, height: 36, borderRadius: 13 }, subpageTitle: { color: C.ink, fontSize: 15, fontWeight: "700", flex: 1, textAlign: "center" },
   securePill: { flexDirection: "row", alignItems: "center", gap: 4, backgroundColor: C.greenWash, paddingHorizontal: 9, minHeight: 32, borderRadius: 20 }, securePillText: { color: C.green, fontSize: 10, fontWeight: "700" },
-  headerActions: { flexDirection: "row", alignItems: "center", gap: 2 },
+  headerActions: { flexDirection: "row", alignItems: "center", gap: 0 },
   headerIcon: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
   skeletonAvatar: { width: 52, height: 52, borderRadius: 18 },
   skeletonLine: { height: 10, borderRadius: 6 },
@@ -1153,8 +1223,15 @@ const styles = StyleSheet.create({
   workspaceDetailCard: { marginTop: 12, gap: 14 }, workspaceDetailHeading: { flexDirection: "row", alignItems: "center", gap: 12 }, workspaceDetailName: { color: C.ink, fontFamily: "Georgia", fontSize: 23, marginTop: 5 }, workspaceSectionHead: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingTop: 4 }, workspaceSectionTitle: { color: C.ink, fontSize: 13, fontWeight: "700" }, workspaceHelp: { color: C.muted, fontSize: 11, lineHeight: 16, marginTop: -8 }, workspaceAddMembers: { gap: 10, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: C.line, paddingTop: 13 }, workspaceAddMemberRow: { minHeight: 50, flexDirection: "row", alignItems: "center", gap: 9 }, workspaceMemberNotice: { color: C.green, fontSize: 11, lineHeight: 16 }, workspaceMemberRow: { minHeight: 56, flexDirection: "row", alignItems: "center", gap: 8, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: C.line, paddingVertical: 7 }, workspaceMemberSelect: { flex: 1, minHeight: 45, flexDirection: "row", alignItems: "center", gap: 9 }, workspaceMemberName: { color: C.ink, fontSize: 12, fontWeight: "600" }, workspaceMessageButton: { minHeight: 38, paddingHorizontal: 10, borderRadius: 12, backgroundColor: C.lilac, flexDirection: "row", alignItems: "center", gap: 5 }, workspaceMessageLabel: { color: C.purple, fontSize: 10, fontWeight: "700" }, workspaceGroupComposer: { gap: 11, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: C.line, paddingTop: 13 }, workspaceInviteNotice: { backgroundColor: C.amberWash, borderRadius: 14, padding: 12, gap: 7 }, workspaceInviteTitle: { color: "#805820", fontSize: 12, fontWeight: "700" }, workspaceInviteLink: { color: C.ink, fontSize: 11, lineHeight: 17 }, workspaceInviteHint: { color: "#805820", fontSize: 10, lineHeight: 15 }, workspaceInvites: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: C.line, paddingTop: 13, gap: 10 }, workspaceInviteRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }, revokeInviteLabel: { color: C.red, fontSize: 11, fontWeight: "700", padding: 6 },
   profileCard: { flexDirection: "row", alignItems: "center", gap: 14, marginBottom: 26 }, profileName: { color: C.ink, fontSize: 15, fontWeight: "700" }, profileHandle: { color: C.muted, fontSize: 11, marginTop: 4 }, verifiedMark: { width: 31, height: 31, borderRadius: 12, backgroundColor: C.greenWash, alignItems: "center", justifyContent: "center" }, settingRow: { minHeight: 72, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: C.line, flexDirection: "row", alignItems: "center", gap: 12 }, settingIcon: { width: 39, height: 39, borderRadius: 13, alignItems: "center", justifyContent: "center" }, settingTitle: { color: C.ink, fontSize: 13, fontWeight: "700" }, settingMeta: { color: C.muted, fontSize: 10, marginTop: 4 }, deviceInfo: { marginTop: 18, flexDirection: "row", alignItems: "flex-start", gap: 10, backgroundColor: "#F0EFF1" }, deviceInfoText: { color: C.muted, fontSize: 11, lineHeight: 16, flex: 1 }, versionText: { textAlign: "center", color: C.faint, fontSize: 10, paddingVertical: 15 }, hidden: { display: "none" },
   assistantHero: { alignItems: "center", paddingTop: 8, paddingBottom: 17 }, assistantOrb: { width: 53, height: 53, borderRadius: 19, backgroundColor: C.lilac, alignItems: "center", justifyContent: "center", marginBottom: 18 }, assistantTitle: { color: C.ink, fontFamily: "Georgia", fontSize: 29, textAlign: "center", marginTop: 9 }, assistantIntro: { color: C.muted, fontSize: 13, lineHeight: 19, maxWidth: 290, textAlign: "center", marginTop: 8 }, cloudNotice: { backgroundColor: C.lilac, borderRadius: 15, padding: 13, flexDirection: "row", alignItems: "flex-start", gap: 9, marginBottom: 13 }, cloudNoticeText: { color: C.purple, flex: 1, fontSize: 10, lineHeight: 15 }, askForm: { padding: 14 }, promptInput: { minHeight: 122, lineHeight: 21, paddingTop: 12 }, askFormBottom: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginTop: 10 }, charCount: { color: C.faint, fontSize: 10 }, replyCard: { marginTop: 13 }, replyTitleRow: { flexDirection: "row", alignItems: "center", gap: 8 }, replyIcon: { width: 25, height: 25, borderRadius: 9, backgroundColor: C.lilac, alignItems: "center", justifyContent: "center" }, replyTitle: { color: C.ink, fontSize: 12, fontWeight: "700" }, replyText: { color: C.ink, fontSize: 13, lineHeight: 21, marginTop: 13 }, consentCard: { gap: 15 }, consentHeader: { flexDirection: "row", alignItems: "center", gap: 10 }, consentIcon: { width: 35, height: 35, borderRadius: 12, backgroundColor: C.lilac, alignItems: "center", justifyContent: "center" }, consentTitle: { color: C.ink, fontSize: 14, fontWeight: "700", flex: 1 }, consentCopy: { color: C.muted, fontSize: 12, lineHeight: 19 }, purposeBox: { padding: 13, borderRadius: 14, backgroundColor: "#F2F0F3", gap: 8 }, purposeText: { color: C.ink, fontSize: 11, lineHeight: 17 }, consentCheckRow: { flexDirection: "row", alignItems: "center", gap: 10, paddingVertical: 4 }, consentCheck: { width: 22, height: 22, borderRadius: 7, borderWidth: 1.5, borderColor: C.lilac2, alignItems: "center", justifyContent: "center" }, consentCheckOn: { backgroundColor: C.purple, borderColor: C.purple }, consentCheckText: { flex: 1, color: C.ink, fontSize: 11, lineHeight: 16 }, consentFoot: { textAlign: "center", color: C.faint, fontSize: 10 }, localNote: { marginTop: 13, flexDirection: "row", alignItems: "flex-start", gap: 10, backgroundColor: C.greenWash }, localNoteTitle: { color: C.green, fontSize: 11, fontWeight: "700" }, localNoteCopy: { color: C.green, fontSize: 10, lineHeight: 15, marginTop: 4 },
-  chatHeader: { minHeight: 58, flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 12, borderBottomWidth: StyleSheet.hairlineWidth },
-  chatBack: { width: 40, height: 40, borderRadius: 20, alignItems: "center", justifyContent: "center" },
-  chatHeaderTitle: { flex: 1, fontSize: 16, fontWeight: "700" },
+  chatHeader: { minHeight: 58, flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: 8, borderBottomWidth: StyleSheet.hairlineWidth },
+  chatBack: { width: 44, height: 44, borderRadius: 22, alignItems: "center", justifyContent: "center" },
+  chatIdentity: { flex: 1, minWidth: 0, minHeight: 44, flexDirection: "row", alignItems: "center", gap: 8 },
+  chatIdentityText: { flex: 1, minWidth: 0 },
+  chatHeaderTitle: { fontSize: 16, fontWeight: "700" },
+  chatSubtitle: { flexDirection: "row", alignItems: "center", gap: 3, marginTop: 1 },
+  chatSubtitleText: { fontSize: 11, fontWeight: "600" },
+  chatMenu: { position: "absolute", right: 10, minWidth: 210, maxWidth: 280, borderRadius: 16, borderWidth: StyleSheet.hairlineWidth, paddingVertical: 4, elevation: 8, shadowColor: "#000", shadowOpacity: 0.18, shadowRadius: 14, shadowOffset: { width: 0, height: 6 } },
+  chatMenuItem: { minHeight: 48, flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: 16 },
+  chatMenuText: { flex: 1, fontSize: 15, fontWeight: "600" },
   chatRoot: { flex: 1, backgroundColor: "white" }, chatNotice: { minHeight: 36, backgroundColor: C.greenWash, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 7, paddingHorizontal: 12 }, chatNoticeText: { color: C.green, fontSize: 10, fontWeight: "600" }, webview: { flex: 1, backgroundColor: "white" }, chatLoading: { ...StyleSheet.absoluteFill, top: 36, alignItems: "center", justifyContent: "center", backgroundColor: "white" }, chatLoadingText: { color: C.muted, fontSize: 12, marginTop: 12 }, chatError: { ...StyleSheet.absoluteFill, top: 36, backgroundColor: C.bg, alignItems: "center", justifyContent: "center", gap: 15, padding: 26 },
 });

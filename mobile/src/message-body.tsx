@@ -24,8 +24,9 @@ import {
 } from "../../frontend/lib/location-share";
 import { api } from "./api";
 import { ImageViewer } from "./image-viewer";
-import { parseMiniAppPayload } from "../../frontend/lib/living/ui-spec";
+import { parseMiniAppFileRef, parseMiniAppPayload } from "../../frontend/lib/living/ui-spec";
 import { MiniAppCard } from "./mini-app-card";
+import { MiniAppFileCard } from "./mini-app-file-card";
 import { parseNegotiationPayload } from "../../frontend/lib/agents/negotiation";
 import { NegotiationBubble } from "./negotiation-bubble";
 import { parseRoomPayload } from "../../frontend/lib/agents/deal-room";
@@ -353,6 +354,8 @@ export function NativeMessageBody({
   const colors = useColors();
   const miniApp = parseMiniAppPayload(plaintext);
   if (miniApp) return <MiniAppCard app={miniApp} conversationId={conversationId} autoStart={fromMe || miniApp.author === "builtin"} width={Math.max(mediaWidth + 50, 270)} />;
+  const miniAppFile = parseMiniAppFileRef(plaintext);
+  if (miniAppFile) return <MiniAppFileCard conversationId={conversationId} fileRef={miniAppFile} fromMe={fromMe} width={Math.max(mediaWidth + 50, 270)} />;
   const roomMove = parseRoomPayload(plaintext);
   if (roomMove) return <RoomBubble conversationId={conversationId} message={roomMove} fromMe={fromMe} />;
   const negotiation = parseNegotiationPayload(plaintext);
