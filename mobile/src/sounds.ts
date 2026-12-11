@@ -82,10 +82,17 @@ export function subscribeSounds(listener: (on: boolean) => void) {
   return () => { listeners.delete(listener); };
 }
 
-function fire(name: keyof typeof SOURCES, volume: number) {
+let uiVibe = { muted: false, rate: 1, volume: 1 };
+/** The active theme's sound personality (pitch and level of the toy UI sounds). */
+export function setUiSoundVibe(next: { muted: boolean; rate: number; volume: number }) {
+  uiVibe = next;
+}
+
+function fire(name: keyof typeof SOURCES, volume: number, rate = 1) {
   try {
     const sound = player(name);
     sound.volume = volume;
+    try { (sound as unknown as { setPlaybackRate?: (value: number) => void }).setPlaybackRate?.(rate); } catch { /* older players */ }
     void sound.seekTo(0).catch(() => undefined);
     sound.play();
   } catch {
@@ -95,8 +102,8 @@ function fire(name: keyof typeof SOURCES, volume: number) {
 
 /** A short toy-like UI sound. Muted by the Sounds setting and by the phone's silent/vibrate switch. */
 export function playUi(name: UiSound) {
-  if (!enabled || ringer !== "normal") return;
-  fire(name, UI_VOLUME[name]);
+  if (!enabled || ringer !== "normal" || uiVibe.muted) return;
+  fire(name, UI_VOLUME[name] * uiVibe.volume, uiVibe.rate);
   refreshRinger();
 }
 
@@ -104,7 +111,7 @@ export function playUi(name: UiSound) {
 export function playCallEnd() {
   stopCallLoop();
   if (ringer === "silent") return;
-  fire("end", 0.5);
+  fire("end", 0.5, 1);
 }
 
 /**

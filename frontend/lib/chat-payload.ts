@@ -364,7 +364,30 @@ export function parseChatPayload(plaintext: string): ChatPayload {
   }
 }
 
+function livingPreview(plaintext: string): string | null {
+  if (plaintext.startsWith("PM1APP:")) {
+    try {
+      const value = JSON.parse(plaintext.slice(7)) as { name?: unknown; emoji?: unknown };
+      const name = typeof value.name === "string" ? value.name.trim().slice(0, 40) : "";
+      return (typeof value.emoji === "string" ? value.emoji.slice(0, 8) + " " : "") + (name ? "Mini-app: " + name : "Mini-app");
+    } catch {
+      return "Mini-app";
+    }
+  }
+  if (plaintext.startsWith("PM1NEG:")) {
+    try {
+      const value = JSON.parse(plaintext.slice(7)) as { summary?: unknown };
+      return "🤝 " + (typeof value.summary === "string" && value.summary.trim() ? value.summary.trim().slice(0, 120) : "Agent negotiation");
+    } catch {
+      return "🤝 Agent negotiation";
+    }
+  }
+  return null;
+}
+
 export function messagePreviewText(plaintext: string) {
+  const living = livingPreview(plaintext);
+  if (living) return living;
   const payload = parseChatPayload(plaintext);
   switch (payload.type) {
     case "text":
@@ -396,6 +419,8 @@ export function messagePreviewText(plaintext: string) {
 }
 
 export function assistantVisibleText(plaintext: string) {
+  const living = livingPreview(plaintext);
+  if (living) return living;
   const payload = parseChatPayload(plaintext);
   if (payload.type === "reply") {
     return payload.body;

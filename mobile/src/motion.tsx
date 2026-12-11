@@ -22,6 +22,16 @@ export const MOTION = {
   fadeMs: 220,
 } as const;
 
+type MotionVibe = { durationScale: number; spring: WithSpringConfig; pressedScale: number };
+let motionVibe: MotionVibe | null = null;
+/** The active theme's motion personality (calm, smooth, bouncy, snappy). Null keeps the default feel. */
+export function setMotionVibe(next: MotionVibe | null) {
+  motionVibe = next;
+}
+export function currentMotionVibe() {
+  return motionVibe;
+}
+
 /** True when the user asked the OS to reduce motion. Animations shorten to fades. */
 export function useReduceMotion() {
   const [reduce, setReduce] = useState(false);
@@ -49,7 +59,7 @@ type PressableScaleProps = Omit<PressableProps, "style"> & {
  * A Pressable that sinks under the finger and springs back, so no tap in the app is a cut.
  * Drop-in for Pressable: same props, including the `({ pressed }) => style` form.
  */
-export function PressableScale({ pressedScale = 0.95, haptic = false, sound = "tap", style, onPressIn, onPressOut, onPress, children, ...rest }: PressableScaleProps) {
+export function PressableScale({ pressedScale, haptic = false, sound = "tap", style, onPressIn, onPressOut, onPress, children, ...rest }: PressableScaleProps) {
   const scale = useSharedValue(1);
   const [pressed, setPressed] = useState(false);
   const animated = useAnimatedStyle(() => ({ transform: [{ scale: scale.value }] }));
@@ -59,12 +69,12 @@ export function PressableScale({ pressedScale = 0.95, haptic = false, sound = "t
       {...rest}
       onPressIn={(event) => {
         setPressed(true);
-        scale.value = withTiming(pressedScale, MOTION.pressIn);
+        scale.value = withTiming(pressedScale ?? motionVibe?.pressedScale ?? 0.95, motionVibe ? { duration: Math.round(MOTION.pressIn.duration * motionVibe.durationScale) } : MOTION.pressIn);
         onPressIn?.(event);
       }}
       onPressOut={(event) => {
         setPressed(false);
-        scale.value = withSpring(1, MOTION.pressOut);
+        scale.value = withSpring(1, motionVibe?.spring ?? MOTION.pressOut);
         onPressOut?.(event);
       }}
       onPress={(event) => {

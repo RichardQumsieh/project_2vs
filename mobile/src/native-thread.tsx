@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { KeyboardStickyView, useKeyboardState } from "react-native-keyboard-controller";
 import {
   ActivityIndicator,
+  Alert,
   AppState,
   FlatList,
   Keyboard,
@@ -58,7 +59,11 @@ import { registerCallLogSender, takeQueuedCallLogs } from "./call-log-bridge";
 import { consumeQuickReply } from "../../frontend/lib/notifications/reply-store";
 import { appLocale, t } from "./i18n";
 import { sweepDecryptedCache, wipeDecryptedCache } from "./media-cache";
-import { GroupInfoScreen } from "./group-info";
+import { ChatInfoScreen, type InfoTab } from "./chat-info";
+import { onChatInfoRequest } from "./chat-info-bridge";
+import { HIGHLIGHT_MS, planJump } from "./chat-info-model";
+import { MessageHighlight } from "./message-highlight";
+import { takeLivingShares } from "./living-store";
 import { NativeMediaComposer } from "./media-composer";
 import { screenColors } from "./theme-surface";
 import { useMobileTheme } from "./theme-provider";
@@ -154,6 +159,9 @@ export function NativeThread({ conversation, cookie, embedded = false }: Props) 
   const [hiddenIds, setHiddenIds] = useState<string[]>([]);
   const [undo, setUndo] = useState<{ message: LocalMessage; scope: DeleteScope; pending: boolean } | null>(null);
   const [infoOpen, setInfoOpen] = useState(false);
+  const [infoTab, setInfoTab] = useState<InfoTab>("board");
+  const [highlightId, setHighlightId] = useState<string | null>(null);
+  const highlightTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [typingNames, setTypingNames] = useState<string[]>([]);
   const [leftNotice, setLeftNotice] = useState("");
   const undoTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -660,6 +668,9 @@ export function NativeThread({ conversation, cookie, embedded = false }: Props) 
     });
     const queued = takeQueuedCallLogs(conversation.id);
     for (const item of queued) void sendPlaintext(item.plaintext).catch(() => undefined);
+    // Mini-apps shared from the Living canvas go down this chat's normal E2EE send path.
+    const shares = takeLivingShares(conversation.id);
+    void (async () => { for (const plaintext of shares) { await sendPlaintext(plaintext).catch(() => undefined); } })();
     return unregister;
   }, [conversation.id, locked]);
 
@@ -725,6 +736,36 @@ export function NativeThread({ conversation, cookie, embedded = false }: Props) 
     () => [...buildThreadRows(displayMessages, new Date(), appLocale())].reverse(),
     [displayMessages],
   );
+
+  const rowsRef = useRef(rows);
+  rowsRef.current = rows;
+
+  /** Close the info screen, scroll the chat to a message and make it glow. */
+  function showInChat(messageId: string) {
+    setInfoOpen(false);
+    setTimeout(() => {
+      const plan = planJump(rowsRef.current, messageId);
+      if (plan.action === "not-loaded") {
+        Alert.alert("Message not loaded", "That message is older than what is loaded in this chat.", [
+          { text: "Cancel", style: "cancel" },
+          { text: "Load earlier", onPress: () => { void loadEarlier(); } },
+        ]);
+        return;
+      }
+      listRef.current?.scrollToIndex({ index: plan.index, viewPosition: 0.5, animated: true });
+      setHighlightId(messageId);
+      if (highlightTimer.current) clearTimeout(highlightTimer.current);
+      highlightTimer.current = setTimeout(() => setHighlightId(null), HIGHLIGHT_MS + 200);
+    }, 380);
+  }
+
+  useEffect(() => () => { if (highlightTimer.current) clearTimeout(highlightTimer.current); }, []);
+
+  useEffect(() => onChatInfoRequest(conversation.id, (tab) => {
+    if (locked) return;
+    setInfoTab(tab);
+    setInfoOpen(true);
+  }), [conversation.id, locked]);
 
   const keyboardPad = useKeyboardState((state) => state.height);
   useEffect(() => {
@@ -815,7 +856,7 @@ if (locked && !hasSession.current) return unlockView;
     {conversation.type === "GROUP" && groupStatus?.error && <View style={styles.inlineNotice}><Notice text={groupStatus.error} tone="info" /></View>}
     {!!leftNotice && <View style={styles.inlineNotice}><Notice text={leftNotice} tone="info" /></View>}
     {conversation.type === "GROUP" ? (
-      <Pressable accessibilityRole="button" accessibilityLabel={t("groupInfo")} onPress={() => setInfoOpen(true)} style={styles.groupHeader}>
+      <Pressable accessibilityRole="button" accessibilityLabel={t("groupInfo")} onPress={() => { setInfoTab("board"); setInfoOpen(true); }} style={styles.groupHeader}>
         <View style={[styles.groupAvatar, { backgroundColor: memberColor(conversation.id) }]}>
           <Text style={styles.groupAvatarText}>{memberInitials(conversation.title?.trim() || "Group")}</Text>
         </View>
@@ -833,7 +874,12 @@ if (locked && !hasSession.current) return unlockView;
         style={styles.list}
         contentContainerStyle={[styles.listContent, keyboardPad && !embedded ? { paddingTop: keyboardPad } : null]}
         data={rows}
+        extraData={highlightId}
         keyExtractor={(item) => item.id}
+        onScrollToIndexFailed={(info) => {
+          listRef.current?.scrollToOffset({ offset: info.averageItemLength * info.index, animated: false });
+          setTimeout(() => listRef.current?.scrollToIndex({ index: info.index, viewPosition: 0.5, animated: true }), 220);
+        }}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "on-drag"}
         onScroll={onScroll}
@@ -858,6 +904,7 @@ if (locked && !hasSession.current) return unlockView;
             <View style={styles.datePill}><BlurView pointerEvents="none" intensity={24} tint={colors.scheme === "dark" ? "dark" : "light"} style={StyleSheet.absoluteFill} /><Text style={styles.dateText}>{messagePreviewText(item.message.plaintext)}</Text></View>
           </View>
         ) : (
+          <MessageHighlight active={highlightId === item.message.id}>
           <SwipeableMessage
             message={item.message}
             conversation={conversation}
@@ -873,6 +920,7 @@ if (locked && !hasSession.current) return unlockView;
             onDelete={setDeleteTarget}
             onRetry={isWaitingPlaintext(item.message.plaintext) ? () => { void refreshConversation(); } : undefined}
           />
+          </MessageHighlight>
         )}
       />
       {awayFromLatest ? (
@@ -919,19 +967,21 @@ if (locked && !hasSession.current) return unlockView;
       />
       </KeyboardStickyView>
     )}
-    {conversation.type === "GROUP" ? (
-      <GroupInfoScreen
-        conversation={conversation}
-        messages={displayMessages}
-        selfUserId={myUserId}
-        visible={infoOpen}
-        onClose={() => setInfoOpen(false)}
-        onChanged={() => { void refreshConversation(); }}
-        onLeave={(actor) => leaveGroup(actor)}
-        onRemoveMember={(userId, label) => removeGroupMember(userId, label)}
-        onRenamed={(title) => announceRename(title)}
-      />
-    ) : null}
+    <ChatInfoScreen
+      conversation={conversation}
+      messages={displayMessages}
+      selfUserId={myUserId}
+      visible={infoOpen}
+      initialTab={infoTab}
+      onClose={() => setInfoOpen(false)}
+      onChanged={() => { void refreshConversation(); }}
+      onLeave={conversation.type === "GROUP" ? (actor) => leaveGroup(actor) : undefined}
+      onRemoveMember={conversation.type === "GROUP" ? (userId, label) => removeGroupMember(userId, label) : undefined}
+      onRenamed={conversation.type === "GROUP" ? (title) => announceRename(title) : undefined}
+      onShowInChat={showInChat}
+      onDeleteMedia={(message, scope) => finalizeDelete(message, scope, pendingSends.some((send) => send.id === message.id))}
+      deleteScopesFor={(message) => deleteScopes({ fromMe: Boolean(message.fromMe), pending: pendingSends.some((send) => send.id === message.id) })}
+    />
     {locked ? <View style={[styles.lockOverlay, { backgroundColor: colors.bg }]}>{unlockView}</View> : null}
     <Modal visible={Boolean(deleteTarget)} transparent animationType="slide" onRequestClose={() => setDeleteTarget(null)}>
       <Pressable style={[styles.scrim, { backgroundColor: colors.scrim }]} onPress={() => setDeleteTarget(null)} />
