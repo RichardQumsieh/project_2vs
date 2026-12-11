@@ -28,6 +28,8 @@ import { parseMiniAppPayload } from "../../frontend/lib/living/ui-spec";
 import { MiniAppCard } from "./mini-app-card";
 import { parseNegotiationPayload } from "../../frontend/lib/agents/negotiation";
 import { NegotiationBubble } from "./negotiation-bubble";
+import { parseRoomPayload } from "../../frontend/lib/agents/deal-room";
+import { RoomBubble } from "./room-ui";
 import { t } from "./i18n";
 import { readRemoteCiphertext, writeDecryptedFile } from "./media-cache";
 import { decryptAesGcmBytes, extensionForMime, sanitizeCacheFileName } from "./media-bytes";
@@ -351,6 +353,8 @@ export function NativeMessageBody({
   const colors = useColors();
   const miniApp = parseMiniAppPayload(plaintext);
   if (miniApp) return <MiniAppCard app={miniApp} conversationId={conversationId} autoStart={fromMe || miniApp.author === "builtin"} width={Math.max(mediaWidth + 50, 270)} />;
+  const roomMove = parseRoomPayload(plaintext);
+  if (roomMove) return <RoomBubble conversationId={conversationId} message={roomMove} fromMe={fromMe} />;
   const negotiation = parseNegotiationPayload(plaintext);
   if (negotiation) return <NegotiationBubble conversationId={conversationId} message={negotiation} fromMe={fromMe} />;
   const payload = parseChatPayload(plaintext);

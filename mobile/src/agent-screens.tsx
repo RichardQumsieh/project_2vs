@@ -10,6 +10,7 @@ import { nativeLivingKv } from "./living-kv";
 import { PressableScale } from "./motion";
 import { DealComposer, ThreadActionBar, humanMove, statusLine } from "./negotiation-bubble";
 import { listThreads, loadPersona, loadTrust, removeThread, savePersona, subscribeNegotiations } from "./negotiation-store";
+import { RoomsList } from "./room-ui";
 import { useColors } from "./theme";
 
 const NEON = "#67E8F9";
@@ -18,7 +19,7 @@ const TONES: AgentTone[] = ["warm", "brief", "formal", "playful"];
 const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 /** The owner's agent: who it is and what it may agree to without asking. */
-export function AgentPersonaScreen({ onOpenNegotiations }: { onOpenNegotiations: () => void }) {
+export function AgentPersonaScreen({ onOpenNegotiations, onOpenKnowledge }: { onOpenNegotiations: () => void; onOpenKnowledge: () => void }) {
   const colors = useColors();
   const [persona, setPersona] = useState<AgentPersona | null>(null);
   const [limitText, setLimitText] = useState("");
@@ -135,9 +136,13 @@ export function AgentPersonaScreen({ onOpenNegotiations }: { onOpenNegotiations:
       <Ionicons name={saved ? "checkmark" : "save"} size={16} color="#04111A" />
       <Text style={styles.primaryText}>{saved ? "Saved" : "Save rules"}</Text>
     </PressableScale>
+    <PressableScale accessibilityRole="button" onPress={onOpenKnowledge} style={[styles.secondary, { borderColor: colors.line }]}>
+      <Ionicons name="library" size={16} color={colors.ink} />
+      <Text style={[styles.secondaryText, { color: colors.ink }]}>Knowledge (private, shareable, public)</Text>
+    </PressableScale>
     <PressableScale accessibilityRole="button" onPress={onOpenNegotiations} style={[styles.secondary, { borderColor: colors.line }]}>
       <Ionicons name="chatbubbles" size={16} color={colors.ink} />
-      <Text style={[styles.secondaryText, { color: colors.ink }]}>Open negotiations</Text>
+      <Text style={[styles.secondaryText, { color: colors.ink }]}>Negotiations and deal rooms</Text>
     </PressableScale>
   </ScrollView>;
 }
@@ -148,6 +153,7 @@ export function NegotiationsScreen({ onOpenChat }: { onOpenChat: (conversationId
   const [threads, setThreads] = useState<NegotiationThread[] | null>(null);
   const [openId, setOpenId] = useState<string | null>(null);
   const [counterOpen, setCounterOpen] = useState(false);
+  const [tab, setTab] = useState<"deals" | "rooms">("deals");
   useEffect(() => {
     let alive = true;
     const load = () => void listThreads(nativeLivingKv).then((list) => { if (alive) setThreads(list); }).catch(() => { if (alive) setThreads([]); });
@@ -157,7 +163,12 @@ export function NegotiationsScreen({ onOpenChat }: { onOpenChat: (conversationId
   }, []);
   const open = threads?.find((thread) => thread.id === openId) ?? null;
   return <View style={styles.page}>
-    <ScrollView contentContainerStyle={styles.content}>
+    <View style={[styles.chips, { paddingHorizontal: 16, paddingTop: 12 }]}>
+      {(["deals", "rooms"] as const).map((id) => <PressableScale key={id} accessibilityRole="tab" accessibilityState={{ selected: tab === id }} onPress={() => setTab(id)} style={[styles.chip, tab === id ? { backgroundColor: NEON } : { borderColor: colors.line, borderWidth: 1 }]}>
+        <Text style={[styles.chipText, { color: tab === id ? "#04111A" : colors.ink }]}>{id === "deals" ? "Deals" : "Deal rooms"}</Text>
+      </PressableScale>)}
+    </View>
+    {tab === "rooms" ? <RoomsList /> : <ScrollView contentContainerStyle={styles.content}>
       {threads && threads.length === 0 ? <View style={[styles.card, { borderColor: colors.line }]}>
         <Text style={[styles.body, { color: colors.ink }]}>No negotiations yet</Text>
         <Text style={[styles.meta, { color: colors.muted }]}>In any chat, tap + then "Agent deal" to propose a time or price. Your agents talk; you approve.</Text>
@@ -170,7 +181,7 @@ export function NegotiationsScreen({ onOpenChat }: { onOpenChat: (conversationId
         <Text style={[styles.meta, { color: colors.muted }]} numberOfLines={1}>{describeTerms(currentTerms(thread) ?? { title: thread.title })}</Text>
         <Text style={[styles.meta, { color: colors.muted }]}>{statusLine(thread)} · {thread.entries.length} moves</Text>
       </PressableScale>)}
-    </ScrollView>
+    </ScrollView>}
     <Modal visible={Boolean(open)} animationType="slide" onRequestClose={() => setOpenId(null)}>
       <View style={[styles.page, { backgroundColor: colors.scheme === "dark" ? "#070914" : colors.paper, paddingTop: 48 }]}>
         <View style={[styles.rowBetween, { paddingHorizontal: 18 }]}>

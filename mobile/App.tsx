@@ -77,13 +77,14 @@ import { LoadingExperience } from "./src/loading-experience";
 import { LivingStudio } from "./src/living-studio";
 import { requestChatInfo } from "./src/chat-info-bridge";
 import { AgentPersonaScreen, NegotiationsScreen } from "./src/agent-screens";
+import { KnowledgeScreen } from "./src/knowledge-screen";
 import type { NavTarget } from "../frontend/lib/living/ui-spec";
 import { ActionButton, Avatar, C, Card, EmptyState, Eyebrow, FadeIn, Heading, Input, LoadingLine, Notice, RoundAction } from "./src/ui";
 
 const NativeWebView: any = WebView;
 
 type Tab = "today" | "inbox" | "plan" | "you";
-type Page = Tab | "assistant" | "chat" | "web" | "themes" | "notifications" | "avatar" | "sophia-memory" | "connected-apps" | "living" | "agent" | "negotiations";
+type Page = Tab | "assistant" | "chat" | "web" | "themes" | "notifications" | "avatar" | "sophia-memory" | "connected-apps" | "living" | "agent" | "negotiations" | "knowledge";
 const TABS: { id: Tab; title: string; icon: keyof typeof Ionicons.glyphMap; selected: keyof typeof Ionicons.glyphMap }[] = [
   { id: "today", title: "Today", icon: "sunny-outline", selected: "sunny" },
   { id: "inbox", title: "Inbox", icon: "chatbubbles-outline", selected: "chatbubbles" },
@@ -284,8 +285,8 @@ const token = currentPushToken();
   // Paint the window behind React the same colour as the app, so no transition or keyboard ever flashes white.
   useEffect(() => { void SystemUI.setBackgroundColorAsync(colors.bg).catch(() => undefined); }, [colors.bg]);
 
-  const subpageParent = (current: Page): Page => current === "assistant" ? "today" : "you";
-  const isSubpage = page === "assistant" || page === "web" || page === "themes" || page === "notifications" || page === "sophia-memory" || page === "connected-apps" || page === "living" || page === "agent" || page === "negotiations";
+  const subpageParent = (current: Page): Page => current === "assistant" ? "today" : current === "knowledge" ? "agent" : "you";
+  const isSubpage = page === "assistant" || page === "web" || page === "themes" || page === "notifications" || page === "sophia-memory" || page === "connected-apps" || page === "living" || page === "agent" || page === "negotiations" || page === "knowledge";
   useEffect(() => {
     if (Platform.OS !== "android") return;
     const sub = BackHandler.addEventListener("hardwareBackPress", () => {
@@ -345,7 +346,7 @@ const token = currentPushToken();
   if (bootError) return <OfflineStart onRetry={() => { setBooting(true); setBootAttempt((value) => value + 1); }} />;
   if (!cookie || !profile) return <Login onSignedIn={signIn} />;
   const themedChrome = page === "inbox";
-  const title = page === "assistant" ? "Ask Sophia" : page === "themes" ? "Themes" : page === "notifications" ? "Notifications" : page === "sophia-memory" ? "What Sophia remembers" : page === "connected-apps" ? "Connected apps" : page === "living" ? "Living canvas" : page === "agent" ? "Your agent" : page === "negotiations" ? "Negotiations" : page === "web" ? "Connected tools" : null;
+  const title = page === "assistant" ? "Ask Sophia" : page === "themes" ? "Themes" : page === "notifications" ? "Notifications" : page === "sophia-memory" ? "What Sophia remembers" : page === "connected-apps" ? "Connected apps" : page === "living" ? "Living canvas" : page === "agent" ? "Your agent" : page === "negotiations" ? "Negotiations" : page === "knowledge" ? "Agent knowledge" : page === "web" ? "Connected tools" : null;
   const floating = chrome === "floating";
   const dark = colors.scheme === "dark";
   const headerBg = themedChrome ? colors.bg : floating ? "transparent" : colors.bg;
@@ -417,7 +418,8 @@ const token = currentPushToken();
           {page === "notifications" && <NotificationSettings cookie={cookie} />}
           {page === "sophia-memory" && <SophiaMemoryScreen cookie={cookie} />}
           {page === "connected-apps" && <ConnectedAppsScreen cookie={cookie} />}
-          {page === "agent" && <AgentPersonaScreen onOpenNegotiations={() => navigate("negotiations")} />}
+          {page === "agent" && <AgentPersonaScreen onOpenNegotiations={() => navigate("negotiations")} onOpenKnowledge={() => navigate("knowledge")} />}
+          {page === "knowledge" && <KnowledgeScreen />}
           {page === "negotiations" && <NegotiationsScreen onOpenChat={openConversationById} />}
           {page === "living" && <LivingStudio cookie={cookie} onNavigate={navigateTo} onOpenConversation={(conversation) => openConversation(conversation)} />}
           {page === "web" && <NativeWebPage path="/settings/integrations" />}

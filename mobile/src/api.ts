@@ -270,6 +270,9 @@ export const api = {
     }),
   callIceServers: () =>
     request<{ iceServers: { urls?: string | string[]; username?: string; credential?: string }[] }>("/calls/ice-servers"),
+  dealRoomCapabilities: (cookie?: string | null) => request<{ search: boolean; model: boolean }>("/deal-rooms/capabilities", {}, cookie),
+  dealRoomResearch: (body: import("../../frontend/lib/agents/deal-room").ResearchRequest, cookie?: string | null) =>
+    request<{ ok: true; findings: import("../../frontend/lib/agents/deal-room").FindingDraft[]; searches: number; provider: string | null; degraded: "search_unconfigured" | "search_failed" | "model_unavailable" | null; notice: string | null }>("/deal-rooms/research", { method: "POST", body: JSON.stringify(body) }, cookie),
   livingGenerate: (body: { prompt: string; kind?: "auto" | "screen" | "miniapp" | "theme" }, cookie?: string | null) =>
     request<{ ok: true; kind: "screen" | "miniapp" | "theme"; screen?: unknown; app?: unknown; theme?: unknown; warnings: string[]; source: "model" | "mock" | "fallback"; notice: string | null }>("/living/generate", { method: "POST", body: JSON.stringify(body) }, cookie),
   generateTheme: (body: { prompt: string; tweak?: string; previous?: unknown }, cookie?: string | null) =>
