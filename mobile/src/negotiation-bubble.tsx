@@ -16,8 +16,8 @@ import { useColors } from "./theme";
 import { threadHandle } from "./thread-bridge";
 
 const NEON = "#67E8F9";
-const KIND_LABEL: Record<NegotiationKind, string> = { proposal: "Proposal", counter: "Counter", accept: "Agreed in principle", decline: "Declined", escalate: "Needs a human", commit: "Committed" };
-const KIND_ICON: Record<NegotiationKind, keyof typeof Ionicons.glyphMap> = { proposal: "document-text", counter: "swap-horizontal", accept: "thumbs-up", decline: "close-circle", escalate: "hand-left", commit: "checkmark-done-circle" };
+const KIND_LABEL: Record<NegotiationKind, string> = { proposal: "Proposal", counter: "Counter", accept: "Agreed in principle", decline: "Declined", escalate: "Needs a human", commit: "Committed", note: "Message" };
+const KIND_ICON: Record<NegotiationKind, keyof typeof Ionicons.glyphMap> = { proposal: "document-text", counter: "swap-horizontal", accept: "thumbs-up", decline: "close-circle", escalate: "hand-left", commit: "checkmark-done-circle", note: "chatbubble-ellipses" };
 
 /** Send a negotiation move down the chat's normal E2EE path (or queue it until the chat opens). */
 export async function sendNegotiation(conversationId: string, message: NegotiationMessage) {
