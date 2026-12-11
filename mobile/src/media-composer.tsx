@@ -9,6 +9,7 @@ import * as ImagePicker from "expo-image-picker";
 import * as Location from "expo-location";
 import { MiniAppPicker } from "./mini-app-card";
 import { StudioAppPicker } from "./studio-card";
+import { SketchComposer } from "./sketch-composer";
 import { nativeMiniAppPlaintext } from "./mini-app-transfer-native";
 import { NewDealSheet } from "./negotiation-bubble";
 import { NewRoomSheet } from "./room-ui";
@@ -109,6 +110,7 @@ export function NativeMediaComposer({
   const [menuOpen, setMenuOpen] = useState(false);
   const [appPickerOpen, setAppPickerOpen] = useState(false);
   const [studioPickerOpen, setStudioPickerOpen] = useState(false);
+  const [sketchOpen, setSketchOpen] = useState(false);
   const [dealOpen, setDealOpen] = useState(false);
   const [roomOpen, setRoomOpen] = useState(false);
   const [emojiOpen, setEmojiOpen] = useState(false);
@@ -606,6 +608,7 @@ export function NativeMediaComposer({
           { icon: "document-text", label: "File", color: "#92400E", onPress: () => void pickDocument() },
           { icon: "location", label: "Location", color: "#065F46", onPress: () => void shareLocation() },
           { icon: "person", label: "Contact", color: "#5B21B6", onPress: () => void shareContact() },
+          { icon: "brush", label: "Sketch → 3D", color: "#7C3AED", onPress: () => { setMenuOpen(false); setSketchOpen(true); } },
           { icon: "construct", label: "Studio app", color: "#0891B2", onPress: () => { setMenuOpen(false); setStudioPickerOpen(true); } },
           { icon: "cube", label: "Mini-app", color: "#0E7490", onPress: () => { setMenuOpen(false); setAppPickerOpen(true); } },
           { icon: "git-compare", label: "Agent deal", color: "#155E75", onPress: () => { setMenuOpen(false); setDealOpen(true); } },
@@ -616,6 +619,7 @@ export function NativeMediaComposer({
       <NewRoomSheet open={roomOpen} conversationId={conversationId} onClose={() => setRoomOpen(false)} />
       <NewDealSheet open={dealOpen} conversationId={conversationId} onClose={() => setDealOpen(false)} />
       <StudioAppPicker open={studioPickerOpen} conversationId={conversationId} onClose={() => setStudioPickerOpen(false)} onSend={(plaintext) => { void onSendPlaintext(plaintext); }} />
+      <SketchComposer open={sketchOpen} conversationId={conversationId} onClose={() => setSketchOpen(false)} onSend={onSendPlaintext} />
       <MiniAppPicker open={appPickerOpen} onClose={() => setAppPickerOpen(false)} onPick={(app) => { void nativeMiniAppPlaintext(conversationId, app).then(onSendPlaintext).catch((cause: unknown) => setError(cause instanceof Error ? cause.message : "Could not send the mini-app.")); }} />
 
       {recordingPreview ? <VoiceRecordingBar preview={recordingPreview} /> : null}

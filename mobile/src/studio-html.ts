@@ -1,4 +1,5 @@
 import type { StudioFiles } from "../../frontend/lib/studio/spec";
+import { STUDIO_LIB_SOURCES } from "./studio-libs.generated";
 
 /**
  * Turns a Studio bundle into one HTML document for the sandboxed WebView: local scripts, styles and
@@ -59,10 +60,21 @@ function svgDataUrl(svg: string) {
   return "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
 }
 
+/** Bundled runtime libraries (three.js, touch orbit controls) for <script src="sophia:NAME"><\/script>. */
+export function studioLibSource(name: string): string | null {
+  const key = name.toLowerCase();
+  return Object.prototype.hasOwnProperty.call(STUDIO_LIB_SOURCES, key) ? STUDIO_LIB_SOURCES[key]! : null;
+}
+
 /** Inline <script src>, <link rel=stylesheet href> and <img src="x.svg"> that point at files in the bundle. */
 export function inlineStudioFiles(files: StudioFiles): string {
   let html = files["index.html"] ?? "<p>This app has no index.html.</p>";
   html = html.replace(/<script\b([^>]*)\bsrc\s*=\s*(["'])(.*?)\2([^>]*)>\s*<\/script>/gi, (whole, before: string, _q: string, src: string, after: string) => {
+    const lib = /^sophia:([a-z]+)$/i.exec(src.trim());
+    if (lib) {
+      const code = studioLibSource(lib[1]!);
+      return code ? "<script>\n" + escapeScript(code) + "\n<\/script>" : "<script>console.warn(" + JSON.stringify("Unknown Sophia library: " + src) + ")<\/script>";
+    }
     const path = localPath(src);
     if (!path || typeof files[path] !== "string") return whole;
     const rest = (before + " " + after).replace(/\s+(?:defer|async|crossorigin(?:=["'][^"']*["'])?|integrity=["'][^"']*["'])/gi, "").replace(/\s+/g, " ").trim();

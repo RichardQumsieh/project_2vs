@@ -90,3 +90,39 @@ export function framedCameraPose(aspect: number, frame: AvatarFrame = DEFAULT_FI
     visibleHeight,
   };
 }
+
+/**
+ * Avatar Room shots. She is framed close, on her head and upper body: from mid-thigh up when the
+ * band is roomy, and chest-up when the band is short (keyboard open, tall panel), so typing never
+ * shrinks her into a tiny full-body figure with the floor showing. The camera always looks straight
+ * at the middle of the chosen span, so the target stays fixed on her when the view resizes.
+ */
+export type RoomShot = "three-quarter" | "bust";
+export const ROOM_SHOT_SPANS: Record<RoomShot, { top: number; bottom: number; minWidth: number }> = {
+  "three-quarter": { top: BODY_TOP, bottom: 0.62, minWidth: 0.95 },
+  bust: { top: BODY_TOP, bottom: 1.12, minWidth: 0.72 },
+};
+/** Bands shorter than this share of the screen switch to the chest-up shot. */
+export const COMPACT_BAND = 0.36;
+
+export function roomShotForFrame(frame: AvatarFrame): RoomShot {
+  return frame.bottom - frame.top < COMPACT_BAND ? "bust" : "three-quarter";
+}
+
+export function roomCameraPose(aspect: number, frame: AvatarFrame = DEFAULT_FILL_FRAME, zoom = 1, fov = 30) {
+  const safeAspect = Number.isFinite(aspect) && aspect > 0 ? aspect : 9 / 19.5;
+  const shot = roomShotForFrame(frame);
+  const span = ROOM_SHOT_SPANS[shot];
+  const share = Math.max(0.2, Math.min(0.96, frame.bottom - frame.top));
+  const usable = share * (1 - FRAME_MARGIN * 2);
+  const tan = Math.tan(((fov / 2) * Math.PI) / 180);
+  const fitted = Math.max((span.top - span.bottom) / usable, span.minWidth / safeAspect);
+  const k = Number.isFinite(zoom) && zoom > 0 ? zoom : 1;
+  const visibleHeight = fitted * k;
+  const distance = visibleHeight / (2 * tan);
+  const spanCenter = (span.top + span.bottom) / 2;
+  const bandScreenCenter = (frame.top + frame.bottom) / 2;
+  // Zoom keeps the span centre where the band centre is, so pinching never slides her face away.
+  const cameraY = spanCenter - (0.5 - bandScreenCenter) * visibleHeight;
+  return { fov, distance, cameraY, visibleHeight, shot };
+}

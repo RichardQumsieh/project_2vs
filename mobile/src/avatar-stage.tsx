@@ -32,7 +32,9 @@ import {
 import { decodeAvatarImage, prepareAvatarGlb, type DecodedImage, type SkinImage, type SkinPlan, type TextureSlot } from "./avatar-textures";
 import { applySkin, makeSkinTexture, skinImagesFor, useBindPoseBounds, type SkinTextures } from "./avatar-skin";
 import { AVATAR_SKIN_SIDECARS } from "./avatar-skins.generated";
-import { clampShot, DEFAULT_FILL_FRAME, fillCameraPose, framedCameraPose, type AvatarFrame } from "./avatar-framing";
+import { clampShot, DEFAULT_FILL_FRAME, fillCameraPose, roomCameraPose, type AvatarFrame } from "./avatar-framing";
+import { avatarViewStore, easeView, isOffHome, rotateView, VIEW_HOME, zoomView, type AvatarView } from "./avatar-view-control";
+import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import { normaliseAvatar } from "./avatar-measure";
 import type { SophiaConductor } from "./sophia-conductor";
 import { withAlpha } from "./color";
@@ -478,6 +480,7 @@ export function AvatarStage({
               let lastHeight = height;
               let firstFrame = true;
               const home = camera.position.clone();
+              let view: AvatarView = { ...avatarViewStore.get() };
               let lastBlur = 0;
               const draw = () => {
                 if (!alive) return;
@@ -508,32 +511,29 @@ export function AvatarStage({
                     camera.updateProjectionMatrix();
                   }
                   if (mode === "fill") {
-                    // Follow her when she roams and glide to the new framing when the panel grows.
-                    const pose = fillCameraPose(camera.aspect, frameRef.current);
+                    // The user's own turn/zoom (one finger / pinch), eased; Recenter glides back to home.
+                    view = firstFrame ? { ...avatarViewStore.get() } : easeView(view, avatarViewStore.get(), delta);
+                    // Close framing on her head and upper body; chest-up when the band is short (keyboard open).
+                    const pose = roomCameraPose(camera.aspect, frameRef.current, view.zoom);
                     const ease = firstFrame ? 1 : Math.min(1, delta * 3);
                     home.x += (avatar.position.x - home.x) * ease;
                     home.y += (pose.cameraY - home.y) * ease;
                     home.z += (avatar.position.z + pose.distance - home.z) * ease;
                     // Cinematic offset on top of the home framing; all-zero is exactly home.
                     const shot = live?.camera ? clampShot(live.camera) : undefined;
-                    if (shot && (shot.zoom !== 1 || shot.truckX || shot.yaw || shot.orbit || shot.roll)) {
-                      const zoomed = framedCameraPose(camera.aspect, frameRef.current, shot.zoom);
-                      const distance = home.z - avatar.position.z + (zoomed.distance - pose.distance);
-                      const lift = zoomed.cameraY - pose.cameraY;
-                      const targetY = home.y + lift;
-                      camera.position.set(
-                        home.x + Math.sin(shot.orbit) * distance + shot.truckX,
-                        targetY,
-                        avatar.position.z + Math.cos(shot.orbit) * distance,
-                      );
-                      // Dolly and orbit keep her centred (parallax); then pan and roll in camera space.
-                      camera.lookAt(home.x, targetY, avatar.position.z);
-                      if (shot.yaw) camera.rotateY(shot.yaw);
-                      if (shot.roll) camera.rotateZ(shot.roll);
-                    } else {
-                      camera.position.copy(home);
-                      camera.lookAt(home.x, home.y, avatar.position.z);
-                    }
+                    const zoomed = shot && shot.zoom !== 1 ? roomCameraPose(camera.aspect, frameRef.current, view.zoom * shot.zoom) : pose;
+                    const distance = home.z - avatar.position.z + (zoomed.distance - pose.distance);
+                    const targetY = home.y + (zoomed.cameraY - pose.cameraY);
+                    const orbit = (shot?.orbit ?? 0) + view.yaw;
+                    camera.position.set(
+                      home.x + Math.sin(orbit) * distance + (shot?.truckX ?? 0),
+                      targetY,
+                      avatar.position.z + Math.cos(orbit) * distance,
+                    );
+                    // Always look level at the same point on her, so resizing never tips the camera to the floor.
+                    camera.lookAt(home.x, targetY, avatar.position.z);
+                    if (shot?.yaw) camera.rotateY(shot.yaw);
+                    if (shot?.roll) camera.rotateZ(shot.roll);
                     const blur = shot?.blur ?? 0;
                     if (Math.abs(blur - lastBlur) > 0.02 || (blur === 0 && lastBlur !== 0)) {
                       lastBlur = blur;
@@ -575,11 +575,55 @@ export function AvatarStage({
         }}
       />
       {fill ? <MotionVeil value={veil} colors={colors} /> : null}
+      {fill && status.kind === "ready" ? <AvatarViewControls frame={band} /> : null}
       {fill && status.kind !== "ready" ? (
         <StageOverlay status={status} colors={colors} frame={band} onRetry={retry} />
       ) : null}
     </View>
   );
+}
+
+function percent(value: number) {
+  return (Math.round(value * 1000) / 10 + "%") as "0%";
+}
+
+/**
+ * Touch layer over her band: one finger turns her around, pinch zooms, double-tap or the Recenter
+ * button brings her back to the home framing. Only empty parts of the room reach it (the room's own
+ * UI sits on top), so chat, buttons and the panel keep working.
+ */
+function AvatarViewControls({ frame }: { frame: AvatarFrame }) {
+  const [offHome, setOffHome] = useState(() => isOffHome(avatarViewStore.get()));
+  const start = useRef<AvatarView>({ ...VIEW_HOME });
+  const width = useRef(360);
+  useEffect(() => avatarViewStore.subscribe(() => setOffHome(isOffHome(avatarViewStore.get()))), []);
+  useEffect(() => () => avatarViewStore.recenter(), []);
+  const turn = Gesture.Pan().runOnJS(true).maxPointers(1).minDistance(6)
+    .onBegin(() => { start.current = avatarViewStore.get(); })
+    .onUpdate((event) => avatarViewStore.set({ ...rotateView(start.current, event.translationX, width.current), zoom: avatarViewStore.get().zoom }));
+  const pinch = Gesture.Pinch().runOnJS(true)
+    .onBegin(() => { start.current = avatarViewStore.get(); })
+    .onUpdate((event) => avatarViewStore.set({ ...zoomView(start.current, event.scale), yaw: avatarViewStore.get().yaw }));
+  const reset = Gesture.Tap().runOnJS(true).numberOfTaps(2).onEnd(() => avatarViewStore.recenter());
+  const gesture = Gesture.Simultaneous(turn, pinch, reset);
+  return <>
+    <GestureDetector gesture={gesture}>
+      <View
+        accessibilityLabel="Sophia. Drag to turn her around, pinch to zoom, double-tap to recenter."
+        onLayout={(event) => { width.current = event.nativeEvent.layout.width; }}
+        style={{ position: "absolute", left: 0, right: 0, top: percent(frame.top), bottom: percent(1 - frame.bottom) }}
+      />
+    </GestureDetector>
+    {offHome ? <Pressable
+      accessibilityRole="button"
+      accessibilityLabel="Recenter Sophia"
+      onPress={() => avatarViewStore.recenter()}
+      style={({ pressed }) => [styles.recenter, { bottom: percent(1 - frame.bottom + 0.015) }, pressed && { opacity: 0.7 }]}
+    >
+      <Ionicons name="locate" size={18} color="#FFFFFF" />
+      <Text style={styles.recenterText}>Recenter</Text>
+    </Pressable> : null}
+  </>;
 }
 
 /**
@@ -751,6 +795,8 @@ function framed(size: number) {
 }
 
 const styles = StyleSheet.create({
+  recenter: { position: "absolute", right: 14, flexDirection: "row", alignItems: "center", gap: 6, minHeight: 40, paddingHorizontal: 12, borderRadius: 20, backgroundColor: "rgba(20,18,32,0.62)", borderWidth: 1, borderColor: "rgba(255,255,255,0.25)" },
+  recenterText: { color: "#FFFFFF", fontSize: 13, fontWeight: "700" },
   fill: { ...StyleSheet.absoluteFill, overflow: "hidden" },
   center: { alignItems: "center", justifyContent: "center" },
   overlay: { position: "absolute", left: 24, right: 24, alignItems: "center", justifyContent: "center" },
