@@ -80,13 +80,16 @@ import { requestChatInfo, type InfoTabRequest } from "./src/chat-info-bridge";
 import { headerActions, menuItems, type MenuItem } from "./src/chat-header-model";
 import { AgentPersonaScreen, NegotiationsScreen } from "./src/agent-screens";
 import { KnowledgeScreen } from "./src/knowledge-screen";
+import { ProgressRing, QuestCard, QuestToast, QuestsScreen, useQuests } from "./src/quests-ui";
+import { markQuest } from "./src/quest-store";
+import { questProgress, type QuestId } from "./src/quests";
 import type { NavTarget } from "../frontend/lib/living/ui-spec";
 import { ActionButton, Avatar, C, Card, EmptyState, Eyebrow, FadeIn, Heading, Input, LoadingLine, Notice, RoundAction } from "./src/ui";
 
 const NativeWebView: any = WebView;
 
 type Tab = "today" | "inbox" | "plan" | "you";
-type Page = Tab | "assistant" | "chat" | "web" | "themes" | "notifications" | "avatar" | "sophia-memory" | "connected-apps" | "living" | "agent" | "negotiations" | "knowledge";
+type Page = Tab | "assistant" | "chat" | "web" | "themes" | "notifications" | "avatar" | "sophia-memory" | "connected-apps" | "living" | "agent" | "negotiations" | "knowledge" | "quests";
 const TABS: { id: Tab; title: string; icon: keyof typeof Ionicons.glyphMap; selected: keyof typeof Ionicons.glyphMap }[] = [
   { id: "today", title: "Today", icon: "sunny-outline", selected: "sunny" },
   { id: "inbox", title: "Inbox", icon: "chatbubbles-outline", selected: "chatbubbles" },
@@ -288,7 +291,7 @@ const token = currentPushToken();
   useEffect(() => { void SystemUI.setBackgroundColorAsync(colors.bg).catch(() => undefined); }, [colors.bg]);
 
   const subpageParent = (current: Page): Page => current === "assistant" ? "today" : current === "knowledge" ? "agent" : "you";
-  const isSubpage = page === "assistant" || page === "web" || page === "themes" || page === "notifications" || page === "sophia-memory" || page === "connected-apps" || page === "living" || page === "agent" || page === "negotiations" || page === "knowledge";
+  const isSubpage = page === "assistant" || page === "web" || page === "themes" || page === "notifications" || page === "sophia-memory" || page === "connected-apps" || page === "living" || page === "agent" || page === "negotiations" || page === "knowledge" || page === "quests";
   useEffect(() => {
     if (Platform.OS !== "android") return;
     const sub = BackHandler.addEventListener("hardwareBackPress", () => {
@@ -302,9 +305,14 @@ const token = currentPushToken();
     return () => sub.remove();
   });
 
+  function goQuest(id: QuestId) {
+    const target: Record<QuestId, Page> = { message: "inbox", avatar: "avatar", miniapp: "living", agent: "agent", dealroom: "agent", theme: "themes" };
+    navigate(target[id]);
+  }
+
   function navigate(next: Page) {
     void Haptics.selectionAsync().catch(() => undefined);
-    if (next === "avatar") { setDeck("home"); return; }
+    if (next === "avatar") { setDeck("home"); markQuest("avatar"); return; }
     if (next === "chat") { if (activeConversation) setChatOpen(true); return; }
     const tab = TABS.some((item) => item.id === next);
     setPushDirection(tab ? "tab" : "forward");
@@ -348,7 +356,7 @@ const token = currentPushToken();
   if (bootError) return <OfflineStart onRetry={() => { setBooting(true); setBootAttempt((value) => value + 1); }} />;
   if (!cookie || !profile) return <Login onSignedIn={signIn} />;
   const themedChrome = page === "inbox";
-  const title = page === "assistant" ? "Ask Sophia" : page === "themes" ? "Themes" : page === "notifications" ? "Notifications" : page === "sophia-memory" ? "What Sophia remembers" : page === "connected-apps" ? "Connected apps" : page === "living" ? "Living canvas" : page === "agent" ? "Your agent" : page === "negotiations" ? "Negotiations" : page === "knowledge" ? "Agent knowledge" : page === "web" ? "Connected tools" : null;
+  const title = page === "assistant" ? "Ask Sophia" : page === "themes" ? "Themes" : page === "notifications" ? "Notifications" : page === "sophia-memory" ? "What Sophia remembers" : page === "connected-apps" ? "Connected apps" : page === "living" ? "Living canvas" : page === "agent" ? "Your agent" : page === "negotiations" ? "Negotiations" : page === "knowledge" ? "Agent knowledge" : page === "quests" ? "Quests" : page === "web" ? "Connected tools" : null;
   const floating = chrome === "floating";
   const dark = colors.scheme === "dark";
   const headerBg = themedChrome ? colors.bg : floating ? "transparent" : colors.bg;
@@ -411,10 +419,10 @@ const token = currentPushToken();
 
       <View style={[styles.main, { backgroundColor: floating ? "transparent" : colors.bg }]}>
         <Animated.View key={page} entering={entering} exiting={RFadeOut.duration(120)} style={styles.fill}>
-          {page === "today" && <Today cookie={cookie} profile={profile} onAsk={() => navigate("assistant")} onPlan={() => navigate("plan")} />}
-          {page === "inbox" && <Inbox cookie={cookie} onOpen={openConversation} />}
+          {page === "today" && <Today cookie={cookie} profile={profile} onAsk={() => navigate("assistant")} onPlan={() => navigate("plan")} onQuest={goQuest} onQuests={() => navigate("quests")} />}
+          {page === "inbox" && <Inbox cookie={cookie} onOpen={openConversation} onQuest={goQuest} onQuests={() => navigate("quests")} />}
           {page === "plan" && <Plan cookie={cookie} />}
-          {page === "you" && <You profile={profile} cookie={cookie} onSignOut={signOut} onAsk={() => navigate("assistant")} onTools={() => navigate("web")} onThemes={() => navigate("themes")} onNotifications={() => navigate("notifications")} onAvatar={() => navigate("avatar")} onMemory={() => navigate("sophia-memory")} onConnectedApps={() => navigate("connected-apps")} onLiving={() => navigate("living")} onAgent={() => navigate("agent")} />}
+          {page === "you" && <You profile={profile} cookie={cookie} onSignOut={signOut} onAsk={() => navigate("assistant")} onTools={() => navigate("web")} onThemes={() => navigate("themes")} onNotifications={() => navigate("notifications")} onAvatar={() => navigate("avatar")} onMemory={() => navigate("sophia-memory")} onConnectedApps={() => navigate("connected-apps")} onLiving={() => navigate("living")} onAgent={() => navigate("agent")} onQuests={() => navigate("quests")} />}
           {page === "assistant" && <AskSophia cookie={cookie} />}
           {page === "themes" && <ThemeStudio cookie={cookie} />}
           {page === "notifications" && <NotificationSettings cookie={cookie} />}
@@ -422,6 +430,7 @@ const token = currentPushToken();
           {page === "connected-apps" && <ConnectedAppsScreen cookie={cookie} />}
           {page === "agent" && <AgentPersonaScreen onOpenNegotiations={() => navigate("negotiations")} onOpenKnowledge={() => navigate("knowledge")} />}
           {page === "knowledge" && <KnowledgeScreen />}
+          {page === "quests" && <QuestsScreen onGo={goQuest} />}
           {page === "negotiations" && <NegotiationsScreen onOpenChat={openConversationById} />}
           {page === "living" && <LivingStudio cookie={cookie} onNavigate={navigateTo} onOpenConversation={(conversation) => openConversation(conversation)} />}
           {page === "web" && <NativeWebPage path="/settings/integrations" />}
@@ -440,6 +449,7 @@ const token = currentPushToken();
           </PressableScale>;
         })}
       </View>}
+      <QuestToast bottom={insets.bottom + (isSubpage ? 24 : 84)} />
     </Animated.View>
   </View>;
 
@@ -696,7 +706,7 @@ function ScrollPage({ children, refreshing, onRefresh, contentStyle }: { childre
   return <KeyboardAwareScrollView bottomOffset={28} contentContainerStyle={[styles.pageContent, contentStyle]} keyboardShouldPersistTaps="handled" refreshControl={onRefresh ? <RefreshControl refreshing={!!refreshing} onRefresh={onRefresh} tintColor={C.purple} colors={[C.purple]} /> : undefined}>{children}</KeyboardAwareScrollView>;
 }
 
-function Today({ cookie, profile, onAsk, onPlan }: { cookie: string; profile: SessionUser; onAsk: () => void; onPlan: () => void }) {
+function Today({ cookie, profile, onAsk, onPlan, onQuest, onQuests }: { cookie: string; profile: SessionUser; onAsk: () => void; onPlan: () => void; onQuest: (id: QuestId) => void; onQuests: () => void }) {
   const [brief, setBrief] = useState<DailyBrief | null>(null);
   const [tasks, setTasks] = useState<Task[]>([]);
   const [loading, setLoading] = useState(true);
@@ -733,6 +743,7 @@ function Today({ cookie, profile, onAsk, onPlan }: { cookie: string; profile: Se
   }
   const firstName = profile.displayName?.trim().split(/\s+/)[0] || profile.username;
   return <ScrollPage refreshing={refreshing} onRefresh={() => { setRefreshing(true); void load(true); }}>
+    <QuestCard onGo={onQuest} onOpenAll={onQuests} />
     <FadeIn>
       <View style={styles.dateLine}><Eyebrow color={C.purple}>{dateLabel().toLocaleUpperCase()}</Eyebrow><View style={styles.todayDot} /></View>
       <Text style={styles.todayGreeting}>{greeting()},</Text><Text style={styles.todayName}>{firstName}.</Text>
@@ -784,7 +795,7 @@ function TaskRow({ task, cookie, onChanged }: { task: Task; cookie: string; onCh
   </View>;
 }
 
-function Inbox({ cookie, onOpen }: { cookie: string; onOpen: (conversation: Conversation, origin?: DiveOrigin) => void }) {
+function Inbox({ cookie, onOpen, onQuest, onQuests }: { cookie: string; onOpen: (conversation: Conversation, origin?: DiveOrigin) => void; onQuest: (id: QuestId) => void; onQuests: () => void }) {
   const colors = useColors();
   const [rows, setRows] = useState<Conversation[]>([]);
   const [previews, setPreviews] = useState<Record<string, string>>({});
@@ -819,6 +830,7 @@ function Inbox({ cookie, onOpen }: { cookie: string; onOpen: (conversation: Conv
   }, [rows]);
   return <View style={[styles.fill, { backgroundColor: colors.bg }]}>
     <ScrollPage refreshing={refreshing} onRefresh={() => { setRefreshing(true); void load(); }} contentStyle={styles.inboxPage}>
+      <QuestCard onGo={onQuest} onOpenAll={onQuests} />
       <FadeIn><Heading title="Your people." subtitle="A quieter place for the conversations that matter." right={<RoundAction icon="create-outline" accessibilityLabel="Start a conversation" active onPress={() => setShowPeople(true)} />} />
         <View style={styles.encryptionCallout}><Ionicons name="lock-closed" size={16} color={C.green} /><Text style={styles.encryptionCopy}>Private conversations are end-to-end encrypted. Only you and the people in them can read messages.</Text></View>
         {loading ? <InboxSkeleton /> : error ? <Notice text={error} /> : rows.length ? <View style={[styles.conversationList, { backgroundColor: colors.paper, borderColor: colors.line }]}>{rows.map((row) => <ConversationRow key={row.id} onDelete={() => confirmDeleteChat(row, () => { setRows((current) => current.filter((item) => item.id !== row.id)); })} conversation={row} preview={previews[row.id]} onPress={(origin) => onOpen(row, origin)} />)}</View> : <Card><EmptyState icon="chatbubbles-outline" title="Your inbox starts here" detail="Find someone you trust and start a private conversation." action={<Pressable accessibilityRole="button" style={styles.emptyAction} onPress={() => setShowPeople(true)}><Text style={styles.emptyActionText}>Find someone</Text></Pressable>} /></Card>}
@@ -1008,7 +1020,7 @@ function ChromeThemeRow({ cookie }: { cookie: string }) {
   ])}><View style={[styles.settingIcon, { backgroundColor: C.lilac }]}><Ionicons name="color-wand-outline" size={18} color={C.purple} /></View><View style={{ flex: 1 }}><Text style={[styles.settingTitle, colors.bg === "#070914" && { color: colors.ink }]}>App theme</Text><Text style={[styles.settingMeta, colors.bg === "#070914" && { color: colors.muted }]}>{label}</Text></View><Ionicons name="chevron-forward" size={17} color={C.faint} /></Pressable>;
 }
 
-function You({ profile, cookie, onSignOut, onAsk, onTools, onThemes, onNotifications, onAvatar, onMemory, onConnectedApps, onLiving, onAgent }: { profile: SessionUser; cookie: string; onSignOut: () => void; onAsk: () => void; onTools: () => void; onThemes: () => void; onNotifications: () => void; onAvatar: () => void; onMemory: () => void; onConnectedApps: () => void; onLiving: () => void; onAgent: () => void }) {
+function You({ profile, cookie, onSignOut, onAsk, onTools, onThemes, onNotifications, onAvatar, onMemory, onConnectedApps, onLiving, onAgent, onQuests }: { profile: SessionUser; cookie: string; onSignOut: () => void; onAsk: () => void; onTools: () => void; onThemes: () => void; onNotifications: () => void; onAvatar: () => void; onMemory: () => void; onConnectedApps: () => void; onLiving: () => void; onAgent: () => void; onQuests: () => void }) {
   const colors = useColors();
   const [busy, setBusy] = useState(false);
   async function signOut() {
@@ -1031,6 +1043,7 @@ function You({ profile, cookie, onSignOut, onAsk, onTools, onThemes, onNotificat
       <ChromeThemeRow cookie={cookie} />
       <Pressable style={styles.settingRow} onPress={onThemes}><View style={[styles.settingIcon,{backgroundColor:C.lilac}]}><Ionicons name="color-palette-outline" size={18} color={C.purple} /></View><View style={{flex:1}}><Text style={[styles.settingTitle, colors.bg === "#070914" && { color: colors.ink }]}>Themes</Text><Text style={[styles.settingMeta, colors.bg === "#070914" && { color: colors.muted }]}>Generate a palette and wallpaper</Text></View><Ionicons name="chevron-forward" size={17} color={C.faint} /></Pressable>
       <Pressable style={styles.settingRow} onPress={onNotifications}><View style={[styles.settingIcon,{backgroundColor:C.greenWash}]}><Ionicons name="notifications-outline" size={18} color={C.green} /></View><View style={{flex:1}}><Text style={[styles.settingTitle, colors.bg === "#070914" && { color: colors.ink }]}>Notifications</Text><Text style={[styles.settingMeta, colors.bg === "#070914" && { color: colors.muted }]}>Alerts without message text</Text></View><Ionicons name="chevron-forward" size={17} color={C.faint} /></Pressable>
+      <QuestsRow onPress={onQuests} />
       <AppLockRow />
       <SoundsRow />
       <Pressable style={styles.settingRow} onPress={onTools}><View style={[styles.settingIcon,{backgroundColor:C.amberWash}]}><Ionicons name="link-outline" size={18} color={C.amber} /></View><View style={{flex:1}}><Text style={[styles.settingTitle, colors.bg === "#070914" && { color: colors.ink }]}>Connected tools</Text><Text style={[styles.settingMeta, colors.bg === "#070914" && { color: colors.muted }]}>Calendar, email, work apps</Text></View><Ionicons name="chevron-forward" size={17} color={C.faint} /></Pressable>
@@ -1039,6 +1052,16 @@ function You({ profile, cookie, onSignOut, onAsk, onTools, onThemes, onNotificat
       <Text style={styles.versionText}>Sophia Mobile · Connected to Sophia securely</Text>
     </FadeIn>
   </ScrollPage>;
+}
+
+function QuestsRow({ onPress }: { onPress: () => void }) {
+  const colors = useColors();
+  const progress = questProgress(useQuests());
+  return <Pressable accessibilityRole="button" accessibilityLabel={"Tutorial and quests, " + progress.done + " of " + progress.total + " done"} style={styles.settingRow} onPress={onPress}>
+    <ProgressRing ratio={progress.ratio} size={36} stroke={4} />
+    <View style={{flex:1}}><Text style={[styles.settingTitle, colors.bg === "#070914" && { color: colors.ink }]}>Tutorial & quests</Text><Text style={[styles.settingMeta, colors.bg === "#070914" && { color: colors.muted }]}>{progress.complete ? "All done. Replay any time" : progress.done + " of " + progress.total + " done. Skip or replay any time"}</Text></View>
+    <Ionicons name="chevron-forward" size={17} color={C.faint} />
+  </Pressable>;
 }
 
 function SoundsRow() {

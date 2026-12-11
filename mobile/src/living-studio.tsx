@@ -14,6 +14,7 @@ import { MiniAppCard } from "./mini-app-card";
 import { PressableScale } from "./motion";
 import { playUi } from "./sounds";
 import { useColors } from "./theme";
+import { markQuest } from "./quest-store";
 import { useMobileTheme } from "./theme-provider";
 
 type Kind = "auto" | "screen" | "miniapp" | "theme";
@@ -83,6 +84,7 @@ export function LivingStudio({ cookie, onNavigate, onOpenConversation }: { cooki
         if (!theme) throw new Error("Sophia's theme did not pass the safety checks.");
         themes.setPreview(theme);
         setResult({ kind: "theme", theme, prompt: request, notice: response.notice });
+        markQuest("theme");
       }
       playUi("open");
     } catch (cause) {

@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from "react";
+import { markQuest } from "./quest-store";
 import { Pressable, Text, TextInput, View } from "react-native";
 import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
 import { ApiError, api } from "./api";
@@ -63,6 +64,7 @@ export function ThemeStudio({ cookie }: { cookie: string }) {
       setDraft(theme);
       themes.setPreview(theme);
       setSource(result.source);
+      markQuest("theme");
       const detail = result.notice ? NOTICES[result.notice] : "";
       setNotice(detail || (result.adjustments.length ? "Some colors were adjusted for contrast." : "Preview is live across Sophia. Save it to keep it on your other devices."));
     } catch (cause) {

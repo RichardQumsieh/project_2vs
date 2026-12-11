@@ -76,6 +76,7 @@ import { registerThread, type ThreadSendStatus } from "./thread-bridge";
 import { buildThreadRows, type ThreadRow } from "./thread-rows";
 import { withAlpha } from "./color";
 import { useColors, useThemedStyles, type Palette } from "./theme";
+import { markQuest } from "./quest-store";
 import { ActionButton, Input, Notice } from "./ui";
 
 type Props = {
@@ -553,6 +554,7 @@ export function NativeThread({ conversation, cookie, embedded = false }: Props) 
       autoScroll.current = true;
       listRef.current?.scrollToOffset({ offset: 0, animated: true });
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => undefined);
+      markQuest("message");
       setReplyIds([]);
       setSelectingReplies(false);
       return status;

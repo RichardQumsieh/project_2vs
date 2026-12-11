@@ -13,6 +13,7 @@ import { listThreads, loadPersona, loadTrust, removeThread, savePersona, subscri
 import { RoomsList } from "./room-ui";
 import { TimeField } from "./date-time-picker";
 import { useColors } from "./theme";
+import { markQuest } from "./quest-store";
 
 const NEON = "#67E8F9";
 const DAYS = ["S", "M", "T", "W", "T", "F", "S"];
@@ -59,6 +60,7 @@ export function AgentPersonaScreen({ onOpenNegotiations, onOpenKnowledge }: { on
     const clean = await savePersona(nativeLivingKv, validatePersona({ ...persona, hours, spendLimit }));
     setPersona(clean);
     setSaved(true);
+    markQuest("agent");
   };
 
   const card = (children: React.ReactNode, key: string) => <Animated.View key={key} entering={FadeInDown.duration(220)} style={[styles.card, { borderColor: colors.line, backgroundColor: colors.scheme === "dark" ? "#0B1022" : colors.paper }]}>{children}</Animated.View>;
