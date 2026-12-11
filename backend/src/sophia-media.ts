@@ -10,6 +10,7 @@
 import { mkdir, readFile, rm, writeFile, readdir, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { meterUsage } from "./usage-meter.js";
 import { redact } from "./sophia-errors.js";
 
 export type MediaKind = "image" | "video";
@@ -151,6 +152,7 @@ export class XaiMediaProvider implements MediaProvider {
   }
 
   async generateImage(input: { prompt: string; aspectRatio?: AspectRatio; user?: string }): Promise<ImageResult> {
+    meterUsage({ feature: "ai:image", kind: "media" });
     const payload = await this.call("/images/generations", {
       method: "POST",
       body: {

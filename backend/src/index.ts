@@ -48,6 +48,8 @@ import { themeRoutes } from "./routes/themes.js";
 import { livingRoutes } from "./routes/living.js";
 import { studioRoutes } from "./routes/studio.js";
 import { dealRoomRoutes } from "./routes/deal-rooms.js";
+import { meterUsage, usageContext, type UsageContext } from "./usage-meter.js";
+import { usageRoutes } from "./routes/usage.js";
 import { notificationRoutes } from "./routes/notifications.js";
 
 const app = Fastify({
@@ -185,7 +187,27 @@ if (process.env.NODE_ENV === "production" && trustProxy === false) {
   );
 }
 
+// Usage metering context: getSession() stamps the user; model calls, searches and uploads add to it.
+app.addHook("onRequest", (request, _reply, done) => {
+  const context: UsageContext = {};
+  (request as unknown as { usageContext?: UsageContext }).usageContext = context;
+  usageContext.run(context, done);
+});
+app.addHook("onResponse", (request, reply, done) => {
+  try {
+    if (request.method === "POST" && request.routeOptions.url === "/conversations/:id/messages" && reply.statusCode < 300) {
+      const userId = (request as unknown as { usageContext?: UsageContext }).usageContext?.userId;
+      // Metadata only: one message sent. Content is end-to-end encrypted and never read.
+      if (userId) meterUsage({ feature: "message:sent", kind: "message", userId });
+    }
+  } catch {
+    // Metering never affects requests.
+  }
+  done();
+});
+
 await app.register(authRoutes);
+await app.register(usageRoutes);
 await app.register(avatarRoutes);
 await app.register(deviceRoutes);
 await app.register(conversationRoutes);

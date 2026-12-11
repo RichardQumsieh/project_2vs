@@ -12,6 +12,7 @@
  * - Pure parsing is exported for tests; network calls take an injectable fetch.
  */
 
+import { meterUsage } from "./usage-meter.js";
 import { htmlToPlainText } from "./integrations/plain-text.js";
 
 export type SearchKind = "web" | "news" | "x";
@@ -314,6 +315,7 @@ async function timedFetch(fetchImpl: FetchLike, url: string, init: RequestInit, 
 
 export async function xaiSearch(kind: SearchKind, input: XSearchInput & Partial<WebSearchInput>, config: SearchConfig): Promise<SearchResult> {
   if (!xaiSearchSupported(config)) throw new SearchError("search_unconfigured", "xAI search isn't configured on this server.");
+  meterUsage({ feature: "search:" + kind, kind: "search" });
   const now = config.now?.() ?? new Date();
   const body = buildXaiSearchRequest(kind, input, config.xai!.model || "grok-4.7", now);
   const response = await timedFetch(config.fetch ?? fetch, responsesUrl(config.xai!.baseUrl!), {
@@ -376,6 +378,7 @@ export function parseBraveResults(kind: "web" | "news", payload: unknown, now: D
 export async function braveSearch(input: WebSearchInput, config: SearchConfig): Promise<SearchResult> {
   if (!config.braveKey) throw new SearchError("search_unconfigured", "Web search isn't configured on this server (set BRAVE_SEARCH_API_KEY).");
   const kind = input.news ? "news" : "web";
+  meterUsage({ feature: "search:" + kind, kind: "search" });
   const url = new URL(`https://api.search.brave.com/res/v1/${kind === "news" ? "news" : "web"}/search`);
   url.searchParams.set("q", input.query.slice(0, 380));
   url.searchParams.set("count", String(Math.max(1, Math.min(MAX_ITEMS, input.max ?? 6))));

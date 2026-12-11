@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import { prisma } from "./db.js";
 import { env } from "./env.js";
 import { authCookieOptions } from "./security-config.js";
+import { setUsageUser } from "./usage-meter.js";
 import {
   SESSION_JWT_EXPIRATION,
   SESSION_LIFETIME_MS,
@@ -148,6 +149,7 @@ export async function getSession(request: FastifyRequest) {
     return null;
   }
 
+  setUsageUser(claims.sub);
   return {
     ...claims,
     expiresAt: session.expiresAt,

@@ -129,6 +129,7 @@ model User {
   updatedAt DateTime @updatedAt
 
   devices              Device[]
+  usageDaily           UsageDaily[]
   memberships          ConversationMember[]
   authSessions         AuthSession[]
   trustedBrowsers      TrustedBrowser[]
@@ -1060,4 +1061,26 @@ model DesignPartnerRequest {
   createdAt DateTime @default(now())
 
   @@index([email, createdAt])
+}
+
+/// Per-user consumption, bucketed by UTC day and feature (informational, before billing).
+/// Metadata only: counts, tokens and byte sizes, never message content.
+model UsageDaily {
+  id             String   @id @default(uuid())
+  userId         String
+  day            String
+  feature        String
+  kind           String
+  calls          Int      @default(0)
+  inputTokens    Int      @default(0)
+  outputTokens   Int      @default(0)
+  estimatedCalls Int      @default(0)
+  bytes          BigInt   @default(0)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, day, feature])
+  @@index([day])
 }
