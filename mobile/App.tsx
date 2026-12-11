@@ -24,6 +24,7 @@ import {
   Text,
   TextInput,
   View,
+  useWindowDimensions,
 } from "react-native";
 import { WebView } from "react-native-webview";
 import { KeyboardAvoidingView, KeyboardAwareScrollView, KeyboardProvider } from "react-native-keyboard-controller";
@@ -75,7 +76,8 @@ import { SophiaMemoryScreen } from "./src/sophia-memory-screen";
 import { ConnectedAppsScreen } from "./src/connected-apps-screen";
 import { LoadingExperience } from "./src/loading-experience";
 import { LivingStudio } from "./src/living-studio";
-import { requestChatInfo } from "./src/chat-info-bridge";
+import { requestChatInfo, type InfoTabRequest } from "./src/chat-info-bridge";
+import { headerActions, menuItems, type MenuItem } from "./src/chat-header-model";
 import { AgentPersonaScreen, NegotiationsScreen } from "./src/agent-screens";
 import { KnowledgeScreen } from "./src/knowledge-screen";
 import type { NavTarget } from "../frontend/lib/living/ui-spec";
@@ -475,15 +477,79 @@ const token = currentPushToken();
 
 function ChatHeader({ conversation, onBack }: { conversation: Conversation; onBack: () => void }) {
   const colors = useColors();
+  const calls = useCallControls();
+  const { width } = useWindowDimensions();
+  const [menu, setMenu] = useState(false);
   const name = conversationName(conversation);
+  const group = conversation.type === "GROUP";
+  const inline = headerActions(width);
+  const openInfo = (tab: InfoTabRequest) => { requestChatInfo(conversation.id, tab); };
+  const run = (item: MenuItem) => {
+    setMenu(false);
+    if (item === "video") void calls.startCall(conversation, "video");
+    else if (item === "info") openInfo("board");
+    else if (item === "media") openInfo("media");
+    else if (item === "members") openInfo("members");
+    else if (item === "delete") confirmDeleteChat(conversation, onBack);
+  };
   return <View style={[styles.chatHeader, { borderBottomColor: colors.line }]}>
-    <PressableScale accessibilityRole="button" accessibilityLabel="Go back" haptic pressedScale={0.88} hitSlop={8} onPress={onBack} style={styles.chatBack}>
+    <PressableScale accessibilityRole="button" accessibilityLabel="Go back" haptic pressedScale={0.88} hitSlop={4} onPress={onBack} style={styles.chatBack}>
       <Ionicons name="chevron-back" size={22} color={colors.ink} />
     </PressableScale>
-    {conversation.type === "GROUP" ? <Avatar title={name} group size={34} /> : <PersonBadge person={conversation.peer} title={name} size={34} />}
-    <Text numberOfLines={1} style={[styles.chatHeaderTitle, { color: colors.ink }]}>{name}</Text>
-    <ChatHeaderActions conversation={conversation} onDeleted={onBack} />
+    <Pressable accessibilityRole="button" accessibilityLabel={name + ", chat info"} onPress={() => openInfo("board")} style={styles.chatIdentity}>
+      {group ? <Avatar title={name} group size={34} /> : <PersonBadge person={conversation.peer} title={name} size={34} />}
+      <View style={styles.chatIdentityText}>
+        <Text numberOfLines={1} ellipsizeMode="tail" style={[styles.chatHeaderTitle, { color: colors.ink }]}>{name}</Text>
+        <View style={styles.chatSubtitle}>
+          <Ionicons name="shield-checkmark" size={11} color={C.green} />
+          <Text numberOfLines={1} style={[styles.chatSubtitleText, { color: colors.muted }]}>{t("private")}</Text>
+        </View>
+      </View>
+    </Pressable>
+    <View style={styles.headerActions}>
+      {inline.includes("info") && <Pressable accessibilityRole="button" accessibilityLabel="Chat info" onPress={() => openInfo("board")} style={styles.headerIcon}>
+        <Ionicons name="information-circle-outline" size={21} color={colors.purple} />
+      </Pressable>}
+      {inline.includes("audio") && <Pressable accessibilityRole="button" accessibilityLabel={t("voiceCall")} onPress={() => void calls.startCall(conversation, "audio")} style={styles.headerIcon}>
+        <Ionicons name="call-outline" size={20} color={colors.purple} />
+      </Pressable>}
+      {inline.includes("video") && <Pressable accessibilityRole="button" accessibilityLabel={t("videoCall")} onPress={() => void calls.startCall(conversation, "video")} style={styles.headerIcon}>
+        <Ionicons name="videocam-outline" size={20} color={colors.purple} />
+      </Pressable>}
+      <Pressable accessibilityRole="button" accessibilityLabel="More chat options" onPress={() => setMenu(true)} style={styles.headerIcon}>
+        <Ionicons name="ellipsis-horizontal" size={20} color={colors.purple} />
+      </Pressable>
+    </View>
+    <ChatHeaderMenu visible={menu} items={menuItems(width, group)} group={group} onClose={() => setMenu(false)} onPick={run} />
   </View>;
+}
+
+const MENU_COPY: Record<MenuItem, { label: string; icon: keyof typeof Ionicons.glyphMap }> = {
+  video: { label: "Video call", icon: "videocam-outline" },
+  info: { label: "Chat info", icon: "information-circle-outline" },
+  media: { label: "Shared media", icon: "images-outline" },
+  members: { label: "Members", icon: "people-outline" },
+  delete: { label: "Delete chat", icon: "trash-outline" },
+};
+
+/** The "⋯" menu: a small card under the header's right edge; tapping outside closes it. */
+function ChatHeaderMenu({ visible, items, group, onClose, onPick }: { visible: boolean; items: MenuItem[]; group: boolean; onClose: () => void; onPick: (item: MenuItem) => void }) {
+  const colors = useColors();
+  const insets = useSafeAreaInsets();
+  return <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose} statusBarTranslucent>
+    <Pressable accessibilityLabel="Close menu" style={StyleSheet.absoluteFill} onPress={onClose} />
+    <View style={[styles.chatMenu, { top: insets.top + 54, backgroundColor: colors.paper, borderColor: colors.line }]}>
+      {items.map((item) => {
+        const copy = MENU_COPY[item];
+        const danger = item === "delete";
+        const label = danger && group ? "Delete or leave group" : copy.label;
+        return <Pressable key={item} accessibilityRole="menuitem" accessibilityLabel={label} onPress={() => onPick(item)} style={({ pressed }) => [styles.chatMenuItem, danger && { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.line }, pressed && { opacity: 0.6 }]}>
+          <Ionicons name={copy.icon} size={19} color={danger ? "#FB7185" : colors.purple} />
+          <Text numberOfLines={1} style={[styles.chatMenuText, { color: danger ? "#FB7185" : colors.ink }]}>{label}</Text>
+        </Pressable>;
+      })}
+    </View>
+  </Modal>;
 }
 
 function OfflineStart({ onRetry }: { onRetry: () => void }) {
@@ -502,25 +568,6 @@ function Startup() {
   return <><StatusBar barStyle="light-content" /><LoadingExperience /></>;
 }
 
-function ChatHeaderActions({ conversation, onDeleted }: { conversation: Conversation; onDeleted: () => void }) {
-  const calls = useCallControls();
-  const colors = useColors();
-  return <View style={styles.headerActions}>
-    <Pressable accessibilityRole="button" accessibilityLabel="Chat info" onPress={() => { requestChatInfo(conversation.id, "board"); }} style={styles.headerIcon}>
-      <Ionicons name="information-circle-outline" size={21} color={colors.purple} />
-    </Pressable>
-    <Pressable accessibilityRole="button" accessibilityLabel={t("voiceCall")} onPress={() => void calls.startCall(conversation, "audio")} style={styles.headerIcon}>
-      <Ionicons name="call-outline" size={20} color={colors.purple} />
-    </Pressable>
-    <Pressable accessibilityRole="button" accessibilityLabel={t("videoCall")} onPress={() => void calls.startCall(conversation, "video")} style={styles.headerIcon}>
-      <Ionicons name="videocam-outline" size={20} color={colors.purple} />
-    </Pressable>
-    <Pressable accessibilityRole="button" accessibilityLabel="Delete chat" onPress={() => confirmDeleteChat(conversation, onDeleted)} style={styles.headerIcon}>
-      <Ionicons name="trash-outline" size={19} color="#FB7185" />
-    </Pressable>
-    <View style={styles.securePill}><Ionicons name="shield-checkmark" size={13} color={C.green} /><Text style={styles.securePillText}>{t("private")}</Text></View>
-  </View>;
-}
 
 function Brand({ large = false }: { large?: boolean }) {
   const colors = useColors();
@@ -1134,7 +1181,7 @@ const styles = StyleSheet.create({
   avatarRoomHeader: { height: 350, minHeight: 350, alignItems: "center", paddingHorizontal: 20 },
   brandRow: { flexDirection: "row", alignItems: "center", gap: 12 }, brandMark: { width: 30, height: 30, borderRadius: 11, backgroundColor: C.purple, alignItems: "center", justifyContent: "center" }, brandLetter: { color: "white", fontFamily: "Georgia", fontStyle: "italic", fontSize: 22, marginTop: -2 }, brandLarge: { color: C.ink, fontFamily: "Georgia", fontSize: 25, letterSpacing: -0.6 }, headerWordmark: { color: C.ink, fontFamily: "Georgia", fontSize: 20, letterSpacing: -0.5, marginLeft: 1, marginRight: "auto" }, profileImage: { width: 36, height: 36, borderRadius: 13 }, subpageTitle: { color: C.ink, fontSize: 15, fontWeight: "700", flex: 1, textAlign: "center" },
   securePill: { flexDirection: "row", alignItems: "center", gap: 4, backgroundColor: C.greenWash, paddingHorizontal: 9, minHeight: 32, borderRadius: 20 }, securePillText: { color: C.green, fontSize: 10, fontWeight: "700" },
-  headerActions: { flexDirection: "row", alignItems: "center", gap: 2 },
+  headerActions: { flexDirection: "row", alignItems: "center", gap: 0 },
   headerIcon: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
   skeletonAvatar: { width: 52, height: 52, borderRadius: 18 },
   skeletonLine: { height: 10, borderRadius: 6 },
@@ -1153,8 +1200,15 @@ const styles = StyleSheet.create({
   workspaceDetailCard: { marginTop: 12, gap: 14 }, workspaceDetailHeading: { flexDirection: "row", alignItems: "center", gap: 12 }, workspaceDetailName: { color: C.ink, fontFamily: "Georgia", fontSize: 23, marginTop: 5 }, workspaceSectionHead: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingTop: 4 }, workspaceSectionTitle: { color: C.ink, fontSize: 13, fontWeight: "700" }, workspaceHelp: { color: C.muted, fontSize: 11, lineHeight: 16, marginTop: -8 }, workspaceAddMembers: { gap: 10, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: C.line, paddingTop: 13 }, workspaceAddMemberRow: { minHeight: 50, flexDirection: "row", alignItems: "center", gap: 9 }, workspaceMemberNotice: { color: C.green, fontSize: 11, lineHeight: 16 }, workspaceMemberRow: { minHeight: 56, flexDirection: "row", alignItems: "center", gap: 8, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: C.line, paddingVertical: 7 }, workspaceMemberSelect: { flex: 1, minHeight: 45, flexDirection: "row", alignItems: "center", gap: 9 }, workspaceMemberName: { color: C.ink, fontSize: 12, fontWeight: "600" }, workspaceMessageButton: { minHeight: 38, paddingHorizontal: 10, borderRadius: 12, backgroundColor: C.lilac, flexDirection: "row", alignItems: "center", gap: 5 }, workspaceMessageLabel: { color: C.purple, fontSize: 10, fontWeight: "700" }, workspaceGroupComposer: { gap: 11, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: C.line, paddingTop: 13 }, workspaceInviteNotice: { backgroundColor: C.amberWash, borderRadius: 14, padding: 12, gap: 7 }, workspaceInviteTitle: { color: "#805820", fontSize: 12, fontWeight: "700" }, workspaceInviteLink: { color: C.ink, fontSize: 11, lineHeight: 17 }, workspaceInviteHint: { color: "#805820", fontSize: 10, lineHeight: 15 }, workspaceInvites: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: C.line, paddingTop: 13, gap: 10 }, workspaceInviteRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }, revokeInviteLabel: { color: C.red, fontSize: 11, fontWeight: "700", padding: 6 },
   profileCard: { flexDirection: "row", alignItems: "center", gap: 14, marginBottom: 26 }, profileName: { color: C.ink, fontSize: 15, fontWeight: "700" }, profileHandle: { color: C.muted, fontSize: 11, marginTop: 4 }, verifiedMark: { width: 31, height: 31, borderRadius: 12, backgroundColor: C.greenWash, alignItems: "center", justifyContent: "center" }, settingRow: { minHeight: 72, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: C.line, flexDirection: "row", alignItems: "center", gap: 12 }, settingIcon: { width: 39, height: 39, borderRadius: 13, alignItems: "center", justifyContent: "center" }, settingTitle: { color: C.ink, fontSize: 13, fontWeight: "700" }, settingMeta: { color: C.muted, fontSize: 10, marginTop: 4 }, deviceInfo: { marginTop: 18, flexDirection: "row", alignItems: "flex-start", gap: 10, backgroundColor: "#F0EFF1" }, deviceInfoText: { color: C.muted, fontSize: 11, lineHeight: 16, flex: 1 }, versionText: { textAlign: "center", color: C.faint, fontSize: 10, paddingVertical: 15 }, hidden: { display: "none" },
   assistantHero: { alignItems: "center", paddingTop: 8, paddingBottom: 17 }, assistantOrb: { width: 53, height: 53, borderRadius: 19, backgroundColor: C.lilac, alignItems: "center", justifyContent: "center", marginBottom: 18 }, assistantTitle: { color: C.ink, fontFamily: "Georgia", fontSize: 29, textAlign: "center", marginTop: 9 }, assistantIntro: { color: C.muted, fontSize: 13, lineHeight: 19, maxWidth: 290, textAlign: "center", marginTop: 8 }, cloudNotice: { backgroundColor: C.lilac, borderRadius: 15, padding: 13, flexDirection: "row", alignItems: "flex-start", gap: 9, marginBottom: 13 }, cloudNoticeText: { color: C.purple, flex: 1, fontSize: 10, lineHeight: 15 }, askForm: { padding: 14 }, promptInput: { minHeight: 122, lineHeight: 21, paddingTop: 12 }, askFormBottom: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginTop: 10 }, charCount: { color: C.faint, fontSize: 10 }, replyCard: { marginTop: 13 }, replyTitleRow: { flexDirection: "row", alignItems: "center", gap: 8 }, replyIcon: { width: 25, height: 25, borderRadius: 9, backgroundColor: C.lilac, alignItems: "center", justifyContent: "center" }, replyTitle: { color: C.ink, fontSize: 12, fontWeight: "700" }, replyText: { color: C.ink, fontSize: 13, lineHeight: 21, marginTop: 13 }, consentCard: { gap: 15 }, consentHeader: { flexDirection: "row", alignItems: "center", gap: 10 }, consentIcon: { width: 35, height: 35, borderRadius: 12, backgroundColor: C.lilac, alignItems: "center", justifyContent: "center" }, consentTitle: { color: C.ink, fontSize: 14, fontWeight: "700", flex: 1 }, consentCopy: { color: C.muted, fontSize: 12, lineHeight: 19 }, purposeBox: { padding: 13, borderRadius: 14, backgroundColor: "#F2F0F3", gap: 8 }, purposeText: { color: C.ink, fontSize: 11, lineHeight: 17 }, consentCheckRow: { flexDirection: "row", alignItems: "center", gap: 10, paddingVertical: 4 }, consentCheck: { width: 22, height: 22, borderRadius: 7, borderWidth: 1.5, borderColor: C.lilac2, alignItems: "center", justifyContent: "center" }, consentCheckOn: { backgroundColor: C.purple, borderColor: C.purple }, consentCheckText: { flex: 1, color: C.ink, fontSize: 11, lineHeight: 16 }, consentFoot: { textAlign: "center", color: C.faint, fontSize: 10 }, localNote: { marginTop: 13, flexDirection: "row", alignItems: "flex-start", gap: 10, backgroundColor: C.greenWash }, localNoteTitle: { color: C.green, fontSize: 11, fontWeight: "700" }, localNoteCopy: { color: C.green, fontSize: 10, lineHeight: 15, marginTop: 4 },
-  chatHeader: { minHeight: 58, flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 12, borderBottomWidth: StyleSheet.hairlineWidth },
-  chatBack: { width: 40, height: 40, borderRadius: 20, alignItems: "center", justifyContent: "center" },
-  chatHeaderTitle: { flex: 1, fontSize: 16, fontWeight: "700" },
+  chatHeader: { minHeight: 58, flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: 8, borderBottomWidth: StyleSheet.hairlineWidth },
+  chatBack: { width: 44, height: 44, borderRadius: 22, alignItems: "center", justifyContent: "center" },
+  chatIdentity: { flex: 1, minWidth: 0, minHeight: 44, flexDirection: "row", alignItems: "center", gap: 8 },
+  chatIdentityText: { flex: 1, minWidth: 0 },
+  chatHeaderTitle: { fontSize: 16, fontWeight: "700" },
+  chatSubtitle: { flexDirection: "row", alignItems: "center", gap: 3, marginTop: 1 },
+  chatSubtitleText: { fontSize: 11, fontWeight: "600" },
+  chatMenu: { position: "absolute", right: 10, minWidth: 210, maxWidth: 280, borderRadius: 16, borderWidth: StyleSheet.hairlineWidth, paddingVertical: 4, elevation: 8, shadowColor: "#000", shadowOpacity: 0.18, shadowRadius: 14, shadowOffset: { width: 0, height: 6 } },
+  chatMenuItem: { minHeight: 48, flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: 16 },
+  chatMenuText: { flex: 1, fontSize: 15, fontWeight: "600" },
   chatRoot: { flex: 1, backgroundColor: "white" }, chatNotice: { minHeight: 36, backgroundColor: C.greenWash, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 7, paddingHorizontal: 12 }, chatNoticeText: { color: C.green, fontSize: 10, fontWeight: "600" }, webview: { flex: 1, backgroundColor: "white" }, chatLoading: { ...StyleSheet.absoluteFill, top: 36, alignItems: "center", justifyContent: "center", backgroundColor: "white" }, chatLoadingText: { color: C.muted, fontSize: 12, marginTop: 12 }, chatError: { ...StyleSheet.absoluteFill, top: 36, backgroundColor: C.bg, alignItems: "center", justifyContent: "center", gap: 15, padding: 26 },
 });
