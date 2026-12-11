@@ -374,6 +374,17 @@ function livingPreview(plaintext: string): string | null {
       return "Mini-app";
     }
   }
+  if (plaintext.startsWith("PM1ROOM:")) {
+    try {
+      const value = JSON.parse(plaintext.slice(8)) as { kind?: unknown; agentName?: unknown; open?: { goal?: unknown }; findings?: unknown[] };
+      const who = typeof value.agentName === "string" ? value.agentName.slice(0, 40) : "An agent";
+      if (value.kind === "open" && typeof value.open?.goal === "string") return "🔎 Deal room: " + value.open.goal.slice(0, 100);
+      if (value.kind === "findings" && Array.isArray(value.findings)) return "🔎 Deal room: " + who + " added " + value.findings.length + " finding" + (value.findings.length === 1 ? "" : "s");
+      return "🔎 Deal room update from " + who;
+    } catch {
+      return "🔎 Deal room";
+    }
+  }
   if (plaintext.startsWith("PM1NEG:")) {
     try {
       const value = JSON.parse(plaintext.slice(7)) as { summary?: unknown };
