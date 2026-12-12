@@ -48,6 +48,7 @@ import { themeRoutes } from "./routes/themes.js";
 import { livingRoutes } from "./routes/living.js";
 import { studioRoutes } from "./routes/studio.js";
 import { dealRoomRoutes } from "./routes/deal-rooms.js";
+import { groupPlanRoutes } from "./routes/group-plans.js";
 import { meterUsage, usageContext, type UsageContext } from "./usage-meter.js";
 import { usageRoutes } from "./routes/usage.js";
 import { appReleaseRoutes } from "./routes/app-release.js";
@@ -242,6 +243,7 @@ await app.register(themeRoutes);
 await app.register(livingRoutes);
 await app.register(studioRoutes);
 await app.register(dealRoomRoutes);
+await app.register(groupPlanRoutes);
 await app.register(notificationRoutes);
 startDailyBriefScheduler((fields) => {
   app.log.info(fields, "daily brief scheduler");

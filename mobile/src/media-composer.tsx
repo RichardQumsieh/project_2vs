@@ -13,6 +13,7 @@ import { SketchComposer } from "./sketch-composer";
 import { nativeMiniAppPlaintext } from "./mini-app-transfer-native";
 import { NewDealSheet } from "./negotiation-bubble";
 import { NewRoomSheet } from "./room-ui";
+import { NewGroupPlanSheet } from "./group-plan-ui";
 import * as VideoThumbnails from "expo-video-thumbnails";
 import React, { useEffect, useMemo, useState } from "react";
 import {
@@ -113,6 +114,7 @@ export function NativeMediaComposer({
   const [sketchOpen, setSketchOpen] = useState(false);
   const [dealOpen, setDealOpen] = useState(false);
   const [roomOpen, setRoomOpen] = useState(false);
+  const [planOpen, setPlanOpen] = useState(false);
   const [emojiOpen, setEmojiOpen] = useState(false);
   const [photos, setPhotos] = useState<NativeMediaAsset[]>([]);
   const [video, setVideo] = useState<NativeMediaAsset | null>(null);
@@ -613,10 +615,12 @@ export function NativeMediaComposer({
           { icon: "cube", label: "Mini-app", color: "#0E7490", onPress: () => { setMenuOpen(false); setAppPickerOpen(true); } },
           { icon: "git-compare", label: "Agent deal", color: "#155E75", onPress: () => { setMenuOpen(false); setDealOpen(true); } },
           { icon: "search", label: "Deal room", color: "#0F766E", onPress: () => { setMenuOpen(false); setRoomOpen(true); } },
+          { icon: "people", label: "Group plan", color: "#6D28D9", onPress: () => { setMenuOpen(false); setPlanOpen(true); } },
         ]}
       />
 
       <NewRoomSheet open={roomOpen} conversationId={conversationId} onClose={() => setRoomOpen(false)} />
+      <NewGroupPlanSheet open={planOpen} conversationId={conversationId} onClose={() => setPlanOpen(false)} />
       <NewDealSheet open={dealOpen} conversationId={conversationId} onClose={() => setDealOpen(false)} />
       <StudioAppPicker open={studioPickerOpen} conversationId={conversationId} onClose={() => setStudioPickerOpen(false)} onSend={(plaintext) => { void onSendPlaintext(plaintext); }} />
       <SketchComposer open={sketchOpen} conversationId={conversationId} onClose={() => setSketchOpen(false)} onSend={onSendPlaintext} />
