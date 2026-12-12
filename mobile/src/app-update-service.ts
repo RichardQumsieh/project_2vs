@@ -11,6 +11,7 @@ import {
 
 const DISMISSED_KEY = "sophia_update_dismissed";
 const NOTIFIED_KEY = "sophia_update_notified";
+const BANNER_HIDDEN_KEY = "sophia_update_banner_hidden";
 const UPDATE_CHANNEL = "app-updates";
 
 export type UpdateState = {
@@ -19,6 +20,8 @@ export type UpdateState = {
   status: UpdateStatus;
   /** The user tapped "Later" for this published version. */
   dismissed: boolean;
+  /** The user closed the reminder banner for this published version. */
+  bannerHidden: boolean;
   checking: boolean;
   checkedAt: number | null;
   error: string | null;
@@ -31,7 +34,7 @@ export function installedApp(): InstalledApp {
   return { version, build };
 }
 
-let state: UpdateState = { installed: installedApp(), latest: null, status: "current", dismissed: false, checking: false, checkedAt: null, error: null };
+let state: UpdateState = { installed: installedApp(), latest: null, status: "current", dismissed: false, bannerHidden: false, checking: false, checkedAt: null, error: null };
 const listeners = new Set<(next: UpdateState) => void>();
 let sheetRequested = false;
 const sheetListeners = new Set<() => void>();
@@ -70,6 +73,13 @@ async function readKey(key: string) {
 }
 async function writeKey(key: string, value: string) {
   try { await SecureStore.setItemAsync(key, value); } catch { /* best effort */ }
+}
+
+/** Close the reminder banner; remembered per published version. */
+export async function hideUpdateBanner() {
+  if (!state.latest) return;
+  await writeKey(BANNER_HIDDEN_KEY, releaseKey(state.latest));
+  setState({ bannerHidden: true });
 }
 
 export async function dismissUpdate() {
@@ -133,7 +143,8 @@ export function checkForUpdate(reason: "launch" | "foreground" | "interval" | "m
       const installed = installedApp();
       const status = updateStatus(latest, installed);
       const dismissed = status === "available" && (await readKey(DISMISSED_KEY)) === releaseKey(latest);
-      setState({ installed, latest, status, dismissed, checking: false, checkedAt: Date.now(), error: null });
+      const bannerHidden = status === "available" && (await readKey(BANNER_HIDDEN_KEY)) === releaseKey(latest);
+      setState({ installed, latest, status, dismissed, bannerHidden, checking: false, checkedAt: Date.now(), error: null });
       if (status !== "current") void notifyIfBackgrounded(latest);
       return state;
     } catch {

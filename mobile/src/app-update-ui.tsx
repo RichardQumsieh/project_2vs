@@ -4,7 +4,7 @@ import { ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, Text, View
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { installedLabel, releaseKey } from "./app-update";
 import {
-  checkForUpdate, consumeSheetRequest, dismissUpdate, getUpdateState, openDownload, requestUpdateSheet,
+  checkForUpdate, consumeSheetRequest, hideUpdateBanner, dismissUpdate, getUpdateState, openDownload, requestUpdateSheet,
   startUpdateChecks, subscribeUpdateSheet, subscribeUpdates, type UpdateState,
 } from "./app-update-service";
 import { useColors } from "./theme";
@@ -59,11 +59,14 @@ export function UpdateNoticeHost() {
   }
 
   return <>
-    {state.status === "available" && latest && state.dismissed && !sheetOpen ? <View pointerEvents="box-none" style={[s.bannerWrap, { top: insets.top + 58 }]}>
+    {state.status === "available" && latest && state.dismissed && !state.bannerHidden && !sheetOpen ? <View pointerEvents="box-none" style={[s.bannerWrap, { top: insets.top + 58 }]}>
       <Pressable accessibilityRole="button" accessibilityLabel={"Sophia " + latest.version + " is available. See what's new"} onPress={requestUpdateSheet} style={[s.banner, { backgroundColor: dark ? colors.paper : "#FFFEFC", borderColor: colors.line }]}>
         <Ionicons name="sparkles" size={16} color={colors.purple} />
         <Text numberOfLines={1} style={[s.bannerText, { color: colors.ink }]}>Sophia {latest.version} is available</Text>
         <Text style={[s.bannerAction, { color: colors.purple }]}>What's new</Text>
+        <Pressable accessibilityRole="button" accessibilityLabel="Dismiss update reminder" hitSlop={10} onPress={() => void hideUpdateBanner()} style={{ paddingLeft: 4 }}>
+          <Ionicons name="close" size={17} color={colors.muted} />
+        </Pressable>
       </Pressable>
     </View> : null}
     <Modal visible={sheetOpen && state.status === "available" && !!latest} transparent animationType="slide" onRequestClose={() => setSheetOpen(false)} statusBarTranslucent>
