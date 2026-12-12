@@ -120,6 +120,22 @@ export function clearSessionCookie(reply: FastifyReply) {
   reply.clearCookie(env.COOKIE_NAME, authCookieBase());
 }
 
+const lastTouch = new Map<string, number>();
+const TOUCH_EVERY_MS = 30 * 60_000;
+
+/**
+ * Records "last seen in the app" for the re-engagement emails, at most every 30 minutes per user.
+ * Background housekeeping (badge clears, push registration) does not count as using the app.
+ */
+function touchActive(userId: string, url: string) {
+  if (url.startsWith("/notifications") || url.startsWith("/push") || url.startsWith("/health")) return;
+  const now = Date.now();
+  if (now - (lastTouch.get(userId) ?? 0) < TOUCH_EVERY_MS) return;
+  if (lastTouch.size > 5000) lastTouch.clear();
+  lastTouch.set(userId, now);
+  void prisma.user.update({ where: { id: userId }, data: { lastActiveAt: new Date(now) } }).catch(() => undefined);
+}
+
 export async function getSession(request: FastifyRequest) {
   const token = request.cookies[env.COOKIE_NAME];
   if (!token) return null;
@@ -150,6 +166,7 @@ export async function getSession(request: FastifyRequest) {
   }
 
   setUsageUser(claims.sub);
+  touchActive(claims.sub, request.url);
   return {
     ...claims,
     expiresAt: session.expiresAt,

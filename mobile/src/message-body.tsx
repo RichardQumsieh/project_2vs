@@ -31,11 +31,20 @@ import { ChatVideoPlayer, VoiceNotePlayer } from "./media-players";
 import { parseStudioShare } from "../../frontend/lib/studio/spec";
 import { StudioShareCard } from "./studio-card";
 import { parseNegotiationPayload } from "../../frontend/lib/agents/negotiation";
+import { parsePromisePayload } from "../../frontend/lib/agents/promises";
+import { parseSealedPayload } from "../../frontend/lib/agents/sealed-bid";
+import { PromiseBubble, SealedBubble } from "./promise-ui";
 import { NegotiationBubble } from "./negotiation-bubble";
 import { parseRoomPayload } from "../../frontend/lib/agents/deal-room";
 import { RoomBubble } from "./room-ui";
+<<<<<<< HEAD
 import { appLocale, t } from "./i18n";
 import { docText } from "../../frontend/lib/docs/strings";
+=======
+import { parseGroupPayload } from "../../frontend/lib/agents/consensus";
+import { GroupPlanBubble } from "./group-plan-ui";
+import { t } from "./i18n";
+>>>>>>> origin/main
 import { readRemoteCiphertext, writeDecryptedFile } from "./media-cache";
 import { decryptAesGcmBytes, extensionForMime, sanitizeCacheFileName } from "./media-bytes";
 import { useColors } from "./theme";
@@ -304,8 +313,14 @@ export function NativeMessageBody({
   if (miniApp) return <MiniAppCard app={miniApp} conversationId={conversationId} autoStart={fromMe || miniApp.author === "builtin"} width={Math.max(mediaWidth + 50, 270)} />;
   const miniAppFile = parseMiniAppFileRef(plaintext);
   if (miniAppFile) return <MiniAppFileCard conversationId={conversationId} fileRef={miniAppFile} fromMe={fromMe} width={Math.max(mediaWidth + 50, 270)} />;
+  const groupMove = parseGroupPayload(plaintext);
+  if (groupMove) return <GroupPlanBubble conversationId={conversationId} message={groupMove} fromMe={fromMe} />;
   const roomMove = parseRoomPayload(plaintext);
   if (roomMove) return <RoomBubble conversationId={conversationId} message={roomMove} fromMe={fromMe} />;
+  const sealedBid = parseSealedPayload(plaintext);
+  if (sealedBid) return <SealedBubble conversationId={conversationId} message={sealedBid} fromMe={fromMe} />;
+  const promise = parsePromisePayload(plaintext);
+  if (promise) return <PromiseBubble payload={promise} fromMe={fromMe} />;
   const negotiation = parseNegotiationPayload(plaintext);
   if (negotiation) return <NegotiationBubble conversationId={conversationId} message={negotiation} fromMe={fromMe} />;
   const payload = parseChatPayload(plaintext);

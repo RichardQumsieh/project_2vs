@@ -116,6 +116,18 @@ model User {
   totpSetupExpiresAt DateTime?
   vaultVersion       Int       @default(1)
 
+  // Email verification, notification preferences and activity (see docs/email-setup.md).
+  // emailVerifiedAt stays null until the owner proves they can read mail sent to email.
+  emailVerifiedAt  DateTime?
+  pendingEmail     String?
+  // off = security mail only, essential = + welcome and update notices, all = + nudges and digest.
+  emailPrefs       String    @default("all") @db.VarChar(16)
+  timezone         String?   @db.VarChar(64)
+  lastActiveAt     DateTime?
+  // Recovery-code reset throttle: 5 failures lock the flow for 15 minutes.
+  resetFailures    Int       @default(0)
+  resetLockedUntil DateTime?
+
   displayName String?
   avatarUrl   String?
   // 3D avatar model (GLB with blendshapes) used by the mobile Filament avatar engine.
@@ -135,6 +147,8 @@ model User {
   trustedBrowsers      TrustedBrowser[]
   authTokens           AuthToken[]
   recoveryCodes        RecoveryCode[]
+  emailChallenges      EmailChallenge[]
+  emailSends           EmailSend[]
   archiveKey           AccountArchiveKey?
   archiveMessages      AccountArchiveMessage[] @relation("ArchiveOwner")
   archivedSentMessages AccountArchiveMessage[] @relation("ArchiveSender")
@@ -213,6 +227,43 @@ model AuthToken {
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId, expiresAt])
+}
+
+/// One-time email challenge: a 6-digit code (HMAC at rest) and, for password reset, a link token (SHA-256 at rest).
+model EmailChallenge {
+  id         String    @id @default(uuid())
+  userId     String
+  purpose    String    @db.VarChar(24)
+  email      String
+  codeHash   String
+  linkHash   String?   @unique
+  attempts   Int       @default(0)
+  expiresAt  DateTime
+  consumedAt DateTime?
+  createdAt  DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, purpose, createdAt])
+}
+
+/// Outgoing non-transactional email ledger. dedupeKey makes every send idempotent; status drives the frequency cap.
+/// It never stores message content.
+model EmailSend {
+  id        String    @id @default(uuid())
+  userId    String
+  kind      String    @db.VarChar(24)
+  dedupeKey String    @unique
+  status    String    @default("pending") @db.VarChar(12)
+  attempts  Int       @default(0)
+  payload   Json?
+  createdAt DateTime  @default(now())
+  sentAt    DateTime?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, status, sentAt])
+  @@index([status, createdAt])
 }
 
 model RecoveryCode {

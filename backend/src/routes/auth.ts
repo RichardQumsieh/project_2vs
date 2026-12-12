@@ -9,7 +9,6 @@ import {
   encryptTotpSecret,
   hashRecoveryCode,
   hashToken,
-  sendPasswordResetEmail,
   verifyTotp,
 } from "../auth-security.js";
 import {
@@ -24,25 +23,18 @@ import {
   verifyTotpSetupToken,
 } from "../auth.js";
 import { authRateLimits } from "../auth-rate-limit.js";
-import { env, gmailConfigured } from "../env.js";
 import { tryRecordAccountActivity } from "../account-activity-store.js";
 import { prisma } from "../db.js";
 import {
   confirmTotpSchema,
-  forgotPasswordSchema,
   loginSchema,
   registerSchema,
-  resetPasswordSchema,
 } from "../schemas.js";
 import { passwordErrorFromBody, passwordPolicyFailure } from "../password-policy.js";
 import { publicUser } from "../util.js";
 import { networkPrefixForIp } from "../trusted-browser.js";
-import {
-  closeSessionSockets,
-  closeUserSockets,
-} from "../ws.js";
+import { closeSessionSockets } from "../ws.js";
 
-const resetTokenLifetimeMs = 30 * 60 * 1000;
 const trustedBrowserCookieName = "messenger_trusted_browser";
 const trustedBrowserLifetimeMs = 30 * 24 * 60 * 60 * 1000;
 
@@ -521,255 +513,6 @@ export async function authRoutes(app: FastifyInstance) {
     clearSessionCookie(reply);
     return { ok: true };
   });
-
-  app.post(
-    "/auth/password/forgot",
-    {
-      config: {
-        rateLimit: authRateLimits.forgotPassword,
-      },
-    },
-    async (request, reply) => {
-      const parsed = forgotPasswordSchema.safeParse(request.body);
-      if (!parsed.success) {
-        return reply.code(400).send({ error: "Invalid email" });
-      }
-
-      if (!gmailConfigured) {
-        return reply.code(503).send({
-          error: "Password recovery email is not configured",
-        });
-      }
-
-      const user = await prisma.user.findUnique({
-        where: { email: parsed.data.email },
-        select: { id: true, email: true },
-      });
-
-      if (!user) {
-        return reply.code(202).send({
-          ok: true,
-          message: "If an account exists, a reset link will be sent.",
-        });
-      }
-
-      const rawToken = createOpaqueToken();
-      const tokenHash = hashToken(rawToken);
-      const expiresAt = new Date(
-        Date.now() + resetTokenLifetimeMs,
-      );
-
-      await prisma.authToken.deleteMany({
-        where: {
-          userId: user.id,
-          consumedAt: null,
-        },
-      });
-      await prisma.authToken.create({
-        data: {
-          userId: user.id,
-          tokenHash,
-          expiresAt,
-        },
-      });
-
-      const resetUrl = new URL(
-        `/reset-password?token=${encodeURIComponent(rawToken)}`,
-        env.FRONTEND_ORIGIN,
-      ).toString();
-
-      try {
-        await sendPasswordResetEmail(
-          user.email,
-          resetUrl,
-        );
-      } catch (error) {
-        request.log.error(
-          { err: error },
-          "Password reset email delivery failed",
-        );
-        await prisma.authToken.deleteMany({
-          where: { tokenHash },
-        });
-        return reply.code(503).send({
-          error: "Could not send the password reset email",
-        });
-      }
-
-      return reply.code(202).send({
-        ok: true,
-        message: "If an account exists, a reset link will be sent.",
-      });
-    },
-  );
-
-  app.post(
-    "/auth/password/reset",
-    {
-      config: {
-        rateLimit: authRateLimits.resetPassword,
-      },
-    },
-    async (request, reply) => {
-      const parsed = resetPasswordSchema.safeParse(request.body);
-      if (!parsed.success) {
-        return reply.code(400).send({
-          error: passwordErrorFromBody(request.body) ?? "Invalid input",
-        });
-      }
-
-      const tokenHash = hashToken(parsed.data.token);
-      const resetToken = await prisma.authToken.findUnique({
-        where: { tokenHash },
-        include: {
-          user: {
-            select: {
-              id: true,
-              email: true,
-              totpSecret: true,
-            },
-          },
-        },
-      });
-      const now = new Date();
-
-      if (
-        !resetToken ||
-        resetToken.consumedAt ||
-        resetToken.expiresAt <= now
-      ) {
-        return reply.code(400).send({
-          error: "This password reset link is invalid or expired",
-        });
-      }
-
-      // Password reset always requires an enrolled authenticator factor.
-      // Incomplete TOTP setup must not reset with the email link alone.
-      if (!resetToken.user.totpSecret) {
-        return reply.code(400).send({
-          error:
-            "Finish authenticator setup before resetting your password, or contact support if you are locked out.",
-        });
-      }
-
-      const passwordError = passwordPolicyFailure(
-        parsed.data.password,
-        resetToken.user.email,
-      );
-      if (passwordError) {
-        return reply.code(400).send({ error: passwordError });
-      }
-
-      const totpValid =
-        /^\d{6}$/.test(parsed.data.code) &&
-        (await verifyTotp(
-          decryptTotpSecret(resetToken.user.totpSecret),
-          parsed.data.code,
-        ));
-
-      const passwordHash = await argon2.hash(
-        parsed.data.password,
-        { type: argon2.argon2id },
-      );
-      const resetAt = new Date();
-      const result = await prisma.$transaction(async (tx) => {
-        const currentToken = await tx.authToken.findUnique({
-          where: { tokenHash },
-          select: {
-            userId: true,
-            expiresAt: true,
-            consumedAt: true,
-          },
-        });
-
-        if (
-          !currentToken ||
-          currentToken.userId !== resetToken.userId ||
-          currentToken.consumedAt ||
-          currentToken.expiresAt <= resetAt
-        ) {
-          return false;
-        }
-
-        if (!totpValid) {
-          const consumedCode = await tx.recoveryCode.updateMany({
-            where: {
-              userId: resetToken.userId,
-              codeHash: hashRecoveryCode(parsed.data.code),
-              usedAt: null,
-            },
-            data: { usedAt: resetAt },
-          });
-
-          if (consumedCode.count !== 1) {
-            return false;
-          }
-        }
-
-        const consumedToken = await tx.authToken.updateMany({
-          where: {
-            tokenHash,
-            consumedAt: null,
-            expiresAt: { gt: resetAt },
-          },
-          data: { consumedAt: resetAt },
-        });
-
-        if (consumedToken.count !== 1) {
-          return false;
-        }
-
-        await tx.user.update({
-          where: { id: resetToken.userId },
-          data: {
-            passwordHash,
-            vaultVersion: { increment: 1 },
-            pendingTotpSecret: null,
-            totpSetupExpiresAt: null,
-          },
-        });
-        await tx.authSession.updateMany({
-          where: {
-            userId: resetToken.userId,
-            revokedAt: null,
-          },
-          data: { revokedAt: resetAt },
-        });
-        await tx.trustedBrowser.deleteMany({
-          where: { userId: resetToken.userId },
-        });
-        await tx.device.updateMany({
-          where: {
-            userId: resetToken.userId,
-            revokedAt: null,
-          },
-          data: { revokedAt: resetAt },
-        });
-        await tx.authToken.updateMany({
-          where: {
-            userId: resetToken.userId,
-            consumedAt: null,
-          },
-          data: { consumedAt: resetAt },
-        });
-
-        return true;
-      });
-
-      if (!result) {
-        return reply.code(401).send({
-          error: "Invalid reset link or authenticator code",
-        });
-      }
-
-      closeUserSockets(resetToken.userId);
-
-      return {
-        ok: true,
-        vaultResetRequired: true,
-      };
-    },
-  );
 
   app.get("/me", async (request, reply) => {
     reply.header("Cache-Control", "no-store");

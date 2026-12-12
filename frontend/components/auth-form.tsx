@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { QRCodeSVG } from "qrcode.react";
-import { useForm, type UseFormRegisterReturn } from "react-hook-form";
+import { useForm, type Resolver, type UseFormRegisterReturn } from "react-hook-form";
 import { z } from "zod";
 import { PasswordRules } from "@/components/password-rules";
 import { useI18n, type MessageKey } from "@/lib/i18n/locale";
@@ -35,6 +35,8 @@ import {
 } from "@/lib/session";
 import {
   forgotPasswordSchema,
+  recoveryResetSchema,
+  resetByCodeSchema,
   resetPasswordSchema,
 } from "@/lib/validators";
 
@@ -1088,32 +1090,39 @@ export function ForgotPasswordForm() {
   const { t } = useI18n();
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [sentTo, setSentTo] = useState<string | null>(null);
   const form = useForm<z.infer<typeof forgotPasswordSchema>>({
     resolver: zodResolver(forgotPasswordSchema),
-    defaultValues: { email: "" },
+    defaultValues: { identifier: "" },
   });
 
   return (
     <form
       className="space-y-5"
-      onSubmit={form.handleSubmit(async ({ email }) => {
+      onSubmit={form.handleSubmit(async ({ identifier }) => {
         setError(null);
         setMessage(null);
         try {
-          const result = await api.requestPasswordReset(email);
+          const result = await api.requestPasswordReset(identifier);
           setMessage(result.message);
+          setSentTo(identifier);
         } catch (err) {
-          setError(err instanceof ApiError ? err.message : t("auth.resetRequestFailed"));
+          setError(
+            err instanceof ApiError && err.status === 503
+              ? t("auth.forgotNoEmail")
+              : err instanceof ApiError
+                ? err.message
+                : t("auth.resetRequestFailed"),
+          );
         }
       })}
     >
       <Field
-        id="recovery-email"
-        label={t("auth.accountEmail")}
-        type="email"
-        autoComplete="email"
-        registration={form.register("email")}
-        error={form.formState.errors.email?.message}
+        id="recovery-identifier"
+        label={t("auth.forgotIdentifier")}
+        autoComplete="username"
+        registration={form.register("identifier")}
+        error={form.formState.errors.identifier?.message}
       />
       {message ? (
         <p role="status" className="rounded-xl border border-(--line) bg-(--control-bg) p-3 text-sm text-(--foreground)">
@@ -1124,18 +1133,54 @@ export function ForgotPasswordForm() {
       <button type="submit" className={primaryButton} disabled={form.formState.isSubmitting}>
         {form.formState.isSubmitting ? t("auth.sending") : t("auth.sendReset")}
       </button>
+      <div className="flex flex-col gap-2 text-sm">
+        {sentTo ? (
+          <Link
+            href={"/reset-password?identifier=" + encodeURIComponent(sentTo)}
+            className="font-medium text-(--foreground) underline underline-offset-4"
+          >
+            {t("auth.haveCode")}
+          </Link>
+        ) : null}
+        <Link href="/reset-password?mode=recovery" className="text-(--muted) hover:text-(--foreground)">
+          {t("auth.useRecoveryCode")}
+        </Link>
+      </div>
     </form>
   );
 }
 
-export function ResetPasswordForm({ token }: { token: string }) {
+type ResetValues = {
+  token?: string;
+  identifier: string;
+  emailCode: string;
+  recoveryCode: string;
+  password: string;
+  passwordConfirm: string;
+  code: string;
+};
+
+export function ResetPasswordForm({
+  token,
+  identifier: initialIdentifier = "",
+  mode = "code",
+}: {
+  token?: string;
+  identifier?: string;
+  mode?: "code" | "recovery";
+}) {
   const { t } = useI18n();
   const [complete, setComplete] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const form = useForm<z.infer<typeof resetPasswordSchema>>({
-    resolver: zodResolver(resetPasswordSchema),
+  const variant: "link" | "code" | "recovery" = token ? "link" : mode === "recovery" ? "recovery" : "code";
+  const schema = variant === "link" ? resetPasswordSchema : variant === "recovery" ? recoveryResetSchema : resetByCodeSchema;
+  const form = useForm<ResetValues>({
+    resolver: zodResolver(schema) as unknown as Resolver<ResetValues>,
     defaultValues: {
-      token,
+      token: token ?? "",
+      identifier: initialIdentifier,
+      emailCode: "",
+      recoveryCode: "",
       password: "",
       passwordConfirm: "",
       code: "",
@@ -1164,14 +1209,67 @@ export function ResetPasswordForm({ token }: { token: string }) {
         setError(null);
         if (!passwordIsReady(values.password, values.passwordConfirm)) return;
         try {
-          await api.resetPassword(values);
+          if (variant === "link") {
+            await api.resetPassword({
+              token: values.token,
+              password: values.password,
+              passwordConfirm: values.passwordConfirm,
+              code: values.code,
+            });
+          } else if (variant === "code") {
+            await api.resetPassword({
+              identifier: values.identifier,
+              emailCode: values.emailCode,
+              password: values.password,
+              passwordConfirm: values.passwordConfirm,
+              code: values.code,
+            });
+          } else {
+            await api.resetPasswordWithRecoveryCode({
+              identifier: values.identifier,
+              recoveryCode: values.recoveryCode,
+              password: values.password,
+              passwordConfirm: values.passwordConfirm,
+              code: values.code,
+            });
+          }
           setComplete(true);
         } catch (err) {
           setError(err instanceof ApiError ? err.message : t("auth.resetFailed"));
         }
       })}
     >
-      <input type="hidden" {...form.register("token")} />
+      {variant !== "link" ? (
+        <Field
+          id="reset-identifier"
+          label={t("auth.forgotIdentifier")}
+          autoComplete="username"
+          registration={form.register("identifier")}
+          error={form.formState.errors.identifier?.message}
+        />
+      ) : (
+        <input type="hidden" {...form.register("token")} />
+      )}
+      {variant === "code" ? (
+        <Field
+          id="reset-email-code"
+          label={t("auth.resetEmailCode")}
+          autoComplete="one-time-code"
+          inputMode="numeric"
+          registration={form.register("emailCode")}
+          error={form.formState.errors.emailCode?.message}
+        />
+      ) : null}
+      {variant === "recovery" ? (
+        <Field
+          id="reset-recovery-code"
+          label={t("auth.resetRecoveryCode")}
+          autoComplete="off"
+          inputMode="text"
+          registration={form.register("recoveryCode")}
+          error={form.formState.errors.recoveryCode?.message}
+        />
+      ) : null}
       <Field
         id="reset-password"
         label={t("auth.newPassword")}
@@ -1200,8 +1298,11 @@ export function ResetPasswordForm({ token }: { token: string }) {
         registration={form.register("code")}
         error={form.formState.errors.code?.message}
       />
+      <p role="note" className="rounded-xl border border-(--line) bg-(--control-bg) p-3 text-xs leading-5 text-(--foreground)">
+        {t("auth.resetHistoryWarning")}
+      </p>
       <FormError message={error} />
-      <button type="submit" className={primaryButton} disabled={!token || !ready || form.formState.isSubmitting}>
+      <button type="submit" className={primaryButton} disabled={(variant === "link" && !token) || !ready || form.formState.isSubmitting}>
         {form.formState.isSubmitting ? t("auth.resetting") : t("auth.resetPassword")}
       </button>
     </form>
