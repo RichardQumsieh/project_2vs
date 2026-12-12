@@ -74,6 +74,7 @@ import { addReplyTarget, removeReplyTarget, toggleReplyTarget } from "./reply-se
 import { SwipeableMessage } from "./swipeable-message";
 import { registerThread, type ThreadSendStatus } from "./thread-bridge";
 import { buildThreadRows, type ThreadRow } from "./thread-rows";
+import { clearVisibleMessages, setVisibleMessages } from "./sketch-slots";
 import { withAlpha } from "./color";
 import { useColors, useThemedStyles, type Palette } from "./theme";
 import { markQuest } from "./quest-store";
@@ -167,6 +168,16 @@ export function NativeThread({ conversation, cookie, embedded = false }: Props) 
   const [leftNotice, setLeftNotice] = useState("");
   const undoTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const listRef = useRef<FlatList<ThreadRow>>(null);
+  // Which messages are on screen: Sketch → 3D cards only run their live 3D preview while visible.
+  const visibleListId = useRef("thread-" + Math.random().toString(36).slice(2)).current;
+  const viewabilityConfig = useRef({ itemVisiblePercentThreshold: 20, minimumViewTime: 120 }).current;
+  const onViewableItemsChanged = useRef(({ viewableItems }: { viewableItems: { item: unknown }[] }) => {
+    setVisibleMessages(visibleListId, viewableItems.flatMap((token) => {
+      const row = token.item as ThreadRow;
+      return row.kind !== "date" && row.message ? [row.message.id] : [];
+    }));
+  }).current;
+  useEffect(() => () => clearVisibleMessages(visibleListId), [visibleListId]);
   const awayRef = useRef(false);
   const seenNewest = useRef<string | null>(null);
   const autoScroll = useRef(true);
@@ -887,6 +898,8 @@ if (locked && !hasSession.current) return unlockView;
         onScroll={onScroll}
         scrollEventThrottle={16}
         removeClippedSubviews={false}
+        viewabilityConfig={viewabilityConfig}
+        onViewableItemsChanged={onViewableItemsChanged}
         onEndReachedThreshold={0.2}
         onEndReached={() => {
           if (hasEarlier && !loadingEarlier) void loadEarlier();
