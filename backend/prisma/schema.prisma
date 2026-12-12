@@ -1084,3 +1084,10 @@ model UsageDaily {
   @@unique([userId, day, feature])
   @@index([day])
 }
+
+/// Small server-wide settings set at runtime by an admin (e.g. the app release notice override).
+model AppSetting {
+  key       String   @id
+  value     String
+  updatedAt DateTime @updatedAt
+}

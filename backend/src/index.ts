@@ -50,6 +50,7 @@ import { studioRoutes } from "./routes/studio.js";
 import { dealRoomRoutes } from "./routes/deal-rooms.js";
 import { meterUsage, usageContext, type UsageContext } from "./usage-meter.js";
 import { usageRoutes } from "./routes/usage.js";
+import { appReleaseRoutes } from "./routes/app-release.js";
 import { notificationRoutes } from "./routes/notifications.js";
 
 const app = Fastify({
@@ -208,6 +209,7 @@ app.addHook("onResponse", (request, reply, done) => {
 
 await app.register(authRoutes);
 await app.register(usageRoutes);
+await app.register(appReleaseRoutes);
 await app.register(avatarRoutes);
 await app.register(deviceRoutes);
 await app.register(conversationRoutes);

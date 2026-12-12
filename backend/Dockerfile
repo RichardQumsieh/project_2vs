@@ -5,6 +5,8 @@ WORKDIR /app
 COPY package*.json ./
 RUN npm ci
 
+# Update notice defaults (GET /app/latest).
+COPY app-release.json ./app-release.json
 COPY prisma ./prisma
 COPY prisma.config.ts ./
 RUN npx prisma generate
