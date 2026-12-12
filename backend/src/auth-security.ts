@@ -9,7 +9,7 @@ import {
   generateURI,
   verify,
 } from "otplib";
-import { env, gmailConfigured } from "./env.js";
+import { env } from "./env.js";
 
 const totpEncryptionKey = Buffer.from(
   env.TOTP_ENCRYPTION_KEY,
@@ -128,89 +128,4 @@ export function decryptTotpSecret(encrypted: string) {
     ),
     decipher.final(),
   ]).toString("utf8");
-}
-
-async function gmailAccessToken() {
-  const response = await fetch(
-    "https://oauth2.googleapis.com/token",
-    {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/x-www-form-urlencoded",
-      },
-      body: new URLSearchParams({
-        client_id: env.GMAIL_CLIENT_ID!,
-        client_secret: env.GMAIL_CLIENT_SECRET!,
-        refresh_token: env.GMAIL_REFRESH_TOKEN!,
-        grant_type: "refresh_token",
-      }),
-      signal: AbortSignal.timeout(10_000),
-    },
-  );
-
-  if (!response.ok) {
-    throw new Error(
-      `Gmail OAuth token request failed with status ${response.status}`,
-    );
-  }
-
-  const result: unknown = await response.json();
-
-  if (
-    typeof result !== "object" ||
-    result === null ||
-    !("access_token" in result) ||
-    typeof result.access_token !== "string"
-  ) {
-    throw new Error("Gmail OAuth response did not include an access token");
-  }
-
-  return result.access_token;
-}
-
-export async function sendPasswordResetEmail(
-  recipient: string,
-  resetUrl: string,
-) {
-  if (!gmailConfigured) {
-    throw new Error("Gmail API is not configured");
-  }
-
-  const accessToken = await gmailAccessToken();
-  const rawMessage = [
-    `From: Sophia <${env.GMAIL_SENDER}>`,
-    `To: ${recipient}`,
-    "Subject: Reset your Sophia password",
-    "MIME-Version: 1.0",
-    "Content-Type: text/plain; charset=UTF-8",
-    "",
-    "A password reset was requested for your account.",
-    "",
-    `Open this one-time link within 30 minutes: ${resetUrl}`,
-    "",
-    "If you did not request this, you can ignore this email.",
-    "Your authenticator code is also required to complete the reset.",
-  ].join("\r\n");
-
-  const response = await fetch(
-    "https://gmail.googleapis.com/gmail/v1/users/me/messages/send",
-    {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${accessToken}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        raw: Buffer.from(rawMessage).toString("base64url"),
-      }),
-      signal: AbortSignal.timeout(10_000),
-    },
-  );
-
-  if (!response.ok) {
-    throw new Error(
-      `Gmail API send request failed with status ${response.status}`,
-    );
-  }
-
 }

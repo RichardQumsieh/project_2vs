@@ -51,6 +51,8 @@ import { dealRoomRoutes } from "./routes/deal-rooms.js";
 import { meterUsage, usageContext, type UsageContext } from "./usage-meter.js";
 import { usageRoutes } from "./routes/usage.js";
 import { notificationRoutes } from "./routes/notifications.js";
+import { accountMailRoutes } from "./routes/account-mail.js";
+import { startEngagementScheduler } from "./engagement-runtime.js";
 
 const app = Fastify({
   logger: createLoggerOptions(),
@@ -239,8 +241,12 @@ await app.register(livingRoutes);
 await app.register(studioRoutes);
 await app.register(dealRoomRoutes);
 await app.register(notificationRoutes);
+await app.register(accountMailRoutes);
 startDailyBriefScheduler((fields) => {
   app.log.info(fields, "daily brief scheduler");
+});
+startEngagementScheduler((fields) => {
+  app.log.info(fields, "engagement email scheduler");
 });
 await registerCallIceServerRoute(app);
 await registerRealtime(app);

@@ -7,5 +7,6 @@ export const authRateLimits = {
   totpConfirm: { max: 10, timeWindow: authRateLimitWindow },
   forgotPassword: { max: 5, timeWindow: authRateLimitWindow },
   resetPassword: { max: 5, timeWindow: authRateLimitWindow },
+  recoveryReset: { max: 5, timeWindow: authRateLimitWindow },
   logout: { max: 30, timeWindow: authRateLimitWindow },
 } as const;
