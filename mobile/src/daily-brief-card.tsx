@@ -1,0 +1,138 @@
+import { Ionicons } from "@expo/vector-icons";
+import React, { useCallback, useEffect, useState } from "react";
+import { ActivityIndicator, Pressable, StyleSheet, Text, View } from "react-native";
+import { api, ApiError, type DailyBrief } from "./api";
+import { ActionButton, C, Card, Eyebrow } from "./ui";
+
+function message(error: unknown) {
+  return error instanceof Error ? error.message : "Something went wrong. Please try again.";
+}
+
+function prettyTime(value: string) {
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? value : new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" }).format(date);
+}
+
+/**
+ * Compact, collapsible Daily brief shown at the top of Plan (the Today page was removed).
+ * Uses the same /daily-brief API the Today page used. `refreshKey` changes when Plan is pulled to refresh.
+ * Hidden entirely when the brief is off or not included in the plan (402/404).
+ */
+export function DailyBriefCard({ cookie, refreshKey = 0 }: { cookie: string; refreshKey?: number }) {
+  const [brief, setBrief] = useState<DailyBrief | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [hidden, setHidden] = useState(false);
+  const [expanded, setExpanded] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  const load = useCallback(async () => {
+    try {
+      setBrief(await api.dailyBrief(cookie));
+      setHidden(false);
+    } catch (e) {
+      if (e instanceof ApiError && (e.status === 402 || e.status === 404)) setHidden(true);
+      else setError(message(e));
+    } finally {
+      setLoading(false);
+    }
+  }, [cookie]);
+  useEffect(() => { void load(); }, [load, refreshKey]);
+
+  async function prepare() {
+    setBusy(true); setError("");
+    try { setBrief(await api.generateBrief(cookie)); setExpanded(true); }
+    catch (e) { setError(e instanceof ApiError && e.code === "daily_brief_plan" ? "Daily Brief is included with a Team plan." : message(e)); }
+    finally { setBusy(false); }
+  }
+
+  if (hidden) return null;
+
+  const doc = brief?.brief ?? null;
+  const summary = loading ? "Putting your day together…"
+    : doc ? doc.narrative
+    : brief?.pendingReason === "not_connected" ? "Connect a calendar or email for your brief"
+    : brief?.pendingReason === "before_brief_time" ? "Your day is still ahead"
+    : "Tap to prepare today's brief";
+  const dateText = doc ? new Intl.DateTimeFormat(undefined, { month: "long", day: "numeric" }).format(new Date(doc.localDate + "T12:00:00")) : null;
+
+  return <Card style={styles.card}>
+    <Pressable
+      accessibilityRole="button"
+      accessibilityState={{ expanded }}
+      accessibilityLabel={`Daily brief, ${expanded ? "collapse" : "expand"}`}
+      onPress={() => setExpanded((value) => !value)}
+      style={styles.head}
+    >
+      <View style={styles.icon}><Ionicons name="sunny-outline" size={17} color={C.purple} /></View>
+      <View style={styles.headText}>
+        <View style={styles.titleRow}>
+          <Text style={styles.title}>Daily brief</Text>
+          {!!dateText && <Text style={styles.date}>{dateText}</Text>}
+          {doc?.mode === "live" && <View style={styles.liveBadge}><View style={styles.liveDot} /><Text style={styles.liveText}>PERSONALIZED</Text></View>}
+        </View>
+        {!expanded && <Text numberOfLines={1} style={styles.summary}>{summary}</Text>}
+      </View>
+      {loading && !expanded ? <ActivityIndicator size="small" color={C.purple} /> : null}
+      {!!doc?.meetings.length && !expanded && <Text style={styles.count}>{doc.meetings.length} {doc.meetings.length === 1 ? "meeting" : "meetings"}</Text>}
+      <Ionicons name={expanded ? "chevron-up" : "chevron-down"} size={17} color={C.muted} />
+    </Pressable>
+
+    {expanded && <View style={styles.body}>
+      {loading ? <Text style={styles.summary}>{summary}</Text> : doc ? <>
+        <Text style={styles.narrative}>{doc.narrative}</Text>
+        {!!doc.meetings.length && <View style={styles.items}>{doc.meetings.slice(0, 3).map((meeting) => <View key={meeting.id} style={styles.item}>
+          <View style={styles.meetingTime}><Text style={styles.meetingTimeText}>{prettyTime(meeting.startsAt)}</Text></View>
+          <View style={{ flex: 1 }}><Text style={styles.itemTitle}>{meeting.title}</Text>{!!meeting.prepNote && <Text numberOfLines={2} style={styles.itemMeta}>{meeting.prepNote}</Text>}</View>
+        </View>)}</View>}
+        {!!doc.needsReply.length && <View style={styles.subsection}><Eyebrow>NEEDS YOUR ATTENTION</Eyebrow>{doc.needsReply.slice(0, 2).map((item) => <View key={item.id} style={styles.attentionRow}>
+          <View style={[styles.priorityDot, item.urgency === "high" && { backgroundColor: C.amber }]} />
+          <View style={{ flex: 1 }}><Text numberOfLines={1} style={styles.itemTitle}>{item.subject}</Text><Text style={styles.itemMeta}>{item.fromAddress} · {item.reason}</Text></View>
+        </View>)}</View>}
+        {!!doc.overdueFollowUps?.length && <View style={styles.followup}><View style={styles.followupHead}><Ionicons name="time-outline" size={15} color={C.amber} /><Text style={styles.followupTitle}>Follow-ups to revisit</Text></View>{doc.overdueFollowUps.slice(0, 2).map((item) => <Text key={item.id} style={styles.followupText}>{item.subject} · {item.daysOverdue}d overdue</Text>)}</View>}
+        {!!doc.actions.length && <View style={styles.approvalNote}><Ionicons name="hand-left-outline" size={15} color={C.amber} /><Text style={styles.approvalText}>Sophia can draft suggestions; sending or changing events always waits for your approval.</Text></View>}
+      </> : <View style={styles.empty}>
+        <Text style={styles.emptyTitle}>{brief?.pendingReason === "before_brief_time" ? "Your day is still ahead" : "A clearer start, whenever you want it"}</Text>
+        <Text style={styles.emptyCopy}>{brief?.pendingReason === "not_connected" ? "Connect a calendar or email to give Sophia context for your day." : "Prepare a brief from your connected calendar and email."}</Text>
+        <ActionButton title="Prepare my brief" icon="sparkles" onPress={prepare} busy={busy} />
+      </View>}
+      {!!error && <Text accessibilityRole="alert" style={styles.error}>{error}</Text>}
+    </View>}
+  </Card>;
+}
+
+const styles = StyleSheet.create({
+  card: { padding: 0, marginBottom: 14, overflow: "hidden" },
+  head: { flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 14, paddingVertical: 12, minHeight: 56 },
+  icon: { width: 32, height: 32, borderRadius: 11, backgroundColor: C.lilac, alignItems: "center", justifyContent: "center" },
+  headText: { flex: 1, minWidth: 0 },
+  titleRow: { flexDirection: "row", alignItems: "center", gap: 8 },
+  title: { color: C.ink, fontSize: 13, fontWeight: "700" },
+  date: { color: C.muted, fontSize: 11 },
+  summary: { color: C.muted, fontSize: 11, lineHeight: 16, marginTop: 2 },
+  count: { color: C.muted, fontSize: 10 },
+  liveBadge: { flexDirection: "row", alignItems: "center", gap: 5, paddingHorizontal: 7, paddingVertical: 3, borderRadius: 9, backgroundColor: C.greenWash },
+  liveDot: { width: 5, height: 5, borderRadius: 3, backgroundColor: C.green },
+  liveText: { color: C.green, fontSize: 8, fontWeight: "800", letterSpacing: 0.6 },
+  body: { paddingHorizontal: 14, paddingBottom: 14, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: C.line, paddingTop: 12 },
+  narrative: { color: C.ink, fontSize: 13, lineHeight: 20 },
+  items: { marginTop: 12, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: C.line },
+  item: { flexDirection: "row", alignItems: "flex-start", gap: 11, paddingTop: 11 },
+  meetingTime: { width: 47 },
+  meetingTimeText: { color: C.purple, fontSize: 11, fontWeight: "700", paddingTop: 1 },
+  itemTitle: { color: C.ink, fontSize: 12, fontWeight: "700" },
+  itemMeta: { color: C.muted, fontSize: 10, lineHeight: 15, marginTop: 3 },
+  subsection: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: C.line, marginTop: 13, paddingTop: 12, gap: 11 },
+  attentionRow: { flexDirection: "row", alignItems: "flex-start", gap: 9 },
+  priorityDot: { width: 7, height: 7, borderRadius: 4, backgroundColor: C.purple, marginTop: 4 },
+  followup: { marginTop: 12, backgroundColor: C.amberWash, borderRadius: 12, padding: 11, gap: 6 },
+  followupHead: { flexDirection: "row", alignItems: "center", gap: 7 },
+  followupTitle: { color: "#875C29", fontSize: 12, fontWeight: "700" },
+  followupText: { color: "#8C652E", fontSize: 11 },
+  approvalNote: { flexDirection: "row", alignItems: "flex-start", gap: 8, backgroundColor: C.amberWash, borderRadius: 12, padding: 11, marginTop: 12 },
+  approvalText: { flex: 1, color: "#8C652E", fontSize: 10, lineHeight: 15 },
+  empty: { alignItems: "flex-start" },
+  emptyTitle: { color: C.ink, fontFamily: "Georgia", fontSize: 16 },
+  emptyCopy: { color: C.muted, fontSize: 12, lineHeight: 18, marginTop: 5, marginBottom: 13 },
+  error: { color: C.red, fontSize: 11, marginTop: 10 },
+});
