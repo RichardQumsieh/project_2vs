@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { applyStudioEdit, parseStudioShare, type StudioFiles } from "../../frontend/lib/studio/spec";
+import { applyStudioEdit, isSketch3dFiles, isSketch3dShare, parseStudioShare, type StudioFiles } from "../../frontend/lib/studio/spec";
+import { sketchFallbackApp } from "../../frontend/lib/studio/sketch-scenes";
 import { createStudioBridge, studioNetAllowed, studioReplyScript, type StudioBridgeDeps } from "./studio-bridge";
 import { STUDIO_CSP, buildStudioHtml, inlineStudioFiles, isStudioNavigationAllowed, studioBridgeScript, studioOrigin } from "./studio-html";
 import { requestOpenStudio, subscribeOpenStudio, takePendingStudioApp } from "./studio-nav";
@@ -265,6 +266,23 @@ describe("studio sharing", () => {
     expect(ref).toMatchObject({ id: "hair-mirror-ab", version: 4 });
     const bundle = await loadStudioShare(d, "conv", ref!);
     expect(bundle.files).toEqual(files);
+  });
+
+  it("marks Sketch → 3D cards so chats can show a live preview, and leaves other apps plain", async () => {
+    const d = transferDeps();
+    const sketch = sketchFallbackApp("make it a globe", "data:image/jpeg;base64,AA==");
+    expect(isSketch3dFiles(sketch.files)).toBe(true);
+    expect(isSketch3dFiles(files)).toBe(false);
+    const sent = parseStudioShare(await studioSharePlaintext(d, "conv3", { id: "sketch-globe-ab", name: sketch.name, emoji: sketch.emoji, version: 1, files: sketch.files }))!;
+    expect(sent.kind).toBe("sketch3d");
+    expect(isSketch3dShare(sent)).toBe(true);
+    const plain = parseStudioShare(await studioSharePlaintext(d, "conv4", { id: "hair-mirror-ab", name: "Hair Mirror", emoji: "🪞", version: 1, files }))!;
+    expect(plain.kind).toBeUndefined();
+    expect(isSketch3dShare(plain)).toBe(false);
+    // cards sent before the flag existed are recognised by the ready-made scene names
+    expect(isSketch3dShare({ name: "Sketch Globe" })).toBe(true);
+    expect(isSketch3dShare({ name: "Sketch in 3D" })).toBe(true);
+    expect(isSketch3dShare({ name: "Sketch pad" })).toBe(false);
   });
 
   it("refuses a bundle that does not match its card", async () => {

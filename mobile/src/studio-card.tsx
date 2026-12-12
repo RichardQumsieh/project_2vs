@@ -1,8 +1,10 @@
 import { Ionicons } from "@expo/vector-icons";
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { ActivityIndicator, Alert, FlatList, Modal, Pressable, StyleSheet, Text, View } from "react-native";
-import type { StudioBundle, StudioShareRef } from "../../frontend/lib/studio/spec";
+import { isSketch3dFiles, isSketch3dShare, type StudioBundle, type StudioShareRef } from "../../frontend/lib/studio/spec";
 import { PressableScale } from "./motion";
+import { SketchHint, SketchPreview, SketchStill } from "./sketch-preview";
+import { isSketchLive, markSketchStatic, registerSketchCard, rememberSketchSnapshot, sketchSnapshot, subscribeSketchSlots } from "./sketch-slots";
 import { studioStore } from "./studio-fs-native";
 import { requestOpenStudio } from "./studio-nav";
 import { BottomSheet } from "./studio-screen";
@@ -29,7 +31,93 @@ export async function remixStudioBundle(bundle: StudioBundle) {
  * A Studio app shared in a chat. Opening runs it in a throwaway sandbox: nothing it saves is kept,
  * and its permissions last only until you close it. Remix copies it into your own Studio.
  */
-export function StudioShareCard({ conversationId, shareRef, fromMe, width }: { conversationId: string; shareRef: StudioShareRef; fromMe: boolean; width: number }) {
+export function StudioShareCard({ conversationId, shareRef, fromMe, width, messageId }: { conversationId: string; shareRef: StudioShareRef; fromMe: boolean; width: number; messageId?: string }) {
+  if (isSketch3dShare(shareRef)) return <SketchShareCard conversationId={conversationId} shareRef={shareRef} fromMe={fromMe} width={width} messageId={messageId} />;
+  return <PlainStudioShareCard conversationId={conversationId} shareRef={shareRef} fromMe={fromMe} width={width} />;
+}
+
+/**
+ * A Sketch → 3D card: the model itself sits on the bubble (no background), turns with a finger and
+ * drifts around when idle. Only cards on screen, at most a few at a time, run a live WebGL view; the
+ * rest show the last snapshot. Tap the model (or Open) for the full-size viewer.
+ */
+function SketchShareCard({ conversationId, shareRef, fromMe, width, messageId }: { conversationId: string; shareRef: StudioShareRef; fromMe: boolean; width: number; messageId?: string }) {
+  const colors = useColors();
+  const slotId = messageId ?? null;
+  const key = shareRef.file.id;
+  const live = useSyncExternalStore(subscribeSketchSlots, () => (slotId ? isSketchLive(slotId) : false));
+  useEffect(() => (slotId ? registerSketchCard(slotId) : undefined), [slotId]);
+  const [bundle, setBundle] = useState<StudioBundle | null>(null);
+  const [state, setState] = useState<"idle" | "loading" | "failed">("idle");
+  const [error, setError] = useState("");
+  const [running, setRunning] = useState<StudioBundle | null>(null);
+  const [ready, setReady] = useState(false);
+  const [snapshot, setSnapshot] = useState<string | null>(() => sketchSnapshot(key));
+
+  useEffect(() => {
+    if (!live || bundle) return;
+    let alive = true;
+    nativeLoadStudioShare(conversationId, shareRef).then((loaded) => {
+      if (!alive) return;
+      if (isSketch3dFiles(loaded.files)) setBundle(loaded);
+      else if (slotId) markSketchStatic(slotId);
+    }, () => { if (alive && slotId) markSketchStatic(slotId); });
+    return () => { alive = false; };
+  }, [live, bundle, conversationId, shareRef, slotId]);
+  useEffect(() => { if (!live) { setReady(false); setSnapshot(sketchSnapshot(key)); } }, [live, key]);
+
+  function load(then: (bundle: StudioBundle) => void) {
+    if (bundle) { then(bundle); return; }
+    setState("loading");
+    setError("");
+    nativeLoadStudioShare(conversationId, shareRef).then((loaded) => { setState("idle"); then(loaded); }, (cause: unknown) => {
+      setError(cause instanceof Error ? cause.message : "Couldn't open this app.");
+      setState("failed");
+    });
+  }
+  function remix(next: StudioBundle) {
+    void remixStudioBundle(next).catch((cause: unknown) => Alert.alert("Couldn't remix", cause instanceof Error ? cause.message : "Try again."));
+  }
+  const size = Math.max(120, Math.min(width - 26, 236));
+  const open = () => load(setRunning);
+  const showLive = live && bundle !== null;
+  return <View style={[styles.card, styles.sketchCard, { width, borderColor: colors.line }]}>
+    <View style={styles.head}>
+      <Text style={styles.emoji}>{shareRef.emoji}</Text>
+      <View style={{ flex: 1 }}>
+        <Text numberOfLines={1} style={[styles.name, { color: fromMe ? "#FFFFFF" : colors.ink }]}>{shareRef.name}</Text>
+        {shareRef.description ? <Text numberOfLines={2} style={[styles.desc, { color: fromMe ? "#E8DFF8" : colors.muted }]}>{shareRef.description}</Text> : null}
+      </View>
+      <Pressable accessibilityRole="button" accessibilityLabel={"Enlarge " + shareRef.name} hitSlop={8} onPress={open} style={styles.expand}>
+        <Ionicons name="expand-outline" size={18} color={fromMe ? "#FFFFFF" : colors.muted} />
+      </Pressable>
+    </View>
+    <View style={{ width: size, height: size, alignSelf: "center" }}>
+      {!(showLive && ready) ? <View style={StyleSheet.absoluteFill}><SketchStill size={size} snapshot={snapshot} emoji={shareRef.emoji} onOpen={open} label={"Open " + shareRef.name + " full size"} /></View> : null}
+      {showLive && bundle ? <SketchPreview
+        files={bundle.files} appId={bundle.id + "-" + key.slice(0, 8)} name={bundle.name} version={bundle.version} size={size} paused={Boolean(running)}
+        onOpen={open}
+        onReady={() => setReady(true)}
+        onSnapshot={(url) => { rememberSketchSnapshot(key, url); setSnapshot(url); }}
+        onStatic={() => { if (slotId) markSketchStatic(slotId); setReady(false); setBundle(null); }}
+      /> : null}
+    </View>
+    <SketchHint color={fromMe ? "#E8DFF8" : colors.muted} />
+    {state === "failed" ? <Text style={[styles.error, { color: colors.red }]}>{error}</Text> : null}
+    <View style={styles.actions}>
+      <Pressable accessibilityRole="button" accessibilityLabel={"Open " + shareRef.name} disabled={state === "loading"} onPress={open} style={({ pressed }) => [styles.open, { backgroundColor: colors.purple }, pressed && { opacity: 0.8 }]}>
+        {state === "loading" ? <ActivityIndicator color="#FFFFFF" /> : <Text style={styles.openText}>Open</Text>}
+      </Pressable>
+      <Pressable accessibilityRole="button" accessibilityLabel={"Remix " + shareRef.name} disabled={state === "loading"} onPress={() => load(remix)} style={({ pressed }) => [styles.open, styles.remix, pressed && { opacity: 0.8 }]}>
+        <Ionicons name="color-wand" size={15} color="#061018" />
+        <Text style={[styles.openText, { color: "#061018" }]}>Remix</Text>
+      </Pressable>
+    </View>
+    <StudioPreviewModal bundle={running} onClose={() => setRunning(null)} onRemix={(next) => { setRunning(null); remix(next); }} />
+  </View>;
+}
+
+function PlainStudioShareCard({ conversationId, shareRef, fromMe, width }: { conversationId: string; shareRef: StudioShareRef; fromMe: boolean; width: number }) {
   const colors = useColors();
   const [state, setState] = useState<"idle" | "loading" | "failed">("idle");
   const [error, setError] = useState("");
@@ -90,18 +178,24 @@ function StudioPreviewModal({ bundle, onClose, onRemix }: { bundle: StudioBundle
   const runnerData = useMemo(() => ({ ...data, permissions }), [data, permissions]);
   useEffect(() => { setPermissions({}); }, [bundle]);
   const chrome = useViewerChrome();
+  const sketch = Boolean(bundle && isSketch3dFiles(bundle.files));
+  // A sketch's scene has no background of its own; the viewer's own backdrop shows behind the model.
+  const backdrop = sketch && colors.scheme !== "dark" ? "#1B1740" : colors.bg;
+  const dim = sketch && colors.scheme !== "dark";
+  const ink = dim ? "#F4F6FB" : colors.ink;
+  const muted = dim ? "#B9BFD3" : colors.muted;
   return <Modal visible={Boolean(bundle)} animationType="slide" statusBarTranslucent onRequestClose={onClose}>
-    <View style={[styles.modal, { backgroundColor: colors.bg, paddingTop: chrome.paddingTop, paddingBottom: chrome.paddingBottom }]}>
+    <View style={[styles.modal, { backgroundColor: backdrop, paddingTop: chrome.paddingTop, paddingBottom: chrome.paddingBottom }]}>
       <View style={styles.modalBar}>
         <Text style={styles.emoji}>{bundle?.emoji}</Text>
-        <Text numberOfLines={1} style={[styles.name, { color: colors.ink, flex: 1 }]}>{bundle?.name}</Text>
+        <Text numberOfLines={1} style={[styles.name, { color: ink, flex: 1 }]}>{bundle?.name}</Text>
         {bundle ? <PressableScale accessibilityRole="button" accessibilityLabel="Remix into my Studio" onPress={() => onRemix(bundle)} style={[styles.pill, { backgroundColor: ACCENT }]}>
           <Ionicons name="color-wand" size={14} color="#061018" /><Text style={styles.pillText}>Remix</Text>
         </PressableScale> : null}
-        <Pressable accessibilityRole="button" accessibilityLabel="Close" onPress={onClose} hitSlop={8} style={styles.close}><Ionicons name="close" size={22} color={colors.ink} /></Pressable>
+        <Pressable accessibilityRole="button" accessibilityLabel="Close" onPress={onClose} hitSlop={8} style={styles.close}><Ionicons name="close" size={22} color={ink} /></Pressable>
       </View>
-      <Text style={[styles.metaText, { color: colors.muted, paddingHorizontal: 14, paddingBottom: 6 }]}>Trying it out: nothing it saves is kept, and permissions end when you close it.</Text>
-      {bundle ? <StudioRunner appId={"preview-" + bundle.id} name={bundle.name} version={bundle.version} files={bundle.files} data={runnerData} style={{ flex: 1 }} /> : null}
+      <Text style={[styles.metaText, { color: muted, paddingHorizontal: 14, paddingBottom: 6 }]}>Trying it out: nothing it saves is kept, and permissions end when you close it.</Text>
+      {bundle ? <StudioRunner appId={"preview-" + bundle.id} name={bundle.name} version={bundle.version} files={bundle.files} data={runnerData} transparent={sketch} style={{ flex: 1 }} /> : null}
     </View>
   </Modal>;
 }
@@ -163,6 +257,8 @@ const styles = StyleSheet.create({
   actions: { flexDirection: "row", gap: 8 },
   open: { flex: 1, minHeight: 44, borderRadius: 14, alignItems: "center", justifyContent: "center", flexDirection: "row", gap: 6 },
   remix: { backgroundColor: ACCENT },
+  sketchCard: { backgroundColor: "transparent" },
+  expand: { padding: 6 },
   openText: { color: "#FFFFFF", fontWeight: "800", fontSize: 14 },
   modal: { flex: 1, paddingTop: 44 },
   modalBar: { flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 12, paddingBottom: 6 },

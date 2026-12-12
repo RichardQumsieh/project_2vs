@@ -1,4 +1,5 @@
 import type { StudioFiles } from "../../frontend/lib/studio/spec";
+import { sketchPreviewScript, transparentStyle, type SketchPreviewMode } from "./sketch-preview-html";
 import { STUDIO_LIB_SOURCES } from "./studio-libs.generated";
 
 /**
@@ -96,8 +97,11 @@ export function inlineStudioFiles(files: StudioFiles): string {
 
 export type StudioRunInfo = { appId: string; name: string; version: number };
 
-/** The whole document the WebView loads. */
-export function buildStudioHtml(files: StudioFiles, info: StudioRunInfo): string {
+/**
+ * The whole document the WebView loads. transparent: a Sketch → 3D scene is drawn without its own
+ * background ("full": the big viewer; "preview": the small live preview inside a chat bubble).
+ */
+export function buildStudioHtml(files: StudioFiles, info: StudioRunInfo, options?: { transparent?: SketchPreviewMode }): string {
   const body = inlineStudioFiles(files).replace(/^\uFEFF?\s*<!doctype[^>]*>/i, "");
   const head = [
     "<!doctype html>",
@@ -105,6 +109,10 @@ export function buildStudioHtml(files: StudioFiles, info: StudioRunInfo): string
     "<meta charset=\"utf-8\">",
     "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1, viewport-fit=cover\">",
     "<script>" + escapeScript(studioBridgeScript(info)) + "<\/script>",
+    ...(options?.transparent ? [
+      "<style>" + transparentStyle(options.transparent) + "</style>",
+      "<script>" + escapeScript(sketchPreviewScript(options.transparent)) + "<\/script>",
+    ] : []),
   ].join("\n");
   return head + "\n" + body;
 }

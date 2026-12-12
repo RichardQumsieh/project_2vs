@@ -29,6 +29,9 @@ import { ChatVideoPlayer, VoiceNotePlayer } from "./media-players";
 import { parseStudioShare } from "../../frontend/lib/studio/spec";
 import { StudioShareCard } from "./studio-card";
 import { parseNegotiationPayload } from "../../frontend/lib/agents/negotiation";
+import { parsePromisePayload } from "../../frontend/lib/agents/promises";
+import { parseSealedPayload } from "../../frontend/lib/agents/sealed-bid";
+import { PromiseBubble, SealedBubble } from "./promise-ui";
 import { NegotiationBubble } from "./negotiation-bubble";
 import { parseRoomPayload } from "../../frontend/lib/agents/deal-room";
 import { RoomBubble } from "./room-ui";
@@ -301,6 +304,7 @@ export function NativeMessageBody({
   onRetry,
   color,
   mediaWidth = 220,
+  messageId,
 }: {
   conversationId: string;
   plaintext: string;
@@ -308,10 +312,12 @@ export function NativeMessageBody({
   onRetry?: () => void;
   color?: string;
   mediaWidth?: number;
+  /** The message this body belongs to; lets live previews (Sketch → 3D) know when they are on screen. */
+  messageId?: string;
 }) {
   const colors = useColors();
   const studioShare = parseStudioShare(plaintext);
-  if (studioShare) return <StudioShareCard conversationId={conversationId} shareRef={studioShare} fromMe={fromMe} width={Math.max(mediaWidth + 50, 280)} />;
+  if (studioShare) return <StudioShareCard conversationId={conversationId} shareRef={studioShare} fromMe={fromMe} width={Math.max(mediaWidth + 50, 280)} messageId={messageId} />;
   const miniApp = parseMiniAppPayload(plaintext);
   if (miniApp) return <MiniAppCard app={miniApp} conversationId={conversationId} autoStart={fromMe || miniApp.author === "builtin"} width={Math.max(mediaWidth + 50, 270)} />;
   const miniAppFile = parseMiniAppFileRef(plaintext);
@@ -320,6 +326,10 @@ export function NativeMessageBody({
   if (groupMove) return <GroupPlanBubble conversationId={conversationId} message={groupMove} fromMe={fromMe} />;
   const roomMove = parseRoomPayload(plaintext);
   if (roomMove) return <RoomBubble conversationId={conversationId} message={roomMove} fromMe={fromMe} />;
+  const sealedBid = parseSealedPayload(plaintext);
+  if (sealedBid) return <SealedBubble conversationId={conversationId} message={sealedBid} fromMe={fromMe} />;
+  const promise = parsePromisePayload(plaintext);
+  if (promise) return <PromiseBubble payload={promise} fromMe={fromMe} />;
   const negotiation = parseNegotiationPayload(plaintext);
   if (negotiation) return <NegotiationBubble conversationId={conversationId} message={negotiation} fromMe={fromMe} />;
   const payload = parseChatPayload(plaintext);

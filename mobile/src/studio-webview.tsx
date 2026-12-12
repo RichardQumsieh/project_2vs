@@ -25,7 +25,7 @@ export type StudioRunnerData = {
  * cookies, no popups, no navigation, a strict CSP with no network, and the camera/microphone only
  * after this app's own permission prompt.
  */
-export function StudioRunner({ appId, name, version, files, data, reloadKey, onLog, style }: {
+export function StudioRunner({ appId, name, version, files, data, reloadKey, onLog, style, transparent }: {
   appId: string;
   name: string;
   version: number;
@@ -34,12 +34,14 @@ export function StudioRunner({ appId, name, version, files, data, reloadKey, onL
   reloadKey?: number;
   onLog?: (log: StudioLog) => void;
   style?: StyleProp<ViewStyle>;
+  /** Sketch → 3D scenes: no background of their own, so the screen behind shows through. */
+  transparent?: boolean;
 }) {
   const ref = useRef<WebViewHandle | null>(null);
   const [crashed, setCrashed] = useState(0);
   const [loading, setLoading] = useState(true);
   const origin = studioOrigin(appId);
-  const html = useMemo(() => buildStudioHtml(files, { appId, name, version }), [files, appId, name, version]);
+  const html = useMemo(() => buildStudioHtml(files, { appId, name, version }, transparent ? { transparent: "full" } : undefined), [files, appId, name, version, transparent]);
   const granted = useRef<StudioPermissions>(data.permissions);
   granted.current = data.permissions;
   const logRef = useRef(onLog);
@@ -68,7 +70,7 @@ export function StudioRunner({ appId, name, version, files, data, reloadKey, onL
     });
   }
 
-  return <View style={[styles.wrap, style]}>
+  return <View style={[styles.wrap, transparent && styles.clear, style]}>
     <NativeWebView
       key={String(reloadKey ?? 0) + ":" + crashed}
       ref={ref}
@@ -103,7 +105,8 @@ export function StudioRunner({ appId, name, version, files, data, reloadKey, onL
       textZoom={100}
       webviewDebuggingEnabled={__DEV__}
       applicationNameForUserAgent="SophiaStudio/1.0"
-      style={styles.web}
+      opaque={!transparent}
+      style={[styles.web, transparent && styles.clear]}
     />
     {loading ? <View pointerEvents="none" style={styles.loading}><ActivityIndicator color="#67E8F9" /></View> : null}
     {crashed > 3 ? <View style={styles.loading}><Text style={styles.crash}>This app keeps crashing. Ask Sophia to fix it or restore an older version.</Text></View> : null}
@@ -113,6 +116,7 @@ export function StudioRunner({ appId, name, version, files, data, reloadKey, onL
 const styles = StyleSheet.create({
   wrap: { flex: 1, overflow: "hidden", backgroundColor: "#05060F" },
   web: { flex: 1, backgroundColor: "#05060F" },
+  clear: { backgroundColor: "transparent" },
   loading: { position: "absolute", top: 0, left: 0, right: 0, bottom: 0, alignItems: "center", justifyContent: "center", padding: 24 },
   crash: { color: "#FB7185", textAlign: "center", fontWeight: "700" },
 });

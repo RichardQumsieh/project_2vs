@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { chatPreviewPromise, parsePromisePayload } from "./agents/promises";
+import { chatPreviewSealed, parseSealedPayload } from "./agents/sealed-bid";
 
 export const imagePayloadPrefix = "PM1IMG:";
 export const videoPayloadPrefix = "PM1VID:";
@@ -406,6 +408,14 @@ function livingPreview(plaintext: string): string | null {
     } catch {
       return "🗓️ Group plan";
     }
+  }
+  if (plaintext.startsWith("PM1SBD:")) {
+    const sealed = parseSealedPayload(plaintext);
+    return sealed ? chatPreviewSealed(sealed) : "🔒 Sealed bids";
+  }
+  if (plaintext.startsWith("PM1PRM:")) {
+    const promise = parsePromisePayload(plaintext);
+    return promise ? chatPreviewPromise(promise) : "🧾 Promise receipt";
   }
   if (plaintext.startsWith("PM1NEG:")) {
     try {
