@@ -5,6 +5,7 @@ import {
   sanitizeAttachmentName,
 } from "./file-attachment";
 import { asBufferSource } from "./bytes";
+import JSZip from "jszip";
 
 const textEncoder = new TextEncoder();
 
@@ -65,6 +66,62 @@ describe("file attachment safety and encryption", () => {
     expect(() => sanitizeAttachmentName(".hidden.pdf")).toThrow("safe name");
     expect(() => sanitizeAttachmentName("report.pdf.exe")).toThrow("Allowed files");
     expect(() => sanitizeAttachmentName("index.html")).toThrow("Allowed files");
+  });
+
+  it("accepts markdown, JSON, log and code files as UTF-8 text and rejects binary content", async () => {
+    for (const name of ["notes.md", "data.json", "server.log", "main.py", "style.css", "table.tsv"]) {
+      const prepared = await inspectAndEncryptFileAttachment(new File(["hello wörld\n"], name));
+      expect(prepared.name).toBe(name);
+      expect(prepared.containsExternalLinks).toBe(false);
+    }
+    await expect(inspectAndEncryptFileAttachment(new File([new Uint8Array([104, 0, 105])], "x.log"))).rejects.toThrow("not safe plain text");
+    for (const name of ["setup.exe", "app.apk", "run.sh", "run.bat", "x.ps1", "page.html", "x.jar"]) {
+      expect(() => sanitizeAttachmentName(name)).toThrow("Allowed files");
+    }
+  });
+
+  it("checks RTF signatures", async () => {
+    const prepared = await inspectAndEncryptFileAttachment(new File(["{\\rtf1\\ansi hi}"], "letter.rtf"));
+    expect(prepared.mime).toBe("application/rtf");
+    await expect(inspectAndEncryptFileAttachment(new File(["MZ not rtf"], "letter.rtf"))).rejects.toThrow("valid RTF");
+  });
+
+  it("checks OpenDocument files: mimetype, macros and external links", async () => {
+    const odt = createStoredZip([
+      { name: "mimetype", contents: "application/vnd.oasis.opendocument.text" },
+      { name: "content.xml", contents: '<office:text><text:a xlink:href="https://example.invalid/x">x</text:a></office:text>' },
+    ]);
+    const prepared = await inspectAndEncryptFileAttachment(new File([new Uint8Array(await odt.arrayBuffer())], "report.odt"));
+    expect(prepared.mime).toBe("application/vnd.oasis.opendocument.text");
+    expect(prepared.containsExternalLinks).toBe(true);
+    const clean = createStoredZip([
+      { name: "mimetype", contents: "application/vnd.oasis.opendocument.spreadsheet" },
+      { name: "content.xml", contents: "<office:spreadsheet/>" },
+    ]);
+    const ods = await inspectAndEncryptFileAttachment(new File([new Uint8Array(await clean.arrayBuffer())], "sheet.ods"));
+    expect(ods.containsExternalLinks).toBe(false);
+    await expect(inspectAndEncryptFileAttachment(new File([new Uint8Array(await clean.arrayBuffer())], "sheet.odt"))).rejects.toThrow("valid .ODT");
+    const macro = createStoredZip([
+      { name: "mimetype", contents: "application/vnd.oasis.opendocument.text" },
+      { name: "content.xml", contents: "<x/>" },
+      { name: "Scripts/evil.py", contents: "print(1)" },
+    ]);
+    await expect(inspectAndEncryptFileAttachment(new File([new Uint8Array(await macro.arrayBuffer())], "m.odt"))).rejects.toThrow("Macro-enabled");
+  });
+
+  it("verifies compressed Office parts without DecompressionStream (phones)", async () => {
+    const zip = new JSZip();
+    zip.file("[Content_Types].xml", '<Types><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>');
+    zip.file("word/document.xml", "<document/>".repeat(50));
+    const bytes = await zip.generateAsync({ type: "uint8array", compression: "DEFLATE" });
+    const original = (globalThis as { DecompressionStream?: unknown }).DecompressionStream;
+    (globalThis as { DecompressionStream?: unknown }).DecompressionStream = undefined;
+    try {
+      const prepared = await inspectAndEncryptFileAttachment(new File([new Uint8Array(bytes)], "phone.docx"));
+      expect(prepared.name).toBe("phone.docx");
+    } finally {
+      (globalThis as { DecompressionStream?: unknown }).DecompressionStream = original;
+    }
   });
 
   it("validates PDF signatures instead of trusting the extension", async () => {

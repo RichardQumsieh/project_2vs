@@ -1,11 +1,15 @@
 import { asBufferSource, b64ToBytes, bytesToB64, randomBytes } from "./bytes";
 import {
-  allowedFileAttachmentTypes,
+  fileAttachmentExtension,
+  fileAttachmentMimeByExtension,
   maxEncryptedFileAttachmentBytes,
   maxFileAttachmentBytes,
+  textFileAttachmentExtensions,
+  type AllowedFileAttachmentMime,
 } from "../chat-payload";
+import { openZipSafe } from "../docs/zip-safe";
 
-export type AllowedFileAttachmentMime = (typeof allowedFileAttachmentTypes)[number];
+export type { AllowedFileAttachmentMime };
 
 export type EncryptedFileAttachment = {
   ciphertext: Uint8Array;
@@ -18,14 +22,7 @@ export type EncryptedFileAttachment = {
 
 export { maxEncryptedFileAttachmentBytes, maxFileAttachmentBytes } from "../chat-payload";
 
-const mimeByExtension: Record<string, AllowedFileAttachmentMime> = {
-  csv: "text/csv",
-  docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-  pdf: "application/pdf",
-  pptx: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
-  txt: "text/plain",
-  xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-};
+const mimeByExtension: Readonly<Record<string, AllowedFileAttachmentMime>> = fileAttachmentMimeByExtension;
 
 const officeDocuments = {
   docx: {
@@ -73,7 +70,7 @@ export function sanitizeAttachmentName(name: string) {
   const extensionParts = cleaned.split(".");
   const extension = extensionParts[extensionParts.length - 1]?.toLowerCase();
   if (!extension || !mimeByExtension[extension]) {
-    throw new Error("Allowed files: PDF, DOCX, PPTX, XLSX, TXT, and CSV.");
+    throw new Error("Allowed files: PDF, Word, PowerPoint, Excel, OpenDocument, RTF, and plain-text files such as TXT, CSV, MD, JSON and LOG.");
   }
   return cleaned;
 }
@@ -225,7 +222,13 @@ async function readZipEntry(
     return new TextDecoder("utf-8", { fatal: true }).decode(compressed);
   }
   if (typeof DecompressionStream === "undefined") {
-    throw new Error("This browser cannot safely verify Office files. Try an up-to-date browser.");
+    // Phones (Hermes) have no DecompressionStream: use the size-capped reader the document viewer uses.
+    try {
+      const safe = await openZipSafe(bytes);
+      return await safe.readText(entry.name, maxOutputBytes);
+    } catch {
+      throw new Error("This Office file could not be safely verified.");
+    }
   }
   const source = new ReadableStream<Uint8Array>({
     start(controller) {
@@ -297,6 +300,35 @@ async function inspectOfficeFile(bytes: Uint8Array, extension: keyof typeof offi
   return containsExternalLinks;
 }
 
+const odfMimes: Record<string, string> = {
+  odt: "application/vnd.oasis.opendocument.text",
+  ods: "application/vnd.oasis.opendocument.spreadsheet",
+  odp: "application/vnd.oasis.opendocument.presentation",
+};
+const maxOdfContentScanBytes = 20_000_000;
+
+async function inspectOdfFile(bytes: Uint8Array, extension: "odt" | "ods" | "odp") {
+  const entries = readZipEntries(bytes);
+  rejectActiveOfficeContent(entries);
+  if (entries.some((entry) => /^(?:scripts|basic|macros)\//i.test(entry.name))) {
+    throw new Error("Macro-enabled files, embedded objects, and executable content are not allowed.");
+  }
+  const mimetype = entries.find((entry) => entry.name === "mimetype");
+  const content = entries.find((entry) => entry.name === "content.xml");
+  const invalid = new Error("The file contents do not match a valid ." + extension.toUpperCase() + " document.");
+  if (!mimetype || !content) throw invalid;
+  const declared = (await readZipEntry(bytes, mimetype, 256)).trim();
+  if (declared !== odfMimes[extension]) throw invalid;
+  // Too big to scan for links: assume it has some, so the receiver gets the warning.
+  if (content.uncompressedSize > maxOdfContentScanBytes) return true;
+  const xml = await readZipEntry(bytes, content, maxOdfContentScanBytes);
+  return /xlink:href\s*=\s*["'](?:[a-z][a-z0-9+.-]*:|\/\/|\\\\)/i.test(xml);
+}
+
+function hasRtfSignature(bytes: Uint8Array) {
+  return bytes.length > 6 && bytes[0] === 0x7b && bytes[1] === 0x5c && bytes[2] === 0x72 && bytes[3] === 0x74 && bytes[4] === 0x66;
+}
+
 function hasPdfSignature(bytes: Uint8Array) {
   const header = new TextDecoder().decode(bytes.subarray(0, 8));
   const tail = new TextDecoder().decode(bytes.subarray(Math.max(0, bytes.length - 2048)));
@@ -311,7 +343,7 @@ function validateTextFile(bytes: Uint8Array) {
   try {
     new TextDecoder("utf-8", { fatal: true }).decode(sample, { stream: true });
   } catch {
-    throw new Error("Plain text and CSV attachments must use UTF-8 encoding.");
+    throw new Error("Plain-text attachments must use UTF-8 encoding.");
   }
 }
 
@@ -333,8 +365,14 @@ export async function inspectAndEncryptFileAttachmentBytes(
     if (!hasPdfSignature(bytes)) {
       throw new Error("The file contents do not match a valid PDF document.");
     }
-  } else if (extension === "txt" || extension === "csv") {
+  } else if (textFileAttachmentExtensions.has(extension)) {
     validateTextFile(bytes);
+  } else if (extension === "rtf") {
+    if (!hasRtfSignature(bytes)) {
+      throw new Error("The file contents do not match a valid RTF document.");
+    }
+  } else if (extension === "odt" || extension === "ods" || extension === "odp") {
+    containsExternalLinks = await inspectOdfFile(bytes, extension);
   } else {
     containsExternalLinks = await inspectOfficeFile(
       bytes,

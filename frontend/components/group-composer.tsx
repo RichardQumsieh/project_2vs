@@ -24,6 +24,7 @@ import {
   maxAlbumPhotos,
   maxReplyRefs,
   messagePreviewText,
+  fileAttachmentAccept,
 } from "@/lib/chat-payload";
 import { maxPhotoBytes } from "@/lib/crypto/media";
 import { maxFileAttachmentBytes, sanitizeAttachmentName } from "@/lib/crypto/file-attachment";
@@ -294,7 +295,7 @@ export function GroupComposer({
       <input
         ref={fileInputRef}
         type="file"
-        accept=".pdf,.docx,.pptx,.xlsx,.txt,.csv,application/pdf,text/plain,text/csv"
+        accept={fileAttachmentAccept}
         className="sr-only"
         title={t("group.attach")}
         aria-label={t("group.attach")}

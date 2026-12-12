@@ -22,9 +22,57 @@ export const allowedFileAttachmentTypes = [
   "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
   "application/vnd.openxmlformats-officedocument.presentationml.presentation",
   "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  "application/vnd.oasis.opendocument.text",
+  "application/vnd.oasis.opendocument.spreadsheet",
+  "application/vnd.oasis.opendocument.presentation",
+  "application/rtf",
+  "application/json",
+  "text/markdown",
   "text/plain",
   "text/csv",
+  "text/tab-separated-values",
 ] as const;
+export type AllowedFileAttachmentMime = (typeof allowedFileAttachmentTypes)[number];
+
+const plainText = "text/plain" as const;
+/**
+ * The ONLY file extensions that can be sent, and the MIME type each one must carry. The viewer shows
+ * every one of them as inert content (text, or text pulled out of a document); nothing here is ever run.
+ * Executables, installers, scripts for a shell, HTML/SVG, archives and secrets files (.env) are not listed on purpose.
+ * Both the sender checks and the payload schema read this one table, and mobile imports it from here.
+ */
+export const fileAttachmentMimeByExtension: Readonly<Record<string, AllowedFileAttachmentMime>> = {
+  pdf: "application/pdf",
+  docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  pptx: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+  xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  odt: "application/vnd.oasis.opendocument.text",
+  ods: "application/vnd.oasis.opendocument.spreadsheet",
+  odp: "application/vnd.oasis.opendocument.presentation",
+  rtf: "application/rtf",
+  json: "application/json",
+  md: "text/markdown",
+  markdown: "text/markdown",
+  csv: "text/csv",
+  tsv: "text/tab-separated-values",
+  ...Object.fromEntries(
+    ["txt", "log", "xml", "ini", "cfg", "conf", "yml", "yaml", "toml", "sql", "tex", "srt", "vtt",
+      "css", "scss", "js", "ts", "tsx", "jsx", "py", "rb", "go", "rs", "java", "kt", "swift", "dart", "lua", "c", "h", "cpp", "cs"]
+      .map((extension) => [extension, plainText]),
+  ),
+};
+/** Extensions that carry plain text (UTF-8, no NUL bytes). */
+export const textFileAttachmentExtensions: ReadonlySet<string> = new Set(
+  Object.entries(fileAttachmentMimeByExtension)
+    .filter(([, mime]) => mime.startsWith("text/") || mime === "application/json")
+    .map(([extension]) => extension),
+);
+/** Value for an <input type="file" accept=...>, derived from the table above. */
+export const fileAttachmentAccept = Object.keys(fileAttachmentMimeByExtension).map((extension) => "." + extension).join(",");
+export function fileAttachmentExtension(name: string): string {
+  const match = /\.([A-Za-z0-9]{1,10})$/.exec(name.trim());
+  return match ? match[1]!.toLowerCase() : "";
+}
 
 const safeAttachmentNamePattern = /^[\p{L}\p{N}][\p{L}\p{N} ._()-]{0,250}\.[a-zA-Z0-9]{1,10}$/u;
 const imagePayloadSchema = z.object({
@@ -69,17 +117,7 @@ const filePayloadSchema = z.object({
   containsExternalLinks: z.boolean(),
   caption: z.string().max(4000).optional(),
 }).refine(
-  ({ name, mime }) =>
-    Object.entries({
-      csv: "text/csv",
-      docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-      pdf: "application/pdf",
-      pptx: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
-      txt: "text/plain",
-      xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-    }).some(([extension, expectedMime]) =>
-      name.toLowerCase().endsWith(`.${extension}`) && mime === expectedMime,
-    ),
+  ({ name, mime }) => fileAttachmentMimeByExtension[fileAttachmentExtension(name)] === mime,
   "Attachment name and type do not match.",
 );
 

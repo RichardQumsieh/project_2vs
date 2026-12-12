@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
+  allowedFileAttachmentTypes,
   assistantVisibleText,
+  fileAttachmentMimeByExtension,
   encodeAlbumPayload,
   encodeImagePayload,
   encodeCallPayload,
@@ -116,6 +118,37 @@ describe("chat payloads", () => {
       ...filePayload,
       caption: "Here is the slide deck.",
     }))).toBe("Here is the slide deck.");
+  });
+
+  it("accepts the extra viewable document and text types, each only with its own MIME type", () => {
+    const cases: Array<[string, string]> = [
+      ["notes.md", "text/markdown"],
+      ["data.json", "application/json"],
+      ["server.log", "text/plain"],
+      ["letter.rtf", "application/rtf"],
+      ["report.odt", "application/vnd.oasis.opendocument.text"],
+      ["sheet.ods", "application/vnd.oasis.opendocument.spreadsheet"],
+      ["slides.odp", "application/vnd.oasis.opendocument.presentation"],
+      ["main.py", "text/plain"],
+      ["App.tsx", "text/plain"],
+      ["data.tsv", "text/tab-separated-values"],
+    ];
+    for (const [name, mime] of cases) {
+      const payload = { ...filePayload, name, mime };
+      expect(parseChatPayload(encodeFilePayload(payload as typeof filePayload))).toEqual({ type: "file", ...payload });
+      const wrong = { ...payload, mime: mime === "text/plain" ? "application/json" : "text/plain" };
+      expect(parseChatPayload(encodeFilePayload(wrong as typeof filePayload))).toEqual({ type: "text", text: "" });
+    }
+  });
+
+  it("never allows executables, installers, shell scripts, HTML or secrets files", () => {
+    for (const name of ["app.apk", "setup.exe", "run.sh", "run.bat", "run.cmd", "x.ps1", "x.vbs", "x.jar", "x.msi", "x.dll", "x.com", "x.scr", "page.html", "image.svg", "x.zip", ".env", "prod.env", "notes.txt.exe"]) {
+      for (const mime of allowedFileAttachmentTypes) {
+        const payload = { ...filePayload, name, mime };
+        expect(parseChatPayload(encodeFilePayload(payload as typeof filePayload))).toEqual({ type: "text", text: "" });
+      }
+    }
+    expect(Object.keys(fileAttachmentMimeByExtension)).not.toEqual(expect.arrayContaining(["exe"]));
   });
 
   it("rejects unsafe names, unsupported formats, and files over 450 MiB", () => {

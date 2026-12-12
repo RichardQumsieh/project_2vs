@@ -210,6 +210,7 @@ import {
   maxAlbumPhotos,
   messagePreviewText,
   parseChatPayload,
+  fileAttachmentAccept,
 } from "@/lib/chat-payload";
 import {
   describeLocationAccuracy,
@@ -4928,7 +4929,7 @@ function ThreadConversation({
           <input
             ref={fileInputRef}
             type="file"
-            accept=".pdf,.docx,.pptx,.xlsx,.txt,.csv,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.openxmlformats-officedocument.presentationml.presentation,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/plain,text/csv"
+            accept={fileAttachmentAccept}
             className="hidden"
             title="Attach a document. You can remove it before sending."
             aria-label="Attach a document. You can remove it before sending."
