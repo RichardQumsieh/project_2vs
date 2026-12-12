@@ -1,8 +1,10 @@
 "use client";
 
-import { Download, FileText } from "lucide-react";
+import { Download, Eye, FileText } from "lucide-react";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
+import { DocumentViewer } from "@/components/document-viewer";
+import { docText } from "@/lib/docs/strings";
 import { LinkSafetyText } from "@/components/link-safety-text";
 import { api } from "@/lib/api";
 import type { FileChatPayload } from "@/lib/chat-payload";
@@ -33,9 +35,20 @@ export function EncryptedFileAttachment({
   conversationId: string;
   payload: FileChatPayload;
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
+  const [previewing, setPreviewing] = useState(false);
   const [downloading, setDownloading] = useState(false);
   const [downloadError, setDownloadError] = useState<MessageKey | null>(null);
+  async function loadPlaintext(): Promise<Uint8Array> {
+    const { downloadUrl } = await api.mediaDownload(conversationId, payload.id);
+    const response = await fetch(downloadUrl, { cache: "no-store", redirect: "error" });
+    if (!response.ok) throw new Error("download");
+    const ciphertext = await response.arrayBuffer();
+    if (ciphertext.byteLength !== payload.bytes || ciphertext.byteLength > maxEncryptedFileAttachmentBytes) throw new Error("size");
+    const blob = await decryptFileAttachment(ciphertext, payload.k, payload.n);
+    return new Uint8Array(await blob.arrayBuffer());
+  }
+
   async function downloadFile() {
     setDownloading(true);
     setDownloadError(null);
@@ -88,6 +101,17 @@ export function EncryptedFileAttachment({
           variant="ghost"
           size="icon"
           className="size-9 shrink-0"
+          aria-label={docText(locale === "ar" ? "ar" : "en", "previewFile")}
+          title={docText(locale === "ar" ? "ar" : "en", "preview")}
+          onClick={() => setPreviewing(true)}
+        >
+          <Eye aria-hidden="true" className="size-4" />
+        </Button>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          className="size-9 shrink-0"
           aria-label={t("chat.downloadFile", { name: payload.name })}
           disabled={downloading}
           onClick={() => void downloadFile()}
@@ -113,6 +137,9 @@ export function EncryptedFileAttachment({
         <p role="alert" className="text-xs text-red-600 dark:text-red-300">
           {t(downloadError)}
         </p>
+      ) : null}
+      {previewing ? (
+        <DocumentViewer name={payload.name} mime={payload.mime} size={Math.max(0, payload.bytes - 16)} load={loadPlaintext} onClose={() => setPreviewing(false)} />
       ) : null}
     </section>
   );

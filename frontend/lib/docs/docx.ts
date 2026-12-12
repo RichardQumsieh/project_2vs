@@ -1,3 +1,4 @@
+// eslint-disable-next-line @typescript-eslint/triple-slash-reference
 /// <reference path="./mammoth-browser.d.ts" />
 import mammoth from "mammoth/mammoth.browser";
 import { DOC_LIMITS, DocError } from "./limits";

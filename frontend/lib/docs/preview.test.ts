@@ -2,7 +2,6 @@ import PptxGenJS from "pptxgenjs";
 import { describe, expect, it } from "vitest";
 import { parseCsv } from "./csv";
 import { detectDocKind } from "./detect";
-import { DocError } from "./limits";
 import { buildDocPreview, previewPlainText } from "./preview";
 import { excelSerialToString } from "./xlsx";
 import { makeDocx, makeOdt, makePptx, makeXlsx, zipOf } from "./test-fixtures";
