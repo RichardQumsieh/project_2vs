@@ -250,18 +250,18 @@ npx prisma db push
 - Signup requires a matching password confirmation and an authenticator-app TOTP factor. Save the one-time recovery codes shown after enrollment.
 - Login requires the password and a current TOTP or unused recovery code. Sessions are stored server-side, expire after seven days, and are revoked at logout or password reset.
 - The browser stores a non-exportable vault-unwrapping CryptoKey for convenience. This avoids re-entering the password on refresh while the account session remains active, but weakens protection against someone who can access the already signed-in browser profile or execute same-origin script. Sign out before leaving a shared device; sign-out deletes the remembered key.
-- The password reset email link expires after 30 minutes and also requires the account's TOTP or an unused recovery code.
+- Password reset: **Forgot password?** emails a 6-digit code (plus a link on web) that is hashed at rest, single-use, expires in 15 minutes and locks after 5 wrong tries. It only goes to a *verified* email, answers the same way for every account, and also requires the account's TOTP or an unused recovery code. With no email at all, a recovery code plus the authenticator (or two recovery codes) resets the password. Users can verify their email and regenerate their 10 recovery codes in settings. Setup: `docs/email-setup.md`.
 - Password reset revokes all sessions and devices and increments the vault version. The next login creates a new independent device vault. Existing archived message history remains recoverable with the saved history recovery code; without it, the old password is still needed. Old device identities and ratchet states are never restored onto the new device.
 - Configure `TOTP_ENCRYPTION_KEY` as 64 hex characters (32 random bytes) and `JWT_SECRET` as a high-entropy value of at least 32 characters. Keep the TOTP key stable and backed up across deployments; losing or changing it prevents users from authenticating with their existing factors and makes stored integration refresh tokens undecryptable. Do not commit either value. Development Compose does not embed one. A key that previously lived in `docker-compose.yml` is still in git history; treat it as public and do not use it.
 
-Password recovery email delivery uses the Gmail API. In Google Cloud, enable the Gmail API and create OAuth credentials with the `https://www.googleapis.com/auth/gmail.send` scope. Generate a refresh token for the sending mailbox, then set `GMAIL_CLIENT_ID`, `GMAIL_CLIENT_SECRET`, `GMAIL_REFRESH_TOKEN`, and `GMAIL_SENDER`. Leave all four unset to disable recovery email sending. For production Compose, also set `FRONTEND_ORIGIN` and `NEXT_PUBLIC_API_URL` to the public HTTPS origins; secure cookies are enabled by default.
+Email (verification, password reset, friendly emails) is sent over plain SMTP, so any provider works; Gmail with an app password and Brevo's free relay are documented step by step in `docs/email-setup.md`. Leave `SMTP_HOST` empty to keep email off. For production Compose, also set `FRONTEND_ORIGIN` and `NEXT_PUBLIC_API_URL` to the public HTTPS origins; secure cookies are enabled by default.
 
 ### Calendar & email OAuth (Phase 2)
 
 Per-user Google/Outlook **calendar** and **mail** connect lives under Settings → Integrations.
 
 - Calendar: `API_PUBLIC_ORIGIN`, `GOOGLE_CALENDAR_CLIENT_*`, `MICROSOFT_CALENDAR_CLIENT_*` — see `docs/phase2-calendar-oauth.md`
-- Mail (separate from recovery-sender `GMAIL_*`): `GOOGLE_MAIL_CLIENT_*`, `MICROSOFT_MAIL_CLIENT_*` — see `docs/phase2-email-oauth.md`
+- Mail (separate from the SMTP mailer): `GOOGLE_MAIL_CLIENT_*`, `MICROSOFT_MAIL_CLIENT_*` — see `docs/phase2-email-oauth.md`
 
 Redirect URIs use `{API_PUBLIC_ORIGIN}/integrations/calendar/.../callback` and `/integrations/email/.../callback`. Phase 4.2 scopes include calendar/mail **write** (events / drafts); users must reconsent after console upgrades. Refresh tokens are encrypted at rest. Calendar mirrors titles/times; mail mirrors subject/from/snippet (not full bodies). Connecting does not authorize Sophia AI over that data. Leave vars empty to keep Connect disabled (API 503). These paths never receive chat plaintext.
 

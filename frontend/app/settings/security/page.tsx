@@ -2,6 +2,7 @@
 
 import { ProductShell } from "@/components/product-shell";
 import { AppLockSection } from "@/components/app-lock-section";
+import { EmailSecuritySection } from "@/components/email-security-section";
 import { SafetyNumbersSection } from "@/components/safety-numbers-section";
 import { useI18n } from "@/lib/i18n/locale";
 
@@ -15,6 +16,7 @@ export default function SecuritySettingsPage() {
           <p>{t("security.p2")}</p>
           <p>{t("security.p3")}</p>
         </div>
+        <EmailSecuritySection />
         <AppLockSection />
         <SafetyNumbersSection />
       </div>

@@ -318,17 +318,19 @@ export const api = {
       },
     ),
 
-  requestPasswordReset: (email: string) =>
+  requestPasswordReset: (identifier: string) =>
     request<{ ok: true; message: string }>(
       "/auth/password/forgot",
       {
         method: "POST",
-        body: JSON.stringify({ email }),
+        body: JSON.stringify({ identifier }),
       },
     ),
 
   resetPassword: (body: {
-    token: string;
+    token?: string;
+    identifier?: string;
+    emailCode?: string;
     password: string;
     passwordConfirm: string;
     code: string;
@@ -343,6 +345,60 @@ export const api = {
         body: JSON.stringify(body),
       },
     ),
+
+  resetPasswordWithRecoveryCode: (body: {
+    identifier: string;
+    recoveryCode: string;
+    code: string;
+    password: string;
+    passwordConfirm: string;
+  }) =>
+    request<{
+      ok: true;
+      vaultResetRequired: true;
+    }>(
+      "/auth/password/reset-with-recovery-code",
+      {
+        method: "POST",
+        body: JSON.stringify(body),
+      },
+    ),
+
+  securityInfo: () =>
+    request<{
+      email: string;
+      emailVerified: boolean;
+      pendingEmail: string | null;
+      emailPrefs: "off" | "essential" | "all";
+      timezone: string | null;
+      mailAvailable: boolean;
+      engagementActive: boolean;
+      recoveryCodesRemaining: number;
+    }>("/me/security"),
+
+  requestEmailVerification: (email?: string) =>
+    request<{ ok: true; sentTo: string; changing: boolean; expiresInMinutes: number }>(
+      "/me/email/verification",
+      { method: "POST", body: JSON.stringify(email ? { email } : {}) },
+    ),
+
+  verifyEmail: (code: string) =>
+    request<{ ok: true; email: string }>("/me/email/verify", {
+      method: "POST",
+      body: JSON.stringify({ code }),
+    }),
+
+  setEmailPreferences: (body: { emailPrefs?: "off" | "essential" | "all"; timezone?: string }) =>
+    request<{ ok: true }>("/me/email/preferences", {
+      method: "PUT",
+      body: JSON.stringify(body),
+    }),
+
+  regenerateRecoveryCodes: (body: { password: string; code: string }) =>
+    request<{ ok: true; recoveryCodes: string[] }>("/me/recovery-codes/regenerate", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
 
   logout: () =>
     request<{ ok: true }>("/auth/logout", {
