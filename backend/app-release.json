@@ -1,11 +1,19 @@
 {
   "android": {
     "version": "1.0.0",
-    "build": 0,
-    "notes": [],
-    "downloadUrl": "https://github.com/RichardQumsieh/project_2vs/releases/latest",
+    "build": 49,
+    "notes": [
+      "Daily brief now lives in Plan",
+      "Sketch cards spin right in the chat",
+      "Sophia gets to know you with a short interview",
+      "Sealed bids and promise receipts in negotiations",
+      "Group plans: agents agree a time and place for everyone",
+      "Password reset with recovery codes",
+      "Open PDF, Word, PowerPoint, Excel and text files inside the app"
+    ],
+    "downloadUrl": "https://github.com/RichardQumsieh/project_2vs/releases/download/build-45/Sophia-build-45.apk",
     "minSupportedBuild": 0,
-    "publishedAt": "2026-12-12T00:00:00.000Z"
+    "publishedAt": "2026-12-12T15:31:18.516Z"
   },
   "ios": {
     "version": "1.0.0",
