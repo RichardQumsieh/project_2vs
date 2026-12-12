@@ -335,14 +335,8 @@ export function NativeMediaComposer({
       const result = await withExternalActivity(() => DocumentPicker.getDocumentAsync({
         multiple: false,
         copyToCacheDirectory: true,
-        type: [
-          "application/pdf",
-          "text/plain",
-          "text/csv",
-          "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-          "application/vnd.openxmlformats-officedocument.presentationml.presentation",
-          "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        ],
+        // Any type: the extension and the file contents are checked right after (sanitizeAttachmentName, prepareNativeFileAttachment).
+        type: "*/*",
       }));
       if (result.canceled || !result.assets[0]) return;
       const item = result.assets[0];
