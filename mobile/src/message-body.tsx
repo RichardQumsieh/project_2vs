@@ -37,14 +37,10 @@ import { PromiseBubble, SealedBubble } from "./promise-ui";
 import { NegotiationBubble } from "./negotiation-bubble";
 import { parseRoomPayload } from "../../frontend/lib/agents/deal-room";
 import { RoomBubble } from "./room-ui";
-<<<<<<< HEAD
-import { appLocale, t } from "./i18n";
-import { docText } from "../../frontend/lib/docs/strings";
-=======
 import { parseGroupPayload } from "../../frontend/lib/agents/consensus";
 import { GroupPlanBubble } from "./group-plan-ui";
-import { t } from "./i18n";
->>>>>>> origin/main
+import { appLocale, t } from "./i18n";
+import { docText } from "../../frontend/lib/docs/strings";
 import { readRemoteCiphertext, writeDecryptedFile } from "./media-cache";
 import { decryptAesGcmBytes, extensionForMime, sanitizeCacheFileName } from "./media-bytes";
 import { useColors } from "./theme";
