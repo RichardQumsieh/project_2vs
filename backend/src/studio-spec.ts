@@ -185,8 +185,21 @@ export type StudioShareRef = {
   description?: string;
   version: number;
   bytes: number;
+  /** "sketch3d": a Sketch → 3D scene. Chats show it as a live, spinnable 3D preview instead of a plain card. */
+  kind?: "sketch3d";
   file: { id: string; k: string; n: string; bytes: number };
 };
+
+/** A Sketch → 3D bundle: three.js scene files plus the sketch image the scene reads as window.SKETCH. */
+export function isSketch3dFiles(files: StudioFiles | Record<string, string>): boolean {
+  const html = (files as Record<string, string>)["index.html"];
+  return typeof (files as Record<string, string>)["sketch.js"] === "string" && typeof html === "string" && /sophia:three/i.test(html);
+}
+
+/** Cards sent before the "kind" field existed are recognised by the fixed names of the ready-made scenes. */
+export function isSketch3dShare(ref: Pick<StudioShareRef, "kind" | "name">): boolean {
+  return ref.kind === "sketch3d" || /^sketch (?:globe|cube)$|^sketch in 3d$/i.test(ref.name);
+}
 
 export function encodeStudioShare(ref: StudioShareRef) {
   return STUDIO_PAYLOAD_PREFIX + JSON.stringify(ref);
@@ -213,6 +226,7 @@ export function parseStudioShare(plaintext: string): StudioShareRef | null {
     return {
       v: 1, id, name, emoji: text(value.emoji, 8) || "🧩", version, bytes,
       ...(description ? { description } : {}),
+      ...(value.kind === "sketch3d" ? { kind: "sketch3d" as const } : {}),
       file: { id: file.id, k: file.k, n: file.n, bytes: fileBytes },
     };
   } catch {
