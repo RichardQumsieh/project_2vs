@@ -54,6 +54,8 @@ import { usageRoutes } from "./routes/usage.js";
 import { appReleaseRoutes } from "./routes/app-release.js";
 import { sophiaInterviewRoutes } from "./routes/sophia-interview.js";
 import { notificationRoutes } from "./routes/notifications.js";
+import { accountMailRoutes } from "./routes/account-mail.js";
+import { startEngagementScheduler } from "./engagement-runtime.js";
 
 const app = Fastify({
   logger: createLoggerOptions(),
@@ -98,6 +100,9 @@ app.addHook("onRequest", async (request, reply) => {
 
   const path = request.url.split("?")[0];
   if (path === "/billing/stripe/webhook" || path === "/billing/paypal/webhook") return;
+  // Mail apps POST the RFC 8058 one-click unsubscribe with no Origin. Both routes are authorised by a
+  // signed token in the URL, not by a cookie, so the cross-site check adds nothing here.
+  if (path === "/email/unsubscribe" || path === "/email/resubscribe") return;
 
   const requestOrigin = typeof request.headers.origin === "string" ? request.headers.origin : undefined;
   if (!isAllowedFrontendOrigin(requestOrigin, allowedOrigins)) {
@@ -245,8 +250,12 @@ await app.register(studioRoutes);
 await app.register(dealRoomRoutes);
 await app.register(groupPlanRoutes);
 await app.register(notificationRoutes);
+await app.register(accountMailRoutes);
 startDailyBriefScheduler((fields) => {
   app.log.info(fields, "daily brief scheduler");
+});
+startEngagementScheduler((fields) => {
+  app.log.info(fields, "engagement email scheduler");
 });
 await registerCallIceServerRoute(app);
 await registerRealtime(app);

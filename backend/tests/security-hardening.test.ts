@@ -271,7 +271,10 @@ test("the API process wires the logger, proxy trust, and auth limits", () => {
   assert.match(index, /apiSecurityHeaders/);
   assert.match(auth, /authRateLimits\.login/);
   assert.match(auth, /authRateLimits\.logout/);
-  assert.match(auth, /authRateLimits\.forgotPassword/);
-  assert.match(auth, /authRateLimits\.resetPassword/);
+  const accountMail = readFileSync(new URL("../src/routes/account-mail.ts", import.meta.url), "utf8");
+  assert.match(accountMail, /authRateLimits\.forgotPassword/);
+  assert.match(accountMail, /authRateLimits\.resetPassword/);
+  assert.match(accountMail, /authRateLimits\.recoveryReset/);
+  assert.match(index, /accountMailRoutes/);
   assert.doesNotMatch(index, /logger:\s*true/);
 });

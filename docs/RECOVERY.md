@@ -25,7 +25,7 @@ Use a test account. Do not practice by resetting a production account you care a
 2. Unlock the inbox and confirm the history-recovery prompt was accepted.
 3. Optional: open Settings (`/settings`), section **Encrypted Google Drive backup**. Enter the same history recovery code and use **Back up to Google Drive**. This build shows that control only when `NEXT_PUBLIC_GOOGLE_DRIVE_CLIENT_ID` is set.
 4. Send a distinctive message from this browser to a second test account, and confirm the other account can read it.
-5. If you will test password reset, configure the Gmail sender (`GMAIL_CLIENT_ID`, `GMAIL_CLIENT_SECRET`, `GMAIL_REFRESH_TOKEN`, `GMAIL_SENDER`) and `FRONTEND_ORIGIN`. If those are unset, **Forgot password?** returns 503 and says recovery email is not configured. The archive drill below does not need email.
+5. If you will test password reset by email, configure SMTP (see `docs/email-setup.md`), verify the account's email in settings, and set `FRONTEND_ORIGIN`. If SMTP is unset, **Forgot password?** returns 503 and points to recovery codes. The archive drill below does not need email.
 
 ## Drill A — new browser, same password
 
@@ -42,7 +42,7 @@ Failure: if the password wrap does not open, the UI asks for the history recover
 
 This is the path after a password reset, or when this browser never had the old password wrap.
 
-1. If you are testing reset: from the sign-in form choose **Forgot password?**, open the link (it expires after 30 minutes), and submit a new password plus a current TOTP or an unused TOTP recovery code.
+1. If you are testing reset: from the sign-in form choose **Forgot password?**, enter the 6-digit code from the email (or open the web link; both expire after 15 minutes), and submit a new password plus a current TOTP or an unused account recovery code. Without email, use **Use a recovery code instead**.
 2. Reset revokes sessions, trusted browsers, and messaging devices, and the next sign-in creates a new device vault. Old ratchet state is not restored. The reset screen says that.
 3. Sign in with the new password and TOTP.
 4. When this device cannot open history with the password, enter the history recovery code. The field is **Google Drive recovery code**. The code is used locally. It is not sent as the code itself. The client derives the archive key, re-wraps it under the new password, and sends the hash of the code so the API will store the new password wrap.
