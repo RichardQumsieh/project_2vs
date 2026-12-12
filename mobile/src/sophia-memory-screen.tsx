@@ -3,6 +3,7 @@ import React, { useEffect, useState } from "react";
 import { Pressable, ScrollView, Text, View } from "react-native";
 import { api, type SophiaMemoryItem } from "./api";
 import { C } from "./ui";
+import { SophiaKnowsSection } from "./interview-screen";
 
 export function SophiaMemoryScreen({ cookie }: { cookie: string }) {
   const [items, setItems] = useState<SophiaMemoryItem[]>([]);
@@ -33,7 +34,8 @@ export function SophiaMemoryScreen({ cookie }: { cookie: string }) {
 
   return (
     <ScrollView contentContainerStyle={{ padding: 18, gap: 12, paddingBottom: 32 }}>
-      <Text style={{ color: C.ink, fontFamily: "Georgia", fontSize: 26 }}>What Sophia remembers</Text>
+      <SophiaKnowsSection cookie={cookie} />
+      <Text style={{ color: C.ink, fontFamily: "Georgia", fontSize: 22, marginTop: 18 }}>Notes from your chats</Text>
       <Text style={{ color: C.muted, fontSize: 13, lineHeight: 19 }}>
         These notes come only from what you type to Sophia. They are stored for your account and encrypted at rest. Friend chats are not read. Deleting them removes them from her next reply.
       </Text>

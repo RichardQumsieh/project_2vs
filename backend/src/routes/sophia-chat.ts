@@ -71,6 +71,8 @@ import { generateThemeForUser } from "../theme-generate.js";
 import { THEMES_PER_USER_MAX } from "../theme-content.js";
 import { describeScene, normalizeScene, SCENE_PRESETS, type StudioScene } from "../studio-scene.js";
 import { liveModelConfig } from "./sophia-avatar.js";
+import { checkInHint, fallbackQuestion, interviewDue, profilePromptBlock } from "../sophia-interview.js";
+import { liveProfileStore } from "../sophia-profile-store.js";
 
 const MEMORY_CAP = 80;
 const CONVERSATIONS_MAX = 200;
@@ -274,6 +276,25 @@ export async function sophiaChatRoutes(app: FastifyInstance, opts: SophiaChatRou
       return notes.length;
     } catch {
       return 0;
+    }
+  }
+
+  /** The profile Sophia built by asking, shared word-for-word with the avatar, plus an occasional check-in question. */
+  async function profileContext(userId: string) {
+    try {
+      const store = await liveProfileStore();
+      const [facts, state] = await Promise.all([store.listFacts(userId), store.getState(userId)]);
+      const at = new Date();
+      let checkIn = "";
+      const due = interviewDue(state, facts, at);
+      if (due.due && !due.firstRun) {
+        const question = fallbackQuestion(facts, state, at);
+        checkIn = checkInHint(question);
+        if (question) await store.saveState(userId, { ...state, lastAskedAt: at.toISOString(), lastQuestionKey: question.key, lastQuestion: question.text });
+      }
+      return { profile: profilePromptBlock(facts, "self"), checkIn };
+    } catch {
+      return { profile: "", checkIn: "" };
     }
   }
 
@@ -565,7 +586,8 @@ export async function sophiaChatRoutes(app: FastifyInstance, opts: SophiaChatRou
     const scene = await studioScene(session.sub);
     const state: SophiaAppState = { ...appState, sceneLabel: appState.sceneLabel ?? scene.label };
     const searchState = searchOn();
-    const system = agentSystemPrompt({ memory: memory.notes, summary, appState: state, mediaEnabled: Boolean(mediaProvider), searchEnabled: searchState.web || searchState.x, connectors: await connectorState(session.sub) });
+    const { profile, checkIn } = await profileContext(session.sub);
+    const system = agentSystemPrompt({ profile, checkIn, memory: memory.notes, summary, appState: state, mediaEnabled: Boolean(mediaProvider), searchEnabled: searchState.web || searchState.x, connectors: await connectorState(session.sub) });
     const messages: ChatMessage[] = [{ role: "system", content: system }, ...plan.keep.map((item) => toChatMessage(item.body))];
     const tools = sophiaTools({ media: Boolean(mediaProvider), search: searchState.web || searchState.x });
     const modelConfig = config();

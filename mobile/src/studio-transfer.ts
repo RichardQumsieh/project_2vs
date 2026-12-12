@@ -1,5 +1,5 @@
 import {
-  encodeStudioShare, parseStudioBundle, studioBundleBytes, utf8Bytes,
+  encodeStudioShare, isSketch3dFiles, parseStudioBundle, studioBundleBytes, utf8Bytes,
   type StudioBundle, type StudioFiles, type StudioShareRef,
 } from "../../frontend/lib/studio/spec";
 import type { MiniAppTransferDeps } from "./mini-app-transfer";
@@ -32,6 +32,7 @@ export async function studioSharePlaintext(deps: MiniAppTransferDeps, conversati
   const ref: StudioShareRef = {
     v: 1, id: app.id, name: app.name.slice(0, 60), emoji: app.emoji || "🧩", version: app.version, bytes: studioBundleBytes(app.files),
     ...(app.description ? { description: app.description.slice(0, 200) } : {}),
+    ...(isSketch3dFiles(app.files) ? { kind: "sketch3d" as const } : {}),
     file: { id: mediaId, k: encrypted.key, n: encrypted.nonce, bytes: encrypted.ciphertext.byteLength },
   };
   return encodeStudioShare(ref);

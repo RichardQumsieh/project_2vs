@@ -51,6 +51,7 @@ import { dealRoomRoutes } from "./routes/deal-rooms.js";
 import { meterUsage, usageContext, type UsageContext } from "./usage-meter.js";
 import { usageRoutes } from "./routes/usage.js";
 import { appReleaseRoutes } from "./routes/app-release.js";
+import { sophiaInterviewRoutes } from "./routes/sophia-interview.js";
 import { notificationRoutes } from "./routes/notifications.js";
 
 const app = Fastify({
@@ -226,6 +227,7 @@ await app.register(cloudSophiaRoutes);
 await app.register(sophiaAgentRoutes);
 await app.register(sophiaAvatarRoutes);
 await app.register(sophiaChatRoutes);
+await app.register(sophiaInterviewRoutes);
 await app.register(sophiaConnectionsRoutes);
 await app.register(integrationCalendarRoutes);
 await app.register(integrationEmailRoutes);
