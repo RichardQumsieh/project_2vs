@@ -9,6 +9,7 @@ import {
 import { nativeLivingKv } from "./living-kv";
 import { DealComposer, humanMove, sendNegotiation, useNegotiationThread } from "./negotiation-bubble";
 import { threadScenario } from "./negotiation-live";
+import { SealedLine } from "./promise-ui";
 import { LiveActions, LiveStatusPill, STATE_COLOR, useLiveStatus, usePeerName, usePersona } from "./negotiation-live-ui";
 import { makeId, pendingAgentReply } from "./negotiation-store";
 import { useColors } from "./theme";
@@ -121,6 +122,7 @@ export function NegotiationThreadScreen({ threadId, visible, onClose, onOpenChat
         {thread && onOpenChat ? <Pressable accessibilityRole="button" accessibilityLabel="Open chat" onPress={() => { onClose(); onOpenChat(thread.conversationId); }} style={styles.icon}><Ionicons name="chatbubble-ellipses" size={22} color="#67E8F9" /></Pressable> : null}
       </View>
       <ScrollView ref={scrollRef} contentContainerStyle={styles.content} onContentSizeChange={() => scrollRef.current?.scrollToEnd({ animated: false })} keyboardShouldPersistTaps="handled">
+        {thread ? <SealedLine threadId={thread.id} /> : null}
         {scenario ? <View style={[styles.scenario, { borderColor: colors.line }]}>
           <Text style={[styles.label, { color: colors.muted }]}>The scenario</Text>
           <Text style={[styles.body, { color: colors.ink }]}>{scenario.startedByMe ? "You asked " + peerName : peerName + " asked you"}: {scenario.title}</Text>
