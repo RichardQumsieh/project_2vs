@@ -57,6 +57,7 @@ import { wipeDecryptedCache } from "./src/media-cache";
 import { NativeThread } from "./src/native-thread";
 import { NotificationSettings } from "./src/notification-settings";
 import { UsageScreen } from "./src/usage-screen";
+import { EmailSecurityRow, ForgotPasswordModal } from "./src/account-recovery";
 import { registerBackgroundNotifications } from "./src/notification-task";
 import { currentPushToken, registerPushOnSignIn } from "./src/push-registration";
 import { MobileThemeProvider, useMobileTheme } from "./src/theme-provider";
@@ -612,6 +613,7 @@ function Login({ onSignedIn }: { onSignedIn: (cookie: string, password?: string)
   const [codesSaved, setCodesSaved] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [forgotOpen, setForgotOpen] = useState(false);
 
   async function submit() {
     setBusy(true); setError("");
@@ -702,12 +704,14 @@ function Login({ onSignedIn }: { onSignedIn: (cookie: string, password?: string)
         {!!error && <Notice text={error} />}
         <ActionButton title={step === "authenticator" ? "Verify authenticator" : step === "recoveryCodes" ? "Continue to Sophia" : mfa ? "Verify and sign in" : signup ? "Create account" : "Sign in"} icon="arrow-forward" onPress={submit} busy={busy} disabled={step === "recoveryCodes" && !codesSaved} />
         {step === "credentials" && mfa && <Pressable onPress={() => { setMfa(false); setCode(""); setError(""); }} style={styles.textAction}><Text style={[styles.textActionLabel, floating && { color: "#67E8F9" }]}>Use a different account</Text></Pressable>}
+        {step === "credentials" && !signup && <Pressable disabled={busy} onPress={() => setForgotOpen(true)} style={styles.textAction}><Text style={[styles.textActionLabel, floating && { color: "#67E8F9" }]}>Forgot password?</Text></Pressable>}
         {step === "credentials" && !mfa && <Pressable disabled={busy} onPress={() => changeMode(!signup)} style={styles.textAction}><Text style={[styles.textActionLabel, floating && { color: "#67E8F9" }]}>{signup ? "Already have an account? Sign in" : "New to Sophia? Create an account"}</Text></Pressable>}
         {step === "authenticator" && <Pressable disabled={busy} onPress={() => { setStep("credentials"); setTotpSetup(null); setCode(""); setError(signup ? "Your account is not active yet. Sign up again when you’re ready to finish setup." : "Sign in again when you’re ready to finish authenticator setup."); }} style={styles.textAction}><Text style={styles.textActionLabel}>{signup ? "Cancel account setup" : "Back to sign in"}</Text></Pressable>}
       </View>
       {step === "credentials" && <View style={styles.loginFoot}><Ionicons name="lock-closed-outline" size={15} color={floating ? "#86EFAC" : C.green} /><Text style={[styles.loginFootText, floating && { color: colors.muted }]}>Your account is protected with two-step verification.</Text></View>}
       </View>
     </KeyboardAwareScrollView>
+    <ForgotPasswordModal visible={forgotOpen} onClose={() => setForgotOpen(false)} />
   </SafeAreaView>;
 }
 
@@ -1054,6 +1058,7 @@ function You({ profile, cookie, onSignOut, onAsk, onTools, onThemes, onNotificat
       <Pressable style={styles.settingRow} onPress={onThemes}><View style={[styles.settingIcon,{backgroundColor:C.lilac}]}><Ionicons name="color-palette-outline" size={18} color={C.purple} /></View><View style={{flex:1}}><Text style={[styles.settingTitle, colors.bg === "#070914" && { color: colors.ink }]}>Themes</Text><Text style={[styles.settingMeta, colors.bg === "#070914" && { color: colors.muted }]}>Generate a palette and wallpaper</Text></View><Ionicons name="chevron-forward" size={17} color={C.faint} /></Pressable>
       <Pressable style={styles.settingRow} onPress={onNotifications}><View style={[styles.settingIcon,{backgroundColor:C.greenWash}]}><Ionicons name="notifications-outline" size={18} color={C.green} /></View><View style={{flex:1}}><Text style={[styles.settingTitle, colors.bg === "#070914" && { color: colors.ink }]}>Notifications</Text><Text style={[styles.settingMeta, colors.bg === "#070914" && { color: colors.muted }]}>Alerts without message text</Text></View><Ionicons name="chevron-forward" size={17} color={C.faint} /></Pressable>
       <Pressable style={styles.settingRow} onPress={onUsage}><View style={[styles.settingIcon,{backgroundColor:C.lilac}]}><Ionicons name="stats-chart-outline" size={18} color={C.purple} /></View><View style={{flex:1}}><Text style={[styles.settingTitle, colors.bg === "#070914" && { color: colors.ink }]}>Usage</Text><Text style={[styles.settingMeta, colors.bg === "#070914" && { color: colors.muted }]}>How much you use Sophia, AI and storage</Text></View><Ionicons name="chevron-forward" size={17} color={C.faint} /></Pressable>
+      <EmailSecurityRow cookie={cookie} />
       <QuestsRow onPress={onQuests} />
       <AppLockRow />
       <SoundsRow />

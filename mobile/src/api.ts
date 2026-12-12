@@ -279,6 +279,16 @@ export const api = {
     request<{ ok: true; mode: "create" | "edit"; name: string; emoji: string; description: string; reply: string; edit: { files?: Record<string, string>; patches?: { path: string; find: string; replace: string }[]; delete?: string[] }; bytes: number; warnings: string[]; source: "model" | "mock" | "fallback"; notice: string | null }>("/studio/generate", { method: "POST", body: JSON.stringify(body) }, cookie),
   studioSketch3d: (body: { prompt?: string; image: string }, cookie?: string | null) =>
     request<{ ok: true; mode: "create"; name: string; emoji: string; description: string; reply: string; edit: { files?: Record<string, string> }; bytes: number; warnings: string[]; source: "model" | "mock" | "fallback"; notice: string | null }>("/studio/sketch3d", { method: "POST", body: JSON.stringify(body) }, cookie),
+  forgotPassword: (identifier: string) => request<{ ok: true; message: string }>("/auth/password/forgot", { method: "POST", body: JSON.stringify({ identifier }) }),
+  resetPassword: (body: { identifier: string; emailCode: string; code: string; password: string; passwordConfirm: string }) =>
+    request<{ ok: true; vaultResetRequired: true }>("/auth/password/reset", { method: "POST", body: JSON.stringify(body) }),
+  resetPasswordWithRecoveryCode: (body: { identifier: string; recoveryCode: string; code: string; password: string; passwordConfirm: string }) =>
+    request<{ ok: true; vaultResetRequired: true }>("/auth/password/reset-with-recovery-code", { method: "POST", body: JSON.stringify(body) }),
+  securityInfo: (cookie?: string | null) => request<{ email: string; emailVerified: boolean; pendingEmail: string | null; emailPrefs: "off" | "essential" | "all"; timezone: string | null; mailAvailable: boolean; engagementActive: boolean; recoveryCodesRemaining: number }>("/me/security", {}, cookie),
+  requestEmailVerification: (email: string | undefined, cookie?: string | null) => request<{ ok: true; sentTo: string; changing: boolean }>("/me/email/verification", { method: "POST", body: JSON.stringify(email ? { email } : {}) }, cookie),
+  verifyEmail: (code: string, cookie?: string | null) => request<{ ok: true; email: string }>("/me/email/verify", { method: "POST", body: JSON.stringify({ code }) }, cookie),
+  setEmailPreferences: (body: { emailPrefs?: "off" | "essential" | "all"; timezone?: string }, cookie?: string | null) => request<{ ok: true }>("/me/email/preferences", { method: "PUT", body: JSON.stringify(body) }, cookie),
+  regenerateRecoveryCodes: (body: { password: string; code: string }, cookie?: string | null) => request<{ ok: true; recoveryCodes: string[] }>("/me/recovery-codes/regenerate", { method: "POST", body: JSON.stringify(body) }, cookie),
   usageMe: (cookie?: string | null) => request<import("./usage-format").MyUsage>("/usage/me", {}, cookie),
   adminUsage: (cookie?: string | null) => request<{ asOf: string; users: import("./usage-format").RankedUser[] }>("/admin/usage", {}, cookie),
   adminUserUsage: (userId: string, cookie?: string | null) => request<import("./usage-format").UsageSummary & { userId: string; username: string | null }>("/admin/usage/" + encodeURIComponent(userId), {}, cookie),
