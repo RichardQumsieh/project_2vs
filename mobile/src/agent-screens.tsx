@@ -11,9 +11,11 @@ import { PressableScale } from "./motion";
 import { NegotiationListRow, NegotiationThreadScreen } from "./negotiation-thread-screen";
 import { listThreads, loadPersona, loadTrust, removeThread, savePersona, subscribeNegotiations } from "./negotiation-store";
 import { RoomsList } from "./room-ui";
+import { PromisesList } from "./promise-ui";
 import { TimeField } from "./date-time-picker";
 import { useColors } from "./theme";
 import { markQuest } from "./quest-store";
+import { InterviewPersonaHints } from "./interview-screen";
 
 const NEON = "#67E8F9";
 const DAYS = ["S", "M", "T", "W", "T", "F", "S"];
@@ -25,6 +27,7 @@ export function AgentPersonaScreen({ onOpenNegotiations, onOpenKnowledge }: { on
   const colors = useColors();
   const [persona, setPersona] = useState<AgentPersona | null>(null);
   const [limitText, setLimitText] = useState("");
+  const [floorText, setFloorText] = useState("");
   const [currency, setCurrency] = useState("USD");
   const [hours, setHours] = useState({ start: "09:00", end: "21:00" });
   const [trust, setTrust] = useState<Record<string, TrustRecord>>({});
@@ -34,7 +37,8 @@ export function AgentPersonaScreen({ onOpenNegotiations, onOpenKnowledge }: { on
     void loadPersona(nativeLivingKv).then((value) => {
       setPersona(value);
       setLimitText(value.spendLimit ? String(value.spendLimit.amount) : "");
-      setCurrency(value.spendLimit?.currency ?? "USD");
+      setCurrency(value.spendLimit?.currency ?? value.earnFloor?.currency ?? "USD");
+      setFloorText(value.earnFloor ? String(value.earnFloor.amount) : "");
       setHours(value.hours);
     });
     void loadTrust(nativeLivingKv).then(setTrust).catch(() => undefined);
@@ -57,7 +61,12 @@ export function AgentPersonaScreen({ onOpenNegotiations, onOpenKnowledge }: { on
       spendLimit = validateMoney({ amount: Number(limitText.replace(",", ".")), currency: currency.trim().toUpperCase() });
       if (!spendLimit) { Alert.alert("Check the limit", "Use a number and a 3-letter currency such as JOD or USD."); return; }
     }
-    const clean = await savePersona(nativeLivingKv, validatePersona({ ...persona, hours, spendLimit }));
+    let earnFloor: AgentPersona["earnFloor"] = null;
+    if (floorText.trim()) {
+      earnFloor = validateMoney({ amount: Number(floorText.replace(",", ".")), currency: currency.trim().toUpperCase() });
+      if (!earnFloor) { Alert.alert("Check the lowest price", "Use a number and a 3-letter currency such as JOD or USD."); return; }
+    }
+    const clean = await savePersona(nativeLivingKv, validatePersona({ ...persona, hours, spendLimit, earnFloor }));
     setPersona(clean);
     setSaved(true);
     markQuest("agent");
@@ -69,6 +78,12 @@ export function AgentPersonaScreen({ onOpenNegotiations, onOpenKnowledge }: { on
     <TextInput value={value} onChangeText={(v) => { setSaved(false); onChange(v); }} placeholder={placeholder} placeholderTextColor={colors.faint} accessibilityLabel={a11y} style={[styles.input, { color: colors.ink, borderColor: colors.line }]} {...extra} />;
 
   return <ScrollView style={styles.page} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+    <InterviewPersonaHints onApply={(hints) => {
+      if (hints.tone) patch({ tone: hints.tone });
+      if (hints.hours) setHours(hints.hours);
+      if (hints.spendLimit) { setLimitText(String(hints.spendLimit.amount)); setCurrency(hints.spendLimit.currency); }
+      setSaved(false);
+    }} />
     {card(<>
       <View style={styles.rowBetween}>
         <View style={{ flex: 1 }}>
@@ -109,6 +124,9 @@ export function AgentPersonaScreen({ onOpenNegotiations, onOpenKnowledge }: { on
         {input(limitText, setLimitText, "50", "Spending limit", { keyboardType: "decimal-pad", style: [styles.input, styles.half, { color: colors.ink, borderColor: colors.line }] })}
         {input(currency, setCurrency, "USD", "Currency", { autoCapitalize: "characters", maxLength: 3, style: [styles.input, styles.half, { color: colors.ink, borderColor: colors.line }] })}
       </View>
+      {label("Lowest price you'd accept when you're paid (secret)")}
+      {input(floorText, setFloorText, "e.g. 350", "Lowest price you would accept", { keyboardType: "decimal-pad" })}
+      <Text style={[styles.meta, { color: colors.muted }]}>Your limits stay sealed: when a price is in play, your agent compares them privately with the other side's and only learns whether a deal is possible and at what price. Nobody sees your number.</Text>
       {label("Counter-offers before handing to you")}
       <View style={styles.chips}>
         {[0, 1, 2, 3, 5, 8].map((n) => <PressableScale key={n} accessibilityRole="button" accessibilityState={{ selected: persona.maxRounds === n }} onPress={() => patch({ maxRounds: n })} style={[styles.day, persona.maxRounds === n ? { backgroundColor: NEON } : { borderColor: colors.line, borderWidth: 1 }]}>
@@ -162,7 +180,7 @@ export function NegotiationsScreen({ onOpenChat }: { onOpenChat: (conversationId
   const colors = useColors();
   const [threads, setThreads] = useState<NegotiationThread[] | null>(null);
   const [openId, setOpenId] = useState<string | null>(null);
-  const [tab, setTab] = useState<"deals" | "rooms">("deals");
+  const [tab, setTab] = useState<"deals" | "rooms" | "promises">("deals");
   useEffect(() => {
     let alive = true;
     const load = () => void listThreads(nativeLivingKv).then((list) => { if (alive) setThreads(list); }).catch(() => { if (alive) setThreads([]); });
@@ -173,11 +191,11 @@ export function NegotiationsScreen({ onOpenChat }: { onOpenChat: (conversationId
   const open = threads?.find((thread) => thread.id === openId) ?? null;
   return <View style={styles.page}>
     <View style={[styles.chips, { paddingHorizontal: 16, paddingTop: 12 }]}>
-      {(["deals", "rooms"] as const).map((id) => <PressableScale key={id} accessibilityRole="tab" accessibilityState={{ selected: tab === id }} onPress={() => setTab(id)} style={[styles.chip, tab === id ? { backgroundColor: NEON } : { borderColor: colors.line, borderWidth: 1 }]}>
-        <Text style={[styles.chipText, { color: tab === id ? "#04111A" : colors.ink }]}>{id === "deals" ? "Deals" : "Deal rooms"}</Text>
+      {(["deals", "rooms", "promises"] as const).map((id) => <PressableScale key={id} accessibilityRole="tab" accessibilityState={{ selected: tab === id }} onPress={() => setTab(id)} style={[styles.chip, tab === id ? { backgroundColor: NEON } : { borderColor: colors.line, borderWidth: 1 }]}>
+        <Text style={[styles.chipText, { color: tab === id ? "#04111A" : colors.ink }]}>{id === "deals" ? "Deals" : id === "rooms" ? "Deal rooms" : "Promises"}</Text>
       </PressableScale>)}
     </View>
-    {tab === "rooms" ? <RoomsList /> : <ScrollView contentContainerStyle={styles.content}>
+    {tab === "promises" ? <PromisesList onOpenChat={onOpenChat} /> : tab === "rooms" ? <RoomsList /> : <ScrollView contentContainerStyle={styles.content}>
       {threads && threads.length === 0 ? <View style={[styles.card, { borderColor: colors.line }]}>
         <Text style={[styles.body, { color: colors.ink }]}>No negotiations yet</Text>
         <Text style={[styles.meta, { color: colors.muted }]}>In any chat, tap + then "Agent deal" to propose a time or price. Your agents talk; you approve.</Text>

@@ -48,8 +48,11 @@ import { themeRoutes } from "./routes/themes.js";
 import { livingRoutes } from "./routes/living.js";
 import { studioRoutes } from "./routes/studio.js";
 import { dealRoomRoutes } from "./routes/deal-rooms.js";
+import { groupPlanRoutes } from "./routes/group-plans.js";
 import { meterUsage, usageContext, type UsageContext } from "./usage-meter.js";
 import { usageRoutes } from "./routes/usage.js";
+import { appReleaseRoutes } from "./routes/app-release.js";
+import { sophiaInterviewRoutes } from "./routes/sophia-interview.js";
 import { notificationRoutes } from "./routes/notifications.js";
 import { accountMailRoutes } from "./routes/account-mail.js";
 import { startEngagementScheduler } from "./engagement-runtime.js";
@@ -213,6 +216,7 @@ app.addHook("onResponse", (request, reply, done) => {
 
 await app.register(authRoutes);
 await app.register(usageRoutes);
+await app.register(appReleaseRoutes);
 await app.register(avatarRoutes);
 await app.register(deviceRoutes);
 await app.register(conversationRoutes);
@@ -229,6 +233,7 @@ await app.register(cloudSophiaRoutes);
 await app.register(sophiaAgentRoutes);
 await app.register(sophiaAvatarRoutes);
 await app.register(sophiaChatRoutes);
+await app.register(sophiaInterviewRoutes);
 await app.register(sophiaConnectionsRoutes);
 await app.register(integrationCalendarRoutes);
 await app.register(integrationEmailRoutes);
@@ -243,6 +248,7 @@ await app.register(themeRoutes);
 await app.register(livingRoutes);
 await app.register(studioRoutes);
 await app.register(dealRoomRoutes);
+await app.register(groupPlanRoutes);
 await app.register(notificationRoutes);
 await app.register(accountMailRoutes);
 startDailyBriefScheduler((fields) => {

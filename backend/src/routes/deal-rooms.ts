@@ -7,6 +7,8 @@ import { env } from "../env.js";
 import { resolveModelMode, type ModelClientConfig } from "../model-provider.js";
 import { consumeRateLimit, type RateBucket } from "../rate-limit.js";
 import { callSophiaModel } from "../sophia-model.js";
+import { profilePromptBlock } from "../sophia-interview.js";
+import { profileForPrompt, type ProfileStore } from "../sophia-profile-store.js";
 import { searchAvailability, searchWeb, type SearchConfig } from "../sophia-search.js";
 
 export type DealRoomRouteOptions = {
@@ -15,6 +17,8 @@ export type DealRoomRouteOptions = {
   modelConfig?: ModelClientConfig;
   /** Tests: replace search and/or the model completion. */
   deps?: Partial<ResearchDeps>;
+  /** Tests: the owner's profile store (facts marked "deals" join the research prompt). */
+  profileStore?: ProfileStore;
 };
 
 const text = (max: number) => z.string().trim().min(1).max(max);
@@ -65,10 +69,13 @@ export async function dealRoomRoutes(app: FastifyInstance, opts: DealRoomRouteOp
     if (!parsed.success) return reply.code(400).send({ error: "That research request isn't valid." });
     const rate = consumeRateLimit(buckets, session.sub, RESEARCH_RATE.perHour, HOUR, Date.now());
     if (!rate.ok) return reply.code(429).send({ error: "Research limit reached for now. Try again later.", retryAfterMs: rate.retryAfterMs });
+    // Only facts the owner marked "deals" may shape research; private profile facts never leave their own Sophia.
+    const owner = profilePromptBlock(await profileForPrompt(session.sub, opts.profileStore), "deals");
+    const withOwner = (system: string) => owner ? system + "\n\n" + owner + "\nUse this only to judge what matters to the person you work for. Do not quote it in findings." : system;
     const deps: ResearchDeps = {
       searchAvailable: opts.deps?.searchAvailable ?? (() => searchAvailability(searchConfig).web),
       search: opts.deps?.search ?? ((input) => searchWeb(input, searchConfig)),
-      complete: opts.deps?.complete ?? (modelReal()
+      complete: opts.deps?.complete ? (prompt) => opts.deps!.complete!({ ...prompt, system: withOwner(prompt.system) }) : (modelReal()
         ? async ({ system, user }) => (await callSophiaModel({
           purpose: "deal-room",
           config: modelConfig,
@@ -76,7 +83,7 @@ export async function dealRoomRoutes(app: FastifyInstance, opts: DealRoomRouteOp
           temperature: 0.2,
           maxTokens: 2_000,
           responseFormat: { type: "json_object" },
-          messages: [{ role: "system", content: system }, { role: "user", content: user }],
+          messages: [{ role: "system", content: withOwner(system) }, { role: "user", content: user }],
         })).text
         : undefined),
     };

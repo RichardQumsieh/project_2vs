@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { chatPreviewPromise, parsePromisePayload } from "./agents/promises";
+import { chatPreviewSealed, parseSealedPayload } from "./agents/sealed-bid";
 
 export const imagePayloadPrefix = "PM1IMG:";
 export const videoPayloadPrefix = "PM1VID:";
@@ -393,6 +395,27 @@ function livingPreview(plaintext: string): string | null {
     } catch {
       return "🔎 Deal room";
     }
+  }
+  if (plaintext.startsWith("PM1GRP:")) {
+    try {
+      const value = JSON.parse(plaintext.slice(7)) as { kind?: unknown; fromName?: unknown; spec?: { title?: unknown }; vote?: { approve?: unknown } };
+      const who = typeof value.fromName === "string" ? value.fromName.slice(0, 40) : "Someone";
+      if (value.kind === "open" && typeof value.spec?.title === "string") return "🗓️ Group plan: " + value.spec.title.slice(0, 100);
+      if (value.kind === "proposal") return "🗓️ The agents proposed a plan";
+      if (value.kind === "vote") return "🗓️ " + who + (value.vote?.approve ? " approved the plan" : " declined the plan");
+      if (value.kind === "ballot") return "🗓️ " + who + "'s agent scored the options";
+      return "🗓️ Group plan update";
+    } catch {
+      return "🗓️ Group plan";
+    }
+  }
+  if (plaintext.startsWith("PM1SBD:")) {
+    const sealed = parseSealedPayload(plaintext);
+    return sealed ? chatPreviewSealed(sealed) : "🔒 Sealed bids";
+  }
+  if (plaintext.startsWith("PM1PRM:")) {
+    const promise = parsePromisePayload(plaintext);
+    return promise ? chatPreviewPromise(promise) : "🧾 Promise receipt";
   }
   if (plaintext.startsWith("PM1NEG:")) {
     try {

@@ -1747,3 +1747,6 @@ export function wsUrl() {
 
   return url.toString();
 }
+
+/** Low-level JSON request for pages that call newer endpoints directly. */
+export { request as apiRequest };
