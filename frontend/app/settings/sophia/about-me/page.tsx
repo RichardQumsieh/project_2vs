@@ -33,7 +33,13 @@ export default function AboutMePage() {
       setError(cause instanceof Error ? cause.message : "Couldn't load your profile.");
     }
   }, []);
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    let alive = true;
+    apiRequest<{ facts: Fact[]; progress: Progress }>("/sophia/profile")
+      .then((result) => { if (alive) { setFacts(result.facts); setProgress(result.progress); } })
+      .catch((cause: unknown) => { if (alive) setError(cause instanceof Error ? cause.message : "Couldn't load your profile."); });
+    return () => { alive = false; };
+  }, []);
 
   async function ask() {
     setBusy(true);
