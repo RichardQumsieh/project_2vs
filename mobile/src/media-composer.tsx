@@ -41,6 +41,9 @@ import type { EncryptedFileAttachment } from "../../frontend/lib/crypto/file-att
 import { withExternalActivity } from "./app-lock";
 import { t } from "./i18n";
 import { readUriBytes } from "./media-io";
+import { DocViewerModal } from "./doc-viewer";
+import { docText } from "../../frontend/lib/docs/strings";
+import { appLocale } from "./i18n";
 import { NativePhotoEditor } from "./photo-editor";
 import {
   prepareNativeChatMediaPlaintext,
@@ -120,6 +123,9 @@ export function NativeMediaComposer({
   const [videoPoster, setVideoPoster] = useState<string | null>(null);
   const [recordingPreview, setRecordingPreview] = useState<{ duration: number; levels: number[]; cancelArmed: boolean; locked?: boolean } | null>(null);
   const [file, setFile] = useState<EncryptedFileAttachment | null>(null);
+  // Plaintext of the staged document, kept in memory only so the sender can preview it before sending.
+  const [filePlain, setFilePlain] = useState<{ name: string; mime: string; bytes: Uint8Array } | null>(null);
+  const [filePreviewOpen, setFilePreviewOpen] = useState(false);
   const [editorOpen, setEditorOpen] = useState(false);
   const [recording, setRecording] = useState(false);
   const [preparingFile, setPreparingFile] = useState(false);
@@ -143,6 +149,8 @@ export function NativeMediaComposer({
     setVideoPoster(null);
     setVoice(null);
     setFile(null);
+    setFilePlain(null);
+    setFilePreviewOpen(false);
     setEditorOpen(false);
   }
 
@@ -345,6 +353,7 @@ export function NativeMediaComposer({
       const bytes = await readUriBytes(item.uri);
       const encrypted = await prepareNativeFileAttachment(bytes, item.name);
       setFile(encrypted);
+      setFilePlain({ name: item.name, mime: item.mimeType || "application/octet-stream", bytes });
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "The selected file could not be verified.");
     } finally {
@@ -571,6 +580,11 @@ export function NativeMediaComposer({
           ) : file ? (
             <Text style={styles.attachmentLabel} numberOfLines={1}>{file.name}</Text>
           ) : null}
+          {file && filePlain ? (
+            <Pressable accessibilityRole="button" accessibilityLabel={docText(appLocale(), "previewFile")} disabled={busy} onPress={() => setFilePreviewOpen(true)} style={styles.editBtn}>
+              <Text style={styles.editText}>{docText(appLocale(), "preview")}</Text>
+            </Pressable>
+          ) : null}
           {photos.length === 1 ? (
             <Pressable accessibilityRole="button" accessibilityLabel="Edit photo" disabled={busy} onPress={() => setEditorOpen(true)} style={styles.editBtn}>
               <Text style={styles.editText}>Edit</Text>
@@ -580,6 +594,17 @@ export function NativeMediaComposer({
             <Ionicons name="close" size={16} color={colors.muted} />
           </Pressable>
         </View>
+      ) : null}
+
+      {filePreviewOpen && filePlain ? (
+        <DocViewerModal
+          visible
+          name={filePlain.name}
+          mime={filePlain.mime}
+          size={filePlain.bytes.length}
+          load={async () => filePlain.bytes}
+          onClose={() => setFilePreviewOpen(false)}
+        />
       ) : null}
 
       {emojiOpen ? (

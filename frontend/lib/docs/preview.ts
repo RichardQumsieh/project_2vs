@@ -13,6 +13,7 @@ export { DOC_LIMITS, DocError } from "./limits";
 export type { DocErrorCode } from "./limits";
 export type { DocPreview, DocKind, Slide, SheetData } from "./types";
 export { detectDocKind, extensionOf } from "./detect";
+export { previewPlainText } from "./plain-text";
 
 /**
  * Turns decrypted file bytes into something safe to render. Pure computation: no network, no

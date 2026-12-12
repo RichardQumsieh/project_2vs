@@ -25,6 +25,8 @@ import { ImageViewer } from "./image-viewer";
 import { parseMiniAppFileRef, parseMiniAppPayload } from "../../frontend/lib/living/ui-spec";
 import { MiniAppCard } from "./mini-app-card";
 import { MiniAppFileCard } from "./mini-app-file-card";
+import { DocViewerModal } from "./doc-viewer";
+import { loadDecryptedAttachment } from "./doc-source";
 import { ChatVideoPlayer, VoiceNotePlayer } from "./media-players";
 import { parseStudioShare } from "../../frontend/lib/studio/spec";
 import { StudioShareCard } from "./studio-card";
@@ -32,7 +34,8 @@ import { parseNegotiationPayload } from "../../frontend/lib/agents/negotiation";
 import { NegotiationBubble } from "./negotiation-bubble";
 import { parseRoomPayload } from "../../frontend/lib/agents/deal-room";
 import { RoomBubble } from "./room-ui";
-import { t } from "./i18n";
+import { appLocale, t } from "./i18n";
+import { docText } from "../../frontend/lib/docs/strings";
 import { readRemoteCiphertext, writeDecryptedFile } from "./media-cache";
 import { decryptAesGcmBytes, extensionForMime, sanitizeCacheFileName } from "./media-bytes";
 import { useColors } from "./theme";
@@ -224,44 +227,28 @@ function EncryptedVoiceView({ conversationId, payload, fromMe, mediaWidth }: { c
 
 function EncryptedFileView({ conversationId, payload, fromMe, mediaWidth }: { conversationId: string; payload: FileChatPayload; fromMe: boolean; mediaWidth: number }) {
   const colors = useColors();
-  const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState(false);
-
-  async function open() {
-    setBusy(true);
-    setFailed(false);
-    try {
-      const uri = await openPlaintextFile(
-        conversationId,
-        payload.id,
-        payload.bytes,
-        450_000_016,
-        payload.k,
-        payload.n,
-        payload.name,
-      );
-      await Linking.openURL(uri);
-    } catch (error) {
-      console.warn("[sophia-mobile] file was not opened", error);
-      setFailed(true);
-    } finally {
-      setBusy(false);
-    }
-  }
+  const [viewing, setViewing] = useState(false);
+  const plainSize = Math.max(0, payload.bytes - 16);
 
   return (
     <View style={styles.mediaBlock}>
-      <Pressable accessibilityRole="button" accessibilityLabel={payload.name} onPress={() => void open()} style={[styles.fileBtn, { width: mediaWidth, backgroundColor: fromMe ? "rgba(255,255,255,0.16)" : colors.lilac }]}>
-        {busy ? <ActivityIndicator color={fromMe ? "#FFFFFF" : colors.purple} /> : <Ionicons name="document-text-outline" size={18} color={fromMe ? "#FFFFFF" : colors.purple} />}
+      <Pressable accessibilityRole="button" accessibilityLabel={`${docText(appLocale(), "previewFile")}: ${payload.name}`} onPress={() => setViewing(true)} style={[styles.fileBtn, { width: mediaWidth, backgroundColor: fromMe ? "rgba(255,255,255,0.16)" : colors.lilac }]}>
+        <Ionicons name="document-text-outline" size={18} color={fromMe ? "#FFFFFF" : colors.purple} />
         <Text style={[styles.voiceLabel, { color: fromMe ? "#FFFFFF" : colors.ink }]} numberOfLines={2}>{payload.name}</Text>
+        <Ionicons name="eye-outline" size={17} color={fromMe ? "#FFFFFF" : colors.purple} />
       </Pressable>
-      {failed ? (
-        <Pressable accessibilityRole="button" accessibilityLabel={t("retry")} onPress={() => void open()}>
-          <Text style={[styles.retryText, { color: fromMe ? "#FFFFFF" : colors.purple }]}>{t("mediaUnavailable")} · {t("retry")}</Text>
-        </Pressable>
-      ) : null}
       {payload.containsExternalLinks ? <Text style={[styles.meta, { color: fromMe ? "#DDD5EB" : colors.faint }]}>Contains external links</Text> : null}
       <Caption text={payload.caption} fromMe={fromMe} />
+      {viewing ? (
+        <DocViewerModal
+          visible
+          name={payload.name}
+          mime={payload.mime}
+          size={plainSize}
+          load={() => loadDecryptedAttachment(conversationId, payload)}
+          onClose={() => setViewing(false)}
+        />
+      ) : null}
     </View>
   );
 }

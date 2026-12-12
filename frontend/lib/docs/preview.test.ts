@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { parseCsv } from "./csv";
 import { detectDocKind } from "./detect";
 import { DocError } from "./limits";
-import { buildDocPreview } from "./preview";
+import { buildDocPreview, previewPlainText } from "./preview";
 import { excelSerialToString } from "./xlsx";
 import { makeDocx, makeOdt, makePptx, makeXlsx, zipOf } from "./test-fixtures";
 
@@ -164,5 +164,15 @@ describe("buildDocPreview", () => {
     if (p.kind !== "html") throw new Error("expected html");
     expect(p.html).toContain("<h1>Title &lt;b&gt;</h1>");
     expect(p.html).toContain("<p>Para one  end</p>");
+  });
+
+  it("builds copyable text for every kind of preview", async () => {
+    const slides = await buildDocPreview(await makePptx(), { name: "deck.pptx" });
+    expect(previewPlainText(slides)).toContain("Slide 2: Second in order");
+    const sheets = await buildDocPreview(await makeXlsx(), { name: "b.xlsx" });
+    expect(previewPlainText(sheets)).toContain("Coffee & tea\t1,234.50\t25%\t2023-03-15");
+    const docx = await buildDocPreview(await makeDocx(), { name: "p.docx" });
+    expect(previewPlainText(docx)).toContain("Quarterly Plan");
+    expect(previewPlainText(await buildDocPreview(enc("abcdef"), { name: "a.txt" }), 3)).toBe("abc");
   });
 });
