@@ -27,7 +27,7 @@ export function ProgressRing({ ratio, size = 56, stroke = 6, label }: { ratio: n
   </View>;
 }
 
-/** The small, dismissible card on Today. Hidden once skipped or finished. */
+/** The small, dismissible quest card on Inbox. Hidden once skipped or finished. */
 export function QuestCard({ onGo, onOpenAll }: { onGo: (id: QuestId) => void; onOpenAll: () => void }) {
   const colors = useColors();
   const state = useQuests();
@@ -108,7 +108,7 @@ export function QuestsScreen({ onGo }: { onGo: (id: QuestId) => void }) {
     })}
     <View style={styles.footer}>
       <Pressable accessibilityRole="button" onPress={() => void questStore.setHidden(!state.hidden)} style={[styles.footerButton, { borderColor: colors.line }]}>
-        <Text style={[styles.linkText, { color: colors.ink }]}>{state.hidden ? "Show on Today" : "Hide from Today"}</Text>
+        <Text style={[styles.linkText, { color: colors.ink }]}>{state.hidden ? "Show quest card" : "Hide quest card"}</Text>
       </Pressable>
       <Pressable accessibilityRole="button" onPress={() => void questStore.replay()} style={[styles.footerButton, { borderColor: colors.line }]}>
         <Text style={[styles.linkText, { color: colors.purple }]}>Replay tutorial</Text>
