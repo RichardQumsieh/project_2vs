@@ -1087,6 +1087,13 @@ model UsageDaily {
   @@index([day])
 }
 
+/// Small server-wide settings set at runtime by an admin (e.g. the app release notice override).
+model AppSetting {
+  key       String   @id
+  value     String
+  updatedAt DateTime @updatedAt
+}
+
 /// What Sophia learned about you by asking ("getting to know you"). Value and question are
 /// AES-256-GCM encrypted at rest with TOTP_ENCRYPTION_KEY, like SophiaMemory.
 model SophiaProfileFact {

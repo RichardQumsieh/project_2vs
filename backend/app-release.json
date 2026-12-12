@@ -1,0 +1,18 @@
+{
+  "android": {
+    "version": "1.0.0",
+    "build": 0,
+    "notes": [],
+    "downloadUrl": "https://github.com/RichardQumsieh/project_2vs/releases/latest",
+    "minSupportedBuild": 0,
+    "publishedAt": "2026-12-12T00:00:00.000Z"
+  },
+  "ios": {
+    "version": "1.0.0",
+    "build": 0,
+    "notes": [],
+    "downloadUrl": "",
+    "minSupportedBuild": 0,
+    "publishedAt": "2026-12-12T00:00:00.000Z"
+  }
+}

@@ -57,6 +57,9 @@ import { wipeDecryptedCache } from "./src/media-cache";
 import { NativeThread } from "./src/native-thread";
 import { NotificationSettings } from "./src/notification-settings";
 import { UsageScreen } from "./src/usage-screen";
+import { CheckForUpdatesRow, UpdateNoticeHost } from "./src/app-update-ui";
+import { installedApp, requestUpdateSheet } from "./src/app-update-service";
+import { installedLabel } from "./src/app-update";
 import { registerBackgroundNotifications } from "./src/notification-task";
 import { currentPushToken, registerPushOnSignIn } from "./src/push-registration";
 import { MobileThemeProvider, useMobileTheme } from "./src/theme-provider";
@@ -126,7 +129,7 @@ export default function App() {
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
       <KeyboardProvider statusBarTranslucent navigationBarTranslucent>
-        <SafeAreaProvider><AppContent /></SafeAreaProvider>
+        <SafeAreaProvider><AppContent /><UpdateNoticeHost /></SafeAreaProvider>
       </KeyboardProvider>
     </GestureHandlerRootView>
   );
@@ -249,6 +252,7 @@ const token = currentPushToken();
     const opened = Notifications.addNotificationResponseReceivedListener((response) => {
       const data = response.notification.request.content.data as { conversationId?: unknown; kind?: unknown };
       const conversationId = typeof data.conversationId === "string" ? data.conversationId : "";
+      if (data.kind === "app-update") { requestUpdateSheet(); return; }
       const reply = typeof response.userText === "string" ? response.userText.trim() : "";
       if (conversationId && reply) rememberQuickReply(conversationId, reply);
       if (!conversationId || data.kind === "call") return;
@@ -983,10 +987,11 @@ function You({ profile, cookie, onSignOut, onAsk, onTools, onThemes, onNotificat
       <QuestsRow onPress={onQuests} />
       <AppLockRow />
       <SoundsRow />
+      <CheckForUpdatesRow />
       <Pressable style={styles.settingRow} onPress={onTools}><View style={[styles.settingIcon,{backgroundColor:C.amberWash}]}><Ionicons name="link-outline" size={18} color={C.amber} /></View><View style={{flex:1}}><Text style={[styles.settingTitle, colors.bg === "#070914" && { color: colors.ink }]}>Connected tools</Text><Text style={[styles.settingMeta, colors.bg === "#070914" && { color: colors.muted }]}>Calendar, email, work apps</Text></View><Ionicons name="chevron-forward" size={17} color={C.faint} /></Pressable>
       <Card style={styles.deviceInfo}><Ionicons name="phone-portrait-outline" size={17} color={C.muted} /><Text style={styles.deviceInfoText}>This app is signed in with a protected session. Message keys are set up separately on this device when you open a conversation.</Text></Card>
       <ActionButton title="Sign out" icon="log-out-outline" onPress={() => void signOut()} busy={busy} secondary />
-      <Text style={styles.versionText}>Sophia Mobile · Connected to Sophia securely</Text>
+      <Text style={styles.versionText}>Sophia Mobile · {installedLabel(installedApp())} · Connected to Sophia securely</Text>
     </FadeIn>
   </ScrollPage>;
 }

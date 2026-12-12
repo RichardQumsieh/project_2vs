@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import { headers } from "next/headers";
 import { SiteHeader } from "@/components/site-header";
 import { Providers } from "@/components/providers";
+import { UpdateToast } from "@/components/update-toast";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -67,6 +68,7 @@ export default async function RootLayout({
         <Providers>
           <SiteHeader />
           {children}
+          <UpdateToast />
         </Providers>
       </body>
     </html>
