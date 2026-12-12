@@ -14,6 +14,7 @@ import { RoomsList } from "./room-ui";
 import { TimeField } from "./date-time-picker";
 import { useColors } from "./theme";
 import { markQuest } from "./quest-store";
+import { InterviewPersonaHints } from "./interview-screen";
 
 const NEON = "#67E8F9";
 const DAYS = ["S", "M", "T", "W", "T", "F", "S"];
@@ -69,6 +70,12 @@ export function AgentPersonaScreen({ onOpenNegotiations, onOpenKnowledge }: { on
     <TextInput value={value} onChangeText={(v) => { setSaved(false); onChange(v); }} placeholder={placeholder} placeholderTextColor={colors.faint} accessibilityLabel={a11y} style={[styles.input, { color: colors.ink, borderColor: colors.line }]} {...extra} />;
 
   return <ScrollView style={styles.page} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+    <InterviewPersonaHints onApply={(hints) => {
+      if (hints.tone) patch({ tone: hints.tone });
+      if (hints.hours) setHours(hints.hours);
+      if (hints.spendLimit) { setLimitText(String(hints.spendLimit.amount)); setCurrency(hints.spendLimit.currency); }
+      setSaved(false);
+    }} />
     {card(<>
       <View style={styles.rowBetween}>
         <View style={{ flex: 1 }}>

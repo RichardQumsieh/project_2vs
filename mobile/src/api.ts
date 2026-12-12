@@ -324,6 +324,20 @@ export const api = {
   sophiaMemory: (cookie: string) => request<{ memories: SophiaMemoryItem[] }>("/sophia/memory", {}, cookie),
   deleteSophiaMemory: (cookie: string, id?: string) =>
     request<{ deleted: number }>(id ? `/sophia/memory/${encodeURIComponent(id)}` : "/sophia/memory", { method: "DELETE" }, cookie),
+  interviewState: (cookie: string) => request<import("./interview-model").InterviewStateView>("/sophia/interview/state", {}, cookie),
+  interviewNext: (cookie: string, body: { recent?: { question: string; answer: string }[]; locale?: string }) =>
+    request<import("./interview-model").NextQuestionResponse>("/sophia/interview/next", { method: "POST", body: JSON.stringify(body) }, cookie),
+  interviewAnswer: (cookie: string, body: { question: { key: string; category: string; text: string }; answer: string }) =>
+    request<import("./interview-model").AnswerResponse>("/sophia/interview/answer", { method: "POST", body: JSON.stringify(body) }, cookie),
+  interviewSkip: (cookie: string, body: { key?: string; later?: boolean }) =>
+    request<{ state: import("./interview-model").InterviewStateView }>("/sophia/interview/skip", { method: "POST", body: JSON.stringify(body) }, cookie),
+  interviewDismiss: (cookie: string) =>
+    request<{ state: import("./interview-model").InterviewStateView }>("/sophia/interview/dismiss", { method: "POST", body: JSON.stringify({}) }, cookie),
+  sophiaProfile: (cookie: string) => request<{ facts: import("./interview-model").ProfileFactView[]; progress: import("./interview-model").InterviewProgress }>("/sophia/profile", {}, cookie),
+  updateSophiaProfileFact: (cookie: string, id: string, body: { value?: string; share?: "private" | "deals" }) =>
+    request<{ fact: import("./interview-model").ProfileFactView }>(`/sophia/profile/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify(body) }, cookie),
+  deleteSophiaProfile: (cookie: string, id?: string) =>
+    request<{ deleted: number }>(id ? `/sophia/profile/${encodeURIComponent(id)}` : "/sophia/profile", { method: "DELETE" }, cookie),
 };
 
 export type SophiaMemoryItem = {

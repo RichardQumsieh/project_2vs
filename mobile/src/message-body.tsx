@@ -286,6 +286,7 @@ export function NativeMessageBody({
   onRetry,
   color,
   mediaWidth = 220,
+  messageId,
 }: {
   conversationId: string;
   plaintext: string;
@@ -293,10 +294,12 @@ export function NativeMessageBody({
   onRetry?: () => void;
   color?: string;
   mediaWidth?: number;
+  /** The message this body belongs to; lets live previews (Sketch → 3D) know when they are on screen. */
+  messageId?: string;
 }) {
   const colors = useColors();
   const studioShare = parseStudioShare(plaintext);
-  if (studioShare) return <StudioShareCard conversationId={conversationId} shareRef={studioShare} fromMe={fromMe} width={Math.max(mediaWidth + 50, 280)} />;
+  if (studioShare) return <StudioShareCard conversationId={conversationId} shareRef={studioShare} fromMe={fromMe} width={Math.max(mediaWidth + 50, 280)} messageId={messageId} />;
   const miniApp = parseMiniAppPayload(plaintext);
   if (miniApp) return <MiniAppCard app={miniApp} conversationId={conversationId} autoStart={fromMe || miniApp.author === "builtin"} width={Math.max(mediaWidth + 50, 270)} />;
   const miniAppFile = parseMiniAppFileRef(plaintext);
