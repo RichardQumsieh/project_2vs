@@ -7,6 +7,8 @@ import { env } from "../env.js";
 import type { ModelClientConfig } from "../model-provider.js";
 import { describeError, isSchemaMissing, sophiaErrorBody } from "../sophia-errors.js";
 import { completeAvatarTurn, screenAvatarRequest } from "../sophia-avatar.js";
+import { profilePromptBlock } from "../sophia-interview.js";
+import { profileForPrompt } from "../sophia-profile-store.js";
 import { decryptMemoryText, encryptMemoryText, type MemoryKind, type MemoryNote } from "../sophia-memory.js";
 
 const MEMORY_CAP = 80;
@@ -114,6 +116,7 @@ export async function sophiaAvatarRoutes(app: FastifyInstance, opts: SophiaAvata
         userText: screened.text,
         memory: memory.map((item) => ({ kind: item.kind, text: item.text })),
         consent,
+        profile: profilePromptBlock(await profileForPrompt(session.sub), "self"),
         config: opts.modelConfig ?? liveModelConfig(),
         log: request.log,
       });
