@@ -29,6 +29,9 @@ export default function SophiaSettingsPage() {
             <Link href="/sophia" className="inline-flex min-h-11 items-center rounded-full border border-white/15 px-4 py-2 text-sm text-white/80">
               {t("sophiaSettings.openStudio")}
             </Link>
+            <Link href="/settings/sophia/about-me" className="inline-flex min-h-11 items-center rounded-full border border-white/15 px-4 py-2 text-sm text-white/80">
+              What Sophia knows about me
+            </Link>
             <Link href="/settings/privacy" className="inline-flex min-h-11 items-center rounded-full border border-white/15 px-4 py-2 text-sm text-white/80">
               {t("sophiaSettings.cloudConsent")}
             </Link>

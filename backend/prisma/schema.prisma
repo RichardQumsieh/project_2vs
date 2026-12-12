@@ -158,6 +158,8 @@ model User {
   invitesRedeemed      WorkspaceInvite[] @relation("InviteRedeemer")
   sophiaAgentPreference SophiaAgentPreference?
   sophiaMemories        SophiaMemory[]
+  sophiaProfileFacts    SophiaProfileFact[]
+  sophiaInterview       SophiaInterviewState?
   sophiaConversations   SophiaConversation[]
   sophiaMedia           SophiaMedia[]
   sophiaStudio          SophiaStudioState?
@@ -1083,4 +1085,46 @@ model UsageDaily {
 
   @@unique([userId, day, feature])
   @@index([day])
+}
+
+/// What Sophia learned about you by asking ("getting to know you"). Value and question are
+/// AES-256-GCM encrypted at rest with TOTP_ENCRYPTION_KEY, like SophiaMemory.
+model SophiaProfileFact {
+  id                 String   @id @default(uuid())
+  userId             String
+  key                String
+  category           String
+  valueCiphertext    String
+  questionCiphertext String?
+  confidence         Float    @default(0.7)
+  /// interview | edit | chat
+  source             String   @default("interview")
+  /// private (only your own Sophia) | deals (your agents may use it with others)
+  share              String   @default("private")
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, key])
+  @@index([userId, updatedAt])
+}
+
+/// Where the getting-to-know-you interview is for one person (cadence, skips, first run).
+model SophiaInterviewState {
+  userId                 String    @id
+  status                 String    @default("new")
+  asked                  Int       @default(0)
+  answered               Int       @default(0)
+  skipped                Int       @default(0)
+  skippedJson            String    @default("{}")
+  lastQuestionKey        String?
+  lastQuestionCiphertext String?
+  lastAskedAt            DateTime?
+  snoozeUntil            DateTime?
+  firstRunDoneAt         DateTime?
+  createdAt              DateTime  @default(now())
+  updatedAt              DateTime  @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 }

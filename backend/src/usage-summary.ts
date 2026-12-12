@@ -34,6 +34,7 @@ const LABELS: Record<string, string> = {
   "ai:studio": "Studio apps",
   "ai:studio-sketch": "Sketch to 3D",
   "ai:avatar": "Avatar",
+  "ai:interview": "Getting to know you",
   "ai:theme": "Themes",
   "ai:living": "Living screens",
   "ai:deal-room": "Deal rooms",
