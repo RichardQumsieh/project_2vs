@@ -1,3 +1,4 @@
+import { DocError } from "./limits";
 import { decodeText } from "./text-decode";
 import { inspectZip, looksLikeZip } from "./zip-safe";
 import type { DocKind } from "./types";
@@ -48,7 +49,8 @@ export function detectDocKind(bytes: Uint8Array, name: string, mime?: string): D
         if (hasAscii(bytes, "opendocument.spreadsheet", 200)) return "ods";
         if (hasAscii(bytes, "opendocument.text", 200)) return "odt";
       }
-    } catch {
+    } catch (error) {
+      if (error instanceof DocError && error.code === "zip_bomb") throw error;
       return "unknown";
     }
     return "unknown";
