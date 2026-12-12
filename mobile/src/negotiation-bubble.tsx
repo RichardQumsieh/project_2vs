@@ -9,7 +9,10 @@ import {
 import { nativeLivingKv } from "./living-kv";
 import { queueLivingShare } from "./living-store";
 import { PressableScale } from "./motion";
-import { getThread, ingestNegotiation, makeId, negotiationPlaintext, setTakenOver, subscribeNegotiations } from "./negotiation-store";
+import { getThread, ingestNegotiation, loadPersona, makeId, negotiationPlaintext, setTakenOver, subscribeNegotiations, type IngestResult } from "./negotiation-store";
+import { receiptForCommittedDeal } from "./promise-store";
+import { currentSigner, sendAgentPayload, SealedLine } from "./promise-ui";
+import { maybeOpenSealed, sealedAccept, sealedFor } from "./sealed-store";
 import { playUi } from "./sounds";
 import { DateField, TimeField } from "./date-time-picker";
 import { LiveActions, LiveStatusPill, useLiveStatus } from "./negotiation-live-ui";
@@ -20,6 +23,29 @@ import { threadHandle } from "./thread-bridge";
 const NEON = "#67E8F9";
 const KIND_LABEL: Record<NegotiationKind, string> = { proposal: "Proposal", counter: "Counter", accept: "Agreed in principle", decline: "Declined", escalate: "Needs a human", commit: "Committed", note: "Message" };
 const KIND_ICON: Record<NegotiationKind, keyof typeof Ionicons.glyphMap> = { proposal: "document-text", counter: "swap-horizontal", accept: "thumbs-up", decline: "close-circle", escalate: "hand-left", commit: "checkmark-done-circle", note: "chatbubble-ellipses" };
+
+/**
+ * After a move is folded in: a committed deal gets this phone's signature on its promise receipt
+ * (the owner's Approve tap is the approval), and the agent's reply goes through the sealed-bid step
+ * first when a price is in play.
+ */
+async function afterIngest(conversationId: string, message: NegotiationMessage, result: IngestResult) {
+  const thread = result.thread;
+  if (!thread) return;
+  if (thread.status === "committed") {
+    const made = await receiptForCommittedDeal(nativeLivingKv, currentSigner(), thread);
+    if (made) await sendAgentPayload(conversationId, made.plaintext);
+    return;
+  }
+  if (!result.reply) return;
+  const persona = await loadPersona(nativeLivingKv);
+  const now = new Date().toISOString();
+  const settle = sealedAccept(thread, persona, await sealedFor(nativeLivingKv, thread.id), message, now, makeId);
+  if (settle) return void (await sendNegotiation(conversationId, settle));
+  const sealed = await maybeOpenSealed(nativeLivingKv, persona, thread, message, result.reply, now);
+  if (sealed) return void (await sendAgentPayload(conversationId, sealed));
+  await sendNegotiation(conversationId, result.reply);
+}
 
 /** Send a negotiation move down the chat's normal E2EE path (or queue it until the chat opens). */
 export async function sendNegotiation(conversationId: string, message: NegotiationMessage) {
@@ -112,7 +138,7 @@ export function NegotiationBubble({ conversationId, message, fromMe }: { convers
   useEffect(() => {
     let alive = true;
     void ingestNegotiation(nativeLivingKv, conversationId, message, fromMe).then((result) => {
-      if (alive && result.reply) void sendNegotiation(conversationId, result.reply).catch(() => undefined);
+      if (alive) void afterIngest(conversationId, message, result).catch(() => undefined);
     }).catch(() => undefined);
     return () => { alive = false; };
   }, [conversationId, message, fromMe]);
@@ -138,6 +164,7 @@ export function NegotiationBubble({ conversationId, message, fromMe }: { convers
     </Pressable>
     {thread && isLatest && live ? <>
       <LiveStatusPill status={live} />
+      <SealedLine threadId={message.thread} />
       <LiveActions status={live} thread={thread} onCounter={() => setCounterOpen(true)} onMessage={() => setScreenOpen(true)} />
       <Pressable accessibilityRole="button" onPress={() => setScreenOpen(true)} style={styles.openDeal}>
         <Text style={[styles.status, { color: NEON }]}>See every move ›</Text>

@@ -75,6 +75,8 @@ export type AgentPersona = {
   days: number[];
   /** The most the agent may agree to spend; null = never agree to money on its own. */
   spendLimit: Money | null;
+  /** The least the agent may settle for when the owner is the one being paid (used only inside sealed bids); null = never. */
+  earnFloor: Money | null;
   /** How many counters the agent may make before handing over. */
   maxRounds: number;
   /** Accept in principle (never commit) when the terms fit the rules. */
@@ -97,6 +99,7 @@ export const DEFAULT_PERSONA: AgentPersona = {
   hours: { start: "09:00", end: "21:00" },
   days: [0, 1, 2, 3, 4, 5, 6],
   spendLimit: { amount: 50, currency: "USD" },
+  earnFloor: null,
   maxRounds: 3,
   autoAccept: true,
   trustEnabled: false,
@@ -379,6 +382,7 @@ export function validatePersona(value: unknown): AgentPersona {
     hours,
     days,
     spendLimit: value.spendLimit === null ? null : validateMoney(value.spendLimit) ?? base.spendLimit,
+    earnFloor: value.earnFloor === null || value.earnFloor === undefined ? null : validateMoney(value.earnFloor),
     maxRounds: typeof value.maxRounds === "number" && Number.isInteger(value.maxRounds) ? Math.min(8, Math.max(0, value.maxRounds)) : base.maxRounds,
     autoAccept: value.autoAccept !== false,
     trustEnabled: value.trustEnabled === true,
