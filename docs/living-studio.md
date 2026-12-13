@@ -117,3 +117,13 @@ writes, patches and deletions that the phone applies and validates again.
 - No new native module: `react-native-webview` was already a dependency. `app.json` already
   declares CAMERA, RECORD_AUDIO and the iOS camera and microphone usage strings.
 - No database change.
+
+## Editing a Sketch → 3D app
+
+Sketch apps (`index.html` loads `sophia:three`, plus `sketch.js`) are edited with a few extra rules, enforced by the server (`backend/src/studio-generate.ts`):
+
+- The model never sees the sketch image (`sketch.js` is a placeholder in its prompt) and can't change or delete `sketch.js`. The edit that goes back to the phone never contains it either.
+- The runtime scripts stay wired, so the app stays a Sketch → 3D app (chats keep showing the live 3D preview).
+- There is no network in the sandbox. Scenes that load textures, maps or data from a URL are sent back to the model with an explanation.
+- For globes, maps, continents and countries the app gets `earth.js` (`backend/src/studio-earth.ts`): an offline `window.SophiaEarth` with simplified continent outlines and about 55 labelled countries (borders are not drawn). If the model can't deliver, a ready-made Earth globe is built from it instead of an error.
+- When an edit fails, the message says why (took too long, too big, tried to use the internet) instead of a generic error.
