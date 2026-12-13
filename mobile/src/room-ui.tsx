@@ -20,6 +20,7 @@ import { playUi } from "./sounds";
 import { useColors } from "./theme";
 import { markQuest } from "./quest-store";
 import { threadHandle } from "./thread-bridge";
+import { cardFitStyle } from "./bubble-fit";
 
 const NEON = "#67E8F9";
 const CONF: Confidence[] = ["low", "medium", "high"];
@@ -93,7 +94,7 @@ const KIND_LINE: Record<RoomMessage["kind"], (m: RoomMessage) => string> = {
   complete: () => "marked the room complete",
 };
 
-export function RoomBubble({ conversationId, message, fromMe }: { conversationId: string; message: RoomMessage; fromMe: boolean }) {
+export function RoomBubble({ conversationId, message, fromMe, maxWidth }: { conversationId: string; message: RoomMessage; fromMe: boolean; maxWidth?: number }) {
   const colors = useColors();
   const room = useRoom(message.room);
   const [open, setOpen] = useState(false);
@@ -109,7 +110,7 @@ export function RoomBubble({ conversationId, message, fromMe }: { conversationId
       <RoomScreen roomId={message.room} visible={open} onClose={() => setOpen(false)} />
     </Pressable>;
   }
-  return <Animated.View entering={FadeIn.duration(180)} style={[styles.card, { borderColor: NEON + "77" }]}>
+  return <Animated.View entering={FadeIn.duration(180)} style={[styles.card, cardFitStyle(maxWidth), { borderColor: NEON + "77" }]}>
     <View style={styles.row}>
       <Text style={{ fontSize: 20 }}>{template.emoji}</Text>
       <Text style={[styles.kicker, { color: NEON }]}>DEAL ROOM · {template.label.toUpperCase()}</Text>

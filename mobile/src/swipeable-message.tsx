@@ -1,6 +1,6 @@
 import { Ionicons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
-import React, { useEffect, useMemo, useRef } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { I18nManager, Pressable, StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import Animated, { useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
@@ -11,6 +11,7 @@ import type { Conversation } from "./api";
 import { t } from "./i18n";
 import { clusterSpacing, type MessageCluster } from "./thread-rows";
 import { NativeMessageBody } from "./message-body";
+import { bubbleContentWidth, estimatedRowWidth } from "./bubble-fit";
 import { useBubbleStyle } from "./theme-provider";
 import { swipeIntent } from "./message-actions";
 import { useColors } from "./theme";
@@ -125,6 +126,9 @@ export function SwipeableMessage({
     transform: [{ translateX: rtl ? -tx.value : tx.value }],
   }));
 
+  // The row's real width (narrower than the screen inside the floating mini chat), so cards in the
+  // bubble can be capped to the space the bubble actually has.
+  const [rowWidth, setRowWidth] = useState(0);
   const time = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" }).format(new Date(message.createdAt));
   const tail = cluster === "single" || cluster === "last";
   const mine = Boolean(message.fromMe);
@@ -138,11 +142,17 @@ export function SwipeableMessage({
   );
   const color = memberColor(message.senderUserId || message.senderDeviceId || message.id);
   const group = conversation.type === "GROUP";
+  const hasPeerAvatar = !mine && (group || conversation.type === "DIRECT");
+  const cardMaxWidth = bubbleContentWidth({ rowWidth: rowWidth || estimatedRowWidth(screenWidth), fromMe: mine, hasPeerAvatar, selecting, bubbleBorder: selecting ? 2 : 1 });
 
   return (
     <View
       collapsable={false}
       style={[styles.clip, { marginBottom: clusterSpacing(cluster) }]}
+      onLayout={(event) => {
+        const next = event.nativeEvent.layout.width;
+        setRowWidth((current) => (Math.abs(current - next) > 0.5 ? next : current));
+      }}
     >
       <Animated.View
         pointerEvents="none"
@@ -201,7 +211,7 @@ export function SwipeableMessage({
               ]}
             >
               {showSender && group ? <Text style={[styles.sender, { color }]}>{name}</Text> : null}
-              <NativeMessageBody conversationId={conversation.id} plaintext={message.plaintext} fromMe={mine} onRetry={onRetry} color={bubble?.color} mediaWidth={mediaWidth} messageId={message.id} />
+              <NativeMessageBody conversationId={conversation.id} plaintext={message.plaintext} fromMe={mine} onRetry={onRetry} color={bubble?.color} mediaWidth={mediaWidth} cardMaxWidth={cardMaxWidth} messageId={message.id} />
               <View style={styles.meta}>
                 <Text style={[styles.time, { color: bubble?.color ?? (mine ? colors.mineInk : colors.faint) }]}>{pending ? "…" : time}</Text>
                 {mine && !pending && !group ? <Ionicons name="checkmark-done" size={13} color={bubble?.color ?? colors.mineInk} /> : null}
