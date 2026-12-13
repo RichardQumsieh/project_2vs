@@ -309,7 +309,9 @@ export function AvatarRoom({
       engine.speak({
         text: reply,
         rate: SOPHIA_RATE,
+        emotion,
         onStart: () => { if (mine()) conductor.audioStarted(performance.now()); },
+        onLevel: (level) => { if (mine()) conductor.level(level, performance.now()); },
         onBoundary: (charIndex) => { if (mine()) conductor.boundary(charIndex, performance.now()); },
         onDone: () => { if (mine()) conductor.finish(performance.now()); },
         // No voice on this phone: the silent performance carries on with the estimate.
