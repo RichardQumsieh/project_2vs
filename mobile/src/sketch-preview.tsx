@@ -134,7 +134,7 @@ export function SketchStill({ size, snapshot, emoji, onOpen, label }: { size: nu
 export function SketchHint({ color }: { color: string }) {
   return <View pointerEvents="none" style={styles.hint}>
     <Ionicons name="sync-outline" size={12} color={color} />
-    <Text style={[styles.hintText, { color }]}>Drag to rotate · tap to enlarge</Text>
+    <Text numberOfLines={1} style={[styles.hintText, { color }]}>Drag to rotate · tap to enlarge</Text>
   </View>;
 }
 
@@ -143,5 +143,5 @@ const styles = StyleSheet.create({
   still: { alignItems: "center", justifyContent: "center", alignSelf: "center" },
   stillEmoji: { textAlign: "center" },
   hint: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 4, paddingTop: 2 },
-  hintText: { fontSize: 11, fontWeight: "600" },
+  hintText: { fontSize: 11, fontWeight: "600", flexShrink: 1 },
 });

@@ -30,6 +30,7 @@ import { loadDecryptedAttachment } from "./doc-source";
 import { ChatVideoPlayer, VoiceNotePlayer } from "./media-players";
 import { parseStudioShare } from "../../frontend/lib/studio/spec";
 import { StudioShareCard } from "./studio-card";
+import { fitCardWidth } from "./bubble-fit";
 import { parseNegotiationPayload } from "../../frontend/lib/agents/negotiation";
 import { parsePromisePayload } from "../../frontend/lib/agents/promises";
 import { parseSealedPayload } from "../../frontend/lib/agents/sealed-bid";
@@ -291,6 +292,7 @@ export function NativeMessageBody({
   onRetry,
   color,
   mediaWidth = 220,
+  cardMaxWidth,
   messageId,
 }: {
   conversationId: string;
@@ -299,26 +301,28 @@ export function NativeMessageBody({
   onRetry?: () => void;
   color?: string;
   mediaWidth?: number;
+  /** Widest a card inside this bubble may be (bubble content width). Cards never exceed it. */
+  cardMaxWidth?: number;
   /** The message this body belongs to; lets live previews (Sketch → 3D) know when they are on screen. */
   messageId?: string;
 }) {
   const colors = useColors();
   const studioShare = parseStudioShare(plaintext);
-  if (studioShare) return <StudioShareCard conversationId={conversationId} shareRef={studioShare} fromMe={fromMe} width={Math.max(mediaWidth + 50, 280)} messageId={messageId} />;
+  if (studioShare) return <StudioShareCard conversationId={conversationId} shareRef={studioShare} fromMe={fromMe} width={fitCardWidth(Math.max(mediaWidth + 50, 280), cardMaxWidth)} messageId={messageId} />;
   const miniApp = parseMiniAppPayload(plaintext);
-  if (miniApp) return <MiniAppCard app={miniApp} conversationId={conversationId} autoStart={fromMe || miniApp.author === "builtin"} width={Math.max(mediaWidth + 50, 270)} />;
+  if (miniApp) return <MiniAppCard app={miniApp} conversationId={conversationId} autoStart={fromMe || miniApp.author === "builtin"} width={fitCardWidth(Math.max(mediaWidth + 50, 270), cardMaxWidth)} />;
   const miniAppFile = parseMiniAppFileRef(plaintext);
-  if (miniAppFile) return <MiniAppFileCard conversationId={conversationId} fileRef={miniAppFile} fromMe={fromMe} width={Math.max(mediaWidth + 50, 270)} />;
+  if (miniAppFile) return <MiniAppFileCard conversationId={conversationId} fileRef={miniAppFile} fromMe={fromMe} width={fitCardWidth(Math.max(mediaWidth + 50, 270), cardMaxWidth)} />;
   const groupMove = parseGroupPayload(plaintext);
-  if (groupMove) return <GroupPlanBubble conversationId={conversationId} message={groupMove} fromMe={fromMe} />;
+  if (groupMove) return <GroupPlanBubble conversationId={conversationId} message={groupMove} fromMe={fromMe} maxWidth={cardMaxWidth} />;
   const roomMove = parseRoomPayload(plaintext);
-  if (roomMove) return <RoomBubble conversationId={conversationId} message={roomMove} fromMe={fromMe} />;
+  if (roomMove) return <RoomBubble conversationId={conversationId} message={roomMove} fromMe={fromMe} maxWidth={cardMaxWidth} />;
   const sealedBid = parseSealedPayload(plaintext);
-  if (sealedBid) return <SealedBubble conversationId={conversationId} message={sealedBid} fromMe={fromMe} />;
+  if (sealedBid) return <SealedBubble conversationId={conversationId} message={sealedBid} fromMe={fromMe} maxWidth={cardMaxWidth} />;
   const promise = parsePromisePayload(plaintext);
-  if (promise) return <PromiseBubble payload={promise} fromMe={fromMe} />;
+  if (promise) return <PromiseBubble payload={promise} fromMe={fromMe} maxWidth={cardMaxWidth} />;
   const negotiation = parseNegotiationPayload(plaintext);
-  if (negotiation) return <NegotiationBubble conversationId={conversationId} message={negotiation} fromMe={fromMe} />;
+  if (negotiation) return <NegotiationBubble conversationId={conversationId} message={negotiation} fromMe={fromMe} maxWidth={cardMaxWidth} />;
   const payload = parseChatPayload(plaintext);
   if (payload.type === "image") return <EncryptedPhotoView conversationId={conversationId} payload={payload} fromMe={fromMe} displayWidth={mediaWidth} />;
   if (payload.type === "album") return <EncryptedAlbumView conversationId={conversationId} payload={payload} fromMe={fromMe} mediaWidth={mediaWidth} />;

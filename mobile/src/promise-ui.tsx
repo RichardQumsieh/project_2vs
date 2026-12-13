@@ -15,6 +15,7 @@ import { sendNegotiation } from "./negotiation-bubble";
 import { afterSealed, ingestSealed, sealedFor, sealedLine, subscribeSealed } from "./sealed-store";
 import { useColors } from "./theme";
 import { threadHandle } from "./thread-bridge";
+import { cardFitStyle } from "./bubble-fit";
 
 const NEON = "#67E8F9";
 const GREEN = "#34D399";
@@ -152,13 +153,13 @@ function EditSheet({ view, onClose }: { view: ReceiptView | null; onClose: () =>
 }
 
 /** One receipt: terms, badge, history and the owner's actions. */
-export function ReceiptCard({ view, expanded = true, onEdit }: { view: ReceiptView; expanded?: boolean; onEdit?: (view: ReceiptView) => void }) {
+export function ReceiptCard({ view, expanded = true, onEdit, maxWidth }: { view: ReceiptView; expanded?: boolean; onEdit?: (view: ReceiptView) => void; maxWidth?: number }) {
   const colors = useColors();
   const me = currentUserId() ?? "";
   const { check, state } = view;
   const shown = check.agreedTerms ?? check.terms;
   const canNudge = state === "due" || state === "overdue";
-  return <View style={[styles.card, { borderColor: colors.line, backgroundColor: colors.scheme === "dark" ? "#0B1022" : colors.paper }]}>
+  return <View style={[styles.card, cardFitStyle(maxWidth), { borderColor: colors.line, backgroundColor: colors.scheme === "dark" ? "#0B1022" : colors.paper }]}>
     <View style={styles.rowBetween}>
       <Text style={[styles.eyebrow, { color: colors.muted }]}>🧾 PROMISE RECEIPT</Text>
       <Text style={[styles.state, { color: STATE_COLOR[state] }]}>{STATE_LABEL[state]}</Text>
@@ -201,7 +202,7 @@ function useReceipt(id: string | null) {
 }
 
 /** A PM1PRM message in the chat: folds the signed version in and shows the live receipt. */
-export function PromiseBubble({ payload, fromMe }: { payload: PromisePayload; fromMe: boolean }) {
+export function PromiseBubble({ payload, fromMe, maxWidth }: { payload: PromisePayload; fromMe: boolean; maxWidth?: number }) {
   const colors = useColors();
   const [error, setError] = useState<string | null>(null);
   const receiptId = payload.kind === "entry" ? payload.entry.receipt : payload.receipt;
@@ -212,18 +213,18 @@ export function PromiseBubble({ payload, fromMe }: { payload: PromisePayload; fr
   const view = useReceipt(receiptId);
   useEffect(() => { if (view) void scheduleDueReminder(view); }, [view]);
   if (payload.kind === "nudge") {
-    return <View style={[styles.card, { borderColor: colors.line }]}>
+    return <View style={[styles.card, cardFitStyle(maxWidth), { borderColor: colors.line }]}>
       <Text style={[styles.eyebrow, { color: colors.muted }]}>🤝 FRIENDLY REMINDER{fromMe ? " (YOU SENT)" : ""}</Text>
       <Text style={[styles.meta, { color: colors.ink }]}>{payload.text}</Text>
-      {view ? <ReceiptCard view={view} expanded={false} /> : null}
+      {view ? <ReceiptCard view={view} expanded={false} maxWidth={maxWidth} /> : null}
     </View>;
   }
-  if (error && !view) return <View style={[styles.card, { borderColor: RED }]}><Text style={[styles.meta, { color: RED }]}>⚠️ Promise receipt rejected: {error}</Text></View>;
-  return view ? <ReceiptCard view={view} /> : <Text style={[styles.meta, { color: colors.muted }]}>🧾 Checking signatures…</Text>;
+  if (error && !view) return <View style={[styles.card, cardFitStyle(maxWidth), { borderColor: RED }]}><Text style={[styles.meta, { color: RED }]}>⚠️ Promise receipt rejected: {error}</Text></View>;
+  return view ? <ReceiptCard view={view} maxWidth={maxWidth} /> : <Text style={[styles.meta, { color: colors.muted }]}>🧾 Checking signatures…</Text>;
 }
 
 /** A PM1SBD message in the chat: runs the sealed-bid step and shows only the public outcome. */
-export function SealedBubble({ conversationId, message, fromMe }: { conversationId: string; message: SealedMessage; fromMe: boolean }) {
+export function SealedBubble({ conversationId, message, fromMe, maxWidth }: { conversationId: string; message: SealedMessage; fromMe: boolean; maxWidth?: number }) {
   const colors = useColors();
   const [line, setLine] = useState(chatPreviewSealed(message));
   useEffect(() => {
@@ -248,7 +249,7 @@ export function SealedBubble({ conversationId, message, fromMe }: { conversation
     })().catch(() => undefined);
     return () => { alive = false; };
   }, [conversationId, message, fromMe]);
-  return <View style={[styles.sealed, { borderColor: colors.line }]}>
+  return <View style={[styles.sealed, cardFitStyle(maxWidth), { borderColor: colors.line }]}>
     <Ionicons name="lock-closed" size={14} color={NEON} />
     <Text style={[styles.meta, { color: colors.ink, flexShrink: 1 }]}>{line.replace(/^🔒 /, "")}</Text>
   </View>;

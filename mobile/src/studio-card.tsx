@@ -12,6 +12,7 @@ import { formatBytes, memoryStudioFs, type StudioAppMeta, type StudioPermissions
 import { nativeLoadStudioShare, nativeStudioSharePlaintext } from "./studio-transfer-native";
 import { StudioRunner, type StudioRunnerData } from "./studio-webview";
 import { useViewerChrome } from "./viewer-chrome";
+import { sketchPreviewSize } from "./bubble-fit";
 import { useColors } from "./theme";
 
 const ACCENT = "#67E8F9";
@@ -78,13 +79,14 @@ function SketchShareCard({ conversationId, shareRef, fromMe, width, messageId }:
   function remix(next: StudioBundle) {
     void remixStudioBundle(next).catch((cause: unknown) => Alert.alert("Couldn't remix", cause instanceof Error ? cause.message : "Try again."));
   }
-  const size = Math.max(120, Math.min(width - 26, 236));
+  // Square, as large as the card allows (at most 236), so it always stays inside the card.
+  const size = sketchPreviewSize(width);
   const open = () => load(setRunning);
   const showLive = live && bundle !== null;
   return <View style={[styles.card, styles.sketchCard, { width, borderColor: colors.line }]}>
     <View style={styles.head}>
       <Text style={styles.emoji}>{shareRef.emoji}</Text>
-      <View style={{ flex: 1 }}>
+      <View style={styles.headText}>
         <Text numberOfLines={1} style={[styles.name, { color: fromMe ? "#FFFFFF" : colors.ink }]}>{shareRef.name}</Text>
         {shareRef.description ? <Text numberOfLines={2} style={[styles.desc, { color: fromMe ? "#E8DFF8" : colors.muted }]}>{shareRef.description}</Text> : null}
       </View>
@@ -106,11 +108,11 @@ function SketchShareCard({ conversationId, shareRef, fromMe, width, messageId }:
     {state === "failed" ? <Text style={[styles.error, { color: colors.red }]}>{error}</Text> : null}
     <View style={styles.actions}>
       <Pressable accessibilityRole="button" accessibilityLabel={"Open " + shareRef.name} disabled={state === "loading"} onPress={open} style={({ pressed }) => [styles.open, { backgroundColor: colors.purple }, pressed && { opacity: 0.8 }]}>
-        {state === "loading" ? <ActivityIndicator color="#FFFFFF" /> : <Text style={styles.openText}>Open</Text>}
+        {state === "loading" ? <ActivityIndicator color="#FFFFFF" /> : <Text numberOfLines={1} style={styles.openText}>Open</Text>}
       </Pressable>
       <Pressable accessibilityRole="button" accessibilityLabel={"Remix " + shareRef.name} disabled={state === "loading"} onPress={() => load(remix)} style={({ pressed }) => [styles.open, styles.remix, pressed && { opacity: 0.8 }]}>
         <Ionicons name="color-wand" size={15} color="#061018" />
-        <Text style={[styles.openText, { color: "#061018" }]}>Remix</Text>
+        <Text numberOfLines={1} style={[styles.openText, styles.shrinkText, { color: "#061018" }]}>Remix</Text>
       </Pressable>
     </View>
     <StudioPreviewModal bundle={running} onClose={() => setRunning(null)} onRemix={(next) => { setRunning(null); remix(next); }} />
@@ -138,7 +140,7 @@ function PlainStudioShareCard({ conversationId, shareRef, fromMe, width }: { con
   return <View style={[styles.card, { width, borderColor: "rgba(103,232,249,0.45)", backgroundColor: colors.scheme === "dark" ? "#0B1022" : colors.paper }]}>
     <View style={styles.head}>
       <Text style={styles.emoji}>{shareRef.emoji}</Text>
-      <View style={{ flex: 1 }}>
+      <View style={styles.headText}>
         <Text numberOfLines={1} style={[styles.name, { color: colors.ink }]}>{shareRef.name}</Text>
         {shareRef.description ? <Text numberOfLines={2} style={[styles.desc, { color: colors.muted }]}>{shareRef.description}</Text> : null}
       </View>
@@ -150,11 +152,11 @@ function PlainStudioShareCard({ conversationId, shareRef, fromMe, width }: { con
     {state === "failed" ? <Text style={[styles.error, { color: colors.red }]}>{error}</Text> : null}
     <View style={styles.actions}>
       <Pressable accessibilityRole="button" accessibilityLabel={"Open " + shareRef.name} disabled={state === "loading"} onPress={() => load(setRunning)} style={({ pressed }) => [styles.open, { backgroundColor: colors.purple }, pressed && { opacity: 0.8 }]}>
-        {state === "loading" ? <ActivityIndicator color="#FFFFFF" /> : <Text style={styles.openText}>Open</Text>}
+        {state === "loading" ? <ActivityIndicator color="#FFFFFF" /> : <Text numberOfLines={1} style={styles.openText}>Open</Text>}
       </Pressable>
       <Pressable accessibilityRole="button" accessibilityLabel={"Remix " + shareRef.name} disabled={state === "loading"} onPress={() => load(remix)} style={({ pressed }) => [styles.open, styles.remix, pressed && { opacity: 0.8 }]}>
         <Ionicons name="color-wand" size={15} color="#061018" />
-        <Text style={[styles.openText, { color: "#061018" }]}>Remix</Text>
+        <Text numberOfLines={1} style={[styles.openText, styles.shrinkText, { color: "#061018" }]}>Remix</Text>
       </Pressable>
     </View>
     <StudioPreviewModal bundle={running} onClose={() => setRunning(null)} onRemix={(bundle) => { setRunning(null); remix(bundle); }} />
@@ -246,8 +248,9 @@ export function StudioAppPicker({ open, conversationId, onClose, onSend }: { ope
 }
 
 const styles = StyleSheet.create({
-  card: { borderWidth: 1, borderRadius: 18, padding: 12, gap: 8 },
+  card: { borderWidth: 1, borderRadius: 18, padding: 12, gap: 8, maxWidth: "100%" },
   head: { flexDirection: "row", alignItems: "center", gap: 10 },
+  headText: { flex: 1, minWidth: 0 },
   emoji: { fontSize: 26 },
   name: { fontSize: 15, fontWeight: "800" },
   desc: { fontSize: 12, marginTop: 2 },
@@ -255,11 +258,12 @@ const styles = StyleSheet.create({
   metaText: { fontSize: 11, fontWeight: "600" },
   error: { fontSize: 12 },
   actions: { flexDirection: "row", gap: 8 },
-  open: { flex: 1, minHeight: 44, borderRadius: 14, alignItems: "center", justifyContent: "center", flexDirection: "row", gap: 6 },
+  open: { flex: 1, minWidth: 0, minHeight: 44, borderRadius: 14, alignItems: "center", justifyContent: "center", flexDirection: "row", gap: 6 },
   remix: { backgroundColor: ACCENT },
   sketchCard: { backgroundColor: "transparent" },
   expand: { padding: 6 },
-  openText: { color: "#FFFFFF", fontWeight: "800", fontSize: 14 },
+  openText: { color: "#FFFFFF", fontWeight: "800", fontSize: 14, flexShrink: 1 },
+  shrinkText: { flexShrink: 1 },
   modal: { flex: 1, paddingTop: 44 },
   modalBar: { flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 12, paddingBottom: 6 },
   pill: { flexDirection: "row", alignItems: "center", gap: 5, borderRadius: 999, paddingHorizontal: 12, minHeight: 34 },

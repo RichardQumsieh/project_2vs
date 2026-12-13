@@ -16,6 +16,7 @@ import { PressableScale } from "./motion";
 import { useNow } from "./negotiation-live-ui";
 import { playUi } from "./sounds";
 import { useColors } from "./theme";
+import { cardFitStyle } from "./bubble-fit";
 
 const ACCENT = "#A78BFA";
 const GOOD = "#34D399";
@@ -51,7 +52,7 @@ export function useGroupPlan(planId: string | null) {
 // ---------- chat bubble ----------
 
 /** Every PM1GRP move: folded into the plan; the opening move and proposals draw the live card. */
-export function GroupPlanBubble({ conversationId, message, fromMe }: { conversationId: string; message: GroupMessage; fromMe: boolean }) {
+export function GroupPlanBubble({ conversationId, message, fromMe, maxWidth }: { conversationId: string; message: GroupMessage; fromMe: boolean; maxWidth?: number }) {
   const colors = useColors();
   const plan = useGroupPlan(message.plan);
   useEffect(() => {
@@ -62,7 +63,7 @@ export function GroupPlanBubble({ conversationId, message, fromMe }: { conversat
     return () => { alive = false; };
   }, [conversationId, message]);
   const big = message.kind === "open" || (message.kind === "proposal" && plan && currentProposal(plan)?.round === message.proposal.round);
-  if (big) return plan ? <GroupPlanCard plan={plan} /> : <View style={[styles.card, { borderColor: ACCENT + "66" }]}><Text style={[styles.title, { color: fromMe ? "#FFFFFF" : colors.ink }]}>🗓️ Group plan</Text></View>;
+  if (big) return plan ? <GroupPlanCard plan={plan} maxWidth={maxWidth} /> : <View style={[styles.card, cardFitStyle(maxWidth), { borderColor: ACCENT + "66" }]}><Text style={[styles.title, { color: fromMe ? "#FFFFFF" : colors.ink }]}>🗓️ Group plan</Text></View>;
   const entry = plan?.log.find((item) => item.id === message.id);
   return <View style={styles.line}>
     <Ionicons name={message.kind === "vote" ? (message.vote.approve ? "checkmark-circle" : "close-circle") : message.by === "agent" ? "sparkles" : "calendar"} size={14} color={message.kind === "vote" ? (message.vote.approve ? GOOD : BAD) : ACCENT} />
@@ -87,7 +88,7 @@ function formatLeft(ms: number) {
   return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0");
 }
 
-export function GroupPlanCard({ plan }: { plan: GroupPlan }) {
+export function GroupPlanCard({ plan, maxWidth }: { plan: GroupPlan; maxWidth?: number }) {
   const colors = useColors();
   const now = useNow(1_000);
   const me = myUserId();
@@ -104,7 +105,7 @@ export function GroupPlanCard({ plan }: { plan: GroupPlan }) {
   const canVote = isMemberMe && plan.status === "proposed" && !myVote && live.phase !== "expired";
   const slot = proposal ? plan.spec.slots.find((s) => s.id === proposal.slotId) : null;
   const venue = proposal?.venueId ? plan.venues.find((v) => v.id === proposal.venueId) : null;
-  return <Animated.View entering={FadeIn.duration(180)} style={[styles.card, { borderColor: color + "88" }]}>
+  return <Animated.View entering={FadeIn.duration(180)} style={[styles.card, cardFitStyle(maxWidth), { borderColor: color + "88" }]}>
     <Pressable accessibilityRole="button" accessibilityLabel={"Open the live plan: " + plan.spec.title} onPress={() => setLiveOpen(true)} style={{ gap: 4 }}>
       <View style={styles.head}>
         <Ionicons name="calendar" size={16} color={color} />

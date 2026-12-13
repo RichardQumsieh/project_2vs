@@ -19,6 +19,7 @@ import { LiveActions, LiveStatusPill, useLiveStatus } from "./negotiation-live-u
 import { NegotiationThreadScreen } from "./negotiation-thread-screen";
 import { useColors } from "./theme";
 import { threadHandle } from "./thread-bridge";
+import { cardFitStyle } from "./bubble-fit";
 
 const NEON = "#67E8F9";
 const KIND_LABEL: Record<NegotiationKind, string> = { proposal: "Proposal", counter: "Counter", accept: "Agreed in principle", decline: "Declined", escalate: "Needs a human", commit: "Committed", note: "Message" };
@@ -128,7 +129,7 @@ export function ThreadActionBar({ thread, onCounter }: { thread: NegotiationThre
 }
 
 /** A negotiation move drawn inside a chat bubble; runs the agent for fresh incoming moves. */
-export function NegotiationBubble({ conversationId, message, fromMe }: { conversationId: string; message: NegotiationMessage; fromMe: boolean }) {
+export function NegotiationBubble({ conversationId, message, fromMe, maxWidth }: { conversationId: string; message: NegotiationMessage; fromMe: boolean; maxWidth?: number }) {
   const colors = useColors();
   const thread = useNegotiationThread(message.thread);
   const [counterOpen, setCounterOpen] = useState(false);
@@ -148,7 +149,7 @@ export function NegotiationBubble({ conversationId, message, fromMe }: { convers
   const muted = fromMe ? "rgba(255,255,255,0.75)" : colors.muted;
   const who = message.by === "agent" ? (message.agentName ?? "Agent") + " (agent)" : fromMe ? "You, personally" : "They, personally";
   const stepIn = !fromMe && isHumanIntervention(message);
-  return <Animated.View entering={FadeIn.duration(180)} style={[styles.card, { borderColor: message.kind === "commit" ? "#34D399" : stepIn ? "#FBBF24" : NEON + "66" }]}>
+  return <Animated.View entering={FadeIn.duration(180)} style={[styles.card, cardFitStyle(maxWidth), { borderColor: message.kind === "commit" ? "#34D399" : stepIn ? "#FBBF24" : NEON + "66" }]}>
     <Pressable accessibilityRole="button" accessibilityLabel={"Open the deal: " + message.terms.title} onPress={() => setScreenOpen(true)} style={{ gap: 4 }}>
     <View style={styles.head}>
       <Ionicons name={KIND_ICON[message.kind]} size={16} color={message.kind === "commit" ? "#34D399" : NEON} />
