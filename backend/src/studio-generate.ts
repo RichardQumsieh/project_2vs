@@ -1,11 +1,14 @@
 import type { FastifyBaseLogger } from "fastify";
 import { resolveModelMode, type ModelClientConfig } from "./model-provider.js";
 import { consumeRateLimit, pruneRateLimits, type RateBucket } from "./rate-limit.js";
-import { callSophiaModel, type SophiaLogger } from "./sophia-model.js";
+import { callSophiaCompletion, type SophiaLogger } from "./sophia-model.js";
+import { SophiaModelError } from "./sophia-errors.js";
 import {
-  STUDIO_BRIDGE_DOC, STUDIO_LIMITS, applyStudioEdit, missingStudioReferences, parseStudioEdit, remoteStudioReferences,
+  STUDIO_BRIDGE_DOC, STUDIO_LIMITS, applyStudioEdit, isSketch3dFiles, missingStudioReferences, parseStudioEdit, remoteStudioReferences,
   studioBundleBytes, validateStudioFiles, type StudioEdit, type StudioFiles,
 } from "./studio-spec.js";
+import { EARTH_DOC, EARTH_FILE, earthGlobeFiles, ensureEarthWiring, wantsEarth, withEarth } from "./studio-earth.js";
+import { ensureSketchWiring } from "./studio-sketch.js";
 import { pickStudioTemplate } from "./studio-templates.js";
 import { parseModelJson } from "./theme-generate.js";
 
@@ -20,7 +23,8 @@ export const STUDIO_LIMIT = 30;
 export const STUDIO_WINDOW_MS = 60 * 60 * 1000;
 
 export type StudioTurn = { role: "user" | "assistant"; text: string };
-export type StudioCompletion = (input: { system: string; user: string; repair?: string }) => Promise<string>;
+/** One model call. It may return plain text, or the text plus why the model stopped ("length" = cut off). */
+export type StudioCompletion = (input: { system: string; user: string; repair?: string; timeoutMs?: number }) => Promise<string | { text: string; finishReason?: string }>;
 
 export type StudioResult =
   | {
@@ -57,23 +61,25 @@ export const STUDIO_SYSTEM = [
 ].join("\n");
 
 const PROMPT_LIMIT = 2_000;
+/** Whole request budget across attempts, so a slow model never outlives the phone's patience or the proxy. */
+const STUDIO_BUDGET_MS = 270_000;
 
 function modelCompletion(config: ModelClientConfig, log?: SophiaLogger): StudioCompletion {
-  return async ({ system, user, repair }) => {
-    const result = await callSophiaModel({
+  return async ({ system, user, repair, timeoutMs }) => {
+    const result = await callSophiaCompletion({
       purpose: "studio",
       config,
       log,
       temperature: repair ? 0.2 : 0.5,
       maxTokens: 24_000,
-      timeoutMs: 150_000,
+      timeoutMs: timeoutMs ?? 150_000,
       responseFormat: { type: "json_object" },
       messages: [
         { role: "system", content: repair ? system + "\n\nYour previous reply was rejected: " + repair + " Fix it and return one JSON object only." : system },
         { role: "user", content: user },
       ],
     });
-    return result.text;
+    return { text: result.text, finishReason: result.finishReason };
   };
 }
 
@@ -100,6 +106,70 @@ export function studioUserMessage(input: { prompt: string; files?: StudioFiles; 
   return parts.join("\n");
 }
 
+/** Why the last attempt failed, so the phone can show something more useful than "try again". */
+type Failure = "timeout" | "model" | "length" | "json" | "remote" | "invalid";
+
+const EDIT_FAILURE: Record<Failure, string> = {
+  timeout: "Sophia took too long on that change, so nothing was changed. Try a smaller step, one change at a time.",
+  model: "Sophia couldn't be reached just now, so nothing was changed. Try again in a minute.",
+  length: "That change was too big for Sophia to write in one go. Nothing was changed. Try asking for it in smaller steps.",
+  json: "Sophia's answer got garbled, so nothing was changed. Try again, or say it another way.",
+  remote: "Sophia tried to use pictures or data from the internet, which apps here can't load. Nothing was changed. Ask her to draw it with code instead.",
+  invalid: "Sophia couldn't finish that change. Nothing was changed; try saying it another way.",
+};
+
+/** Model errors that retrying can't fix (bad key, no credits, wrong model). */
+const FATAL_MODEL_CODES = new Set(["config_missing_key", "config_invalid_key", "model_auth_failed", "model_not_found", "model_rate_limited_or_no_credits"]);
+
+function modelFailure(error: unknown): { kind: Failure; fatal: boolean } {
+  if (error instanceof SophiaModelError) {
+    if (error.code === "model_unreachable" && /timeout|abort/i.test(error.upstreamBody)) return { kind: "timeout", fatal: false };
+    return { kind: "model", fatal: FATAL_MODEL_CODES.has(error.code) };
+  }
+  return { kind: /timeout|abort/i.test(error instanceof Error ? error.message : "") ? "timeout" : "model", fatal: false };
+}
+
+/** Files the model must never rewrite: the user's sketch image and the bundled earth library. */
+const PROTECTED_FILES = new Set(["sketch.js", EARTH_FILE]);
+
+export const SKETCH_EDIT_NOTES = [
+  "THIS APP IS A SKETCH → 3D SCENE. index.html loads, in this order: sophia:three, sophia:orbit, sketch.js, (earth.js,) app.js. Keep those script tags.",
+  "sketch.js only sets window.SKETCH (the user's drawing as an image data URL). It is shown to you as a short placeholder. NEVER rewrite, patch, delete or resend sketch.js or earth.js; they are kept for you.",
+  "If the user does not want their sketch any more, just stop using window.SKETCH in app.js. Do not remove sketch.js.",
+  "There is NO NETWORK in the sandbox: textures, world maps, topojson/geojson, fonts and models can NOT be downloaded. Never use THREE.TextureLoader, ImageLoader, fetch or Image.src with a URL. Draw textures yourself on a <canvas> (CanvasTexture) or build geometry in code.",
+  "Keep your reply SMALL: prefer replacing app.js (and style.css if needed) with a compact, complete file. Do not paste big data tables or base64. Never include sketch.js in your reply.",
+].join("\n");
+
+/** What the model sees for a sketch app: big or reusable files are summarised, not pasted. */
+export function modelView(files: StudioFiles): StudioFiles {
+  const view: StudioFiles = {};
+  for (const [path, content] of Object.entries(files)) {
+    if (path === "sketch.js") view[path] = "/* window.SKETCH = \"<the user's sketch as an image data URL, " + Math.round(content.length / 1000) + " KB, omitted here; it is kept as is>\" */";
+    else if (path === EARTH_FILE) view[path] = "/* offline Earth library, kept as is. API: see EARTH LIBRARY in the instructions. */";
+    else view[path] = content;
+  }
+  return view;
+}
+
+/** Textures or data pulled from a URL in a sketch scene: the sandbox blocks all of it. */
+export function remoteSceneLoads(files: StudioFiles): string[] {
+  const found = new Set<string>();
+  const pattern = /(?:TextureLoader|ImageLoader|FileLoader|GLTFLoader)[\s\S]{0,240}?["'](https?:\/\/[^"']+)["']|\.src\s*=\s*["'](https?:\/\/[^"']+)["']|fetch\(\s*["'](https?:\/\/[^"']+)["']|\bimport\(\s*["'](https?:\/\/[^"']+)["']/g;
+  for (const [path, content] of Object.entries(files)) {
+    if (!/\.(js|html?)$/i.test(path) || PROTECTED_FILES.has(path)) continue;
+    for (const match of content.matchAll(pattern)) found.add((match[1] ?? match[2] ?? match[3] ?? match[4] ?? "").slice(0, 120));
+  }
+  return [...found].filter(Boolean);
+}
+
+/** The smallest edit that turns before into after (whole files for changes, deletes for removals). */
+export function diffEdit(before: StudioFiles, after: StudioFiles): StudioEdit {
+  const files: StudioFiles = {};
+  for (const [path, content] of Object.entries(after)) if (before[path] !== content) files[path] = content;
+  const removed = Object.keys(before).filter((path) => !(path in after));
+  return { ...(Object.keys(files).length ? { files } : {}), ...(removed.length ? { delete: removed } : {}) };
+}
+
 export async function generateStudio(input: {
   userId: string;
   prompt: string;
@@ -122,6 +192,8 @@ export async function generateStudio(input: {
     current = checked.files;
   }
   const mode: "create" | "edit" = current ? "edit" : "create";
+  const sketch = Boolean(current && isSketch3dFiles(current));
+  const earth = sketch && wantsEarth(prompt);
   const history = (input.history ?? []).slice(-12).map((turn) => ({ role: turn.role === "assistant" ? "assistant" as const : "user" as const, text: text(turn.text, PROMPT_LIMIT) })).filter((turn) => turn.text);
   const log = input.log as SophiaLogger | undefined;
 
@@ -132,40 +204,87 @@ export async function generateStudio(input: {
   const config = input.config ?? {};
   const complete = input.complete ?? (resolveModelMode(config) === "real" ? modelCompletion(config, log) : null);
 
-  const fallback = (source: "mock" | "fallback", notice: string): StudioResult => {
-    if (mode === "edit") return { ok: false, status: source === "mock" ? 503 : 502, error: source === "mock" ? "Sophia's cloud model isn't set up on this server, so she can't edit apps yet. Nothing was changed." : "Sophia couldn't finish that change. Nothing was changed; try saying it another way." };
+  const fallback = (source: "mock" | "fallback", notice: string, failure: Failure = "invalid"): StudioResult => {
+    if (mode === "edit" && current && earth) {
+      // "Show me a globe with continents and countries" is answered offline, so it never depends on the model.
+      const files = earthGlobeFiles(current);
+      return {
+        ok: true, mode, name: text(input.name, 60) || "Sketch Globe", emoji: "🌍", description: "", source,
+        reply: "I put a real Earth globe in your app: oceans, continents and labelled countries. Drag to spin it, pinch to zoom. Your sketch is still saved in this app.",
+        edit: diffEdit(current, files), bytes: studioBundleBytes(files), warnings: [],
+        notice: source === "mock" ? "Sophia's cloud model isn't set up on this server, so this is a ready-made globe." : "Sophia couldn't write a custom version this time, so this is a ready-made globe.",
+      };
+    }
+    if (mode === "edit") return { ok: false, status: source === "mock" ? 503 : 502, error: source === "mock" ? "Sophia's cloud model isn't set up on this server, so she can't edit apps yet. Nothing was changed." : EDIT_FAILURE[failure] };
     const template = pickStudioTemplate(prompt);
     return { ok: true, mode, name: template.name, emoji: template.emoji, description: template.description, reply: "Here's " + template.name + " to start with.", edit: { files: template.files }, bytes: studioBundleBytes(template.files), warnings: [], source, notice };
   };
 
   if (!complete) return fallback("mock", "Sophia's cloud model isn't set up on this server, so she started you from a ready-made app.");
 
-  const system = STUDIO_SYSTEM;
-  const user = studioUserMessage({ prompt, files: current, name: text(input.name, 60) || undefined, history });
+  // The app the model edits: for a globe/map request on a sketch app it already has the offline Earth library.
+  const working: StudioFiles | undefined = current ? (earth ? withEarth(current) : current) : undefined;
+  const system = sketch ? [STUDIO_SYSTEM, SKETCH_EDIT_NOTES, ...(working && EARTH_FILE in working ? [EARTH_DOC] : [])].join("\n\n") : STUDIO_SYSTEM;
+  const user = studioUserMessage({ prompt, files: working ? (sketch ? modelView(working) : working) : undefined, name: text(input.name, 60) || undefined, history });
+  const started = Date.now();
   let repair: string | undefined;
+  let failure: Failure = "invalid";
+  let modelErrors = 0;
   for (let attempt = 0; attempt < 3; attempt += 1) {
-    let reply: string;
+    const left = STUDIO_BUDGET_MS - (Date.now() - started);
+    if (attempt > 0 && left < 25_000) break;
+    let raw: string | { text: string; finishReason?: string };
     try {
-      reply = await complete({ system, user, repair });
+      raw = await complete({ system, user, repair, timeoutMs: Math.max(20_000, Math.min(attempt === 0 ? 150_000 : 100_000, left)) });
     } catch (error) {
-      log?.warn?.({ reason: error instanceof Error ? error.message.slice(0, 200) : "model failed" }, "studio generate model failed");
-      break;
+      const info = modelFailure(error);
+      failure = info.kind;
+      log?.warn?.({ reason: error instanceof Error ? error.message.slice(0, 200) : "model failed", kind: info.kind, attempt }, "studio generate model failed");
+      modelErrors += 1;
+      // One retry for a flaky upstream; never after a timeout (it would only time out again) or a config problem.
+      if (info.fatal || info.kind === "timeout" || modelErrors > 1) break;
+      continue;
     }
-    if (reply.length > STUDIO_LIMITS.maxModelReplyChars) { repair = "The reply was too long. Keep the app smaller or use patches."; continue; }
+    const reply = typeof raw === "string" ? raw : raw.text;
+    if (typeof raw !== "string" && raw.finishReason === "length") {
+      failure = "length";
+      repair = "Your reply was cut off because it was too long. Reply again with a MUCH smaller change: replace only app.js (and style.css if needed) with compact code, no big data tables, no base64, and never resend sketch.js.";
+      continue;
+    }
+    if (reply.length > STUDIO_LIMITS.maxModelReplyChars) { failure = "length"; repair = "The reply was too long. Keep the app smaller or use patches."; continue; }
     let parsed: unknown;
-    try { parsed = parseModelJson(reply); } catch { repair = "The reply was not valid JSON."; continue; }
+    try { parsed = parseModelJson(reply); } catch { failure = "json"; repair = "The reply was not valid JSON."; continue; }
+    failure = "invalid";
     const record = (parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {}) as Record<string, unknown>;
     const editResult = parseStudioEdit(record);
     if (!editResult.ok) { repair = editResult.error; continue; }
-    const edit = mode === "create" ? { files: editResult.edit.files ?? {} } : editResult.edit;
-    const applied = applyStudioEdit(current ?? {}, edit);
+    let edit: StudioEdit = mode === "create" ? { files: editResult.edit.files ?? {} } : editResult.edit;
+    if (sketch) {
+      // The sketch image and the earth library are not the model's to change.
+      const files = Object.fromEntries(Object.entries(edit.files ?? {}).filter(([path]) => !PROTECTED_FILES.has(path)));
+      const patches = (edit.patches ?? []).filter((patch) => !PROTECTED_FILES.has(patch.path));
+      const del = (edit.delete ?? []).filter((path) => !PROTECTED_FILES.has(path));
+      edit = { ...(Object.keys(files).length ? { files } : {}), ...(patches.length ? { patches } : {}), ...(del.length ? { delete: del } : {}) };
+      if (!edit.files && !edit.patches && !edit.delete) { repair = "Your change only touched sketch.js or earth.js, which are kept for you. Change app.js, index.html or style.css instead."; continue; }
+    }
+    const applied = applyStudioEdit(working ?? {}, edit);
     if (!applied.ok) { repair = applied.error; continue; }
-    const missing = missingStudioReferences(applied.files);
+    // Keep the runtime scripts wired (this is what keeps it a Sketch → 3D app, so chats still show the live preview).
+    const finalFiles = sketch ? ensureEarthWiring(ensureSketchWiring(applied.files)) : applied.files;
+    const missing = missingStudioReferences(finalFiles);
     if (missing.length) { repair = "index.html loads files that are not in the app: " + missing.join(", ") + ". Include them or inline the code."; continue; }
-    const remote = remoteStudioReferences(applied.files);
-    if (remote.length) { repair = "The app loads remote resources the sandbox blocks: " + remote.slice(0, 3).join(", ") + ". Write that code yourself instead."; continue; }
+    const remote = remoteStudioReferences(finalFiles);
+    if (remote.length) { failure = "remote"; repair = "The app loads remote resources the sandbox blocks: " + remote.slice(0, 3).join(", ") + ". Write that code yourself instead."; continue; }
+    if (sketch) {
+      const loads = remoteSceneLoads(finalFiles);
+      if (loads.length) {
+        failure = "remote";
+        repair = "The scene loads textures or data from the internet (" + loads.slice(0, 2).join(", ") + "), but there is no network. " + (EARTH_FILE in finalFiles ? "Use SophiaEarth.texture(THREE) from earth.js for the world map, or draw it yourself on a canvas." : "Draw it yourself on a canvas or build it from geometry.");
+        continue;
+      }
+    }
     const warnings: string[] = [];
-    if (mode === "create" && /\b(camera|mirror|selfie)\b/i.test(prompt) && !Object.values(applied.files).some((content) => content.includes("sophia.camera"))) {
+    if (mode === "create" && /\b(camera|mirror|selfie)\b/i.test(prompt) && !Object.values(finalFiles).some((content) => content.includes("sophia.camera"))) {
       repair = "The user asked for a camera app but the code never calls sophia.camera.start. Use the live camera.";
       continue;
     }
@@ -176,12 +295,13 @@ export async function generateStudio(input: {
       emoji: text(record.emoji, 8) || "🧩",
       description: text(record.description, 200),
       reply: text(record.reply, 600) || (mode === "edit" ? "Done. I updated the app." : "Your app is ready."),
-      edit,
-      bytes: applied.bytes,
+      // For sketch apps the edit also carries the wiring fixes and earth.js; the sketch image never travels back.
+      edit: sketch && current ? diffEdit(current, finalFiles) : edit,
+      bytes: sketch ? studioBundleBytes(finalFiles) : applied.bytes,
       warnings,
       source: "model",
       notice: null,
     };
   }
-  return fallback("fallback", "Sophia couldn't finish a custom app this time, so here is a ready-made one to start from.");
+  return fallback("fallback", "Sophia couldn't finish a custom app this time, so here is a ready-made one to start from.", failure);
 }

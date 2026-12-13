@@ -1,6 +1,7 @@
 import { Ionicons } from "@expo/vector-icons";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, Alert, FlatList, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from "react-native";
+import { ActivityIndicator, Alert, FlatList, Modal, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from "react-native";
+import { KeyboardAvoidingView, KeyboardAwareScrollView, useKeyboardState } from "react-native-keyboard-controller";
 import Animated, { FadeIn, FadeInDown, FadeInUp } from "react-native-reanimated";
 import { STUDIO_CAPABILITIES, STUDIO_PROMPTED_CAPABILITIES, applyStudioEdit, type StudioCapability, type StudioFiles } from "../../frontend/lib/studio/spec";
 import { api, type Conversation } from "./api";
@@ -92,7 +93,7 @@ function StudioHome({ cookie, onOpen }: { cookie: string; onOpen: (appId: string
     ]);
   }
 
-  return <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+  return <KeyboardAwareScrollView bottomOffset={24} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
     <Animated.View entering={FadeInUp.duration(320)} style={[styles.hero, { backgroundColor: colors.scheme === "dark" ? "rgba(14,20,44,0.92)" : colors.paper }]}>
       <View style={styles.heroHead}>
         <Ionicons name="construct" size={20} color={ACCENT} />
@@ -131,7 +132,7 @@ function StudioHome({ cookie, onOpen }: { cookie: string; onOpen: (appId: string
         </PressableScale>
       </Animated.View>)}
     </View>
-  </ScrollView>;
+  </KeyboardAwareScrollView>;
 }
 
 function StudioAppView({ appId, cookie, onBack, onOpenConversation }: { appId: string; cookie: string; onBack: () => void; onOpenConversation: (conversation: Conversation) => void }) {
@@ -172,7 +173,16 @@ function StudioAppView({ appId, cookie, onBack, onOpenConversation }: { appId: s
     grant: async (capability) => { await studioStore.setPermission(appId, capability, true); },
   }), [appId, permissionsKey]);
 
+  // The keyboard height drives the layout: the screen lifts by exactly that much (see KeyboardAvoidingView below)
+  // and the chat panel keeps its latest messages in view above it.
+  const keyboardHeight = useKeyboardState((state) => state.height);
+  const keyboardUp = keyboardHeight > 0;
   useEffect(() => { setTimeout(() => scroller.current?.scrollToEnd({ animated: true }), 60); }, [activeChat?.messages.length]);
+  useEffect(() => {
+    if (!keyboardUp) return;
+    const timer = setTimeout(() => scroller.current?.scrollToEnd({ animated: true }), 120);
+    return () => clearTimeout(timer);
+  }, [keyboardUp, keyboardHeight]);
 
   async function send(text = prompt) {
     const request = text.trim();
@@ -207,7 +217,9 @@ function StudioAppView({ appId, cookie, onBack, onOpenConversation }: { appId: s
   if (missing) return <View style={styles.center}><Text style={{ color: colors.muted }}>This app was deleted.</Text><SmallButton icon="arrow-back" label="Back to Studio" onPress={onBack} /></View>;
   if (!meta || !version) return <View style={styles.center}><ActivityIndicator color={ACCENT} /></View>;
 
-  return <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === "ios" ? "padding" : undefined} keyboardVerticalOffset={90}>
+  // react-native-keyboard-controller's KeyboardAvoidingView (the app runs edge-to-edge, so React Native's own
+  // does nothing on Android). It measures where this screen sits, so no manual offset for the header or tab bar.
+  return <KeyboardAvoidingView style={{ flex: 1 }} behavior="padding">
     <View style={[styles.appBar, { borderColor: colors.line }]}>
       <IconButton icon="chevron-back" label="All apps" onPress={onBack} />
       <Text style={styles.appEmoji}>{meta.emoji}</Text>
@@ -221,7 +233,7 @@ function StudioAppView({ appId, cookie, onBack, onOpenConversation }: { appId: s
       <IconButton icon="settings-outline" label="App settings" onPress={() => setSheet("settings")} />
     </View>
 
-    <StudioRunner appId={appId} name={meta.name} version={version.n} files={version.files} data={data} reloadKey={reloadKey} onLog={(log) => setAppError(log.message)} style={{ flex: 1 }} />
+    <StudioRunner appId={appId} name={meta.name} version={version.n} files={version.files} data={data} reloadKey={reloadKey} onLog={(log) => setAppError(log.message)} style={{ flex: 1, minHeight: 0 }} />
 
     {appError ? <Animated.View entering={FadeIn.duration(160)} style={styles.appError}>
       <Ionicons name="bug-outline" size={15} color="#FB7185" />
@@ -244,7 +256,7 @@ function StudioAppView({ appId, cookie, onBack, onOpenConversation }: { appId: s
         </ScrollView>
         <IconButton icon={panel === "chat" ? "chevron-down" : "chevron-up"} label={panel === "chat" ? "Hide chat" : "Show chat"} onPress={() => setPanel(panel === "chat" ? "min" : "chat")} />
       </View>
-      {panel === "chat" ? <ScrollView ref={scroller as never} style={styles.messages} contentContainerStyle={{ gap: 6, paddingVertical: 4 }}>
+      {panel === "chat" ? <ScrollView ref={scroller as never} style={[styles.messages, keyboardUp && styles.messagesKeyboard]} contentContainerStyle={{ gap: 6, paddingVertical: 4 }} keyboardShouldPersistTaps="handled">
         {(activeChat?.messages ?? []).length === 0 ? <Text style={[styles.hint, { color: colors.muted }]}>New chat. Ask for a change like “make the mirror brighter” or “add a grid overlay”.</Text> : null}
         {(activeChat?.messages ?? []).map((message) => <View key={message.id} style={[styles.bubble, message.role === "user" ? [styles.mine, { backgroundColor: colors.purple }] : { backgroundColor: colors.scheme === "dark" ? "rgba(255,255,255,0.07)" : colors.lilac }]}>
           <Text style={[styles.bubbleText, { color: message.role === "user" ? "#FFFFFF" : message.error ? "#FB7185" : colors.ink }]}>{message.text}</Text>
@@ -424,11 +436,12 @@ const styles = StyleSheet.create({
   appError: { flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 12, paddingVertical: 8, backgroundColor: "rgba(251,113,133,0.12)" },
   appErrorText: { flex: 1, color: "#FB7185", fontSize: 12 },
   fixText: { color: ACCENT, fontWeight: "800", fontSize: 12 },
-  panel: { borderTopWidth: StyleSheet.hairlineWidth, paddingHorizontal: 10, paddingTop: 6, paddingBottom: 10, gap: 6 },
+  panel: { borderTopWidth: StyleSheet.hairlineWidth, paddingHorizontal: 10, paddingTop: 6, paddingBottom: 10, gap: 6, flexShrink: 1 },
   chatTabs: { flexDirection: "row", alignItems: "center", gap: 4 },
   chatTab: { borderWidth: 1, borderRadius: 999, paddingHorizontal: 10, minHeight: 28, maxWidth: 160, alignItems: "center", justifyContent: "center" },
   chatTabText: { fontSize: 12, fontWeight: "700" },
-  messages: { maxHeight: 210 },
+  messages: { maxHeight: 210, flexShrink: 1 },
+  messagesKeyboard: { maxHeight: 130 },
   hint: { fontSize: 12, paddingVertical: 6 },
   bubble: { borderRadius: 14, paddingHorizontal: 11, paddingVertical: 8, maxWidth: "88%", alignSelf: "flex-start" },
   mine: { alignSelf: "flex-end" },
