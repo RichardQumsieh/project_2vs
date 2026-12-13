@@ -1,6 +1,6 @@
 /**
- * Sophia's voice. Today this is on-device text-to-speech (expo-speech: Android
- * TextToSpeech / iOS AVSpeechSynthesizer), which works offline and costs nothing.
+ * Sophia's voice. The default engine is the cloud neural voice (POST /voice/tts, see
+ * cloud-voice-engine.ts); on-device text-to-speech (expo-speech) is the fallback.
  *
  * Everything talks to the `SpeechEngine` interface, so a server voice (for
  * example an xAI or other cloud TTS that streams audio plus word timings) can be
@@ -9,6 +9,7 @@
 import * as Speech from "expo-speech";
 import * as Localization from "expo-localization";
 import * as SecureStore from "expo-secure-store";
+import { createCloudSpeechEngine } from "./cloud-voice-engine";
 import { pickVoice, speakableText, speechLanguage, type VoiceInfo, type VoicePersona } from "./voice-select";
 
 export type SpeakCallbacks = {
@@ -21,12 +22,16 @@ export type SpeakCallbacks = {
   /** Stopped early by `stop()`. */
   onStopped?: () => void;
   onError?: (error: Error) => void;
+  /** Live loudness 0..1 of the real audio, when the engine can measure it. */
+  onLevel?: (level: number) => void;
 };
 
 export type SpeakRequest = SpeakCallbacks & {
   text: string;
   /** 1 = the engine's natural rate. */
   rate?: number;
+  /** The avatar's emotion for this line; shapes the delivery of the cloud voice. */
+  emotion?: string;
 };
 
 export interface SpeechEngine {
@@ -125,7 +130,8 @@ function mapOffsets(original: string, spoken: string) {
 let engine: SpeechEngine | null = null;
 
 export function speechEngine(): SpeechEngine {
-  engine ??= createDeviceSpeechEngine();
+  // Cloud neural voice first; the on-device voice only when the server can't produce audio.
+  engine ??= createCloudSpeechEngine({ fallback: createDeviceSpeechEngine(), persona: SOPHIA_PERSONA });
   return engine;
 }
 

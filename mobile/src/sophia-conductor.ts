@@ -51,6 +51,8 @@ export class SophiaConductor {
   private plan: PerformancePlan | null = null;
   private nextId = 1;
   private listeners = new Set<() => void>();
+  private liveLevel = 0;
+  private liveLevelAt = -Infinity;
   readonly camera = new CameraDirector();
 
   get reduceMotion() {
@@ -82,6 +84,7 @@ export class SophiaConductor {
     };
     this.plan = plan;
     this.clock = new SpeechClock(timeline, nowMs);
+    this.liveLevelAt = -Infinity;
     this.camera.play(plan.shots, 0);
     this.emit();
     return plan;
@@ -90,6 +93,13 @@ export class SophiaConductor {
   /** Audio really started: line the clock up if no word has been reported yet. */
   audioStarted(nowMs: number) {
     if (this.clock && !this.clock.synced && this.clock.elapsed(nowMs) < 1500) this.clock.restart(nowMs);
+  }
+
+  /** Real loudness of the playing audio (0..1). Drives the mouth while fresh. */
+  level(value: number, nowMs: number) {
+    if (!this.clock || this.clock.finished) return;
+    this.liveLevel = Math.max(0, Math.min(1, value));
+    this.liveLevelAt = nowMs;
   }
 
   boundary(charIndex: number, nowMs: number) {
@@ -141,7 +151,7 @@ export class SophiaConductor {
     }
     return {
       speaking,
-      amplitude: clock.amplitude(nowMs),
+      amplitude: speaking && nowMs - this.liveLevelAt < 250 ? this.liveLevel : clock.amplitude(nowMs),
       emphasis: clock.emphasis(nowMs),
       beats,
       camera,
