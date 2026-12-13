@@ -1,19 +1,16 @@
 {
   "android": {
     "version": "1.0.0",
-    "build": 49,
+    "build": 50,
     "notes": [
-      "Daily brief now lives in Plan",
-      "Sketch cards spin right in the chat",
-      "Sophia gets to know you with a short interview",
-      "Sealed bids and promise receipts in negotiations",
-      "Group plans: agents agree a time and place for everyone",
-      "Password reset with recovery codes",
-      "Open PDF, Word, PowerPoint, Excel and text files inside the app"
+      "Sophia's avatar speaks with a warm, natural voice in English and Arabic",
+      "Lip sync follows the real voice",
+      "Sketch cards fit inside chat bubbles",
+      "Studio remix edits work and the keyboard no longer covers the input"
     ],
-    "downloadUrl": "https://github.com/RichardQumsieh/project_2vs/releases/download/build-45/Sophia-build-45.apk",
+    "downloadUrl": "https://github.com/RichardQumsieh/project_2vs/releases/download/build-46/Sophia-build-46.apk",
     "minSupportedBuild": 0,
-    "publishedAt": "2026-12-12T15:31:18.516Z"
+    "publishedAt": "2026-12-13T02:07:23.388Z"
   },
   "ios": {
     "version": "1.0.0",
