@@ -23,4 +23,7 @@ if (typeof global.btoa !== "function") global.btoa = base64.encode;
 require("fast-text-encoding");
 require("./src/notification-task");
 
+// Alerts become dismissible in-app cards (✕, swipe, auto-dismiss) instead of native dialogs.
+require("./src/alert-toast-ui").installAlertToasts();
+
 require("expo").registerRootComponent(require("./App").default);
