@@ -136,6 +136,8 @@ model User {
   greetingText       String?   @db.VarChar(80)
   greetingAnimation  String?   @db.VarChar(16)
   interests   String[] @default([])
+  // Personal contact QR code: random, revocable (reset replaces it). Not the user id.
+  contactInviteCode String? @unique
   // Profile: a short bio, a wide cover photo and a Slack/WhatsApp-style status line.
   bio             String?   @db.VarChar(160)
   coverUrl        String?   @db.VarChar(512)

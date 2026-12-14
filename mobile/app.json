@@ -60,6 +60,13 @@
     },
     "plugins": [
       "expo-system-ui",
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Sophia uses the camera so you can take photos, record videos, join encrypted video calls, and scan contact QR codes.",
+          "microphonePermission": "Sophia uses the microphone so you can record voice messages and join encrypted voice and video calls."
+        }
+      ],
       "expo-secure-store",
       "expo-font",
       [
