@@ -3,7 +3,7 @@ import { reloadAppAsync } from "expo";
 import * as Notifications from "expo-notifications";
 import * as Haptics from "expo-haptics";
 import * as Localization from "expo-localization";
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import {
   ActivityIndicator,
@@ -11,7 +11,6 @@ import {
   BackHandler,
   FlatList,
   I18nManager,
-  Linking,
   Modal,
   Platform,
   Pressable,
@@ -26,12 +25,11 @@ import {
   View,
   useWindowDimensions,
 } from "react-native";
-import { WebView } from "react-native-webview";
 import { KeyboardAvoidingView, KeyboardAwareScrollView, KeyboardProvider } from "react-native-keyboard-controller";
 import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import { AlertToastHost } from "./src/alert-toast-ui";
 import * as SystemUI from "expo-system-ui";
-import Animated, { FadeIn as RFadeIn, FadeOut as RFadeOut, SlideInLeft, SlideInRight, ZoomIn } from "react-native-reanimated";
+import Animated, { Easing, FadeIn as RFadeIn, ZoomIn, useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
 import { PageDeck, type DeckSide } from "./src/page-deck";
 import { ChatDive, useDiveBackdropStyle, useDiveProgress, type DiveOrigin } from "./src/chat-dive";
 import { PressableScale, useReduceMotion } from "./src/motion";
@@ -46,7 +44,7 @@ import {
   restoreRememberedDevice,
   wipeRememberedDevices,
 } from "../frontend/lib/session";
-import { api, API_URL, ApiError, clearApiCookie, restoreApiCookie, setApiCookie, WEB_URL, type Conversation, type SessionUser, type Task, type TotpSetup, type User } from "./src/api";
+import { api, ApiError, clearApiCookie, restoreApiCookie, setApiCookie, type Conversation, type SessionUser, type TotpSetup, type User } from "./src/api";
 import { appLockEnabled } from "../frontend/lib/app-lock-policy";
 import { AppLockGate } from "./src/app-lock-gate";
 import { currentLockDelayMs, subscribeAppLockSetting, type LockDelayMs } from "./src/app-lock";
@@ -90,24 +88,19 @@ import { headerActions, menuItems, type MenuItem } from "./src/chat-header-model
 import { AgentPersonaScreen, NegotiationsScreen } from "./src/agent-screens";
 import { KnowledgeScreen } from "./src/knowledge-screen";
 import { DailyBriefCard } from "./src/daily-brief-card";
+import { SUBPAGE_TITLES, isSubpage as isSubpageOf, isTab, pageForNavTarget, subpageParent as parentOf, type Page, type Tab } from "./src/app-pages";
+import { PUSH_MS, EASE_OUT_CURVE, type PushDirection } from "./src/page-transition";
+import { directionCode, pageEntering, pageExiting } from "./src/page-transition-anim";
 import { ProgressRing, QuestCard, QuestToast, QuestsScreen, useQuests } from "./src/quests-ui";
 import { markQuest } from "./src/quest-store";
 import { questProgress, type QuestId } from "./src/quests";
 import type { NavTarget } from "../frontend/lib/living/ui-spec";
 import { ActionButton, Avatar, C, Card, EmptyState, Eyebrow, FadeIn, Heading, Input, LoadingLine, Notice, RoundAction } from "./src/ui";
 
-const NativeWebView: any = WebView;
-
-type Tab = "inbox" | "plan" | "you";
-type Page = Tab | "assistant" | "chat" | "web" | "themes" | "notifications" | "avatar" | "sophia-memory" | "connected-apps" | "living" | "studio" | "agent" | "negotiations" | "knowledge" | "quests" | "usage";
 const TABS: { id: Tab; title: string; icon: keyof typeof Ionicons.glyphMap; selected: keyof typeof Ionicons.glyphMap }[] = [
   { id: "inbox", title: "Inbox", icon: "chatbubbles-outline", selected: "chatbubbles" },
-  { id: "plan", title: "Plan", icon: "checkbox-outline", selected: "checkbox" },
   { id: "you", title: "You", icon: "person-outline", selected: "person" },
 ];
-const CONSENT_VERSION = "cloud-sophia-v1";
-const CONSENT_PURPOSE = "Sophia may read authorized mail, calendar, connected work items, and messages the user has allowed, in order to propose actions";
-
 function message(error: unknown) {
   return error instanceof Error ? error.message : "Something went wrong. Please try again.";
 }
@@ -156,7 +149,20 @@ function AppContent() {
   const diveBackdrop = useDiveBackdropStyle(dive);
   const insets = useSafeAreaInsets();
   const reduceMotion = useReduceMotion();
-  const [pushDirection, setPushDirection] = useState<"forward" | "back" | "tab">("tab");
+  const [pushDirection, setPushDirection] = useState<PushDirection>("tab");
+  // Same direction, readable by the leaving page's exit animation (see pageExiting).
+  const pushDirectionSV = useSharedValue(directionCode("tab"));
+  const setDirection = (next: PushDirection) => { pushDirectionSV.value = directionCode(next); setPushDirection(next); };
+  // Bottom tab bar: floats over the content and slides away while a settings sub-page is open,
+  // so the content area never jumps in height mid-transition.
+  const [tabBarHeight, setTabBarHeight] = useState(72);
+  const tabBarShown = useSharedValue(1);
+  const motionEasing = Easing.bezier(EASE_OUT_CURVE[0], EASE_OUT_CURVE[1], EASE_OUT_CURVE[2], EASE_OUT_CURVE[3]);
+  useEffect(() => {
+    tabBarShown.value = withTiming(isSubpageOf(page) ? 0 : 1, { duration: reduceMotion ? 0 : PUSH_MS, easing: motionEasing });
+  }, [page, reduceMotion]);
+  const tabBarInsetStyle = useAnimatedStyle(() => ({ paddingBottom: tabBarShown.value * tabBarHeight }));
+  const tabBarSlideStyle = useAnimatedStyle(() => ({ opacity: tabBarShown.value, transform: [{ translateY: (1 - tabBarShown.value) * tabBarHeight }] }));
   const [avatarAction, setAvatarAction] = useState<AvatarAction>("idle");
   const [avatarAutomatic, setAvatarAutomatic] = useState(true);
   const [avatarDirectives, setAvatarDirectives] = useState<SophiaActionDirective[]>([]);
@@ -297,8 +303,7 @@ const token = currentPushToken();
   // Paint the window behind React the same colour as the app, so no transition or keyboard ever flashes white.
   useEffect(() => { void SystemUI.setBackgroundColorAsync(colors.bg).catch(() => undefined); }, [colors.bg]);
 
-  const subpageParent = (current: Page): Page => current === "assistant" ? "you" : current === "knowledge" ? "agent" : "you";
-  const isSubpage = page === "assistant" || page === "web" || page === "themes" || page === "notifications" || page === "sophia-memory" || page === "connected-apps" || page === "living" || page === "studio" || page === "agent" || page === "negotiations" || page === "knowledge" || page === "quests";
+  const isSubpage = isSubpageOf(page);
   useEffect(() => {
     if (Platform.OS !== "android") return;
     const sub = BackHandler.addEventListener("hardwareBackPress", () => {
@@ -321,8 +326,8 @@ const token = currentPushToken();
     void Haptics.selectionAsync().catch(() => undefined);
     if (next === "avatar") { setDeck("home"); markQuest("avatar"); return; }
     if (next === "chat") { if (activeConversation) setChatOpen(true); return; }
-    const tab = TABS.some((item) => item.id === next);
-    setPushDirection(tab ? "tab" : "forward");
+    const tab = isTab(next);
+    setDirection(tab ? "tab" : "forward");
     setPage(next);
     if (tab) setActiveTab(next as Tab);
   }
@@ -332,11 +337,9 @@ const token = currentPushToken();
     if (to === "avatar") { setChatOpen(false); setDeck("home"); return; }
     setChatOpen(false);
     setDeck("app");
-    // "today" is kept as a nav target for saved mini-apps; the Today page is gone, so it opens Plan (where the Daily brief lives).
-    if (to === "today") { navigate("plan"); return; }
-    if (to === "inbox" || to === "plan" || to === "you" || to === "themes" || to === "notifications") navigate(to);
-    else if (to === "agent" || to === "negotiations") navigate(to);
-    else navigate("living");
+    // "today" and "plan" are kept as nav targets for saved mini-apps; both pages are gone, so they open Inbox (where the Daily brief lives).
+    const target = pageForNavTarget(to);
+    if (target !== "avatar") navigate(target);
   }
 
   function openConversationById(conversationId: string) {
@@ -349,8 +352,8 @@ const token = currentPushToken();
 
   function goBack() {
     void Haptics.selectionAsync().catch(() => undefined);
-    setPushDirection("back");
-    setPage(subpageParent(page));
+    setDirection("back");
+    setPage(parentOf(page));
   }
 
   function openConversation(conversation: Conversation, origin?: DiveOrigin) {
@@ -365,15 +368,13 @@ const token = currentPushToken();
   if (bootError) return <OfflineStart onRetry={() => { setBooting(true); setBootAttempt((value) => value + 1); }} />;
   if (!cookie || !profile) return <Login onSignedIn={signIn} />;
   const themedChrome = page === "inbox";
-  const title = page === "assistant" ? "Ask Sophia" : page === "themes" ? "Themes" : page === "notifications" ? "Notifications" : page === "sophia-memory" ? "What Sophia knows" : page === "connected-apps" ? "Connected apps" : page === "living" ? "Living canvas" : page === "studio" ? "Living Studio" : page === "agent" ? "Your agent" : page === "negotiations" ? "Negotiations" : page === "knowledge" ? "Agent knowledge" : page === "quests" ? "Quests" : page === "usage" ? "Usage" : page === "web" ? "Connected tools" : null;
+  const title = SUBPAGE_TITLES[page] ?? null;
   const floating = chrome === "floating";
   const dark = colors.scheme === "dark";
   const headerBg = themedChrome ? colors.bg : floating ? "transparent" : colors.bg;
   const tabBarBg = floating ? "rgba(8,12,24,0.92)" : dark ? colors.paper : "#FFFEFC";
-  const entering = reduceMotion ? RFadeIn.duration(160)
-    : pushDirection === "forward" ? SlideInRight.springify().damping(24).stiffness(220)
-    : pushDirection === "back" ? SlideInLeft.springify().damping(24).stiffness(220)
-    : RFadeIn.duration(220);
+  const entering = pageEntering(pushDirection, reduceMotion);
+  const exiting = pageExiting(pushDirectionSV, reduceMotion);
 
   const home = (live: boolean) => <View style={{ flex: 1, backgroundColor: colors.bg }}>
     {live ? <AvatarStage
@@ -426,12 +427,10 @@ const token = currentPushToken();
         </PressableScale>
       </View>
 
-      <View style={[styles.main, { backgroundColor: floating ? "transparent" : colors.bg }]}>
-        <Animated.View key={page} entering={entering} exiting={RFadeOut.duration(120)} style={styles.fill}>
+      <Animated.View style={[styles.main, { backgroundColor: floating ? "transparent" : colors.bg }, tabBarInsetStyle]}>
+        <Animated.View key={page} entering={entering} exiting={exiting} style={styles.fill}>
           {page === "inbox" && <Inbox cookie={cookie} onOpen={openConversation} onQuest={goQuest} onQuests={() => navigate("quests")} />}
-          {page === "plan" && <Plan cookie={cookie} />}
-          {page === "you" && <You profile={profile} cookie={cookie} onSignOut={signOut} onAsk={() => navigate("assistant")} onTools={() => navigate("web")} onThemes={() => navigate("themes")} onNotifications={() => navigate("notifications")} onAvatar={() => navigate("avatar")} onMemory={() => navigate("sophia-memory")} onConnectedApps={() => navigate("connected-apps")} onLiving={() => navigate("living")} onAgent={() => navigate("agent")} onQuests={() => navigate("quests")} onUsage={() => navigate("usage")} />}
-          {page === "assistant" && <AskSophia cookie={cookie} />}
+          {page === "you" && <You profile={profile} cookie={cookie} onSignOut={signOut} onThemes={() => navigate("themes")} onNotifications={() => navigate("notifications")} onAvatar={() => navigate("avatar")} onMemory={() => navigate("sophia-memory")} onConnectedApps={() => navigate("connected-apps")} onLiving={() => navigate("living")} onAgent={() => navigate("agent")} onQuests={() => navigate("quests")} onUsage={() => navigate("usage")} />}
           {page === "themes" && <ThemeStudio cookie={cookie} />}
           {page === "notifications" && <NotificationSettings cookie={cookie} />}
           {page === "sophia-memory" && <SophiaMemoryScreen cookie={cookie} />}
@@ -443,11 +442,10 @@ const token = currentPushToken();
           {page === "negotiations" && <NegotiationsScreen onOpenChat={openConversationById} />}
           {page === "studio" && <LivingStudioBuilder cookie={cookie} onOpenConversation={(conversation) => openConversation(conversation)} />}
           {page === "living" && <LivingStudio cookie={cookie} onNavigate={navigateTo} onOpenConversation={(conversation) => openConversation(conversation)} />}
-          {page === "web" && <NativeWebPage path="/settings/integrations" />}
         </Animated.View>
-      </View>
+      </Animated.View>
 
-      {!isSubpage && <View style={[styles.tabBar, { backgroundColor: tabBarBg, paddingBottom: insets.bottom + (Platform.OS === "ios" ? 1 : 6) }, floating ? { borderTopColor: "rgba(186,230,253,0.28)" } : dark ? { borderTopColor: colors.line } : null]} accessibilityRole="tablist">
+      <Animated.View pointerEvents={isSubpage ? "none" : "auto"} accessibilityElementsHidden={isSubpage} importantForAccessibility={isSubpage ? "no-hide-descendants" : "auto"} onLayout={(event) => setTabBarHeight(event.nativeEvent.layout.height)} style={[styles.tabBar, styles.tabBarFloating, tabBarSlideStyle, { backgroundColor: tabBarBg, paddingBottom: insets.bottom + (Platform.OS === "ios" ? 1 : 6) }, floating ? { borderTopColor: "rgba(186,230,253,0.28)" } : dark ? { borderTopColor: colors.line } : null]} accessibilityRole="tablist">
         {TABS.map((tab) => {
           const selected = activeTab === tab.id;
           return <PressableScale key={tab.id} accessibilityRole="tab" accessibilityState={{ selected }} pressedScale={0.9} onPress={() => navigate(tab.id)} style={styles.tab}>
@@ -458,7 +456,7 @@ const token = currentPushToken();
             <Text style={[styles.tabText, selected && styles.tabTextActive, floating && { color: selected ? "#67E8F9" : colors.muted }, !floating && dark && { color: selected ? colors.purple : colors.muted }]}>{tab.title}</Text>
           </PressableScale>;
         })}
-      </View>}
+      </Animated.View>
       <QuestToast bottom={insets.bottom + (isSubpage ? 24 : 84)} />
     </Animated.View>
   </View>;
@@ -720,21 +718,6 @@ function ScrollPage({ children, refreshing, onRefresh, contentStyle }: { childre
   return <KeyboardAwareScrollView bottomOffset={28} contentContainerStyle={[styles.pageContent, contentStyle]} keyboardShouldPersistTaps="handled" refreshControl={onRefresh ? <RefreshControl refreshing={!!refreshing} onRefresh={onRefresh} tintColor={C.purple} colors={[C.purple]} /> : undefined}>{children}</KeyboardAwareScrollView>;
 }
 
-function TaskRow({ task, cookie, onChanged }: { task: Task; cookie: string; onChanged: () => void }) {
-  const [busy, setBusy] = useState(false);
-  async function toggle() {
-    setBusy(true);
-    try { await api.updateTask(cookie, task.id, task.status === "DONE" ? "OPEN" : "DONE"); onChanged(); }
-    catch (e) { Alert.alert("Couldn’t update this task", message(e)); }
-    finally { setBusy(false); }
-  }
-  return <View style={styles.taskRow}>
-    <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: task.status === "DONE" }} accessibilityLabel={`Mark ${task.title} ${task.status === "DONE" ? "open" : "done"}`} onPress={toggle} disabled={busy} style={[styles.checkButton, task.status === "DONE" && styles.checkButtonDone]}>{busy ? <ActivityIndicator size="small" color={C.purple} /> : task.status === "DONE" ? <Ionicons name="checkmark" size={14} color="white" /> : null}</Pressable>
-    <View style={{ flex: 1 }}><Text style={[styles.taskTitle, task.status === "DONE" && styles.taskTitleDone]}>{task.title}</Text>{task.dueAt ? <Text style={styles.taskDue}>{prettyTime(task.dueAt)}{task.source === "RADAR" ? " · suggested" : ""}</Text> : task.source === "RADAR" ? <Text style={styles.taskDue}>Suggested by Sophia</Text> : null}</View>
-    {task.source === "RADAR" && <Ionicons name="sparkles-outline" size={15} color={C.purple} />}
-  </View>;
-}
-
 function Inbox({ cookie, onOpen, onQuest, onQuests }: { cookie: string; onOpen: (conversation: Conversation, origin?: DiveOrigin) => void; onQuest: (id: QuestId) => void; onQuests: () => void }) {
   const colors = useColors();
   const [rows, setRows] = useState<Conversation[]>([]);
@@ -743,6 +726,8 @@ function Inbox({ cookie, onOpen, onQuest, onQuests }: { cookie: string; onOpen: 
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState("");
   const [showPeople, setShowPeople] = useState(false);
+  // Bumped on pull-to-refresh so the Daily brief card reloads with the conversations.
+  const [briefRefresh, setBriefRefresh] = useState(0);
   const load = useCallback(async () => {
     setError("");
     try { setRows((await api.conversations(cookie)).conversations); }
@@ -769,7 +754,8 @@ function Inbox({ cookie, onOpen, onQuest, onQuests }: { cookie: string; onOpen: 
     return () => { alive = false; };
   }, [rows]);
   return <View style={[styles.fill, { backgroundColor: colors.bg }]}>
-    <ScrollPage refreshing={refreshing} onRefresh={() => { setRefreshing(true); void load(); }} contentStyle={styles.inboxPage}>
+    <ScrollPage refreshing={refreshing} onRefresh={() => { setRefreshing(true); setBriefRefresh((value) => value + 1); void load(); }} contentStyle={styles.inboxPage}>
+      <DailyBriefCard cookie={cookie} refreshKey={briefRefresh} />
       <QuestCard onGo={onQuest} onOpenAll={onQuests} />
       <FadeIn><Heading title="Your people." subtitle="A quieter place for the conversations that matter." right={<RoundAction icon="create-outline" accessibilityLabel="Start a conversation" active onPress={() => setShowPeople(true)} />} />
         <View style={styles.encryptionCallout}><Ionicons name="lock-closed" size={16} color={C.green} /><Text style={styles.encryptionCopy}>Private conversations are end-to-end encrypted. Only you and the people in them can read messages.</Text></View>
@@ -904,42 +890,6 @@ function PeopleSheet({ visible, cookie, onClose, onOpen }: { visible: boolean; c
   </Modal>;
 }
 
-function Plan({ cookie }: { cookie: string }) {
-  const [tasks, setTasks] = useState<Task[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
-  const [error, setError] = useState("");
-  const [draft, setDraft] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [filter, setFilter] = useState<"OPEN" | "DONE">("OPEN");
-  // Bumped on pull-to-refresh so the Daily brief card reloads with the tasks.
-  const [briefRefresh, setBriefRefresh] = useState(0);
-  const load = useCallback(async () => {
-    setError("");
-    try { setTasks((await api.tasks(cookie)).tasks); } catch (e) { setError(message(e)); }
-    finally { setLoading(false); setRefreshing(false); }
-  }, [cookie]);
-  useEffect(() => { void load(); }, [load]);
-  async function add() {
-    if (!draft.trim()) return;
-    setBusy(true);
-    try { await api.createTask(cookie, draft.trim()); setDraft(""); await load(); }
-    catch (e) { setError(message(e)); }
-    finally { setBusy(false); }
-  }
-  const visible = tasks.filter((task) => task.status === filter);
-  return <ScrollPage refreshing={refreshing} onRefresh={() => { setRefreshing(true); setBriefRefresh((value) => value + 1); void load(); }}>
-    <DailyBriefCard cookie={cookie} refreshKey={briefRefresh} />
-    <FadeIn><Heading title="A plan that breathes." subtitle="Keep the next right thing within reach." />
-      <Card style={styles.planInput}><Input value={draft} onChangeText={setDraft} placeholder="What’s on your mind? Add a task…" returnKeyType="done" onSubmitEditing={add} /><Pressable accessibilityRole="button" disabled={!draft.trim() || busy} onPress={add} style={[styles.sendTask, (!draft.trim() || busy) && { opacity: 0.5 }]}>{busy ? <ActivityIndicator color="white" /> : <Ionicons name="arrow-up" size={19} color="white" />}</Pressable></Card>
-      {!!error && <Notice text={error} />}
-      <View style={styles.filterRow}>{(["OPEN", "DONE"] as const).map((value) => <Pressable key={value} onPress={() => setFilter(value)} style={[styles.filterChip, filter === value && styles.filterChipActive]}><Text style={[styles.filterText, filter === value && styles.filterTextActive]}>{value === "OPEN" ? "To do" : "Completed"}</Text><Text style={[styles.filterCount, filter === value && styles.filterTextActive]}>{tasks.filter((task) => task.status === value).length}</Text></Pressable>)}</View>
-      {loading ? <Card><LoadingLine label="Loading your plan" /></Card> : visible.length ? <Card style={{ paddingVertical: 5 }}>{visible.map((task) => <TaskRow key={task.id} task={task} cookie={cookie} onChanged={() => void load()} />)}</Card> : <Card><EmptyState icon={filter === "OPEN" ? "leaf-outline" : "checkmark-done-outline"} title={filter === "OPEN" ? "Nothing pressing" : "Nothing completed yet"} detail={filter === "OPEN" ? "Add a task above; it will be here when you need it." : "Finished tasks will gather here."} /></Card>}
-      <View style={styles.planHint}><Ionicons name="sparkles-outline" color={C.purple} size={16} /><Text style={styles.planHintText}>Ask Sophia to help turn a big intention into smaller next steps.</Text></View>
-    </FadeIn>
-  </ScrollPage>;
-}
-
 function ChromeThemeRow({ cookie }: { cookie: string }) {
   const colors = useColors();
   const chrome = useChromeTheme();
@@ -963,7 +913,7 @@ function ChromeThemeRow({ cookie }: { cookie: string }) {
   ])}><View style={[styles.settingIcon, { backgroundColor: C.lilac }]}><Ionicons name="color-wand-outline" size={18} color={C.purple} /></View><View style={{ flex: 1 }}><Text style={[styles.settingTitle, colors.bg === "#070914" && { color: colors.ink }]}>App theme</Text><Text style={[styles.settingMeta, colors.bg === "#070914" && { color: colors.muted }]}>{label}</Text></View><Ionicons name="chevron-forward" size={17} color={C.faint} /></Pressable>;
 }
 
-function You({ profile, cookie, onSignOut, onAsk, onTools, onThemes, onNotifications, onAvatar, onMemory, onConnectedApps, onLiving, onAgent, onQuests, onUsage }: { profile: SessionUser; cookie: string; onSignOut: () => void; onAsk: () => void; onTools: () => void; onThemes: () => void; onNotifications: () => void; onAvatar: () => void; onMemory: () => void; onConnectedApps: () => void; onLiving: () => void; onAgent: () => void; onQuests: () => void; onUsage: () => void }) {
+function You({ profile, cookie, onSignOut, onThemes, onNotifications, onAvatar, onMemory, onConnectedApps, onLiving, onAgent, onQuests, onUsage }: { profile: SessionUser; cookie: string; onSignOut: () => void; onThemes: () => void; onNotifications: () => void; onAvatar: () => void; onMemory: () => void; onConnectedApps: () => void; onLiving: () => void; onAgent: () => void; onQuests: () => void; onUsage: () => void }) {
   const colors = useColors();
   const [busy, setBusy] = useState(false);
   async function signOut() {
@@ -977,7 +927,6 @@ function You({ profile, cookie, onSignOut, onAsk, onTools, onThemes, onNotificat
         <View style={styles.verifiedMark}><Ionicons name="shield-checkmark" size={17} color={C.green} /></View>
       </Card>
       <Eyebrow>YOUR SOPHIA</Eyebrow>
-      <Pressable accessibilityRole="button" style={styles.settingRow} onPress={onAsk}><View style={[styles.settingIcon,{backgroundColor:C.lilac}]}><Ionicons name="sparkles-outline" size={18} color={C.purple} /></View><View style={{flex:1}}><Text style={[styles.settingTitle, colors.bg === "#070914" && { color: colors.ink }]}>Ask Sophia</Text><Text style={[styles.settingMeta, colors.bg === "#070914" && { color: colors.muted }]}>Think something through with Cloud Sophia</Text></View><Ionicons name="chevron-forward" size={17} color={C.faint} /></Pressable>
       <PressableScale accessibilityRole="button" style={styles.settingRow} onPress={() => requestOpenStudio(null)}><View style={[styles.settingIcon,{backgroundColor:C.lilac}]}><Ionicons name="construct" size={18} color={C.purple} /></View><View style={{flex:1}}><Text style={[styles.settingTitle, colors.bg === "#070914" && { color: colors.ink }]}>Living Studio</Text><Text style={[styles.settingMeta, colors.bg === "#070914" && { color: colors.muted }]}>Build real apps with Sophia: camera, mic, games and more</Text></View><Ionicons name="chevron-forward" size={17} color={C.faint} /></PressableScale>
       <PressableScale accessibilityRole="button" style={styles.settingRow} onPress={onLiving}><View style={[styles.settingIcon,{backgroundColor:C.lilac}]}><Ionicons name="sparkles" size={18} color={C.purple} /></View><View style={{flex:1}}><Text style={[styles.settingTitle, colors.bg === "#070914" && { color: colors.ink }]}>Living canvas</Text><Text style={[styles.settingMeta, colors.bg === "#070914" && { color: colors.muted }]}>Sophia builds screens, themes and mini-apps on the fly</Text></View><Ionicons name="chevron-forward" size={17} color={C.faint} /></PressableScale>
       <PressableScale accessibilityRole="button" style={styles.settingRow} onPress={onAgent}><View style={[styles.settingIcon,{backgroundColor:C.lilac}]}><Ionicons name="git-compare" size={18} color={C.purple} /></View><View style={{flex:1}}><Text style={[styles.settingTitle, colors.bg === "#070914" && { color: colors.ink }]}>Negotiating agent</Text><Text style={[styles.settingMeta, colors.bg === "#070914" && { color: colors.muted }]}>Rules for times and money; you approve anything binding</Text></View><Ionicons name="chevron-forward" size={17} color={C.faint} /></PressableScale>
@@ -994,7 +943,6 @@ function You({ profile, cookie, onSignOut, onAsk, onTools, onThemes, onNotificat
       <AppLockRow />
       <SoundsRow />
       <CheckForUpdatesRow />
-      <Pressable style={styles.settingRow} onPress={onTools}><View style={[styles.settingIcon,{backgroundColor:C.amberWash}]}><Ionicons name="link-outline" size={18} color={C.amber} /></View><View style={{flex:1}}><Text style={[styles.settingTitle, colors.bg === "#070914" && { color: colors.ink }]}>Connected tools</Text><Text style={[styles.settingMeta, colors.bg === "#070914" && { color: colors.muted }]}>Calendar, email, work apps</Text></View><Ionicons name="chevron-forward" size={17} color={C.faint} /></Pressable>
       <Card style={styles.deviceInfo}><Ionicons name="phone-portrait-outline" size={17} color={C.muted} /><Text style={styles.deviceInfoText}>This app is signed in with a protected session. Message keys are set up separately on this device when you open a conversation.</Text></Card>
       <ActionButton title="Sign out" icon="log-out-outline" onPress={() => void signOut()} busy={busy} secondary />
       <Text style={styles.versionText}>Sophia Mobile · {installedLabel(installedApp())} · Connected to Sophia securely</Text>
@@ -1065,85 +1013,12 @@ function AppLockRow() {
   ><View style={[styles.settingIcon, { backgroundColor: C.lilac }]}><Ionicons name="lock-closed-outline" size={18} color={C.purple} /></View><View style={{ flex: 1 }}><Text style={[styles.settingTitle, dark && { color: colors.ink }]}>{t("appLockTitle")}</Text><Text style={[styles.settingMeta, dark && { color: colors.muted }]}>{enabled ? `${t("appLockOnMeta")} · ${delayLabel}` : t("appLockOffMeta")}</Text></View><Switch accessibilityLabel={t("appLockTitle")} value={enabled} disabled={busy} onValueChange={(next) => void toggle(next)} /></Pressable>;
 }
 
-function AskSophia({ cookie }: { cookie: string }) {
-  const [active, setActive] = useState<boolean | null>(null);
-  const [purpose, setPurpose] = useState(CONSENT_PURPOSE);
-  const [version, setVersion] = useState(CONSENT_VERSION);
-  const [checked, setChecked] = useState(false);
-  const [loading, setLoading] = useState(true);
-  const [busy, setBusy] = useState(false);
-  const [prompt, setPrompt] = useState("");
-  const [reply, setReply] = useState("");
-  const [error, setError] = useState("");
-  useEffect(() => {
-    let live = true;
-    api.cloudConsent(cookie).then((consent) => { if (live) { setActive(consent.active); setPurpose(consent.purposeText); setVersion(consent.versionId); } })
-      .catch((e) => { if (live) setError(message(e)); }).finally(() => { if (live) setLoading(false); });
-    return () => { live = false; };
-  }, [cookie]);
-  async function grant() {
-    setBusy(true); setError("");
-    try { await api.grantCloudConsent(cookie, purpose, version); setActive(true); setChecked(false); }
-    catch (e) { setError(message(e)); }
-    finally { setBusy(false); }
-  }
-  async function ask() {
-    if (!prompt.trim()) return;
-    setBusy(true); setError(""); setReply("");
-    try { setReply((await api.completeCloudSophia(cookie, prompt.trim())).reply); }
-    catch (e) { setError(message(e)); }
-    finally { setBusy(false); }
-  }
-  return <ScrollPage contentStyle={{ paddingBottom: 28 }}><FadeIn>
-    <View style={styles.assistantHero}><View style={styles.assistantOrb}><Ionicons name="sparkles" size={24} color={C.purple} /></View><Eyebrow color={C.purple}>YOUR PERSONAL CHIEF OF STAFF</Eyebrow><Text style={styles.assistantTitle}>Let’s think it through.</Text><Text style={styles.assistantIntro}>A place to untangle the day, plan your next move, or find a little clarity.</Text></View>
-    {loading ? <Card><LoadingLine label="Checking your privacy settings" /></Card> : active ? <>
-      <View style={styles.cloudNotice}><Ionicons name="cloud-outline" size={17} color={C.purple} /><Text style={styles.cloudNoticeText}>Your prompt and connected calendar, mail, and work metadata may be sent to Sophia’s cloud model. Encrypted chat history is not automatically included; text you paste into a prompt is sent.</Text></View>
-      <Card style={styles.askForm}><Input label="WHAT’S ON YOUR MIND?" value={prompt} onChangeText={setPrompt} placeholder="I have a busy day tomorrow. Help me find a good place to start…" multiline textAlignVertical="top" style={styles.promptInput} maxLength={2000} />
-        <View style={styles.askFormBottom}><Text style={styles.charCount}>{prompt.length}/2000</Text><ActionButton title="Ask Sophia" icon="arrow-up" onPress={ask} busy={busy} disabled={!prompt.trim()} /></View>
-      </Card>
-      {!!reply && <Card style={styles.replyCard}><View style={styles.replyTitleRow}><View style={styles.replyIcon}><Ionicons name="sparkles" size={14} color={C.purple} /></View><Text style={styles.replyTitle}>A thought from Sophia</Text></View><Text style={styles.replyText}>{reply}</Text></Card>}
-    </> : <Card style={styles.consentCard}>
-      <View style={styles.consentHeader}><View style={styles.consentIcon}><Ionicons name="shield-checkmark-outline" size={18} color={C.purple} /></View><Text style={styles.consentTitle}>Your context stays your choice</Text></View>
-      <Text style={styles.consentCopy}>Cloud Sophia can use your prompt and connected calendar, email, and work metadata to give a more useful answer. Your encrypted conversations are not automatically sent.</Text>
-      <View style={styles.purposeBox}><Eyebrow>WHAT YOU’RE ALLOWING</Eyebrow><Text style={styles.purposeText}>{purpose}</Text></View>
-      <Pressable accessibilityRole="checkbox" accessibilityState={{ checked }} onPress={() => setChecked(!checked)} style={styles.consentCheckRow}><View style={[styles.consentCheck, checked && styles.consentCheckOn]}>{checked && <Ionicons name="checkmark" size={14} color="white" />}</View><Text style={styles.consentCheckText}>I understand and want to enable Cloud Sophia.</Text></Pressable>
-      <ActionButton title="Enable Cloud Sophia" icon="arrow-forward" onPress={grant} busy={busy} disabled={!checked} />
-      <Text style={styles.consentFoot}>You can withdraw this permission in Settings at any time.</Text>
-    </Card>}
-    {!!error && <Notice text={error} />}
-    <Card style={styles.localNote}><Ionicons name="phone-portrait-outline" size={17} color={C.green} /><View style={{flex:1}}><Text style={styles.localNoteTitle}>Encrypted chats stay out of cloud context</Text><Text style={styles.localNoteCopy}>Your private message text is never added to this assistant’s context automatically.</Text></View></Card>
-  </FadeIn></ScrollPage>;
-}
-
 function NativeChat({ conversation, cookie }: { conversation: Conversation; cookie: string }) {
   return <NativeThread conversation={conversation} cookie={cookie} />;
 }
 
-function NativeWebPage({ path }: { path: string }) {
-  const [loaded, setLoaded] = useState(false);
-  const [error, setError] = useState("");
-  const [retry, setRetry] = useState(0);
-  const url = useMemo(() => `${WEB_URL}${path}`, [path]);
-  const retryChat = useCallback(() => { setError(""); setLoaded(false); setRetry((n) => n + 1); }, []);
-  const allowed = useCallback((value: string) => {
-    try { const host = new URL(value).hostname; return value.startsWith("https://") && [new URL(WEB_URL).hostname, new URL(API_URL).hostname, "accounts.google.com", "login.microsoftonline.com", "github.com", "linear.app", "slack.com"].includes(host); }
-    catch { return false; }
-  }, []);
-  return <View style={styles.chatRoot}>
-    <NativeWebView key={retry} source={{ uri: url }} style={styles.webview} originWhitelist={["https://*"]} javaScriptEnabled domStorageEnabled sharedCookiesEnabled thirdPartyCookiesEnabled allowsBackForwardNavigationGestures setSupportMultipleWindows={false} applicationNameForUserAgent="SophiaMobile/1.0"
-      onShouldStartLoadWithRequest={(request: { url: string }) => { if (allowed(request.url)) return true; if (/^(mailto:|tel:)/i.test(request.url)) { void Linking.openURL(request.url).catch(() => undefined); return false; } if (request.url.startsWith("https://")) void Linking.openURL(request.url).catch(() => undefined); return false; }}
-      onLoad={() => { setLoaded(true); setError(""); }}
-      onError={({ nativeEvent }: { nativeEvent: { description: string } }) => setError(nativeEvent.description || "Couldn’t load this conversation.")}
-      onHttpError={({ nativeEvent }: { nativeEvent: { isForMainFrame?: boolean; statusCode: number } }) => { if (nativeEvent.isForMainFrame !== false && nativeEvent.statusCode >= 500) setError("Sophia is temporarily unavailable. Your messages remain safe."); }}
-      onContentProcessDidTerminate={retryChat} onRenderProcessGone={retryChat} />
-    {!loaded && !error && <View style={styles.chatLoading} pointerEvents="none"><ActivityIndicator color={C.purple} /><Text style={styles.chatLoadingText}>Opening your encrypted conversation</Text></View>}
-    {!!error && <View style={styles.chatError}><Notice text={error} /><ActionButton title="Try again" icon="refresh" onPress={retryChat} secondary /></View>}
-  </View>;
-}
-
-
 const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: C.bg }, center: { alignItems: "center", justifyContent: "center" }, fill: { flex: 1 }, main: { flex: 1 },
+  safe: { flex: 1, backgroundColor: C.bg }, center: { alignItems: "center", justifyContent: "center" }, fill: { flex: 1 }, main: { flex: 1, overflow: "hidden" },
   authScrollContent: { flexGrow: 1 }, authenticatorCard: { gap: 12, padding: 14 }, authenticatorTitle: { color: C.ink, fontSize: 14, fontWeight: "700" }, authenticatorCopy: { color: C.muted, fontSize: 12, lineHeight: 18 }, authenticatorSecret: { color: C.purple, backgroundColor: C.lilac, borderRadius: 12, padding: 13, textAlign: "center", fontFamily: Platform.OS === "ios" ? "Menlo" : "monospace", fontWeight: "700", letterSpacing: 1 }, recoveryCodesCard: { gap: 14, padding: 15 }, recoveryCodes: { color: C.ink, fontFamily: Platform.OS === "ios" ? "Menlo" : "monospace", fontSize: 13, lineHeight: 24, textAlign: "center" }, recoverySavedRow: { flexDirection: "row", alignItems: "center", gap: 10, paddingVertical: 4 }, recoverySavedText: { color: C.ink, fontSize: 12, lineHeight: 18, flex: 1 },
   appHeader: { minHeight: 59, paddingHorizontal: 20, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: C.line, position: "relative" },
   headerRow: { width: "100%", minHeight: 58, flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 12 },
@@ -1156,18 +1031,17 @@ const styles = StyleSheet.create({
   headerIcon: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
   skeletonAvatar: { width: 52, height: 52, borderRadius: 18 },
   skeletonLine: { height: 10, borderRadius: 6 },
+  tabBarFloating: { position: "absolute", left: 0, right: 0, bottom: 0 },
   tabBar: { minHeight: 67, flexDirection: "row", backgroundColor: "#FFFEFC", borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: C.line, paddingHorizontal: 6, paddingTop: 5, paddingBottom: Platform.OS === "ios" ? 1 : 6 }, tab: { flex: 1, alignItems: "center", justifyContent: "center", gap: 2, minHeight: 56 }, tabIcon: { height: 29, minWidth: 51, borderRadius: 15, alignItems: "center", justifyContent: "center", overflow: "hidden" }, tabIconActive: { backgroundColor: C.lilac, borderRadius: 15 }, tabText: { color: C.muted, fontSize: 10, fontWeight: "600" }, tabTextActive: { color: C.purple, fontWeight: "700" },
   startupLabel: { color: C.muted, fontSize: 13, marginTop: 14 }, loginScreen: { flex: 1, justifyContent: "center", paddingHorizontal: 27, paddingBottom: 30 }, loginTitle: { color: C.ink, fontFamily: "Georgia", fontSize: 41, lineHeight: 47, letterSpacing: -1.5, marginTop: 13 }, loginCopy: { color: C.muted, fontSize: 15, lineHeight: 23, marginTop: 12, maxWidth: 290 }, loginForm: { gap: 17, marginTop: 30 }, loginFoot: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 7, marginTop: 27 }, loginFootText: { color: C.muted, fontSize: 11 }, textAction: { alignItems: "center", padding: 10 }, textActionLabel: { color: C.purple, fontSize: 13, fontWeight: "600" },
   pageContent: { paddingHorizontal: 22, paddingTop: 25, paddingBottom: 34, gap: 14 },
-  taskRow: { minHeight: 61, flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: 3, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: C.line }, checkButton: { width: 23, height: 23, borderRadius: 8, borderWidth: 1.5, borderColor: C.lilac2, alignItems: "center", justifyContent: "center" }, checkButtonDone: { backgroundColor: C.green, borderColor: C.green }, taskTitle: { color: C.ink, fontSize: 13, fontWeight: "600" }, taskTitleDone: { color: C.muted, textDecorationLine: "line-through" }, taskDue: { color: C.muted, fontSize: 10, marginTop: 4 }, emptyAction: { marginTop: 14, paddingVertical: 7 }, emptyActionText: { color: C.purple, fontSize: 13, fontWeight: "700" },
+  emptyAction: { marginTop: 14, paddingVertical: 7 }, emptyActionText: { color: C.purple, fontSize: 13, fontWeight: "700" },
   inboxPage: { paddingTop: 26 }, encryptionCallout: { flexDirection: "row", gap: 9, padding: 13, borderRadius: 15, backgroundColor: C.greenWash, marginBottom: 17 }, encryptionCopy: { color: C.green, fontSize: 11, lineHeight: 16, flex: 1 }, conversationList: { backgroundColor: "white", borderWidth: 1, borderColor: C.line, borderRadius: 22, paddingHorizontal: 13 }, conversationRow: { flexDirection: "row", alignItems: "center", minHeight: 76, gap: 13, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: C.line, paddingVertical: 11 }, rowPressed: { opacity: 0.82 }, conversationCopy: { flex: 1, gap: 7 }, conversationTitleRow: { flexDirection: "row", alignItems: "center", gap: 8 }, conversationTitle: { color: C.ink, fontSize: 14, fontWeight: "700", flex: 1 }, conversationTime: { color: C.faint, fontSize: 9 }, conversationSubRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" }, conversationSubtitle: { color: C.muted, fontSize: 11, flex: 1 }, unreadBadge: { minWidth: 21, height: 21, paddingHorizontal: 5, borderRadius: 11, backgroundColor: C.purple, alignItems: "center", justifyContent: "center" }, unreadText: { color: "white", fontSize: 10, fontWeight: "700" }, inboxFootnote: { color: C.faint, fontSize: 10, textAlign: "center", marginTop: 17 },
   sheetScrim: { flex: 1, justifyContent: "flex-end", backgroundColor: "rgba(35,31,44,0.32)" }, sheet: { minHeight: "53%", maxHeight: "90%", paddingHorizontal: 23, paddingTop: 12, paddingBottom: Platform.OS === "ios" ? 30 : 22, backgroundColor: C.bg, borderTopLeftRadius: 28, borderTopRightRadius: 28 }, sheetHandle: { width: 38, height: 4, borderRadius: 2, backgroundColor: C.lilac2, alignSelf: "center", marginBottom: 18 }, sheetHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 18 }, sheetTitle: { color: C.ink, fontFamily: "Georgia", fontSize: 23, marginTop: 4 }, searchHint: { color: C.muted, fontSize: 12, lineHeight: 18, textAlign: "center", paddingTop: 30 }, personRow: { flexDirection: "row", alignItems: "center", gap: 12, minHeight: 62, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: C.line }, personName: { color: C.ink, fontSize: 13, fontWeight: "700" }, personUsername: { color: C.muted, fontSize: 11, marginTop: 3 },
   groupModeRow: { flexDirection: "row", gap: 8, marginBottom: 13 }, groupModeButton: { minHeight: 37, paddingHorizontal: 12, borderRadius: 13, borderWidth: 1, borderColor: C.line, backgroundColor: C.paper, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 7, flex: 1 }, groupModeButtonActive: { backgroundColor: C.lilac, borderColor: C.lilac2 }, groupModeText: { color: C.muted, fontSize: 11, fontWeight: "600" }, groupModeTextActive: { color: C.purple }, memberCheck: { width: 22, height: 22, borderRadius: 8, borderWidth: 1.5, borderColor: C.lilac2, alignItems: "center", justifyContent: "center" }, memberCheckOn: { backgroundColor: C.purple, borderColor: C.purple }, groupCreateFooter: { paddingTop: 12, gap: 8 }, selectedCount: { color: C.muted, fontSize: 11, textAlign: "center" },
-  filterRow: { flexDirection: "row", gap: 8, marginVertical: 5 }, filterChip: { flexDirection: "row", alignItems: "center", gap: 7, paddingHorizontal: 13, paddingVertical: 9, borderRadius: 20, borderWidth: 1, borderColor: C.line, backgroundColor: "white" }, filterChipActive: { backgroundColor: C.lilac, borderColor: C.lilac2 }, filterText: { color: C.muted, fontSize: 11, fontWeight: "600" }, filterTextActive: { color: C.purple }, filterCount: { color: C.faint, fontSize: 10 }, planInput: { flexDirection: "row", alignItems: "center", gap: 9, padding: 10 }, sendTask: { width: 40, height: 40, borderRadius: 14, backgroundColor: C.purple, alignItems: "center", justifyContent: "center" }, planHint: { flexDirection: "row", alignItems: "flex-start", gap: 9, padding: 13, backgroundColor: C.lilac, borderRadius: 14, marginTop: 4 }, planHintText: { flex: 1, color: C.purple, fontSize: 11, lineHeight: 16 },
   createSpaceCard: { gap: 14 }, kindRow: { flexDirection: "row", gap: 9 }, kindOption: { flex: 1, minHeight: 43, borderRadius: 13, borderWidth: 1, borderColor: C.line, backgroundColor: "white", flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8 }, kindOptionActive: { backgroundColor: C.lilac, borderColor: C.lilac2 }, kindLabel: { color: C.muted, fontSize: 12, fontWeight: "600" }, spaceCard: { marginBottom: 2, padding: 18, borderRadius: 22, borderWidth: 1, borderColor: C.line, backgroundColor: C.paper }, spaceCardSelected: { borderColor: C.lilac2, backgroundColor: "#FBF9FF" }, spaceTop: { flexDirection: "row", alignItems: "center", gap: 12 }, spaceIcon: { width: 42, height: 42, borderRadius: 14, backgroundColor: C.lilac, alignItems: "center", justifyContent: "center" }, spaceName: { color: C.ink, fontSize: 14, fontWeight: "700" }, spaceMeta: { color: C.muted, fontSize: 10, marginTop: 4 }, spaceDivider: { height: 1, backgroundColor: C.line, marginVertical: 13 }, spaceBottom: { flexDirection: "row", justifyContent: "space-between" },
   workspaceDetailCard: { marginTop: 12, gap: 14 }, workspaceDetailHeading: { flexDirection: "row", alignItems: "center", gap: 12 }, workspaceDetailName: { color: C.ink, fontFamily: "Georgia", fontSize: 23, marginTop: 5 }, workspaceSectionHead: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingTop: 4 }, workspaceSectionTitle: { color: C.ink, fontSize: 13, fontWeight: "700" }, workspaceHelp: { color: C.muted, fontSize: 11, lineHeight: 16, marginTop: -8 }, workspaceAddMembers: { gap: 10, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: C.line, paddingTop: 13 }, workspaceAddMemberRow: { minHeight: 50, flexDirection: "row", alignItems: "center", gap: 9 }, workspaceMemberNotice: { color: C.green, fontSize: 11, lineHeight: 16 }, workspaceMemberRow: { minHeight: 56, flexDirection: "row", alignItems: "center", gap: 8, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: C.line, paddingVertical: 7 }, workspaceMemberSelect: { flex: 1, minHeight: 45, flexDirection: "row", alignItems: "center", gap: 9 }, workspaceMemberName: { color: C.ink, fontSize: 12, fontWeight: "600" }, workspaceMessageButton: { minHeight: 38, paddingHorizontal: 10, borderRadius: 12, backgroundColor: C.lilac, flexDirection: "row", alignItems: "center", gap: 5 }, workspaceMessageLabel: { color: C.purple, fontSize: 10, fontWeight: "700" }, workspaceGroupComposer: { gap: 11, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: C.line, paddingTop: 13 }, workspaceInviteNotice: { backgroundColor: C.amberWash, borderRadius: 14, padding: 12, gap: 7 }, workspaceInviteTitle: { color: "#805820", fontSize: 12, fontWeight: "700" }, workspaceInviteLink: { color: C.ink, fontSize: 11, lineHeight: 17 }, workspaceInviteHint: { color: "#805820", fontSize: 10, lineHeight: 15 }, workspaceInvites: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: C.line, paddingTop: 13, gap: 10 }, workspaceInviteRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }, revokeInviteLabel: { color: C.red, fontSize: 11, fontWeight: "700", padding: 6 },
-  profileCard: { flexDirection: "row", alignItems: "center", gap: 14, marginBottom: 26 }, profileName: { color: C.ink, fontSize: 15, fontWeight: "700" }, profileHandle: { color: C.muted, fontSize: 11, marginTop: 4 }, verifiedMark: { width: 31, height: 31, borderRadius: 12, backgroundColor: C.greenWash, alignItems: "center", justifyContent: "center" }, settingRow: { minHeight: 72, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: C.line, flexDirection: "row", alignItems: "center", gap: 12 }, settingIcon: { width: 39, height: 39, borderRadius: 13, alignItems: "center", justifyContent: "center" }, settingTitle: { color: C.ink, fontSize: 13, fontWeight: "700" }, settingMeta: { color: C.muted, fontSize: 10, marginTop: 4 }, deviceInfo: { marginTop: 18, flexDirection: "row", alignItems: "flex-start", gap: 10, backgroundColor: "#F0EFF1" }, deviceInfoText: { color: C.muted, fontSize: 11, lineHeight: 16, flex: 1 }, versionText: { textAlign: "center", color: C.faint, fontSize: 10, paddingVertical: 15 }, hidden: { display: "none" },
-  assistantHero: { alignItems: "center", paddingTop: 8, paddingBottom: 17 }, assistantOrb: { width: 53, height: 53, borderRadius: 19, backgroundColor: C.lilac, alignItems: "center", justifyContent: "center", marginBottom: 18 }, assistantTitle: { color: C.ink, fontFamily: "Georgia", fontSize: 29, textAlign: "center", marginTop: 9 }, assistantIntro: { color: C.muted, fontSize: 13, lineHeight: 19, maxWidth: 290, textAlign: "center", marginTop: 8 }, cloudNotice: { backgroundColor: C.lilac, borderRadius: 15, padding: 13, flexDirection: "row", alignItems: "flex-start", gap: 9, marginBottom: 13 }, cloudNoticeText: { color: C.purple, flex: 1, fontSize: 10, lineHeight: 15 }, askForm: { padding: 14 }, promptInput: { minHeight: 122, lineHeight: 21, paddingTop: 12 }, askFormBottom: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginTop: 10 }, charCount: { color: C.faint, fontSize: 10 }, replyCard: { marginTop: 13 }, replyTitleRow: { flexDirection: "row", alignItems: "center", gap: 8 }, replyIcon: { width: 25, height: 25, borderRadius: 9, backgroundColor: C.lilac, alignItems: "center", justifyContent: "center" }, replyTitle: { color: C.ink, fontSize: 12, fontWeight: "700" }, replyText: { color: C.ink, fontSize: 13, lineHeight: 21, marginTop: 13 }, consentCard: { gap: 15 }, consentHeader: { flexDirection: "row", alignItems: "center", gap: 10 }, consentIcon: { width: 35, height: 35, borderRadius: 12, backgroundColor: C.lilac, alignItems: "center", justifyContent: "center" }, consentTitle: { color: C.ink, fontSize: 14, fontWeight: "700", flex: 1 }, consentCopy: { color: C.muted, fontSize: 12, lineHeight: 19 }, purposeBox: { padding: 13, borderRadius: 14, backgroundColor: "#F2F0F3", gap: 8 }, purposeText: { color: C.ink, fontSize: 11, lineHeight: 17 }, consentCheckRow: { flexDirection: "row", alignItems: "center", gap: 10, paddingVertical: 4 }, consentCheck: { width: 22, height: 22, borderRadius: 7, borderWidth: 1.5, borderColor: C.lilac2, alignItems: "center", justifyContent: "center" }, consentCheckOn: { backgroundColor: C.purple, borderColor: C.purple }, consentCheckText: { flex: 1, color: C.ink, fontSize: 11, lineHeight: 16 }, consentFoot: { textAlign: "center", color: C.faint, fontSize: 10 }, localNote: { marginTop: 13, flexDirection: "row", alignItems: "flex-start", gap: 10, backgroundColor: C.greenWash }, localNoteTitle: { color: C.green, fontSize: 11, fontWeight: "700" }, localNoteCopy: { color: C.green, fontSize: 10, lineHeight: 15, marginTop: 4 },
+  profileCard: { flexDirection: "row", alignItems: "center", gap: 14, marginBottom: 26 }, profileName: { color: C.ink, fontSize: 15, fontWeight: "700" }, profileHandle: { color: C.muted, fontSize: 11, marginTop: 4 }, verifiedMark: { width: 31, height: 31, borderRadius: 12, backgroundColor: C.greenWash, alignItems: "center", justifyContent: "center" }, settingRow: { minHeight: 72, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: C.line, flexDirection: "row", alignItems: "center", gap: 12 }, settingIcon: { width: 39, height: 39, borderRadius: 13, alignItems: "center", justifyContent: "center" }, settingTitle: { color: C.ink, fontSize: 13, fontWeight: "700" }, settingMeta: { color: C.muted, fontSize: 10, marginTop: 4 }, deviceInfo: { marginTop: 18, flexDirection: "row", alignItems: "flex-start", gap: 10, backgroundColor: "#F0EFF1" }, deviceInfoText: { color: C.muted, fontSize: 11, lineHeight: 16, flex: 1 }, versionText: { textAlign: "center", color: C.faint, fontSize: 10, paddingVertical: 15 }, consentCheck: { width: 22, height: 22, borderRadius: 7, borderWidth: 1.5, borderColor: C.lilac2, alignItems: "center", justifyContent: "center" }, consentCheckOn: { backgroundColor: C.purple, borderColor: C.purple },
   chatHeader: { minHeight: 58, flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: 8, borderBottomWidth: StyleSheet.hairlineWidth },
   chatBack: { width: 44, height: 44, borderRadius: 22, alignItems: "center", justifyContent: "center" },
   chatIdentity: { flex: 1, minWidth: 0, minHeight: 44, flexDirection: "row", alignItems: "center", gap: 8 },
@@ -1178,5 +1052,4 @@ const styles = StyleSheet.create({
   chatMenu: { position: "absolute", right: 10, minWidth: 210, maxWidth: 280, borderRadius: 16, borderWidth: StyleSheet.hairlineWidth, paddingVertical: 4, elevation: 8, shadowColor: "#000", shadowOpacity: 0.18, shadowRadius: 14, shadowOffset: { width: 0, height: 6 } },
   chatMenuItem: { minHeight: 48, flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: 16 },
   chatMenuText: { flex: 1, fontSize: 15, fontWeight: "600" },
-  chatRoot: { flex: 1, backgroundColor: "white" }, chatNotice: { minHeight: 36, backgroundColor: C.greenWash, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 7, paddingHorizontal: 12 }, chatNoticeText: { color: C.green, fontSize: 10, fontWeight: "600" }, webview: { flex: 1, backgroundColor: "white" }, chatLoading: { ...StyleSheet.absoluteFill, top: 36, alignItems: "center", justifyContent: "center", backgroundColor: "white" }, chatLoadingText: { color: C.muted, fontSize: 12, marginTop: 12 }, chatError: { ...StyleSheet.absoluteFill, top: 36, backgroundColor: C.bg, alignItems: "center", justifyContent: "center", gap: 15, padding: 26 },
 });
