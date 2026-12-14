@@ -136,6 +136,8 @@ model User {
   greetingText       String?   @db.VarChar(80)
   greetingAnimation  String?   @db.VarChar(16)
   interests   String[] @default([])
+  // Personal contact QR code: random, revocable (reset replaces it). Not the user id.
+  contactInviteCode String? @unique
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt

@@ -79,6 +79,8 @@ import { avatarActionForPage, type AvatarAction } from "./src/avatar-director";
 import type { SophiaActionDirective } from "./src/avatar-motion";
 import { SophiaMemoryScreen } from "./src/sophia-memory-screen";
 import { InterviewHost } from "./src/interview-screen";
+import { ContactLinkPreview, MyQrSheet, QrScanner } from "./src/contact-qr-ui";
+import { parseContactLink } from "./src/contact-qr";
 import { ConnectedAppsScreen } from "./src/connected-apps-screen";
 import { LoadingExperience } from "./src/loading-experience";
 import { LivingStudio } from "./src/living-studio";
@@ -360,6 +362,15 @@ const token = currentPushToken();
 
   const lockGate = cookie ? <AppLockGate onSignOut={() => void signOut()} /> : null;
 
+  // Contact links (QR codes) opened from outside: keep the code until signed in, then show the preview.
+  const [contactLinkCode, setContactLinkCode] = useState<string | null>(null);
+  useEffect(() => {
+    const handle = (url: string | null | undefined) => { const code = parseContactLink(url); if (code) setContactLinkCode(code); };
+    void Linking.getInitialURL().then(handle).catch(() => undefined);
+    const sub = Linking.addEventListener("url", (event) => handle(event.url));
+    return () => sub.remove();
+  }, []);
+
   if (booting) return <Startup />;
   if (bootError) return <OfflineStart onRetry={() => { setBooting(true); setBootAttempt((value) => value + 1); }} />;
   if (!cookie || !profile) return <Login onSignedIn={signIn} />;
@@ -427,7 +438,7 @@ const token = currentPushToken();
 
       <View style={[styles.main, { backgroundColor: floating ? "transparent" : colors.bg }]}>
         <Animated.View key={page} entering={entering} exiting={RFadeOut.duration(120)} style={styles.fill}>
-          {page === "inbox" && <Inbox cookie={cookie} onOpen={openConversation} onQuest={goQuest} onQuests={() => navigate("quests")} />}
+          {page === "inbox" && <Inbox cookie={cookie} profile={profile} onOpen={openConversation} onQuest={goQuest} onQuests={() => navigate("quests")} />}
           {page === "plan" && <Plan cookie={cookie} />}
           {page === "you" && <You profile={profile} cookie={cookie} onSignOut={signOut} onAsk={() => navigate("assistant")} onTools={() => navigate("web")} onThemes={() => navigate("themes")} onNotifications={() => navigate("notifications")} onAvatar={() => navigate("avatar")} onMemory={() => navigate("sophia-memory")} onConnectedApps={() => navigate("connected-apps")} onLiving={() => navigate("living")} onAgent={() => navigate("agent")} onQuests={() => navigate("quests")} onUsage={() => navigate("usage")} />}
           {page === "assistant" && <AskSophia cookie={cookie} />}
@@ -490,6 +501,7 @@ const token = currentPushToken();
       </ChatDive> : null}
       <SophiaBookmark visible={deck === "app"} top={insets.top + 150} onOpen={() => { setChatOpen(false); setDeck("home"); }} />
       <InterviewHost cookie={cookie} person={profile} />
+      <ContactLinkPreview code={contactLinkCode} cookie={cookie} onClose={() => setContactLinkCode(null)} onOpenConversation={(conversation) => { setContactLinkCode(null); openConversation(conversation); }} />
       {lockGate}
     </View>
   </CallProvider></MobileThemeProvider>;
@@ -734,7 +746,7 @@ function TaskRow({ task, cookie, onChanged }: { task: Task; cookie: string; onCh
   </View>;
 }
 
-function Inbox({ cookie, onOpen, onQuest, onQuests }: { cookie: string; onOpen: (conversation: Conversation, origin?: DiveOrigin) => void; onQuest: (id: QuestId) => void; onQuests: () => void }) {
+function Inbox({ cookie, profile, onOpen, onQuest, onQuests }: { cookie: string; profile: SessionUser; onOpen: (conversation: Conversation, origin?: DiveOrigin) => void; onQuest: (id: QuestId) => void; onQuests: () => void }) {
   const colors = useColors();
   const [rows, setRows] = useState<Conversation[]>([]);
   const [previews, setPreviews] = useState<Record<string, string>>({});
@@ -742,6 +754,7 @@ function Inbox({ cookie, onOpen, onQuest, onQuests }: { cookie: string; onOpen: 
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState("");
   const [showPeople, setShowPeople] = useState(false);
+  const [qrView, setQrView] = useState<"mine" | "scan" | null>(null);
   const load = useCallback(async () => {
     setError("");
     try { setRows((await api.conversations(cookie)).conversations); }
@@ -770,13 +783,15 @@ function Inbox({ cookie, onOpen, onQuest, onQuests }: { cookie: string; onOpen: 
   return <View style={[styles.fill, { backgroundColor: colors.bg }]}>
     <ScrollPage refreshing={refreshing} onRefresh={() => { setRefreshing(true); void load(); }} contentStyle={styles.inboxPage}>
       <QuestCard onGo={onQuest} onOpenAll={onQuests} />
-      <FadeIn><Heading title="Your people." subtitle="A quieter place for the conversations that matter." right={<RoundAction icon="create-outline" accessibilityLabel="Start a conversation" active onPress={() => setShowPeople(true)} />} />
+      <FadeIn><Heading title="Your people." subtitle="A quieter place for the conversations that matter." right={<View style={{ flexDirection: "row", gap: 8 }}><RoundAction icon="qr-code-outline" accessibilityLabel="My QR code" onPress={() => setQrView("mine")} /><RoundAction icon="create-outline" accessibilityLabel="Start a conversation" active onPress={() => setShowPeople(true)} /></View>} />
         <View style={styles.encryptionCallout}><Ionicons name="lock-closed" size={16} color={C.green} /><Text style={styles.encryptionCopy}>Private conversations are end-to-end encrypted. Only you and the people in them can read messages.</Text></View>
         {loading ? <InboxSkeleton /> : error ? <Notice text={error} /> : rows.length ? <View style={[styles.conversationList, { backgroundColor: colors.paper, borderColor: colors.line }]}>{rows.map((row) => <ConversationRow key={row.id} onDelete={() => confirmDeleteChat(row, () => { setRows((current) => current.filter((item) => item.id !== row.id)); })} conversation={row} preview={previews[row.id]} onPress={(origin) => onOpen(row, origin)} />)}</View> : <Card><EmptyState icon="chatbubbles-outline" title="Your inbox starts here" detail="Find someone you trust and start a private conversation." action={<Pressable accessibilityRole="button" style={styles.emptyAction} onPress={() => setShowPeople(true)}><Text style={styles.emptyActionText}>Find someone</Text></Pressable>} /></Card>}
         <Text style={styles.inboxFootnote}>Messages are encrypted on your device before they leave it.</Text>
       </FadeIn>
     </ScrollPage>
-    <PeopleSheet visible={showPeople} cookie={cookie} onClose={() => setShowPeople(false)} onOpen={(row) => { setShowPeople(false); onOpen(row); void load(); }} />
+    <PeopleSheet visible={showPeople} cookie={cookie} onClose={() => setShowPeople(false)} onOpen={(row) => { setShowPeople(false); onOpen(row); void load(); }} onQr={(view) => { setShowPeople(false); setTimeout(() => setQrView(view), 350); }} />
+    <MyQrSheet visible={qrView === "mine"} profile={profile} onClose={() => setQrView(null)} onScan={() => { setQrView(null); setTimeout(() => setQrView("scan"), 350); }} />
+    <QrScanner visible={qrView === "scan"} cookie={cookie} onClose={() => setQrView(null)} onShowMyCode={() => { setQrView(null); setTimeout(() => setQrView("mine"), 350); }} onOpenConversation={(row) => { setQrView(null); onOpen(row); void load(); }} />
   </View>;
 }
 
@@ -841,7 +856,7 @@ function ConversationRow({ conversation, preview, onPress, onDelete }: { convers
   </PressableScale></View>;
 }
 
-function PeopleSheet({ visible, cookie, onClose, onOpen }: { visible: boolean; cookie: string; onClose: () => void; onOpen: (conversation: Conversation) => void }) {
+function PeopleSheet({ visible, cookie, onClose, onOpen, onQr }: { visible: boolean; cookie: string; onClose: () => void; onOpen: (conversation: Conversation) => void; onQr: (view: "mine" | "scan") => void }) {
   const [mode, setMode] = useState<"direct" | "group">("direct");
   const [query, setQuery] = useState("");
   const [people, setPeople] = useState<User[]>([]);
@@ -889,6 +904,7 @@ function PeopleSheet({ visible, cookie, onClose, onOpen }: { visible: boolean; c
       <View style={styles.groupModeRow}>{(["direct", "group"] as const).map((choice) => <Pressable key={choice} onPress={() => { setMode(choice); setError(""); }} style={[styles.groupModeButton, mode === choice && styles.groupModeButtonActive]}><Ionicons name={choice === "direct" ? "person-outline" : "people-outline"} size={15} color={mode === choice ? C.purple : C.muted} /><Text style={[styles.groupModeText, mode === choice && styles.groupModeTextActive]}>{choice === "direct" ? "One to one" : "Group chat"}</Text></Pressable>)}</View>
       {mode === "group" && <View style={{ flexDirection: "row", gap: 8, marginBottom: 10 }}>{[{ name: "Family 🏡", label: "Family", icon: "home-outline" }, { name: "Work 💼", label: "Work", icon: "briefcase-outline" }].map((idea) => <PressableScale key={idea.label} accessibilityRole="button" accessibilityLabel={`Create a ${idea.label} group`} pressedScale={0.94} onPress={() => setGroupTitle(idea.name)} style={[styles.groupModeButton, groupTitle === idea.name && styles.groupModeButtonActive, { flex: 1, flexDirection: "row", gap: 6, justifyContent: "center" }]}><Ionicons name={idea.icon as keyof typeof Ionicons.glyphMap} size={16} color={C.purple} /><Text style={{ color: C.purple, fontWeight: "700" }}>{idea.label}</Text></PressableScale>)}</View>}
       {mode === "group" && <Input value={groupTitle} onChangeText={setGroupTitle} placeholder="Group name (optional)" maxLength={80} />}
+      <View style={{ flexDirection: "row", gap: 8, marginBottom: 10 }}><Pressable accessibilityRole="button" accessibilityLabel="Scan a QR code" onPress={() => onQr("scan")} style={styles.qrEntry}><Ionicons name="scan-outline" size={17} color={C.purple} /><Text style={styles.qrEntryText}>Scan QR code</Text></Pressable><Pressable accessibilityRole="button" accessibilityLabel="My QR code" onPress={() => onQr("mine")} style={styles.qrEntry}><Ionicons name="qr-code-outline" size={17} color={C.purple} /><Text style={styles.qrEntryText}>My QR code</Text></Pressable></View>
       <Input autoFocus value={query} onChangeText={setQuery} placeholder="Search by name or username" autoCapitalize="none" returnKeyType="search" />
       <View style={{ minHeight: 210, marginTop: 16 }}>
         {busy ? <LoadingLine label="Finding people" /> : error ? <Notice text={error} /> : query.trim().length < 2 ? <Text style={styles.searchHint}>{mode === "group" ? "Choose at least two people. Groups can have up to eight members including you." : "Enter at least two characters to search."}</Text> : people.length ? people.map((person) => {
@@ -1161,6 +1177,7 @@ const styles = StyleSheet.create({
   taskRow: { minHeight: 61, flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: 3, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: C.line }, checkButton: { width: 23, height: 23, borderRadius: 8, borderWidth: 1.5, borderColor: C.lilac2, alignItems: "center", justifyContent: "center" }, checkButtonDone: { backgroundColor: C.green, borderColor: C.green }, taskTitle: { color: C.ink, fontSize: 13, fontWeight: "600" }, taskTitleDone: { color: C.muted, textDecorationLine: "line-through" }, taskDue: { color: C.muted, fontSize: 10, marginTop: 4 }, emptyAction: { marginTop: 14, paddingVertical: 7 }, emptyActionText: { color: C.purple, fontSize: 13, fontWeight: "700" },
   inboxPage: { paddingTop: 26 }, encryptionCallout: { flexDirection: "row", gap: 9, padding: 13, borderRadius: 15, backgroundColor: C.greenWash, marginBottom: 17 }, encryptionCopy: { color: C.green, fontSize: 11, lineHeight: 16, flex: 1 }, conversationList: { backgroundColor: "white", borderWidth: 1, borderColor: C.line, borderRadius: 22, paddingHorizontal: 13 }, conversationRow: { flexDirection: "row", alignItems: "center", minHeight: 76, gap: 13, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: C.line, paddingVertical: 11 }, rowPressed: { opacity: 0.82 }, conversationCopy: { flex: 1, gap: 7 }, conversationTitleRow: { flexDirection: "row", alignItems: "center", gap: 8 }, conversationTitle: { color: C.ink, fontSize: 14, fontWeight: "700", flex: 1 }, conversationTime: { color: C.faint, fontSize: 9 }, conversationSubRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" }, conversationSubtitle: { color: C.muted, fontSize: 11, flex: 1 }, unreadBadge: { minWidth: 21, height: 21, paddingHorizontal: 5, borderRadius: 11, backgroundColor: C.purple, alignItems: "center", justifyContent: "center" }, unreadText: { color: "white", fontSize: 10, fontWeight: "700" }, inboxFootnote: { color: C.faint, fontSize: 10, textAlign: "center", marginTop: 17 },
   sheetScrim: { flex: 1, justifyContent: "flex-end", backgroundColor: "rgba(35,31,44,0.32)" }, sheet: { minHeight: "53%", maxHeight: "90%", paddingHorizontal: 23, paddingTop: 12, paddingBottom: Platform.OS === "ios" ? 30 : 22, backgroundColor: C.bg, borderTopLeftRadius: 28, borderTopRightRadius: 28 }, sheetHandle: { width: 38, height: 4, borderRadius: 2, backgroundColor: C.lilac2, alignSelf: "center", marginBottom: 18 }, sheetHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 18 }, sheetTitle: { color: C.ink, fontFamily: "Georgia", fontSize: 23, marginTop: 4 }, searchHint: { color: C.muted, fontSize: 12, lineHeight: 18, textAlign: "center", paddingTop: 30 }, personRow: { flexDirection: "row", alignItems: "center", gap: 12, minHeight: 62, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: C.line }, personName: { color: C.ink, fontSize: 13, fontWeight: "700" }, personUsername: { color: C.muted, fontSize: 11, marginTop: 3 },
+  qrEntry: { flex: 1, minHeight: 42, borderRadius: 14, borderWidth: 1, borderColor: C.lilac2, backgroundColor: C.lilac, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 7 }, qrEntryText: { color: C.purple, fontSize: 12, fontWeight: "700" },
   groupModeRow: { flexDirection: "row", gap: 8, marginBottom: 13 }, groupModeButton: { minHeight: 37, paddingHorizontal: 12, borderRadius: 13, borderWidth: 1, borderColor: C.line, backgroundColor: C.paper, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 7, flex: 1 }, groupModeButtonActive: { backgroundColor: C.lilac, borderColor: C.lilac2 }, groupModeText: { color: C.muted, fontSize: 11, fontWeight: "600" }, groupModeTextActive: { color: C.purple }, memberCheck: { width: 22, height: 22, borderRadius: 8, borderWidth: 1.5, borderColor: C.lilac2, alignItems: "center", justifyContent: "center" }, memberCheckOn: { backgroundColor: C.purple, borderColor: C.purple }, groupCreateFooter: { paddingTop: 12, gap: 8 }, selectedCount: { color: C.muted, fontSize: 11, textAlign: "center" },
   filterRow: { flexDirection: "row", gap: 8, marginVertical: 5 }, filterChip: { flexDirection: "row", alignItems: "center", gap: 7, paddingHorizontal: 13, paddingVertical: 9, borderRadius: 20, borderWidth: 1, borderColor: C.line, backgroundColor: "white" }, filterChipActive: { backgroundColor: C.lilac, borderColor: C.lilac2 }, filterText: { color: C.muted, fontSize: 11, fontWeight: "600" }, filterTextActive: { color: C.purple }, filterCount: { color: C.faint, fontSize: 10 }, planInput: { flexDirection: "row", alignItems: "center", gap: 9, padding: 10 }, sendTask: { width: 40, height: 40, borderRadius: 14, backgroundColor: C.purple, alignItems: "center", justifyContent: "center" }, planHint: { flexDirection: "row", alignItems: "flex-start", gap: 9, padding: 13, backgroundColor: C.lilac, borderRadius: 14, marginTop: 4 }, planHintText: { flex: 1, color: C.purple, fontSize: 11, lineHeight: 16 },
   createSpaceCard: { gap: 14 }, kindRow: { flexDirection: "row", gap: 9 }, kindOption: { flex: 1, minHeight: 43, borderRadius: 13, borderWidth: 1, borderColor: C.line, backgroundColor: "white", flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8 }, kindOptionActive: { backgroundColor: C.lilac, borderColor: C.lilac2 }, kindLabel: { color: C.muted, fontSize: 12, fontWeight: "600" }, spaceCard: { marginBottom: 2, padding: 18, borderRadius: 22, borderWidth: 1, borderColor: C.line, backgroundColor: C.paper }, spaceCardSelected: { borderColor: C.lilac2, backgroundColor: "#FBF9FF" }, spaceTop: { flexDirection: "row", alignItems: "center", gap: 12 }, spaceIcon: { width: 42, height: 42, borderRadius: 14, backgroundColor: C.lilac, alignItems: "center", justifyContent: "center" }, spaceName: { color: C.ink, fontSize: 14, fontWeight: "700" }, spaceMeta: { color: C.muted, fontSize: 10, marginTop: 4 }, spaceDivider: { height: 1, backgroundColor: C.line, marginVertical: 13 }, spaceBottom: { flexDirection: "row", justifyContent: "space-between" },
