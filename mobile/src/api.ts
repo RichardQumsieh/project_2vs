@@ -280,7 +280,7 @@ export const api = {
   /** Sophia's cloud voice: base64 mp3 plus optional per-character timing for lip sync. */
   voiceTts: (body: { text: string; persona?: "masculine" | "feminine"; emotion?: string; language?: string }, cookie?: string | null) =>
     request<{ audio: string; mime: string; chars?: string[]; times?: number[]; duration?: number; voice: string; language: string; style: string; provider: string; cached: boolean }>("/voice/tts", { method: "POST", body: JSON.stringify(body) }, cookie),
-  studioSketch3d: (body: { prompt?: string; image: string }, cookie?: string | null) =>
+  studioSketch3d: (body: { prompt?: string; image?: string | null }, cookie?: string | null) =>
     request<{ ok: true; mode: "create"; name: string; emoji: string; description: string; reply: string; edit: { files?: Record<string, string> }; bytes: number; warnings: string[]; source: "model" | "mock" | "fallback"; notice: string | null }>("/studio/sketch3d", { method: "POST", body: JSON.stringify(body) }, cookie),
   forgotPassword: (identifier: string) => request<{ ok: true; message: string }>("/auth/password/forgot", { method: "POST", body: JSON.stringify({ identifier }) }),
   resetPassword: (body: { identifier: string; emailCode: string; code: string; password: string; passwordConfirm: string }) =>

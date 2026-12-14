@@ -9,6 +9,7 @@ import {
 } from "./studio-spec.js";
 import { EARTH_DOC, EARTH_FILE, earthGlobeFiles, ensureEarthWiring, wantsEarth, withEarth } from "./studio-earth.js";
 import { ensureSketchWiring } from "./studio-sketch.js";
+import { CRAFT_DOC, CRAFT_FILE, ensureCraftWiring, withCraft } from "./studio-craft.js";
 import { pickStudioTemplate } from "./studio-templates.js";
 import { parseModelJson } from "./theme-generate.js";
 
@@ -130,11 +131,11 @@ function modelFailure(error: unknown): { kind: Failure; fatal: boolean } {
 }
 
 /** Files the model must never rewrite: the user's sketch image and the bundled earth library. */
-const PROTECTED_FILES = new Set(["sketch.js", EARTH_FILE]);
+const PROTECTED_FILES = new Set(["sketch.js", EARTH_FILE, CRAFT_FILE]);
 
 export const SKETCH_EDIT_NOTES = [
-  "THIS APP IS A SKETCH → 3D SCENE. index.html loads, in this order: sophia:three, sophia:orbit, sketch.js, (earth.js,) app.js. Keep those script tags.",
-  "sketch.js only sets window.SKETCH (the user's drawing as an image data URL). It is shown to you as a short placeholder. NEVER rewrite, patch, delete or resend sketch.js or earth.js; they are kept for you.",
+  "THIS APP IS A SKETCH → 3D SCENE. index.html loads, in this order: sophia:three, sophia:orbit, sketch.js, (craft.js,) (earth.js,) app.js. Keep those script tags.",
+  "sketch.js only sets window.SKETCH (the user's drawing as an image data URL). It is shown to you as a short placeholder. NEVER rewrite, patch, delete or resend sketch.js, craft.js or earth.js; they are kept for you.",
   "If the user does not want their sketch any more, just stop using window.SKETCH in app.js. Do not remove sketch.js.",
   "There is NO NETWORK in the sandbox: textures, world maps, topojson/geojson, fonts and models can NOT be downloaded. Never use THREE.TextureLoader, ImageLoader, fetch or Image.src with a URL. Draw textures yourself on a <canvas> (CanvasTexture) or build geometry in code.",
   "Keep your reply SMALL: prefer replacing app.js (and style.css if needed) with a compact, complete file. Do not paste big data tables or base64. Never include sketch.js in your reply.",
@@ -145,7 +146,8 @@ export function modelView(files: StudioFiles): StudioFiles {
   const view: StudioFiles = {};
   for (const [path, content] of Object.entries(files)) {
     if (path === "sketch.js") view[path] = "/* window.SKETCH = \"<the user's sketch as an image data URL, " + Math.round(content.length / 1000) + " KB, omitted here; it is kept as is>\" */";
-    else if (path === EARTH_FILE) view[path] = "/* offline Earth library, kept as is. API: see EARTH LIBRARY in the instructions. */";
+    else if (path === CRAFT_FILE) view[path] = "/* offline SophiaCraft library (studio lighting, materials, person builder, balls), kept as is. API: see CRAFT LIBRARY in the instructions. */";
+  else if (path === EARTH_FILE) view[path] = "/* offline Earth library, kept as is. API: see EARTH LIBRARY in the instructions. */";
     else view[path] = content;
   }
   return view;
@@ -223,8 +225,8 @@ export async function generateStudio(input: {
   if (!complete) return fallback("mock", "Sophia's cloud model isn't set up on this server, so she started you from a ready-made app.");
 
   // The app the model edits: for a globe/map request on a sketch app it already has the offline Earth library.
-  const working: StudioFiles | undefined = current ? (earth ? withEarth(current) : current) : undefined;
-  const system = sketch ? [STUDIO_SYSTEM, SKETCH_EDIT_NOTES, ...(working && EARTH_FILE in working ? [EARTH_DOC] : [])].join("\n\n") : STUDIO_SYSTEM;
+  const working: StudioFiles | undefined = current ? (earth ? withEarth(sketch ? withCraft(current) : current) : sketch ? withCraft(current) : current) : undefined;
+  const system = sketch ? [STUDIO_SYSTEM, SKETCH_EDIT_NOTES, ...(working && CRAFT_FILE in working ? [CRAFT_DOC, "For quality: keep the scene realistic (PBR materials, the studio rig from SophiaCraft.studio). Do not paste the user's sketch into the scene as a framed picture unless asked."] : []), ...(working && EARTH_FILE in working ? [EARTH_DOC] : [])].join("\n\n") : STUDIO_SYSTEM;
   const user = studioUserMessage({ prompt, files: working ? (sketch ? modelView(working) : working) : undefined, name: text(input.name, 60) || undefined, history });
   const started = Date.now();
   let repair: string | undefined;
@@ -265,12 +267,12 @@ export async function generateStudio(input: {
       const patches = (edit.patches ?? []).filter((patch) => !PROTECTED_FILES.has(patch.path));
       const del = (edit.delete ?? []).filter((path) => !PROTECTED_FILES.has(path));
       edit = { ...(Object.keys(files).length ? { files } : {}), ...(patches.length ? { patches } : {}), ...(del.length ? { delete: del } : {}) };
-      if (!edit.files && !edit.patches && !edit.delete) { repair = "Your change only touched sketch.js or earth.js, which are kept for you. Change app.js, index.html or style.css instead."; continue; }
+      if (!edit.files && !edit.patches && !edit.delete) { repair = "Your change only touched sketch.js, craft.js or earth.js, which are kept for you. Change app.js, index.html or style.css instead."; continue; }
     }
     const applied = applyStudioEdit(working ?? {}, edit);
     if (!applied.ok) { repair = applied.error; continue; }
     // Keep the runtime scripts wired (this is what keeps it a Sketch → 3D app, so chats still show the live preview).
-    const finalFiles = sketch ? ensureEarthWiring(ensureSketchWiring(applied.files)) : applied.files;
+    const finalFiles = sketch ? ensureEarthWiring(ensureCraftWiring(ensureSketchWiring(applied.files))) : applied.files;
     const missing = missingStudioReferences(finalFiles);
     if (missing.length) { repair = "index.html loads files that are not in the app: " + missing.join(", ") + ". Include them or inline the code."; continue; }
     const remote = remoteStudioReferences(finalFiles);
