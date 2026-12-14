@@ -1,16 +1,19 @@
 {
   "android": {
     "version": "1.0.0",
-    "build": 50,
+    "build": 51,
     "notes": [
-      "Sophia's avatar speaks with a warm, natural voice in English and Arabic",
-      "Lip sync follows the real voice",
-      "Sketch cards fit inside chat bubbles",
-      "Studio remix edits work and the keyboard no longer covers the input"
+      "Calling fix: no more 'session expired' or stuck reconnecting on calls",
+      "Alerts have a close (x) button and can be swiped away",
+      "More realistic 3D sketches, plus prompt-only mode",
+      "Settings cleanup with smooth transitions; Plan tab removed, daily brief now at the top of Inbox",
+      "Google sign-in",
+      "Profile status, plus avatar and cover photos",
+      "QR codes to add contacts"
     ],
-    "downloadUrl": "https://github.com/RichardQumsieh/project_2vs/releases/download/build-46/Sophia-build-46.apk",
+    "downloadUrl": "https://github.com/RichardQumsieh/project_2vs/releases/download/build-47/Sophia-build-47.apk",
     "minSupportedBuild": 0,
-    "publishedAt": "2026-12-13T02:07:23.388Z"
+    "publishedAt": "2026-12-14T16:56:11.484Z"
   },
   "ios": {
     "version": "1.0.0",
