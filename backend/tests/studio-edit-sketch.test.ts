@@ -86,7 +86,7 @@ describe("studio edit of a Sketch → 3D app: the failing request", () => {
     const replies = [JSON.stringify({ files: { "sketch.js": "x" } }), goodScene];
     const result = await generateStudio({ ...base(), prompt: "make it blue", files: sketchApp(), complete: async ({ repair }) => { repairs.push(repair); return replies.shift()!; } });
     assert.ok(result.ok);
-    assert.match(repairs[1] ?? "", /sketch\.js or earth\.js/);
+    assert.match(repairs[1] ?? "", /sketch\.js, craft\.js or earth\.js/);
   });
 });
 

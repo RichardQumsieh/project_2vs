@@ -5,6 +5,7 @@ import { attachCallSignaling } from "./call-signaling.js";
 import { allowedFrontendOrigins, isAllowedFrontendOrigin } from "./cors-allowlist.js";
 import { env } from "./env.js";
 import { redisSub } from "./redis.js";
+import { scheduleAt } from "./ws-expiry.js";
 
 const allowedOrigins = allowedFrontendOrigins(env.FRONTEND_ORIGIN);
 
@@ -81,20 +82,20 @@ export async function registerRealtime(app: FastifyInstance) {
       socket,
       sessionId: session.sessionId,
     };
-    const expiryTimer = setTimeout(() => {
+    const cancelExpiry = scheduleAt(session.expiresAt.getTime(), () => {
       socket.close(4401, "Session expired");
-    }, Math.max(0, session.expiresAt.getTime() - Date.now()));
+    });
 
     addSocket(session.sub, entry);
     attachCallSignaling(socket, session.sub);
     socket.send(JSON.stringify({ type: "hello", userId: session.sub }));
 
     socket.on("close", () => {
-      clearTimeout(expiryTimer);
+      cancelExpiry();
       removeSocket(session.sub, entry);
     });
     socket.on("error", () => {
-      clearTimeout(expiryTimer);
+      cancelExpiry();
       removeSocket(session.sub, entry);
     });
   });

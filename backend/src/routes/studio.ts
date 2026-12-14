@@ -24,7 +24,7 @@ const generateSchema = z.object({
 
 const sketchSchema = z.object({
   prompt: z.string().max(2_000).optional(),
-  image: z.string().max(SKETCH_IMAGE_MAX_CHARS),
+  image: z.string().max(SKETCH_IMAGE_MAX_CHARS).nullish(),
 }).strict();
 
 export async function studioRoutes(app: FastifyInstance, opts: StudioRouteOptions = {}) {
@@ -60,12 +60,12 @@ export async function studioRoutes(app: FastifyInstance, opts: StudioRouteOption
     return result;
   });
 
-  /** Sketch to 3D: a finger sketch + prompt become a live three.js scene (a Studio app). Never just fails. */
+  /** Sketch to 3D: a finger sketch and/or a prompt become a live three.js scene (a Studio app). Never just fails. */
   app.post("/studio/sketch3d", { bodyLimit: 2 * 1024 * 1024, config: { rateLimit: { max: 6, timeWindow: "1 minute" } } }, async (request, reply) => {
     const session = await authenticate(request, reply);
     if (!session) return;
     const parsed = sketchSchema.safeParse(request.body);
-    if (!parsed.success) return reply.code(400).send({ error: "Draw something first, then try again." });
+    if (!parsed.success) return reply.code(400).send({ error: "Draw something or describe it first." });
     const result = await generateSketch3d({
       userId: session.sub,
       prompt: parsed.data.prompt,

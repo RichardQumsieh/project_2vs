@@ -73,8 +73,12 @@ export function QuestToast({ bottom = 96 }: { bottom?: number }) {
     return () => { off(); if (timer) clearTimeout(timer); };
   }, [opacity]);
   if (!text) return null;
-  return <Animated.View pointerEvents="none" style={[styles.toast, { bottom, opacity, backgroundColor: colors.scheme === "dark" ? "#1A1335" : "#FFFFFF", borderColor: colors.line }]}>
-    <Text numberOfLines={2} style={[styles.toastText, { color: colors.ink }]}>{text}</Text>
+  const hide = () => Animated.timing(opacity, { toValue: 0, duration: 180, useNativeDriver: true }).start(() => setText(null));
+  return <Animated.View pointerEvents="box-none" style={[styles.toast, { bottom, opacity, backgroundColor: colors.scheme === "dark" ? "#1A1335" : "#FFFFFF", borderColor: colors.line }]}>
+    <Text numberOfLines={2} style={[styles.toastText, { color: colors.ink, paddingHorizontal: 36 }]}>{text}</Text>
+    <Pressable accessibilityRole="button" accessibilityLabel="Dismiss" hitSlop={4} onPress={hide} style={styles.toastClose}>
+      <Ionicons name="close" size={20} color={colors.muted} />
+    </Pressable>
   </Animated.View>;
 }
 
@@ -130,6 +134,7 @@ const styles = StyleSheet.create({
   close: { width: 44, height: 44, alignItems: "center", justifyContent: "center", marginTop: -10, marginRight: -10 },
   toast: { position: "absolute", left: 20, right: 20, borderRadius: 18, borderWidth: StyleSheet.hairlineWidth, paddingHorizontal: 16, paddingVertical: 12, elevation: 6, shadowColor: "#000", shadowOpacity: 0.16, shadowRadius: 12, shadowOffset: { width: 0, height: 4 } },
   toastText: { fontSize: 14, fontWeight: "700", textAlign: "center" },
+  toastClose: { position: "absolute", right: 0, top: 0, bottom: 0, width: 44, minHeight: 44, alignItems: "center", justifyContent: "center" },
   page: { padding: 16, gap: 10, paddingBottom: 40 },
   hero: { flexDirection: "row", gap: 16, alignItems: "center", marginBottom: 8 },
   heroTitle: { fontSize: 20, fontWeight: "900" },
