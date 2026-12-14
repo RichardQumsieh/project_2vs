@@ -57,7 +57,8 @@ import { wipeDecryptedCache } from "./src/media-cache";
 import { NativeThread } from "./src/native-thread";
 import { NotificationSettings } from "./src/notification-settings";
 import { UsageScreen } from "./src/usage-screen";
-import { EmailSecurityRow, ForgotPasswordModal } from "./src/account-recovery";
+import { EmailSecurityRow } from "./src/account-recovery";
+import { AuthStory } from "./src/auth-story";
 import { CheckForUpdatesRow, UpdateNoticeHost } from "./src/app-update-ui";
 import { installedApp, requestUpdateSheet } from "./src/app-update-service";
 import { installedLabel } from "./src/app-update";
@@ -362,7 +363,7 @@ const token = currentPushToken();
 
   if (booting) return <Startup />;
   if (bootError) return <OfflineStart onRetry={() => { setBooting(true); setBootAttempt((value) => value + 1); }} />;
-  if (!cookie || !profile) return <Login onSignedIn={signIn} />;
+  if (!cookie || !profile) return <AuthStory onSignedIn={signIn} />;
   const themedChrome = page === "inbox";
   const title = page === "assistant" ? "Ask Sophia" : page === "themes" ? "Themes" : page === "notifications" ? "Notifications" : page === "sophia-memory" ? "What Sophia knows" : page === "connected-apps" ? "Connected apps" : page === "living" ? "Living canvas" : page === "studio" ? "Living Studio" : page === "agent" ? "Your agent" : page === "negotiations" ? "Negotiations" : page === "knowledge" ? "Agent knowledge" : page === "quests" ? "Quests" : page === "usage" ? "Usage" : page === "web" ? "Connected tools" : null;
   const floating = chrome === "floating";
@@ -593,126 +594,6 @@ function Brand({ large = false }: { large?: boolean }) {
   const colors = useColors();
   const lightInk = colors.bg === "#070914";
   return <View style={styles.brandRow}><View style={[styles.brandMark, large && { width: 58, height: 58, borderRadius: 20 }, lightInk && { backgroundColor: "#67E8F9" }]}><Text style={[styles.brandLetter, large && { fontSize: 37 }, lightInk && { color: "#071018" }]}>s</Text></View>{large && <Text style={[styles.brandLarge, lightInk && { color: colors.ink }]}>sophia</Text>}</View>;
-}
-
-function Login({ onSignedIn }: { onSignedIn: (cookie: string, password?: string) => Promise<void> }) {
-  const colors = useColors();
-  const calmMotion = useCalmMotion();
-  const floating = colors.bg === "#070914";
-  const [email, setEmail] = useState("");
-  const [username, setUsername] = useState("");
-  const [displayName, setDisplayName] = useState("");
-  const [password, setPassword] = useState("");
-  const [passwordConfirm, setPasswordConfirm] = useState("");
-  const [code, setCode] = useState("");
-  const [signup, setSignup] = useState(false);
-  const [mfa, setMfa] = useState(false);
-  const [step, setStep] = useState<"credentials" | "authenticator" | "recoveryCodes">("credentials");
-  const [totpSetup, setTotpSetup] = useState<TotpSetup | null>(null);
-  const [recoveryCodes, setRecoveryCodes] = useState<string[]>([]);
-  const [codesSaved, setCodesSaved] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const [forgotOpen, setForgotOpen] = useState(false);
-
-  async function submit() {
-    setBusy(true); setError("");
-    try {
-      if (step === "recoveryCodes") {
-        if (!codesSaved) return;
-        const session = await restoreApiCookie();
-        if (!session) throw new Error("Sophia created your account but did not return a session. Please sign in.");
-        await onSignedIn(session, password);
-        return;
-      }
-
-      if (step === "authenticator") {
-        if (!totpSetup) throw new Error("Authenticator setup expired. Go back and sign in again.");
-        const normalizedCode = code.replace(/\D/g, "").slice(0, 6);
-        if (normalizedCode.length !== 6) throw new Error("Enter the 6-digit code from your authenticator app.");
-        const result = await api.confirmTotp({ setupToken: totpSetup.setupToken, code: normalizedCode });
-        setRecoveryCodes(result.recoveryCodes);
-        setCodesSaved(false);
-        setCode("");
-        setStep("recoveryCodes");
-        return;
-      }
-
-      if (signup) {
-        if (password !== passwordConfirm) throw new Error("Your passwords do not match.");
-        const result = await api.register({
-          username: username.trim(),
-          displayName: displayName.trim() || username.trim(),
-          email: email.trim(),
-          password,
-          passwordConfirm,
-        });
-        setTotpSetup(result);
-        setStep("authenticator");
-        setCode("");
-        return;
-      }
-
-      const result = await api.login({ email: email.trim(), password, ...(mfa ? { code: code.trim() } : {}) });
-      if ("mfaRequired" in result && result.mfaRequired) {
-        setMfa(true);
-        setError("Enter your authenticator code or an unused account recovery code.");
-        return;
-      }
-      if ("setupRequired" in result && result.setupRequired) {
-        setTotpSetup(result);
-        setStep("authenticator");
-        setCode("");
-        setError("Finish setting up your authenticator to protect this account.");
-        return;
-      }
-      const session = await restoreApiCookie();
-      if (!session) throw new Error("Sophia signed you in but did not return a session. Please try again.");
-      await onSignedIn(session, password);
-      setPassword(""); setCode("");
-    } catch (caught) { setError(message(caught)); }
-    finally { setBusy(false); }
-  }
-
-  function changeMode(nextSignup: boolean) {
-    setSignup(nextSignup);
-    setMfa(false);
-    setStep("credentials");
-    setTotpSetup(null);
-    setRecoveryCodes([]);
-    setCodesSaved(false);
-    setCode("");
-    setError("");
-  }
-
-  return <SafeAreaView style={[styles.safe, floating && { backgroundColor: colors.bg }]}>
-    {floating ? <FloatingBackdrop calm={calmMotion} /> : null}
-    <StatusBar barStyle={floating ? "light-content" : "dark-content"} />
-    <KeyboardAwareScrollView keyboardShouldPersistTaps="handled" bottomOffset={24} contentContainerStyle={styles.authScrollContent}>
-      <View style={styles.loginScreen}>
-      <Brand large />
-      <View style={{ marginTop: 32 }}><Eyebrow color={floating ? "#C4B5FD" : C.purple}>{step === "authenticator" ? "SECURE YOUR ACCOUNT" : step === "recoveryCodes" ? "SAVE THESE ONCE" : "YOUR DAY, IN GOOD HANDS"}</Eyebrow><Text style={[styles.loginTitle, floating && { color: colors.ink }]}>{step === "authenticator" ? "Add your authenticator." : step === "recoveryCodes" ? "Keep a way back in." : signup ? "Make room for Sophia." : <>A little more{`\n`}room to think.</>}</Text><Text style={[styles.loginCopy, floating && { color: colors.muted }]}>{step === "authenticator" ? "Add Sophia to an authenticator app, then enter the 6-digit code it shows." : step === "recoveryCodes" ? "These one-time codes can recover your account if you lose your authenticator. Save them somewhere private." : signup ? "Create your Sophia account and secure it with two-step verification." : "Your conversations and chief of staff, together in one calm space."}</Text></View>
-      <View style={styles.loginForm}>
-        {step === "credentials" && signup && <Input label="YOUR NAME" value={displayName} onChangeText={setDisplayName} placeholder="How people know you" autoComplete="name" editable={!busy} returnKeyType="next" />}
-        {step === "credentials" && signup && <Input label="USERNAME" value={username} onChangeText={(value) => setUsername(value.replace(/[^a-zA-Z0-9_]/g, "").slice(0, 24))} placeholder="3–24 letters, numbers, or _" autoCapitalize="none" autoCorrect={false} editable={!busy} returnKeyType="next" />}
-        {step === "credentials" && <Input label="EMAIL ADDRESS" value={email} onChangeText={setEmail} placeholder="you@example.com" autoCapitalize="none" autoComplete="email" keyboardType="email-address" editable={!busy} returnKeyType="next" />}
-        {step === "credentials" && <Input label="PASSWORD" value={password} onChangeText={setPassword} placeholder="Use a strong, unique password" secureTextEntry autoComplete={signup ? "new-password" : "password"} editable={!busy} returnKeyType={signup ? "next" : "done"} onSubmitEditing={signup ? undefined : submit} />}
-        {step === "credentials" && signup && <Input label="CONFIRM PASSWORD" value={passwordConfirm} onChangeText={setPasswordConfirm} placeholder="Enter your password again" secureTextEntry autoComplete="new-password" editable={!busy} onSubmitEditing={submit} />}
-        {step === "credentials" && mfa && <Input label="AUTHENTICATOR OR RECOVERY CODE" value={code} onChangeText={setCode} placeholder="6-digit code or recovery code" autoCapitalize="characters" autoCorrect={false} maxLength={32} editable={!busy} onSubmitEditing={submit} />}
-        {step === "authenticator" && totpSetup && <Card style={styles.authenticatorCard}><Text style={styles.authenticatorTitle}>Set up your authenticator app</Text><Text style={styles.authenticatorCopy}>In your authenticator, add an account with this setup key. Keep it private.</Text><Text selectable style={styles.authenticatorSecret}>{totpSetup.secret}</Text><Text style={styles.authenticatorCopy}>Then enter the current 6-digit code below.</Text><Input label="6-DIGIT CODE" value={code} onChangeText={(value) => setCode(value.replace(/\D/g, "").slice(0, 6))} placeholder="000000" keyboardType="number-pad" maxLength={6} editable={!busy} onSubmitEditing={submit} /></Card>}
-        {step === "recoveryCodes" && <Card style={styles.recoveryCodesCard}><Text selectable style={styles.recoveryCodes}>{recoveryCodes.join("\n")}</Text><Pressable accessibilityRole="checkbox" accessibilityState={{ checked: codesSaved }} onPress={() => setCodesSaved((saved) => !saved)} style={styles.recoverySavedRow}><View style={[styles.consentCheck, codesSaved && styles.consentCheckOn]}>{codesSaved && <Ionicons name="checkmark" size={15} color="white" />}</View><Text style={styles.recoverySavedText}>I saved these recovery codes somewhere private.</Text></Pressable></Card>}
-        {!!error && <Notice text={error} />}
-        <ActionButton title={step === "authenticator" ? "Verify authenticator" : step === "recoveryCodes" ? "Continue to Sophia" : mfa ? "Verify and sign in" : signup ? "Create account" : "Sign in"} icon="arrow-forward" onPress={submit} busy={busy} disabled={step === "recoveryCodes" && !codesSaved} />
-        {step === "credentials" && mfa && <Pressable onPress={() => { setMfa(false); setCode(""); setError(""); }} style={styles.textAction}><Text style={[styles.textActionLabel, floating && { color: "#67E8F9" }]}>Use a different account</Text></Pressable>}
-        {step === "credentials" && !signup && <Pressable disabled={busy} onPress={() => setForgotOpen(true)} style={styles.textAction}><Text style={[styles.textActionLabel, floating && { color: "#67E8F9" }]}>Forgot password?</Text></Pressable>}
-        {step === "credentials" && !mfa && <Pressable disabled={busy} onPress={() => changeMode(!signup)} style={styles.textAction}><Text style={[styles.textActionLabel, floating && { color: "#67E8F9" }]}>{signup ? "Already have an account? Sign in" : "New to Sophia? Create an account"}</Text></Pressable>}
-        {step === "authenticator" && <Pressable disabled={busy} onPress={() => { setStep("credentials"); setTotpSetup(null); setCode(""); setError(signup ? "Your account is not active yet. Sign up again when you’re ready to finish setup." : "Sign in again when you’re ready to finish authenticator setup."); }} style={styles.textAction}><Text style={styles.textActionLabel}>{signup ? "Cancel account setup" : "Back to sign in"}</Text></Pressable>}
-      </View>
-      {step === "credentials" && <View style={styles.loginFoot}><Ionicons name="lock-closed-outline" size={15} color={floating ? "#86EFAC" : C.green} /><Text style={[styles.loginFootText, floating && { color: colors.muted }]}>Your account is protected with two-step verification.</Text></View>}
-      </View>
-    </KeyboardAwareScrollView>
-    <ForgotPasswordModal visible={forgotOpen} onClose={() => setForgotOpen(false)} />
-  </SafeAreaView>;
 }
 
 function ScrollPage({ children, refreshing, onRefresh, contentStyle }: { children: React.ReactNode; refreshing?: boolean; onRefresh?: () => void; contentStyle?: object }) {

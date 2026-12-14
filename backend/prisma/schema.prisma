@@ -144,6 +144,7 @@ model User {
   usageDaily           UsageDaily[]
   memberships          ConversationMember[]
   authSessions         AuthSession[]
+  authIdentities       AuthIdentity[]
   trustedBrowsers      TrustedBrowser[]
   authTokens           AuthToken[]
   recoveryCodes        RecoveryCode[]
@@ -214,6 +215,23 @@ model AuthSession {
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId, revokedAt])
+}
+
+/// A verified sign-in identity from an outside provider (Google). One row per provider account;
+/// a Sophia user can have several. subject is the provider's stable user id (the ID token "sub").
+model AuthIdentity {
+  id         String   @id @default(uuid())
+  provider   String   @db.VarChar(16)
+  subject    String   @db.VarChar(255)
+  userId     String
+  email      String?
+  createdAt  DateTime @default(now())
+  lastUsedAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, subject])
+  @@index([userId])
 }
 
 model AuthToken {

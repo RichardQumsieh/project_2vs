@@ -163,7 +163,19 @@ export type Workspace = {
 export type WorkspaceMember = { userId: string; username: string; displayName: string | null; role: "OWNER" | "ADMIN" | "MEMBER"; joinedAt: string };
 export type WorkspaceInvite = { id: string; hint: string; expiresAt: string; consumedAt: string | null; revokedAt: string | null; createdAt: string };
 
+export type AuthProviders = { google: { enabled: boolean; webClientId: string | null } };
+export type SignInResult =
+  | { mfaRequired: true; reason: "new_browser" | "network_changed" }
+  | TotpSetup
+  | { setupRequired: false; user: User };
+export type GoogleSignInResult = SignInResult & { provider: "google"; isNewAccount: boolean; profile: { name: string | null; email: string | null } };
+
 export const api = {
+  /** Which social sign-in buttons the server has turned on (public, no session). */
+  authProviders: () => request<AuthProviders>("/auth/providers"),
+  /** Exchanges a Google ID token for a session (or the same 2FA steps as password sign-in). */
+  googleSignIn: (body: { idToken: string; code?: string }) =>
+    request<GoogleSignInResult>("/auth/google", { method: "POST", body: JSON.stringify(body) }),
   login: (body: { email: string; password: string; code?: string }) => request<
     | { mfaRequired: true; reason: "new_browser" | "network_changed" }
     | TotpSetup

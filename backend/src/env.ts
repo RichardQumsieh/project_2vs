@@ -126,6 +126,12 @@ const envSchema = z.object({
   SOPHIA_SEARCH_MODEL: optionalEnvironmentValue,
   /** Sophia connected apps (per-user mail and calendar). On unless exactly "false". */
   SOPHIA_CONNECTED_APPS_ENABLED: z.preprocess((value) => value === "false" ? false : true, z.boolean()),
+  /**
+   * "Sign in with Google": comma-separated OAuth client IDs whose ID tokens are accepted
+   * (Web first, then Android/iOS). Empty turns Google sign-in off (/auth/google answers 503).
+   * See docs/social-sign-in.md.
+   */
+  GOOGLE_OAUTH_CLIENT_IDS: optionalEnvironmentValue,
   GOOGLE_OAUTH_CLIENT_ID: optionalEnvironmentValue,
   GOOGLE_OAUTH_CLIENT_SECRET: optionalEnvironmentValue,
   MS_OAUTH_CLIENT_ID: optionalEnvironmentValue,
