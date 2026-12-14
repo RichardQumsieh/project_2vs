@@ -32,6 +32,7 @@ export function SketchComposer({ open, conversationId, onClose, onSend }: { open
   const [brush, setBrush] = useState(BRUSHES[1]!);
   const [prompt, setPrompt] = useState("");
   const [busy, setBusy] = useState(false);
+  const [describeOnly, setDescribeOnly] = useState(false);
   const pointsRef = useRef<string[]>([]);
 
   const draw = Gesture.Pan().runOnJS(true).minDistance(0).maxPointers(1)
@@ -51,24 +52,30 @@ export function SketchComposer({ open, conversationId, onClose, onSend }: { open
       if (points.length) setStrokes((list) => [...list, { color, width: brush, points: points.join(" ") }]);
     });
 
-  function reset() { setStrokes([]); setDraft(null); setPrompt(""); }
+  function reset() { setStrokes([]); setDraft(null); setPrompt(""); setDescribeOnly(false); }
   function close() { if (!busy) onClose(); }
 
   async function make() {
-    if (!strokes.length) { Alert.alert("Draw something first", "Sketch your idea on the canvas, then tell Sophia what to do with it."); return; }
+    const useSketch = strokes.length > 0 && !describeOnly;
+    if (!useSketch && !prompt.trim()) { Alert.alert("Draw or describe it", "Sketch your idea on the canvas, or tap \u201cDescribe it instead\u201d and write what Sophia should make."); return; }
     setBusy(true);
     try {
-      const base64 = await (captureRef as (target: unknown, options: Record<string, unknown>) => Promise<string>)(canvasRef.current, { format: "jpg", quality: 0.75, result: "base64", width: 512, height: 512 });
-      const image = "data:image/jpeg;base64," + base64.replace(/\s+/g, "");
+      let image: string | undefined;
+      if (useSketch) {
+        const base64 = await (captureRef as (target: unknown, options: Record<string, unknown>) => Promise<string>)(canvasRef.current, { format: "jpg", quality: 0.75, result: "base64", width: 512, height: 512 });
+        image = "data:image/jpeg;base64," + base64.replace(/\s+/g, "");
+      }
       const ask = prompt.trim() || IDEAS[0]!;
       let made: { name: string; emoji: string; description: string; reply: string; files: Record<string, string>; fromModel: boolean; notice: string | null };
       try {
-        const result = await api.studioSketch3d({ prompt: ask, image });
-        made = { name: result.name, emoji: result.emoji, description: result.description, reply: result.reply, files: result.edit.files ?? {}, fromModel: result.source === "model", notice: result.notice ?? result.warnings[0] ?? null };
+        const result = await api.studioSketch3d(image ? { prompt: ask, image } : { prompt: ask });
+        // Warnings are never shown as alerts: the scene is sent either way, so the chat card is the confirmation.
+        made = { name: result.name, emoji: result.emoji, description: result.description, reply: result.reply, files: result.edit.files ?? {}, fromModel: result.source === "model", notice: null };
       } catch {
         // No connection or the server is down: build the scene on the phone so the sketch never just fails.
+        if (!image) throw new Error("Sophia couldn't be reached. Check your connection and try again.");
         const local = sketchFallbackApp(ask, image);
-        made = { name: local.name, emoji: local.emoji, description: local.description, reply: "Here's your sketch in 3D.", files: local.files, fromModel: false, notice: "Sophia couldn't reach the server, so this 3D scene was made on your phone." };
+        made = { name: local.name, emoji: local.emoji, description: local.description, reply: "Here's your sketch in 3D.", files: local.files, fromModel: false, notice: null };
       }
       if (!made.files["index.html"]) throw new Error("Sophia returned an empty scene.");
       const { meta } = await studioStore.createApp({ name: made.name, emoji: made.emoji, description: made.description, files: made.files, prompt: "Sketch: " + ask, reply: made.reply, origin: made.fromModel ? "sophia" : "template", firstMessage: "✏️ Sketch → 3D: " + ask });
@@ -76,7 +83,6 @@ export function SketchComposer({ open, conversationId, onClose, onSend }: { open
       await onSend(plaintext);
       reset();
       onClose();
-      if (made.notice) Alert.alert(made.emoji + " " + made.name + " sent", made.notice + " It's also saved in your Studio.");
     } catch (cause) {
       Alert.alert("Couldn't make the 3D scene", cause instanceof Error ? cause.message : "Try again.");
     } finally {
@@ -93,7 +99,12 @@ export function SketchComposer({ open, conversationId, onClose, onSend }: { open
         <Text style={styles.title}>Sketch → 3D</Text>
         <View style={styles.headerBtn} />
       </View>
+      <View style={styles.modes}>
+          <Pressable accessibilityRole="button" accessibilityState={{ selected: !describeOnly }} onPress={() => setDescribeOnly(false)} style={[styles.mode, !describeOnly && styles.modeOn]}><Ionicons name="brush-outline" size={16} color="#FFFFFF" /><Text style={styles.modeText}>Draw a sketch</Text></Pressable>
+          <Pressable accessibilityRole="button" accessibilityLabel="Describe it instead" accessibilityState={{ selected: describeOnly }} onPress={() => setDescribeOnly(true)} style={[styles.mode, describeOnly && styles.modeOn]}><Ionicons name="chatbox-ellipses-outline" size={16} color="#FFFFFF" /><Text style={styles.modeText}>Describe it instead</Text></Pressable>
+        </View>
       <ScrollView contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled" scrollEnabled={!draft}>
+        {!describeOnly ? <>
         <GestureDetector gesture={draw}>
           <View ref={(node) => { canvasRef.current = node; }} collapsable={false} style={[styles.canvas, { width: size, height: size }]} accessibilityLabel="Sketch canvas. Draw with one finger.">
             <Svg width={size} height={size}>
@@ -111,13 +122,18 @@ export function SketchComposer({ open, conversationId, onClose, onSend }: { open
           <Pressable accessibilityRole="button" accessibilityLabel="Undo" disabled={!strokes.length} onPress={() => setStrokes((list) => list.slice(0, -1))} style={[styles.chip, !strokes.length && styles.dim]}><Ionicons name="arrow-undo" size={18} color="#E8ECF5" /></Pressable>
           <Pressable accessibilityRole="button" accessibilityLabel="Clear sketch" disabled={!strokes.length} onPress={() => setStrokes([])} style={[styles.chip, !strokes.length && styles.dim]}><Ionicons name="trash-outline" size={18} color="#E8ECF5" /></Pressable>
         </View>
-        <TextInput value={prompt} onChangeText={(value) => setPrompt(value.slice(0, 500))} placeholder="What should Sophia do? e.g. make it 3d and rotationable" placeholderTextColor="#7C8499" style={styles.input} multiline accessibilityLabel="Prompt for Sophia" />
+        </> : <View style={[styles.describeCard, { width: size }]}>
+          <Ionicons name="sparkles" size={30} color="#A78BFA" />
+          <Text style={styles.describeTitle}>No sketch needed</Text>
+          <Text style={styles.describeText}>Just describe what you want, like “Cinderella in a blue ball gown” or “a realistic basketball on a wooden court”. Sophia builds it in realistic 3D.</Text>
+        </View>}
+        <TextInput value={prompt} onChangeText={(value) => setPrompt(value.slice(0, 500))} placeholder={describeOnly || !strokes.length ? "Describe it, e.g. Cinderella in a blue ball gown" : "What should Sophia do? e.g. make it 3d and rotatable"} placeholderTextColor="#7C8499" style={styles.input} multiline accessibilityLabel="Prompt for Sophia" />
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
           {IDEAS.map((idea) => <Pressable key={idea} accessibilityRole="button" onPress={() => setPrompt(idea)} style={styles.idea}><Text style={styles.ideaText}>{idea}</Text></Pressable>)}
         </ScrollView>
         <Pressable accessibilityRole="button" accessibilityLabel="Make it 3D and send" disabled={busy} onPress={() => void make()} style={[styles.go, busy && styles.dim]}>
           {busy ? <ActivityIndicator color="#FFFFFF" /> : <Ionicons name="cube" size={18} color="#FFFFFF" />}
-          <Text style={styles.goText}>{busy ? "Sophia is sculpting your sketch…" : "Make it 3D & send"}</Text>
+          <Text style={styles.goText}>{busy ? "Sophia is sculpting your 3D scene…" : "Make it 3D & send"}</Text>
         </Pressable>
         <Text style={styles.hint}>The sketch goes to Sophia to build the scene, then it's shared end-to-end encrypted. Everyone can spin it with a finger and pinch to zoom. It's also saved in your Studio.</Text>
       </ScrollView>
@@ -145,5 +161,12 @@ const styles = StyleSheet.create({
   ideaText: { color: "#C9CEDB", fontSize: 13 },
   go: { alignSelf: "stretch", minHeight: 52, borderRadius: 16, backgroundColor: "#7C3AED", flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 10 },
   goText: { color: "#FFFFFF", fontSize: 16, fontWeight: "800" },
+  modes: { flexDirection: "row", gap: 8, justifyContent: "center", paddingHorizontal: 12, paddingBottom: 8 },
+  mode: { flexDirection: "row", alignItems: "center", gap: 6, minHeight: 40, paddingHorizontal: 14, borderRadius: 20, backgroundColor: "#1C2130" },
+  modeOn: { backgroundColor: "#6D28D9" },
+  modeText: { color: "#FFFFFF", fontWeight: "700", fontSize: 13 },
+  describeCard: { minHeight: 220, borderRadius: 18, backgroundColor: "#151925", alignItems: "center", justifyContent: "center", padding: 24, gap: 10 },
+  describeTitle: { color: "#F4F6FB", fontSize: 18, fontWeight: "800" },
+  describeText: { color: "#A7AEC0", fontSize: 14, textAlign: "center", lineHeight: 20 },
   hint: { color: "#8790A5", fontSize: 12, textAlign: "center", lineHeight: 17 },
 });
