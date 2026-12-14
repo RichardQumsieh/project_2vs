@@ -42,6 +42,7 @@ import { getGoogleIdToken, GoogleSignInCancelled, googleNativeAvailable } from "
 import { PressableScale, useReduceMotion } from "./motion";
 import { useColors, type Palette } from "./theme";
 import { Card, Input, Notice } from "./ui";
+import { t, dirIcon } from "./i18n";
 
 const EASE_OUT = Easing.bezier(0.22, 1, 0.36, 1);
 const EASE_IN = Easing.bezier(0.4, 0, 1, 1);
@@ -184,8 +185,8 @@ export function AuthStory({ onSignedIn }: { onSignedIn: (cookie: string, passwor
   });
 
   const submitName = () => {
-    if (!displayName.trim()) { setError("Tell us your name first."); return; }
-    if (username.trim().length < 3) { setError("Pick a username with at least 3 letters, numbers or _."); return; }
+    if (!displayName.trim()) { setError(t("authStory.tellUsYourName")); return; }
+    if (username.trim().length < 3) { setError(t("authStory.pickAUsernameWith")); return; }
     go("signup-account");
   };
 
@@ -281,8 +282,8 @@ export function AuthStory({ onSignedIn }: { onSignedIn: (cookie: string, passwor
     >
       <View style={s.topRow}>
         <View style={s.backSlot}>
-          {canGoBack ? <PressableScale accessibilityRole="button" accessibilityLabel="Back" onPress={back} pressedScale={0.9} style={[s.back, { borderColor: colors.line }]}>
-            <Ionicons name="chevron-back" size={20} color={colors.ink} />
+          {canGoBack ? <PressableScale accessibilityRole="button" accessibilityLabel={t("authStory.back")} onPress={back} pressedScale={0.9} style={[s.back, { borderColor: colors.line }]}>
+            <Ionicons name={dirIcon("chevron-back")} size={20} color={colors.ink} />
           </PressableScale> : null}
         </View>
         <StoryDots index={progress.index} total={progress.total} colors={colors} accent={accent} hidden={step === "arriving"} />
@@ -301,61 +302,61 @@ export function AuthStory({ onSignedIn }: { onSignedIn: (cookie: string, passwor
             {step === "welcome" && <>
               {!providersReady ? <View style={{ gap: 12 }}><Shimmer height={54} radius={18} colors={colors} /><Shimmer height={54} radius={18} colors={colors} /></View> : <>
                 {googleOn && <GoogleButton onPress={continueWithGoogle} busy={busy === "google"} disabled={busy !== null} colors={colors} />}
-                <StoryButton title="Sign in with email" icon="mail-outline" onPress={startSignin} disabled={busy !== null} colors={colors} floating={floating} secondary={googleOn} />
-                <Pressable disabled={busy !== null} onPress={startSignup} style={s.textAction}><Text style={[s.textActionLabel, { color: accent }]}>New to Sophia? Create an account</Text></Pressable>
+                <StoryButton title={t("authStory.signInWithEmail")} icon="mail-outline" onPress={startSignin} disabled={busy !== null} colors={colors} floating={floating} secondary={googleOn} />
+                <Pressable disabled={busy !== null} onPress={startSignup} style={s.textAction}><Text style={[s.textActionLabel, { color: accent }]}>{t("authStory.newToSophiaCreate")}</Text></Pressable>
               </>}
             </>}
 
             {step === "signin" && <>
-              <Input label="EMAIL ADDRESS" value={email} onChangeText={setEmail} placeholder="you@example.com" autoCapitalize="none" autoComplete="email" keyboardType="email-address" editable={!busy} returnKeyType="next" />
-              <Input label="PASSWORD" value={password} onChangeText={setPassword} placeholder="Your password" secureTextEntry autoComplete="password" editable={!busy} returnKeyType="done" onSubmitEditing={submitSignin} />
-              <StoryButton title="Sign in" busyTitle="Opening the door" icon="arrow-forward" onPress={submitSignin} busy={busy === "primary"} colors={colors} floating={floating} />
-              <Pressable disabled={busy !== null} onPress={() => setForgotOpen(true)} style={s.textAction}><Text style={[s.textActionLabel, { color: accent }]}>Forgot password?</Text></Pressable>
+              <Input label={t("authStory.emailAddress")} value={email} onChangeText={setEmail} placeholder={t("authStory.youExampleCom")} autoCapitalize="none" autoComplete="email" keyboardType="email-address" editable={!busy} returnKeyType="next" />
+              <Input label={t("accountRecovery.password")} value={password} onChangeText={setPassword} placeholder={t("authStory.yourPassword")} secureTextEntry autoComplete="password" editable={!busy} returnKeyType="done" onSubmitEditing={submitSignin} />
+              <StoryButton title={t("authStory.signIn")} busyTitle="Opening the door" icon={dirIcon("arrow-forward")} onPress={submitSignin} busy={busy === "primary"} colors={colors} floating={floating} />
+              <Pressable disabled={busy !== null} onPress={() => setForgotOpen(true)} style={s.textAction}><Text style={[s.textActionLabel, { color: accent }]}>{t("authStory.forgotPassword")}</Text></Pressable>
             </>}
 
             {step === "signup-name" && <>
-              <Input label="YOUR NAME" value={displayName} onChangeText={setDisplayName} placeholder="How people know you" autoComplete="name" returnKeyType="next" />
-              <Input label="USERNAME" value={username} onChangeText={(value) => setUsername(value.replace(/[^a-zA-Z0-9_]/g, "").slice(0, 24))} placeholder="3–24 letters, numbers, or _" autoCapitalize="none" autoCorrect={false} returnKeyType="next" onSubmitEditing={submitName} />
-              <StoryButton title="Continue" icon="arrow-forward" onPress={submitName} colors={colors} floating={floating} />
+              <Input label={t("authStory.yourName")} value={displayName} onChangeText={setDisplayName} placeholder={t("authStory.howPeopleKnowYou")} autoComplete="name" returnKeyType="next" />
+              <Input label={t("authStory.username")} value={username} onChangeText={(value) => setUsername(value.replace(/[^a-zA-Z0-9_]/g, "").slice(0, 24))} placeholder={t("authStory.324LettersNumbers")} autoCapitalize="none" autoCorrect={false} returnKeyType="next" onSubmitEditing={submitName} />
+              <StoryButton title={t("authStory.continue")} icon={dirIcon("arrow-forward")} onPress={submitName} colors={colors} floating={floating} />
             </>}
 
             {step === "signup-account" && <>
-              <Input label="EMAIL ADDRESS" value={email} onChangeText={setEmail} placeholder="you@example.com" autoCapitalize="none" autoComplete="email" keyboardType="email-address" editable={!busy} returnKeyType="next" />
-              <Input label="PASSWORD" value={password} onChangeText={setPassword} placeholder="Use a strong, unique password" secureTextEntry autoComplete="new-password" editable={!busy} returnKeyType="next" />
-              <Input label="CONFIRM PASSWORD" value={passwordConfirm} onChangeText={setPasswordConfirm} placeholder="Enter your password again" secureTextEntry autoComplete="new-password" editable={!busy} onSubmitEditing={submitSignup} />
-              <StoryButton title="Create account" busyTitle="Making room for you" icon="sparkles-outline" onPress={submitSignup} busy={busy === "primary"} colors={colors} floating={floating} />
+              <Input label={t("authStory.emailAddress")} value={email} onChangeText={setEmail} placeholder={t("authStory.youExampleCom")} autoCapitalize="none" autoComplete="email" keyboardType="email-address" editable={!busy} returnKeyType="next" />
+              <Input label={t("accountRecovery.password")} value={password} onChangeText={setPassword} placeholder={t("authStory.useAStrongUnique")} secureTextEntry autoComplete="new-password" editable={!busy} returnKeyType="next" />
+              <Input label={t("authStory.confirmPassword")} value={passwordConfirm} onChangeText={setPasswordConfirm} placeholder={t("authStory.enterYourPasswordAgain")} secureTextEntry autoComplete="new-password" editable={!busy} onSubmitEditing={submitSignup} />
+              <StoryButton title={t("authStory.createAccount")} busyTitle="Making room for you" icon="sparkles-outline" onPress={submitSignup} busy={busy === "primary"} colors={colors} floating={floating} />
             </>}
 
             {step === "code" && <>
-              <Input label="AUTHENTICATOR OR RECOVERY CODE" value={code} onChangeText={setCode} placeholder="6-digit code or recovery code" autoCapitalize="characters" autoCorrect={false} maxLength={32} editable={!busy} autoFocus onSubmitEditing={submitCode} />
-              <StoryButton title="Verify and sign in" busyTitle="Checking" icon="shield-checkmark-outline" onPress={submitCode} busy={busy === "primary"} colors={colors} floating={floating} />
+              <Input label={t("accountRecovery.authenticatorOrRecoveryCode")} value={code} onChangeText={setCode} placeholder={t("authStory.6DigitCodeOr")} autoCapitalize="characters" autoCorrect={false} maxLength={32} editable={!busy} autoFocus onSubmitEditing={submitCode} />
+              <StoryButton title={t("authStory.verifyAndSignIn")} busyTitle="Checking" icon="shield-checkmark-outline" onPress={submitCode} busy={busy === "primary"} colors={colors} floating={floating} />
             </>}
 
             {step === "authenticator" && totpSetup && <Card style={s.card}>
-              <Text style={[s.cardTitle]}>Set up your authenticator app</Text>
-              <Text style={s.cardCopy}>In your authenticator, add an account with this setup key. Keep it private.</Text>
+              <Text style={[s.cardTitle]}>{t("authStory.setUpYourAuthenticator")}</Text>
+              <Text style={s.cardCopy}>{t("authStory.inYourAuthenticatorAdd")}</Text>
               <Text selectable style={s.secret}>{totpSetup.secret}</Text>
-              <Text style={s.cardCopy}>Then enter the current 6-digit code below.</Text>
-              <Input label="6-DIGIT CODE" value={code} onChangeText={(value) => setCode(value.replace(/\D/g, "").slice(0, 6))} placeholder="000000" keyboardType="number-pad" maxLength={6} editable={!busy} onSubmitEditing={submitAuthenticator} />
+              <Text style={s.cardCopy}>{t("authStory.thenEnterTheCurrent")}</Text>
+              <Input label={t("accountRecovery.6DigitCode")} value={code} onChangeText={(value) => setCode(value.replace(/\D/g, "").slice(0, 6))} placeholder="000000" keyboardType="number-pad" maxLength={6} editable={!busy} onSubmitEditing={submitAuthenticator} />
             </Card>}
-            {step === "authenticator" && <StoryButton title="Verify authenticator" busyTitle="Checking" icon="key-outline" onPress={submitAuthenticator} busy={busy === "primary"} colors={colors} floating={floating} />}
+            {step === "authenticator" && <StoryButton title={t("authStory.verifyAuthenticator")} busyTitle="Checking" icon="key-outline" onPress={submitAuthenticator} busy={busy === "primary"} colors={colors} floating={floating} />}
 
             {step === "recovery" && <>
               <Card style={s.card}>
                 <Text selectable style={s.codes}>{recoveryCodes.join("\n")}</Text>
                 <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: codesSaved }} onPress={() => setCodesSaved((saved) => !saved)} style={s.checkRow}>
                   <View style={[s.check, codesSaved && s.checkOn]}>{codesSaved && <Ionicons name="checkmark" size={15} color="white" />}</View>
-                  <Text style={s.checkText}>I saved these recovery codes somewhere private.</Text>
+                  <Text style={s.checkText}>{t("authStory.iSavedTheseRecovery")}</Text>
                 </Pressable>
               </Card>
-              <StoryButton title="Continue" icon="arrow-forward" onPress={submitRecovery} disabled={!codesSaved} colors={colors} floating={floating} />
+              <StoryButton title={t("authStory.continue")} icon={dirIcon("arrow-forward")} onPress={submitRecovery} disabled={!codesSaved} colors={colors} floating={floating} />
             </>}
 
             {step === "passcode" && <>
-              <Input label="MESSAGING PASSWORD" value={passcode} onChangeText={setPasscode} placeholder={passcodeMode === "create" ? "At least 10 characters" : "Your messaging password"} secureTextEntry autoCapitalize="none" autoCorrect={false} autoComplete={passcodeMode === "create" ? "new-password" : "password"} returnKeyType={passcodeMode === "create" ? "next" : "go"} onSubmitEditing={passcodeMode === "create" ? undefined : submitPasscode} />
-              {passcodeMode === "create" && <Input label="CONFIRM" value={passcodeConfirm} onChangeText={setPasscodeConfirm} placeholder="Type it again" secureTextEntry autoCapitalize="none" autoCorrect={false} autoComplete="new-password" onSubmitEditing={submitPasscode} />}
-              <StoryButton title={passcodeMode === "create" ? "Seal my messages" : "Unlock and continue"} icon="lock-closed-outline" onPress={submitPasscode} colors={colors} floating={floating} />
-              <Pressable onPress={() => void finish(undefined, "passcode")} style={s.textAction}><Text style={[s.textActionLabel, { color: accent }]}>Do this later</Text></Pressable>
+              <Input label={t("authStory.messagingPassword")} value={passcode} onChangeText={setPasscode} placeholder={passcodeMode === "create" ? t("authStory.atLeast10Characters") : t("authStory.yourMessagingPassword")} secureTextEntry autoCapitalize="none" autoCorrect={false} autoComplete={passcodeMode === "create" ? "new-password" : "password"} returnKeyType={passcodeMode === "create" ? "next" : "go"} onSubmitEditing={passcodeMode === "create" ? undefined : submitPasscode} />
+              {passcodeMode === "create" && <Input label={t("authStory.confirm")} value={passcodeConfirm} onChangeText={setPasscodeConfirm} placeholder={t("authStory.typeItAgain")} secureTextEntry autoCapitalize="none" autoCorrect={false} autoComplete="new-password" onSubmitEditing={submitPasscode} />}
+              <StoryButton title={passcodeMode === "create" ? t("authStory.sealMyMessages") : t("authStory.unlockAndContinue")} icon="lock-closed-outline" onPress={submitPasscode} colors={colors} floating={floating} />
+              <Pressable onPress={() => void finish(undefined, "passcode")} style={s.textAction}><Text style={[s.textActionLabel, { color: accent }]}>{t("authStory.doThisLater")}</Text></Pressable>
             </>}
 
             {!!error && <Notice text={error} />}
@@ -363,7 +364,7 @@ export function AuthStory({ onSignedIn }: { onSignedIn: (cookie: string, passwor
 
           {(step === "welcome" || step === "signin" || step === "signup-account") && <View style={s.foot}>
             <Ionicons name="lock-closed-outline" size={15} color={floating ? "#86EFAC" : colors.green} />
-            <Text style={[s.footText, { color: colors.muted }]}>Your account is protected with two-step verification.</Text>
+            <Text style={[s.footText, { color: colors.muted }]}>{t("authStory.yourAccountIsProtected")}</Text>
           </View>}
         </>}
       </Animated.View>
@@ -466,12 +467,12 @@ function GoogleButton({ onPress, busy, disabled, colors }: { onPress: () => void
   const [w, setW] = useState(320);
   const shine = useAnimatedStyle(() => ({ opacity: busy ? 1 : 0, transform: [{ translateX: sweep.value * w }] }));
   const dark = colors.scheme === "dark";
-  return <PressableScale accessibilityRole="button" accessibilityLabel="Continue with Google" onPress={onPress} disabled={disabled} pressedScale={0.97}
+  return <PressableScale accessibilityRole="button" accessibilityLabel={t("authStory.continueWithGoogle")} onPress={onPress} disabled={disabled} pressedScale={0.97}
     onLayout={(e) => setW(e.nativeEvent.layout.width)}
     style={[styles.button, styles.google, { backgroundColor: dark ? "#131314" : "#FFFFFF", borderColor: dark ? "#8E918F" : "#DADCE0" }, disabled && !busy && { opacity: 0.6 }]}>
     <Animated.View pointerEvents="none" style={[styles.buttonShine, { backgroundColor: dark ? "rgba(255,255,255,0.08)" : "rgba(66,133,244,0.10)" }, shine]} />
     <GoogleG />
-    <Text style={[styles.buttonText, { color: dark ? "#E3E3E3" : "#1F1F1F" }]}>{busy ? "Talking to Google…" : "Continue with Google"}</Text>
+    <Text style={[styles.buttonText, { color: dark ? "#E3E3E3" : "#1F1F1F" }]}>{busy ? t("authStory.talkingToGoogle") : t("authStory.continueWithGoogle")}</Text>
   </PressableScale>;
 }
 
@@ -486,8 +487,8 @@ function GoogleG() {
 
 function Arriving({ colors, accent }: { colors: Palette; accent: string }) {
   return <View style={styles.arriving} accessibilityLiveRegion="polite">
-    <Text style={[styles.arrivingTitle, { color: colors.ink }]}>Opening your space…</Text>
-    <Text style={[styles.line, { color: colors.muted, textAlign: "center" }]}>Unpacking your chats and warming up Sophia.</Text>
+    <Text style={[styles.arrivingTitle, { color: colors.ink }]}>{t("authStory.openingYourSpace")}</Text>
+    <Text style={[styles.line, { color: colors.muted, textAlign: "center" }]}>{t("authStory.unpackingYourChatsAnd")}</Text>
     <View style={{ width: 180, marginTop: 22 }}><Shimmer height={4} radius={2} colors={{ ...colors, line: accent + "33" }} /></View>
   </View>;
 }

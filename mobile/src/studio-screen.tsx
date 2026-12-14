@@ -16,6 +16,8 @@ import { nativeStudioSharePlaintext } from "./studio-transfer-native";
 import { STUDIO_SHARE_WARN_BYTES } from "./studio-transfer";
 import { StudioRunner, type StudioRunnerData } from "./studio-webview";
 import { useColors } from "./theme";
+import { t, dirIcon } from "./i18n";
+import { CollapsibleText } from "./collapsible-text";
 
 const ACCENT = "#67E8F9";
 
@@ -87,9 +89,9 @@ function StudioHome({ cookie, onOpen }: { cookie: string; onOpen: (appId: string
   }
 
   function remove(app: StudioAppMeta) {
-    Alert.alert("Delete " + app.name + "?", "Its versions, chats and everything it saved on this phone are deleted too.", [
-      { text: "Cancel", style: "cancel" },
-      { text: "Delete", style: "destructive", onPress: () => void studioStore.deleteApp(app.id) },
+    Alert.alert("Delete " + app.name + "?", t("studioScreen.itsVersionsChatsAnd"), [
+      { text: t("app.cancel"), style: "cancel" },
+      { text: t("knowledgeScreen.delete"), style: "destructive", onPress: () => void studioStore.deleteApp(app.id) },
     ]);
   }
 
@@ -97,21 +99,21 @@ function StudioHome({ cookie, onOpen }: { cookie: string; onOpen: (appId: string
     <Animated.View entering={FadeInUp.duration(320)} style={[styles.hero, { backgroundColor: colors.scheme === "dark" ? "rgba(14,20,44,0.92)" : colors.paper }]}>
       <View style={styles.heroHead}>
         <Ionicons name="construct" size={20} color={ACCENT} />
-        <Text style={[styles.heroTitle, { color: colors.ink }]}>Living Studio</Text>
+        <Text style={[styles.heroTitle, { color: colors.ink }]}>{t("app.livingStudio")}</Text>
       </View>
-      <Text style={[styles.heroCopy, { color: colors.muted }]}>Describe any app. Sophia builds a real one that runs on your phone, with the camera, mic, photos and storage when you allow them. Then keep talking to make it better.</Text>
+      <Text style={[styles.heroCopy, { color: colors.muted }]}>{t("studioScreen.describeAnyAppSophia")}</Text>
       <TextInput
         value={prompt}
         onChangeText={setPrompt}
-        placeholder="“A camera mirror to check my hair”"
+        placeholder={t("studioScreen.aCameraMirrorTo")}
         placeholderTextColor={colors.faint}
         multiline
         maxLength={2000}
         style={[styles.prompt, { color: colors.ink, borderColor: colors.line, backgroundColor: colors.scheme === "dark" ? "rgba(255,255,255,0.05)" : colors.bg }]}
       />
-      <PressableScale accessibilityRole="button" accessibilityLabel="Build the app" haptic disabled={busy || prompt.trim().length < 2} onPress={() => void build()} style={[styles.build, (busy || prompt.trim().length < 2) && { opacity: 0.5 }]}>
+      <PressableScale accessibilityRole="button" accessibilityLabel={t("studioScreen.buildTheApp")} haptic disabled={busy || prompt.trim().length < 2} onPress={() => void build()} style={[styles.build, (busy || prompt.trim().length < 2) && { opacity: 0.5 }]}>
         {busy ? <ActivityIndicator color="#061018" /> : <Ionicons name="sparkles" size={17} color="#061018" />}
-        <Text style={styles.buildText}>{busy ? "Sophia is building… this can take a minute" : "Build it"}</Text>
+        <Text style={styles.buildText}>{busy ? t("studioScreen.sophiaIsBuildingThis") : t("livingStudio.buildIt")}</Text>
       </PressableScale>
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
         {IDEAS.map((idea) => <PressableScale key={idea} accessibilityRole="button" accessibilityLabel={idea} pressedScale={0.94} disabled={busy} onPress={() => { setPrompt(idea); void build(idea); }} style={[styles.idea, { backgroundColor: colors.lilac }]}>
@@ -121,14 +123,14 @@ function StudioHome({ cookie, onOpen }: { cookie: string; onOpen: (appId: string
     </Animated.View>
     {error ? <Text style={styles.error}>{error}</Text> : null}
 
-    <Text style={[styles.sectionTitle, { color: colors.ink }]}>Your apps</Text>
-    {apps === null ? <ActivityIndicator color={ACCENT} /> : apps.length === 0 ? <Text style={[styles.empty, { color: colors.muted }]}>Nothing yet. Build your first app above.</Text> : null}
+    <Text style={[styles.sectionTitle, { color: colors.ink }]}>{t("studioScreen.yourApps")}</Text>
+    {apps === null ? <ActivityIndicator color={ACCENT} /> : apps.length === 0 ? <Text style={[styles.empty, { color: colors.muted }]}>{t("studioScreen.nothingYetBuildYour")}</Text> : null}
     <View style={styles.grid}>
       {(apps ?? []).map((app, index) => <Animated.View key={app.id} entering={FadeInDown.delay(index * 35).duration(220)} style={styles.tileWrap}>
         <PressableScale accessibilityRole="button" accessibilityLabel={"Open " + app.name} onPress={() => onOpen(app.id)} onLongPress={() => remove(app)} style={[styles.tile, { borderColor: colors.line, backgroundColor: colors.paper }]}>
           <Text style={styles.tileEmoji}>{app.emoji}</Text>
           <Text numberOfLines={2} style={[styles.tileName, { color: colors.ink }]}>{app.name}</Text>
-          <Text numberOfLines={1} style={[styles.tileMeta, { color: colors.muted }]}>v{app.version} · {formatBytes(app.bytes)}{app.origin === "remix" ? " · Remix" : ""}</Text>
+          <Text numberOfLines={1} style={[styles.tileMeta, { color: colors.muted }]}>v{app.version} · {formatBytes(app.bytes)}{app.origin === "remix" ? t("studioScreen.remix") : ""}</Text>
         </PressableScale>
       </Animated.View>)}
     </View>
@@ -214,23 +216,23 @@ function StudioAppView({ appId, cookie, onBack, onOpenConversation }: { appId: s
     setPanel("chat");
   }
 
-  if (missing) return <View style={styles.center}><Text style={{ color: colors.muted }}>This app was deleted.</Text><SmallButton icon="arrow-back" label="Back to Studio" onPress={onBack} /></View>;
+  if (missing) return <View style={styles.center}><Text style={{ color: colors.muted }}>{t("studioScreen.thisAppWasDeleted")}</Text><SmallButton icon={dirIcon("arrow-back")} label={t("studioScreen.backToStudio")} onPress={onBack} /></View>;
   if (!meta || !version) return <View style={styles.center}><ActivityIndicator color={ACCENT} /></View>;
 
   // react-native-keyboard-controller's KeyboardAvoidingView (the app runs edge-to-edge, so React Native's own
   // does nothing on Android). It measures where this screen sits, so no manual offset for the header or tab bar.
   return <KeyboardAvoidingView style={{ flex: 1 }} behavior="padding">
     <View style={[styles.appBar, { borderColor: colors.line }]}>
-      <IconButton icon="chevron-back" label="All apps" onPress={onBack} />
+      <IconButton icon={dirIcon("chevron-back")} label={t("studioScreen.allApps")} onPress={onBack} />
       <Text style={styles.appEmoji}>{meta.emoji}</Text>
       <View style={{ flex: 1 }}>
         <Text numberOfLines={1} style={[styles.appName, { color: colors.ink }]}>{meta.name}</Text>
         <Text numberOfLines={1} style={[styles.tileMeta, { color: colors.muted }]}>v{meta.version} · {formatBytes(meta.bytes)}{meta.remixOf ? " · remix of " + meta.remixOf : ""}</Text>
       </View>
-      <IconButton icon="refresh" label="Reload app" onPress={() => { setAppError(null); setReloadKey((n) => n + 1); }} />
-      <IconButton icon="git-branch-outline" label="Versions" onPress={() => setSheet("versions")} />
-      <IconButton icon="paper-plane-outline" label="Share to a chat" onPress={() => setSheet("share")} />
-      <IconButton icon="settings-outline" label="App settings" onPress={() => setSheet("settings")} />
+      <IconButton icon="refresh" label={t("studioScreen.reloadApp")} onPress={() => { setAppError(null); setReloadKey((n) => n + 1); }} />
+      <IconButton icon="git-branch-outline" label={t("studioScreen.versions")} onPress={() => setSheet("versions")} />
+      <IconButton icon="paper-plane-outline" label={t("miniAppCard.shareToAChat")} onPress={() => setSheet("share")} />
+      <IconButton icon="settings-outline" label={t("studioScreen.appSettings")} onPress={() => setSheet("settings")} />
     </View>
 
     <StudioRunner appId={appId} name={meta.name} version={version.n} files={version.files} data={data} reloadKey={reloadKey} onLog={(log) => setAppError(log.message)} style={{ flex: 1, minHeight: 0 }} />
@@ -238,36 +240,36 @@ function StudioAppView({ appId, cookie, onBack, onOpenConversation }: { appId: s
     {appError ? <Animated.View entering={FadeIn.duration(160)} style={styles.appError}>
       <Ionicons name="bug-outline" size={15} color="#FB7185" />
       <Text numberOfLines={2} style={styles.appErrorText}>{appError}</Text>
-      <Pressable accessibilityRole="button" onPress={() => void send("Fix this error: " + appError)} disabled={busy}><Text style={styles.fixText}>Ask Sophia to fix</Text></Pressable>
-      <Pressable accessibilityRole="button" accessibilityLabel="Dismiss" onPress={() => setAppError(null)}><Ionicons name="close" size={15} color={colors.muted} /></Pressable>
+      <Pressable accessibilityRole="button" onPress={() => void send("Fix this error: " + appError)} disabled={busy}><Text style={styles.fixText}>{t("studioScreen.askSophiaToFix")}</Text></Pressable>
+      <Pressable accessibilityRole="button" accessibilityLabel={t("alertToastUi.dismiss")} onPress={() => setAppError(null)}><Ionicons name="close" size={15} color={colors.muted} /></Pressable>
     </Animated.View> : null}
 
     <View style={[styles.panel, { borderColor: colors.line, backgroundColor: colors.scheme === "dark" ? "#0B1022" : colors.paper }]}>
       <View style={styles.chatTabs}>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6, alignItems: "center" }} style={{ flex: 1 }}>
           {chats.map((chat) => <PressableScale key={chat.id} accessibilityRole="tab" accessibilityState={{ selected: chat.id === activeChat?.id }} pressedScale={0.94} onPress={() => { void studioStore.setActiveChat(appId, chat.id); setPanel("chat"); }}
-            onLongPress={() => chats.length > 1 && Alert.alert("Delete this chat?", "The app and its versions stay.", [{ text: "Cancel", style: "cancel" }, { text: "Delete", style: "destructive", onPress: () => void studioStore.deleteChat(appId, chat.id) }])}
+            onLongPress={() => chats.length > 1 && Alert.alert(t("app.deleteThisChat"), t("studioScreen.theAppAndIts"), [{ text: t("app.cancel"), style: "cancel" }, { text: t("knowledgeScreen.delete"), style: "destructive", onPress: () => void studioStore.deleteChat(appId, chat.id) }])}
             style={[styles.chatTab, { borderColor: chat.id === activeChat?.id ? ACCENT : colors.line, backgroundColor: chat.id === activeChat?.id ? "rgba(103,232,249,0.14)" : "transparent" }]}>
             <Text numberOfLines={1} style={[styles.chatTabText, { color: chat.id === activeChat?.id ? ACCENT : colors.muted }]}>{chat.title}</Text>
           </PressableScale>)}
-          <PressableScale accessibilityRole="button" accessibilityLabel="New chat" pressedScale={0.9} onPress={() => void newChat()} style={[styles.chatTab, { borderColor: colors.line }]}>
+          <PressableScale accessibilityRole="button" accessibilityLabel={t("sophiaHistoryDrawer.newChat")} pressedScale={0.9} onPress={() => void newChat()} style={[styles.chatTab, { borderColor: colors.line }]}>
             <Ionicons name="add" size={14} color={colors.muted} />
           </PressableScale>
         </ScrollView>
-        <IconButton icon={panel === "chat" ? "chevron-down" : "chevron-up"} label={panel === "chat" ? "Hide chat" : "Show chat"} onPress={() => setPanel(panel === "chat" ? "min" : "chat")} />
+        <IconButton icon={panel === "chat" ? "chevron-down" : "chevron-up"} label={panel === "chat" ? t("studioScreen.hideChat") : t("studioScreen.showChat")} onPress={() => setPanel(panel === "chat" ? "min" : "chat")} />
       </View>
       {panel === "chat" ? <ScrollView ref={scroller as never} style={[styles.messages, keyboardUp && styles.messagesKeyboard]} contentContainerStyle={{ gap: 6, paddingVertical: 4 }} keyboardShouldPersistTaps="handled">
-        {(activeChat?.messages ?? []).length === 0 ? <Text style={[styles.hint, { color: colors.muted }]}>New chat. Ask for a change like “make the mirror brighter” or “add a grid overlay”.</Text> : null}
+        {(activeChat?.messages ?? []).length === 0 ? <Text style={[styles.hint, { color: colors.muted }]}>{t("studioScreen.newChatAskFor")}</Text> : null}
         {(activeChat?.messages ?? []).map((message) => <View key={message.id} style={[styles.bubble, message.role === "user" ? [styles.mine, { backgroundColor: colors.purple }] : { backgroundColor: colors.scheme === "dark" ? "rgba(255,255,255,0.07)" : colors.lilac }]}>
-          <Text style={[styles.bubbleText, { color: message.role === "user" ? "#FFFFFF" : message.error ? "#FB7185" : colors.ink }]}>{message.text}</Text>
-          {message.version ? <Text style={[styles.bubbleMeta, { color: colors.muted }]}>Version {message.version}</Text> : null}
+          <CollapsibleText text={message.text} style={[styles.bubbleText, { color: message.role === "user" ? "#FFFFFF" : message.error ? "#FB7185" : colors.ink }]} toggleColor={message.role === "user" ? "#FFFFFF" : ACCENT} />
+          {message.version ? <Text style={[styles.bubbleMeta, { color: colors.muted }]}>{t("studioScreen.version")}{" "}{message.version}</Text> : null}
         </View>)}
-        {busy ? <View style={[styles.bubble, { backgroundColor: colors.scheme === "dark" ? "rgba(255,255,255,0.07)" : colors.lilac, flexDirection: "row", gap: 8, alignItems: "center" }]}><ActivityIndicator size="small" color={ACCENT} /><Text style={[styles.bubbleText, { color: colors.muted }]}>Sophia is working on it…</Text></View> : null}
+        {busy ? <View style={[styles.bubble, { backgroundColor: colors.scheme === "dark" ? "rgba(255,255,255,0.07)" : colors.lilac, flexDirection: "row", gap: 8, alignItems: "center" }]}><ActivityIndicator size="small" color={ACCENT} /><Text style={[styles.bubbleText, { color: colors.muted }]}>{t("studioScreen.sophiaIsWorkingOn")}</Text></View> : null}
       </ScrollView> : null}
       <View style={styles.inputRow}>
-        <TextInput value={prompt} onChangeText={setPrompt} editable={!busy} placeholder="Tell Sophia what to change…" placeholderTextColor={colors.faint} multiline maxLength={2000}
+        <TextInput value={prompt} onChangeText={setPrompt} editable={!busy} placeholder={t("studioScreen.tellSophiaWhatTo")} placeholderTextColor={colors.faint} multiline maxLength={2000}
           style={[styles.input, { color: colors.ink, borderColor: colors.line, backgroundColor: colors.scheme === "dark" ? "rgba(255,255,255,0.05)" : colors.bg }]} onFocus={() => setPanel("chat")} />
-        <PressableScale accessibilityRole="button" accessibilityLabel="Send to Sophia" haptic disabled={busy || prompt.trim().length < 2} onPress={() => void send()} style={[styles.send, (busy || prompt.trim().length < 2) && { opacity: 0.5 }]}>
+        <PressableScale accessibilityRole="button" accessibilityLabel={t("avatarRoom.sendToSophia")} haptic disabled={busy || prompt.trim().length < 2} onPress={() => void send()} style={[styles.send, (busy || prompt.trim().length < 2) && { opacity: 0.5 }]}>
           {busy ? <ActivityIndicator color="#061018" size="small" /> : <Ionicons name="arrow-up" size={18} color="#061018" />}
         </PressableScale>
       </View>
@@ -288,21 +290,21 @@ function VersionsSheet({ open, appId, current, onClose }: { open: boolean; appId
     setVersions(null);
     void studioStore.listVersions(appId).then(setVersions, () => setVersions([]));
   }, [open, appId, current]);
-  return <BottomSheet open={open} title="Version history" onClose={onClose}>
+  return <BottomSheet open={open} title={t("studioScreen.versionHistory")} onClose={onClose}>
     {!versions ? <ActivityIndicator color={ACCENT} /> : <FlatList
       data={versions}
       keyExtractor={(item) => String(item.n)}
       renderItem={({ item }) => <View style={[styles.versionRow, { borderColor: item.n === current ? ACCENT : colors.line }]}>
         <View style={{ flex: 1, gap: 2 }}>
-          <Text style={[styles.tileName, { color: colors.ink }]}>v{item.n}{item.n === current ? " · current" : ""}{item.restoredFrom ? " · restored from v" + item.restoredFrom : ""}</Text>
+          <Text style={[styles.tileName, { color: colors.ink }]}>v{item.n}{item.n === current ? t("studioScreen.current") : ""}{item.restoredFrom ? " · restored from v" + item.restoredFrom : ""}</Text>
           <Text numberOfLines={2} style={[styles.tileMeta, { color: colors.muted }]}>{item.prompt}</Text>
           <Text style={[styles.tileMeta, { color: colors.muted }]}>
             {new Date(item.createdAt).toLocaleString()} · {formatBytes(item.bytes)} · {"+" + item.diff.added.length + " ~" + item.diff.changed.length + " −" + item.diff.removed.length} · Δ {formatBytes(item.diff.changedBytes)}
           </Text>
         </View>
-        {item.n !== current ? <SmallButton icon="arrow-undo" label="Restore" disabled={busy} onPress={() => {
+        {item.n !== current ? <SmallButton icon="arrow-undo" label={t("studioScreen.restore")} disabled={busy} onPress={() => {
           setBusy(true);
-          void studioStore.restoreVersion(appId, item.n).then(() => { playUi("page"); onClose(); }, (cause: unknown) => Alert.alert("Couldn't restore", errorText(cause, "Try again."))).finally(() => setBusy(false));
+          void studioStore.restoreVersion(appId, item.n).then(() => { playUi("page"); onClose(); }, (cause: unknown) => Alert.alert(t("studioScreen.couldnTRestore"), errorText(cause, "Try again."))).finally(() => setBusy(false));
         }} /> : null}
       </View>}
     />}
@@ -318,26 +320,26 @@ function SettingsSheet({ open, meta, onClose, onDeleted, onDataCleared }: { open
     setName(meta.name);
     void studioStore.appSize(meta.id).then(setSize, () => setSize(null));
   }, [open, meta.id, meta.name]);
-  return <BottomSheet open={open} title="App settings" onClose={onClose}>
+  return <BottomSheet open={open} title={t("studioScreen.appSettings")} onClose={onClose}>
     <ScrollView contentContainerStyle={{ gap: 12 }}>
       <View style={styles.inputRow}>
         <TextInput value={name} onChangeText={setName} maxLength={60} style={[styles.input, { color: colors.ink, borderColor: colors.line }]} />
-        <SmallButton icon="checkmark" label="Rename" onPress={() => void studioStore.renameApp(meta.id, name)} />
+        <SmallButton icon="checkmark" label={t("studioScreen.rename")} onPress={() => void studioStore.renameApp(meta.id, name)} />
       </View>
-      <Text style={[styles.sectionTitle, { color: colors.ink }]}>Storage</Text>
-      <Text style={[styles.tileMeta, { color: colors.muted }]}>{size ? "App code " + formatBytes(size.bundle) + " · history " + formatBytes(size.history) + " · saved data " + formatBytes(size.data) + " · total " + formatBytes(size.total) : "Measuring…"}</Text>
-      <Text style={[styles.sectionTitle, { color: colors.ink }]}>Permissions</Text>
+      <Text style={[styles.sectionTitle, { color: colors.ink }]}>{t("studioScreen.storage")}</Text>
+      <Text style={[styles.tileMeta, { color: colors.muted }]}>{size ? "App code " + formatBytes(size.bundle) + " · history " + formatBytes(size.history) + " · saved data " + formatBytes(size.data) + " · total " + formatBytes(size.total) : t("studioScreen.measuring")}</Text>
+      <Text style={[styles.sectionTitle, { color: colors.ink }]}>{t("studioScreen.permissions")}</Text>
       {STUDIO_PROMPTED_CAPABILITIES.map((capability) => <View key={capability} style={styles.permRow}>
         <Text style={[styles.tileName, { color: colors.ink, flex: 1 }]}>{CAPABILITY_LABEL[capability]}</Text>
         <Switch value={meta.permissions[capability] === "granted"} onValueChange={(value) => {
-          if (value) Alert.alert("Allow from inside the app", "The app asks you the next time it needs " + CAPABILITY_LABEL[capability].toLowerCase() + ".");
+          if (value) Alert.alert(t("studioScreen.allowFromInsideThe"), "The app asks you the next time it needs " + CAPABILITY_LABEL[capability].toLowerCase() + ".");
           else void studioStore.setPermission(meta.id, capability, false);
         }} />
       </View>)}
-      <Text style={[styles.tileMeta, { color: colors.muted }]}>{STUDIO_CAPABILITIES.filter((cap) => !STUDIO_PROMPTED_CAPABILITIES.includes(cap)).map((cap) => CAPABILITY_LABEL[cap]).join(", ")} are always private to this app.</Text>
+      <Text style={[styles.tileMeta, { color: colors.muted }]}>{STUDIO_CAPABILITIES.filter((cap) => !STUDIO_PROMPTED_CAPABILITIES.includes(cap)).map((cap) => CAPABILITY_LABEL[cap]).join(", ")}{" "}{t("studioScreen.areAlwaysPrivateTo")}</Text>
       <View style={styles.row}>
-        <SmallButton icon="trash-bin-outline" label="Clear saved data" onPress={() => Alert.alert("Clear " + meta.name + "'s data?", "Everything the app saved on this phone is deleted. Its code and versions stay.", [{ text: "Cancel", style: "cancel" }, { text: "Clear", style: "destructive", onPress: () => void nativeStudioFs.remove(studioDataDir(meta.id)).then(() => { onDataCleared(); onClose(); }) }])} />
-        <SmallButton icon="trash" label="Delete app" danger onPress={() => Alert.alert("Delete " + meta.name + "?", "Its versions, chats and saved data are deleted from this phone.", [{ text: "Cancel", style: "cancel" }, { text: "Delete", style: "destructive", onPress: () => void studioStore.deleteApp(meta.id).then(onDeleted) }])} />
+        <SmallButton icon="trash-bin-outline" label={t("studioScreen.clearSavedData")} onPress={() => Alert.alert("Clear " + meta.name + "'s data?", t("studioScreen.everythingTheAppSaved"), [{ text: t("app.cancel"), style: "cancel" }, { text: t("dateTimePicker.clear"), style: "destructive", onPress: () => void nativeStudioFs.remove(studioDataDir(meta.id)).then(() => { onDataCleared(); onClose(); }) }])} />
+        <SmallButton icon="trash" label={t("studioScreen.deleteApp")} danger onPress={() => Alert.alert("Delete " + meta.name + "?", t("studioScreen.itsVersionsChatsAnd2"), [{ text: t("app.cancel"), style: "cancel" }, { text: t("knowledgeScreen.delete"), style: "destructive", onPress: () => void studioStore.deleteApp(meta.id).then(onDeleted) }])} />
       </View>
     </ScrollView>
   </BottomSheet>;
@@ -358,18 +360,18 @@ function StudioShareSheet({ open, cookie, meta, files, onClose, onShared }: { op
     const go = () => {
       setSending(true);
       nativeStudioSharePlaintext(conversation.id, { id: meta.id, name: meta.name, emoji: meta.emoji, description: meta.description, version: meta.version, files })
-        .then((plaintext) => { queueLivingShare(conversation.id, plaintext); onShared(conversation); }, (cause: unknown) => Alert.alert("Couldn't share the app", errorText(cause, "Try again.")))
+        .then((plaintext) => { queueLivingShare(conversation.id, plaintext); onShared(conversation); }, (cause: unknown) => Alert.alert(t("studioScreen.couldnTShareThe"), errorText(cause, "Try again.")))
         .finally(() => setSending(false));
     };
-    if (meta.bytes > STUDIO_SHARE_WARN_BYTES) Alert.alert("Share a large app?", meta.name + " is " + formatBytes(meta.bytes) + ". It's encrypted and uploaded, which can take a while on mobile data.", [{ text: "Cancel", style: "cancel" }, { text: "Share", onPress: go }]);
+    if (meta.bytes > STUDIO_SHARE_WARN_BYTES) Alert.alert(t("studioScreen.shareALargeApp"), meta.name + " is " + formatBytes(meta.bytes) + ". It's encrypted and uploaded, which can take a while on mobile data.", [{ text: t("app.cancel"), style: "cancel" }, { text: t("contactQrUi.share"), onPress: go }]);
     else go();
   }
   return <BottomSheet open={open} title={"Share " + meta.emoji + " " + meta.name} onClose={onClose}>
-    <Text style={[styles.tileMeta, { color: colors.muted }]}>Sends the current version ({formatBytes(meta.bytes)}), end-to-end encrypted. Your app's saved data stays on your phone.</Text>
+    <Text style={[styles.tileMeta, { color: colors.muted }]}>{t("studioScreen.sendsTheCurrentVersion")}{formatBytes(meta.bytes)}{t("studioScreen.endToEndEncrypted")}</Text>
     {!conversations || sending ? <ActivityIndicator color={ACCENT} /> : <FlatList
       data={conversations}
       keyExtractor={(item) => item.id}
-      ListEmptyComponent={<Text style={{ color: colors.muted }}>No chats yet.</Text>}
+      ListEmptyComponent={<Text style={{ color: colors.muted }}>{t("livingStudio.noChatsYet")}</Text>}
       renderItem={({ item }) => <PressableScale accessibilityRole="button" accessibilityLabel={"Share to " + label(item)} onPress={() => share(item)} style={[styles.versionRow, { borderColor: colors.line }]}>
         <Ionicons name={item.type === "GROUP" ? "people" : "person"} size={16} color={ACCENT} />
         <Text style={[styles.tileName, { color: colors.ink, flex: 1 }]}>{label(item)}</Text>
@@ -382,11 +384,11 @@ function StudioShareSheet({ open, cookie, meta, files, onClose, onShared }: { op
 export function BottomSheet({ open, title, onClose, children }: { open: boolean; title: string; onClose: () => void; children: React.ReactNode }) {
   const colors = useColors();
   return <Modal visible={open} transparent animationType="slide" onRequestClose={onClose}>
-    <Pressable style={[StyleSheet.absoluteFill, { backgroundColor: colors.scrim }]} onPress={onClose} accessibilityLabel="Close" />
+    <Pressable style={[StyleSheet.absoluteFill, { backgroundColor: colors.scrim }]} onPress={onClose} accessibilityLabel={t("app.close")} />
     <View style={[styles.sheet, { backgroundColor: colors.scheme === "dark" ? "#0B1022" : colors.paper }]}>
       <View style={styles.sheetHead}>
         <Text style={[styles.sectionTitle, { color: colors.ink, flex: 1, marginTop: 0 }]}>{title}</Text>
-        <IconButton icon="close" label="Close" onPress={onClose} />
+        <IconButton icon="close" label={t("app.close")} onPress={onClose} />
       </View>
       {children}
     </View>
@@ -450,7 +452,7 @@ const styles = StyleSheet.create({
   inputRow: { flexDirection: "row", alignItems: "flex-end", gap: 8 },
   input: { flex: 1, minHeight: 42, maxHeight: 110, borderWidth: 1, borderRadius: 14, paddingHorizontal: 12, paddingVertical: 9, fontSize: 15 },
   send: { width: 42, height: 42, borderRadius: 21, backgroundColor: ACCENT, alignItems: "center", justifyContent: "center" },
-  sheet: { position: "absolute", left: 0, right: 0, bottom: 0, maxHeight: "78%", borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: 16, paddingBottom: 30, gap: 10 },
+  sheet: { position: "absolute", left: 0, right: 0, bottom: 0, maxHeight: "78%", borderTopStartRadius: 24, borderTopEndRadius: 24, padding: 16, paddingBottom: 30, gap: 10 },
   sheetHead: { flexDirection: "row", alignItems: "center" },
   versionRow: { flexDirection: "row", alignItems: "center", gap: 10, borderWidth: 1, borderRadius: 14, padding: 10, marginBottom: 8 },
   permRow: { flexDirection: "row", alignItems: "center", gap: 10, minHeight: 40 },

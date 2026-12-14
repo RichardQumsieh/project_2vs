@@ -39,7 +39,7 @@ export type AlertRequest = {
 export const INFO_AUTO_DISMISS_MS = 6000;
 export const LONG_INFO_AUTO_DISMISS_MS = 9000;
 
-const ERROR_WORDS = /couldn[’']?t|could not|can[’']?t|cannot|unable|fail|error|not sent|not loaded|not saved|wrong|invalid|denied|expired|offline|check the|try again|problem/i;
+const ERROR_WORDS = /couldn[’']?t|could not|can[’']?t|cannot|unable|fail|error|not sent|not loaded|not saved|wrong|invalid|denied|expired|offline|check the|try again|problem|تعذّر|تعذر|يتعذّر|يتعذر|لا يمكن|فشل|خطأ|حاول مرة أخرى|غير صالح|انتهت صلاحية|لم يُمنح|لم تُرسَل|لم تُحفظ|تحقّق من/i;
 
 export function alertTone(title: string, message: string): AlertTone {
   return ERROR_WORDS.test(title) || ERROR_WORDS.test(message) ? "error" : "info";

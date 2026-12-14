@@ -5,6 +5,7 @@ import { ActivityIndicator, Alert, Pressable, ScrollView, Switch, Text, View } f
 import { deviceCalendarEnabled, setDeviceCalendarEnabled } from "./device-calendar";
 import { sophiaAgentApi, type ConnectionProvider } from "./sophia-agent-api";
 import { C } from "./ui";
+import { t } from "./i18n";
 
 const RETURN_URL = "com.sophia.messenger://connected-apps";
 
@@ -41,7 +42,7 @@ export function ConnectedAppsScreen({ cookie }: { cookie: string }) {
   }, [cookie]);
 
   useEffect(() => {
-    void load().catch((cause: unknown) => setError(cause instanceof Error ? cause.message : "Connected apps could not be loaded."));
+    void load().catch((cause: unknown) => setError(cause instanceof Error ? cause.message : t("connectedAppsScreen.connectedAppsCouldNot")));
     void deviceCalendarEnabled().then(setDevice);
   }, [load]);
 
@@ -64,10 +65,10 @@ export function ConnectedAppsScreen({ cookie }: { cookie: string }) {
   }
 
   function disconnect(provider: ConnectionProvider) {
-    Alert.alert(`Disconnect ${provider.label}?`, "Sophia will stop reading this mail and calendar. Saved tokens are deleted.", [
-      { text: "Cancel", style: "cancel" },
+    Alert.alert(`Disconnect ${provider.label}?`, t("connectedAppsScreen.sophiaWillStopReading"), [
+      { text: t("app.cancel"), style: "cancel" },
       {
-        text: "Disconnect",
+        text: t("connectedAppsScreen.disconnect"),
         style: "destructive",
         onPress: () => {
           setBusy(provider.id);
@@ -79,7 +80,7 @@ export function ConnectedAppsScreen({ cookie }: { cookie: string }) {
                 : `${provider.label} is disconnected. To be thorough, also remove "Sophia" from the apps with access in your ${provider.id === "microsoft" ? "Microsoft account (account.live.com/consent/Manage or myapps.microsoft.com)" : "Google account"}.`);
               return load();
             })
-            .catch((cause: unknown) => setError(cause instanceof Error ? cause.message : "Could not disconnect."))
+            .catch((cause: unknown) => setError(cause instanceof Error ? cause.message : t("connectedAppsScreen.couldNotDisconnect")))
             .finally(() => setBusy(null));
         },
       },
@@ -90,17 +91,15 @@ export function ConnectedAppsScreen({ cookie }: { cookie: string }) {
     setError("");
     const on = await setDeviceCalendarEnabled(next).catch(() => false);
     setDevice(on);
-    if (next && !on) setError("Calendar permission was not granted. You can allow it in the phone's Settings.");
+    if (next && !on) setError(t("connectedAppsScreen.calendarPermissionWasNot"));
   }
 
   return (
     <ScrollView contentContainerStyle={{ padding: 18, gap: 12, paddingBottom: 32 }}>
-      <Text style={{ color: C.ink, fontFamily: "Georgia", fontSize: 26 }}>Connected apps</Text>
-      <Text style={{ color: C.muted, fontSize: 13, lineHeight: 19 }}>
-        Let Sophia read your mail and calendar so she can summarize, draft and schedule for you. She always shows a card and waits for your tap before sending an email or changing your calendar. Tokens are encrypted at rest and you can disconnect at any time.
-      </Text>
+      <Text style={{ color: C.ink, fontFamily: "Georgia", fontSize: 26 }}>{t("app.connectedApps")}</Text>
+      <Text style={{ color: C.muted, fontSize: 13, lineHeight: 19 }}>{t("connectedAppsScreen.letSophiaReadYour")}</Text>
       {providers === null && !error ? <ActivityIndicator color={C.purple} /> : null}
-      {!enabled ? <Text style={{ color: C.muted }}>Connected apps are turned off on this server.</Text> : null}
+      {!enabled ? <Text style={{ color: C.muted }}>{t("connectedAppsScreen.connectedAppsAreTurned")}</Text> : null}
       {(providers ?? []).map((provider) => {
         const about = ABOUT[provider.id];
         const needsReconnect = provider.connected && provider.status !== "connected";
@@ -113,11 +112,11 @@ export function ConnectedAppsScreen({ cookie }: { cookie: string }) {
               <Text style={{ color: C.ink, fontSize: 15, fontWeight: "700" }}>{provider.label}</Text>
               <Text style={{ color: C.muted, fontSize: 12, marginTop: 2 }}>
                 {!provider.configured
-                  ? "Not set up on this server yet"
+                  ? t("connectedAppsScreen.notSetUpOn")
                   : needsReconnect
-                    ? "Access expired. Reconnect to keep using it."
+                    ? t("connectedAppsScreen.accessExpiredReconnectTo")
                     : provider.connected
-                      ? provider.email ?? "Connected"
+                      ? provider.email ?? t("connectedAppsScreen.connected")
                       : about?.what ?? ""}
               </Text>
             </View>
@@ -125,7 +124,7 @@ export function ConnectedAppsScreen({ cookie }: { cookie: string }) {
               <ActivityIndicator color={C.purple} />
             ) : provider.connected && !needsReconnect ? (
               <Pressable accessibilityRole="button" accessibilityLabel={`Disconnect ${provider.label}`} onPress={() => disconnect(provider)} hitSlop={8}>
-                <Text style={{ color: C.red, fontWeight: "700" }}>Disconnect</Text>
+                <Text style={{ color: C.red, fontWeight: "700" }}>{t("connectedAppsScreen.disconnect")}</Text>
               </Pressable>
             ) : (
               <Pressable
@@ -136,7 +135,7 @@ export function ConnectedAppsScreen({ cookie }: { cookie: string }) {
                 hitSlop={8}
                 style={{ opacity: !provider.configured || !enabled ? 0.4 : 1 }}
               >
-                <Text style={{ color: C.purple, fontWeight: "700" }}>{needsReconnect ? "Reconnect" : "Connect"}</Text>
+                <Text style={{ color: C.purple, fontWeight: "700" }}>{needsReconnect ? t("connectedAppsScreen.reconnect") : t("connectedAppsScreen.connect")}</Text>
               </Pressable>
             )}
           </View>
@@ -147,10 +146,10 @@ export function ConnectedAppsScreen({ cookie }: { cookie: string }) {
           <Ionicons name="calendar-outline" size={18} color={C.purple} />
         </View>
         <View style={{ flex: 1 }}>
-          <Text style={{ color: C.ink, fontSize: 15, fontWeight: "700" }}>This phone's calendar</Text>
-          <Text style={{ color: C.muted, fontSize: 12, marginTop: 2 }}>Read and add events on the device. Nothing is uploaded except what Sophia needs to answer you.</Text>
+          <Text style={{ color: C.ink, fontSize: 15, fontWeight: "700" }}>{t("connectedAppsScreen.thisPhoneSCalendar")}</Text>
+          <Text style={{ color: C.muted, fontSize: 12, marginTop: 2 }}>{t("connectedAppsScreen.readAndAddEvents")}</Text>
         </View>
-        <Switch accessibilityLabel="Use this phone's calendar" value={device} onValueChange={(next) => void toggleDevice(next)} />
+        <Switch accessibilityLabel={t("connectedAppsScreen.useThisPhoneS")} value={device} onValueChange={(next) => void toggleDevice(next)} />
       </View>
       {notice ? <Text style={{ color: C.green }}>{notice}</Text> : null}
       {error ? <Text style={{ color: C.red }}>{error}</Text> : null}

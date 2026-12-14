@@ -15,6 +15,7 @@ import { playUi } from "./sounds";
 import { useColors } from "./theme";
 import { markQuest } from "./quest-store";
 import { threadHandle } from "./thread-bridge";
+import { t } from "./i18n";
 
 /**
  * A mini-app running as an interactive card. Its code runs in the sandbox; its UI is drawn by the
@@ -74,13 +75,13 @@ export function MiniAppCard({
   const askToSend = useCallback((texts: string[]) => {
     for (const text of texts) {
       Alert.alert(app.emoji + " " + app.name + " wants to post", text, [
-        { text: "Don't send", style: "cancel" },
+        { text: t("miniAppCard.donTSend"), style: "cancel" },
         {
-          text: "Send",
+          text: t("miniAppCard.send"),
           onPress: () => {
             const handle = conversationId ? threadHandle(conversationId) : null;
-            if (!handle || handle.isLocked()) { Alert.alert("Open the chat first", "Mini-apps can post only into an open, unlocked chat."); return; }
-            void handle.send(text).then(() => playUi("send")).catch((cause) => Alert.alert("Not sent", cause instanceof Error ? cause.message : "Try again."));
+            if (!handle || handle.isLocked()) { Alert.alert(t("miniAppCard.openTheChatFirst"), t("miniAppCard.miniAppsCanPost")); return; }
+            void handle.send(text).then(() => playUi("send")).catch((cause) => Alert.alert(t("miniAppCard.notSent"), cause instanceof Error ? cause.message : t("groupPlanUi.tryAgain")));
           },
         },
       ]);
@@ -129,19 +130,19 @@ export function MiniAppCard({
       <Text style={styles.emoji}>{app.emoji}</Text>
       <View style={{ flex: 1 }}>
         <Text numberOfLines={1} style={[styles.name, { color: colors.ink }]}>{app.name}</Text>
-        <Text numberOfLines={1} style={[styles.meta, { color: colors.muted }]}>{app.author === "builtin" ? "Built-in mini-app" : app.author === "sophia" ? "Made by Sophia" : "Mini-app"} · sandboxed</Text>
+        <Text numberOfLines={1} style={[styles.meta, { color: colors.muted }]}>{app.author === "builtin" ? t("miniAppCard.builtInMiniApp") : app.author === "sophia" ? t("miniAppCard.madeBySophia") : t("livingStudio.miniApp")}{" "}{t("miniAppCard.sandboxed")}</Text>
       </View>
-      <HeadButton icon={saved ? "bookmark" : "bookmark-outline"} label={saved ? "Saved to library" : "Save to library"} onPress={() => void saveLibraryItem(kv, { kind: "miniapp", app, savedAt: new Date().toISOString() }).then(() => playUi("open"))} />
-      {onShare ? <HeadButton icon="share-social-outline" label="Share to a chat" onPress={() => onShare(app)} /> : null}
-      <HeadButton icon="code-slash-outline" label="View code" onPress={() => setCodeOpen(true)} />
-      {started ? <HeadButton icon="refresh" label="Reset" onPress={reset} /> : null}
-      {onClose ? <HeadButton icon="close" label="Close" onPress={onClose} /> : null}
+      <HeadButton icon={saved ? "bookmark" : "bookmark-outline"} label={saved ? t("miniAppCard.savedToLibrary") : t("miniAppCard.saveToLibrary")} onPress={() => void saveLibraryItem(kv, { kind: "miniapp", app, savedAt: new Date().toISOString() }).then(() => playUi("open"))} />
+      {onShare ? <HeadButton icon="share-social-outline" label={t("miniAppCard.shareToAChat")} onPress={() => onShare(app)} /> : null}
+      <HeadButton icon="code-slash-outline" label={t("miniAppCard.viewCode")} onPress={() => setCodeOpen(true)} />
+      {started ? <HeadButton icon="refresh" label={t("contactQrUi.reset")} onPress={reset} /> : null}
+      {onClose ? <HeadButton icon="close" label={t("app.close")} onPress={onClose} /> : null}
     </View>
     {app.description ? <Text style={[styles.meta, { color: colors.muted }]}>{app.description}</Text> : null}
     {!started ? (
       <PressableScale accessibilityRole="button" accessibilityLabel={"Open " + app.name} haptic onPress={() => setStarted(true)} style={[styles.run, { borderColor: "rgba(103,232,249,0.6)" }]}>
         <Ionicons name="play" size={16} color="#67E8F9" />
-        <Text style={styles.runText}>Open mini-app</Text>
+        <Text style={styles.runText}>{t("miniAppCard.openMiniApp")}</Text>
       </PressableScale>
     ) : !view ? <ActivityIndicator color="#67E8F9" style={{ marginVertical: 18 }} />
       : view.screen ? <LivingView screen={view.screen} onAction={onAction} />
@@ -151,10 +152,10 @@ export function MiniAppCard({
     <Modal visible={codeOpen} animationType="slide" onRequestClose={() => setCodeOpen(false)}>
       <View style={[styles.codeRoot, { backgroundColor: colors.bg }]}>
         <View style={styles.head}>
-          <Text style={[styles.name, { color: colors.ink, flex: 1 }]}>{app.name} · code</Text>
-          <HeadButton icon="close" label="Close" onPress={() => setCodeOpen(false)} />
+          <Text style={[styles.name, { color: colors.ink, flex: 1 }]}>{app.name}{" "}{t("miniAppCard.code")}</Text>
+          <HeadButton icon="close" label={t("app.close")} onPress={() => setCodeOpen(false)} />
         </View>
-        <Text style={[styles.meta, { color: colors.muted }]}>This code runs in Sophia's locked sandbox: no network, files, contacts or other apps. Posting to a chat always asks you first.</Text>
+        <Text style={[styles.meta, { color: colors.muted }]}>{t("miniAppCard.thisCodeRunsIn")}</Text>
         <ScrollView style={{ flex: 1 }}><Text selectable style={[styles.code, { color: colors.ink }]}>{app.source}</Text></ScrollView>
       </View>
     </Modal>
@@ -178,10 +179,10 @@ export function MiniAppPicker({ open, onClose, onPick, kv = nativeLivingKv }: { 
   }, [kv, open]);
   const apps = [...saved, ...BUILTIN_MINI_APPS.filter((app) => !saved.some((item) => item.id === app.id))];
   return <Modal visible={open} transparent animationType="slide" onRequestClose={onClose}>
-    <Pressable style={[StyleSheet.absoluteFill, { backgroundColor: colors.scrim }]} onPress={onClose} accessibilityLabel="Close mini-apps" />
+    <Pressable style={[StyleSheet.absoluteFill, { backgroundColor: colors.scrim }]} onPress={onClose} accessibilityLabel={t("miniAppCard.closeMiniApps")} />
     <View style={[styles.picker, { backgroundColor: colors.scheme === "dark" ? "#0B1022" : colors.paper }]}>
-      <Text style={[styles.name, { color: colors.ink }]}>Send a mini-app</Text>
-      <Text style={[styles.meta, { color: colors.muted }]}>It arrives as an interactive card, end-to-end encrypted like any message.</Text>
+      <Text style={[styles.name, { color: colors.ink }]}>{t("miniAppCard.sendAMiniApp")}</Text>
+      <Text style={[styles.meta, { color: colors.muted }]}>{t("miniAppCard.itArrivesAsAn")}</Text>
       <FlatList
         data={apps}
         keyExtractor={(item) => item.id}
@@ -213,6 +214,6 @@ const styles = StyleSheet.create({
   toast: { fontSize: 12, borderRadius: 10, paddingHorizontal: 10, paddingVertical: 6, overflow: "hidden" },
   codeRoot: { flex: 1, padding: 16, paddingTop: 44, gap: 10 },
   code: { fontFamily: "monospace", fontSize: 12, lineHeight: 17 },
-  picker: { position: "absolute", left: 0, right: 0, bottom: 0, maxHeight: "70%", borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: 16, paddingBottom: 30, gap: 8 },
+  picker: { position: "absolute", left: 0, right: 0, bottom: 0, maxHeight: "70%", borderTopStartRadius: 24, borderTopEndRadius: 24, padding: 16, paddingBottom: 30, gap: 8 },
   pickRow: { flexDirection: "row", alignItems: "center", gap: 10, paddingVertical: 12, borderBottomWidth: StyleSheet.hairlineWidth },
 });

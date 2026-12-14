@@ -41,6 +41,7 @@ import { RoomBubble } from "./room-ui";
 import { parseGroupPayload } from "../../frontend/lib/agents/consensus";
 import { GroupPlanBubble } from "./group-plan-ui";
 import { appLocale, t } from "./i18n";
+import { CollapsibleText } from "./collapsible-text";
 import { docText } from "../../frontend/lib/docs/strings";
 import { readRemoteCiphertext, writeDecryptedFile } from "./media-cache";
 import { decryptAesGcmBytes, extensionForMime, sanitizeCacheFileName } from "./media-bytes";
@@ -243,7 +244,7 @@ function EncryptedFileView({ conversationId, payload, fromMe, mediaWidth }: { co
         <Text style={[styles.voiceLabel, { color: fromMe ? "#FFFFFF" : colors.ink }]} numberOfLines={2}>{payload.name}</Text>
         <Ionicons name="eye-outline" size={17} color={fromMe ? "#FFFFFF" : colors.purple} />
       </Pressable>
-      {payload.containsExternalLinks ? <Text style={[styles.meta, { color: fromMe ? "#DDD5EB" : colors.faint }]}>Contains external links</Text> : null}
+      {payload.containsExternalLinks ? <Text style={[styles.meta, { color: fromMe ? "#DDD5EB" : colors.faint }]}>{t("messageBody.containsExternalLinks")}</Text> : null}
       <Caption text={payload.caption} fromMe={fromMe} />
       {viewing ? (
         <DocViewerModal
@@ -276,11 +277,11 @@ function ReplyView({ payload, fromMe }: { payload: ReplyChatPayload; fromMe: boo
       <View style={[styles.replyBox, { borderStartColor: fromMe ? "#E8DFF8" : colors.purple }]}>
         {payload.refs.map((ref) => (
           <Text key={ref.id} style={[styles.replyRef, { color: fromMe ? "#DDD5EB" : colors.muted }]} numberOfLines={2}>
-            {ref.sender?.trim() || (ref.fromMe ? "You" : "Member")} · {ref.preview}
+            {ref.sender?.trim() || (ref.fromMe ? t("app.you") : t("chatInfo.member"))} · {ref.preview}
           </Text>
         ))}
       </View>
-      {payload.body ? <Text style={[styles.body, { color: fromMe ? "#FFFFFF" : colors.ink }]}>{payload.body}</Text> : null}
+      {payload.body ? <CollapsibleText text={payload.body} style={[styles.body, { color: fromMe ? "#FFFFFF" : colors.ink }]} toggleColor={fromMe ? "#FFFFFF" : colors.purple} /> : null}
     </View>
   );
 }
@@ -348,7 +349,7 @@ const ink = color ?? (fromMe ? "#FFFFFF" : colors.ink);
   if (payload.type === "location") {
     return <LocationView payload={payload} fromMe={fromMe} ink={ink} />;
   }
-  return <Text selectable style={[styles.body, { color: ink }]}>{payload.text}</Text>;
+  return <CollapsibleText selectable text={payload.text} style={[styles.body, { color: ink }]} toggleColor={fromMe ? "#FFFFFF" : colors.purple} />;
 }
 
 function LocationView({ payload, fromMe, ink }: { payload: LocationChatPayload; fromMe: boolean; ink: string }) {
@@ -357,18 +358,18 @@ function LocationView({ payload, fromMe, ink }: { payload: LocationChatPayload; 
   const mapsUrl = buildExternalMapsUrl(payload.lat, payload.lon);
   return (
     <View style={styles.mediaBlock}>
-      <Text style={[styles.body, { color: ink }]}>{payload.name?.trim() || "Shared location"}</Text>
+      <Text style={[styles.body, { color: ink }]}>{payload.name?.trim() || t("messageBody.sharedLocation")}</Text>
       <Text style={[styles.meta, { color: fromMe ? "#DDD5EB" : colors.faint, fontFamily: Platform.select({ ios: "Menlo", default: "monospace" }) }]}>
         {formatCoordinate(payload.lat)}, {formatCoordinate(payload.lon)}
       </Text>
       {accuracy ? <Text style={[styles.meta, { color: fromMe ? "#DDD5EB" : colors.faint }]}>{accuracy}</Text> : null}
       <Pressable
         accessibilityRole="link"
-        accessibilityLabel="Open shared location in OpenStreetMap"
+        accessibilityLabel={t("messageBody.openSharedLocationIn")}
         onPress={() => void Linking.openURL(mapsUrl).catch(() => undefined)}
         style={styles.retry}
       >
-        <Text style={[styles.retryText, { color: fromMe ? "#FFFFFF" : colors.purple }]}>Open in OpenStreetMap</Text>
+        <Text style={[styles.retryText, { color: fromMe ? "#FFFFFF" : colors.purple }]}>{t("messageBody.openInOpenstreetmap")}</Text>
       </Pressable>
       {payload.caption?.trim() ? <Text style={[styles.caption, { color: ink }]}>{payload.caption.trim()}</Text> : null}
     </View>

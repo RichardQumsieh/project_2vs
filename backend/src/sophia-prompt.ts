@@ -20,6 +20,8 @@ export type SophiaAppState = {
   voiceMuted?: boolean | null;
   avatarAutomatic?: boolean | null;
   locale?: string | null;
+  /** Language the person picked for the app (en or ar). Sophia answers in it. */
+  language?: "en" | "ar" | null;
   /** Local time on the phone, ISO string with offset. */
   localTime?: string | null;
   /** The latest generated media the studio is showing. */
@@ -104,6 +106,22 @@ const FINAL_FORMAT = [
   "memory is optional: only durable facts they told you. title only on the first reply of a chat.",
 ].join("\n");
 
+/** How Sophia picks her reply language from the app language the person chose. */
+export function languageRule(language: "en" | "ar" | null | undefined): string {
+  if (language === "ar") {
+    return [
+      "LANGUAGE: The person set Sophia's app language to Arabic.",
+      "Reply in natural, warm Modern Standard Arabic (you may lightly mirror a dialect they write in).",
+      "Keep tool names, ids and JSON keys in English; only what you say and any text you draft for them is Arabic.",
+      "If they clearly write to you in another language, answer in that language.",
+    ].join(" ");
+  }
+  if (language === "en") {
+    return "LANGUAGE: The app is in English. Reply in English unless they write to you in another language; then answer in theirs.";
+  }
+  return "";
+}
+
 export function agentSystemPrompt(input: {
   memory: MemoryNote[];
   summary: string | null;
@@ -133,6 +151,7 @@ export function agentSystemPrompt(input: {
   ].filter(Boolean).join("\n");
   return [
     PERSONA,
+    languageRule(state.language),
     TOOL_RULES,
     input.searchEnabled === false ? "" : LIVE_RULES,
     PHONE_RULES,

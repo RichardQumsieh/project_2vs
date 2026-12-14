@@ -20,9 +20,10 @@ import { NegotiationThreadScreen } from "./negotiation-thread-screen";
 import { useColors } from "./theme";
 import { threadHandle } from "./thread-bridge";
 import { cardFitStyle } from "./bubble-fit";
+import { t } from "./i18n";
 
 const NEON = "#67E8F9";
-const KIND_LABEL: Record<NegotiationKind, string> = { proposal: "Proposal", counter: "Counter", accept: "Agreed in principle", decline: "Declined", escalate: "Needs a human", commit: "Committed", note: "Message" };
+const KIND_LABEL: Record<NegotiationKind, string> = { proposal: "Proposal", counter: "Counter", accept: "Agreed in principle", decline: "Declined", escalate: "Needs a human", commit: "Committed", note: t("mediaComposer.message") };
 const KIND_ICON: Record<NegotiationKind, keyof typeof Ionicons.glyphMap> = { proposal: "document-text", counter: "swap-horizontal", accept: "thumbs-up", decline: "close-circle", escalate: "hand-left", commit: "checkmark-done-circle", note: "chatbubble-ellipses" };
 
 /**
@@ -83,16 +84,16 @@ export async function humanMove(thread: NegotiationThread, kind: NegotiationKind
 export function confirmCommit(thread: NegotiationThread) {
   const terms = thread.agreed;
   if (!terms) return;
-  Alert.alert("Commit to this?", describeTerms(terms) + "\n\nThis is binding: it tells the other side you are in.", [
-    { text: "Not yet", style: "cancel" },
-    { text: "Approve & commit", onPress: () => void humanMove(thread, "commit", terms).catch((error) => Alert.alert("Could not send", error instanceof Error ? error.message : "Try again.")) },
+  Alert.alert(t("negotiationBubble.commitToThis"), describeTerms(terms) + "\n\nThis is binding: it tells the other side you are in.", [
+    { text: t("groupPlanUi.notYet"), style: "cancel" },
+    { text: t("negotiationBubble.approveCommit"), onPress: () => void humanMove(thread, "commit", terms).catch((error) => Alert.alert(t("negotiationBubble.couldNotSend"), error instanceof Error ? error.message : t("groupPlanUi.tryAgain"))) },
   ]);
 }
 
 export function confirmDecline(thread: NegotiationThread) {
-  Alert.alert("Decline this deal?", thread.title, [
-    { text: "Keep talking", style: "cancel" },
-    { text: "Decline", style: "destructive", onPress: () => void humanMove(thread, "decline", undefined, "declined by hand").catch(() => undefined) },
+  Alert.alert(t("negotiationBubble.declineThisDeal"), thread.title, [
+    { text: t("negotiationBubble.keepTalking"), style: "cancel" },
+    { text: t("callScreen.decline"), style: "destructive", onPress: () => void humanMove(thread, "decline", undefined, "declined by hand").catch(() => undefined) },
   ]);
 }
 
@@ -157,22 +158,22 @@ export function NegotiationBubble({ conversationId, message, fromMe, maxWidth }:
       <Text style={[styles.who, { color: muted }]} numberOfLines={1}>{who}</Text>
     </View>
     <Text style={[styles.title, { color: ink }]}>{message.terms.title}</Text>
-    <Text style={[styles.detail, { color: muted }]}>{describeTerms(message.terms).split(" · ").slice(1).join(" · ") || "No time or price"}</Text>
+    <Text style={[styles.detail, { color: muted }]}>{describeTerms(message.terms).split(" · ").slice(1).join(" · ") || t("negotiationBubble.noTimeOrPrice")}</Text>
     {message.terms.note ? <Text style={[styles.detail, { color: muted }]}>{message.terms.note}</Text> : null}
     {message.kind === "note" && message.text ? <Text style={[styles.detail, { color: ink }]}>“{message.text}”</Text> : null}
-    {message.reason ? <Text style={[styles.reason, { color: muted }]}>Why: {message.reason}</Text> : null}
-    {stepIn ? <Text style={[styles.status, { color: "#FBBF24" }]}>Stepped in personally</Text> : null}
+    {message.reason ? <Text style={[styles.reason, { color: muted }]}>{t("negotiationBubble.why")}{" "}{message.reason}</Text> : null}
+    {stepIn ? <Text style={[styles.status, { color: "#FBBF24" }]}>{t("negotiationBubble.steppedInPersonally")}</Text> : null}
     </Pressable>
     {thread && isLatest && live ? <>
       <LiveStatusPill status={live} />
       <SealedLine threadId={message.thread} />
       <LiveActions status={live} thread={thread} onCounter={() => setCounterOpen(true)} onMessage={() => setScreenOpen(true)} />
       <Pressable accessibilityRole="button" onPress={() => setScreenOpen(true)} style={styles.openDeal}>
-        <Text style={[styles.status, { color: NEON }]}>See every move ›</Text>
+        <Text style={[styles.status, { color: NEON }]}>{t("negotiationBubble.seeEveryMove")}</Text>
       </Pressable>
     </> : null}
     <NegotiationThreadScreen threadId={message.thread} visible={screenOpen} onClose={() => setScreenOpen(false)} />
-    {thread ? <DealComposer open={counterOpen} title="Counter-offer" initial={currentTerms(thread) ?? message.terms} onClose={() => setCounterOpen(false)} onSubmit={async (terms) => {
+    {thread ? <DealComposer open={counterOpen} title={t("negotiationBubble.counterOffer")} initial={currentTerms(thread) ?? message.terms} onClose={() => setCounterOpen(false)} onSubmit={async (terms) => {
       setCounterOpen(false);
       await humanMove(thread, "counter", terms);
     }} /> : null}
@@ -235,27 +236,27 @@ export function DealComposer({ open, title, initial, withGoal = false, onClose, 
       <TextInput value={form[key]} onChangeText={(value) => setForm((prev) => ({ ...prev, [key]: value }))} placeholder={placeholder} placeholderTextColor={colors.faint} style={[styles.input, { color: colors.ink, borderColor: colors.line }]} accessibilityLabel={label} {...extra} />
     </View>;
   return <Modal visible={open} transparent animationType="slide" onRequestClose={onClose}>
-    <Pressable style={[StyleSheet.absoluteFill, { backgroundColor: colors.scrim }]} onPress={onClose} accessibilityLabel="Close" />
+    <Pressable style={[StyleSheet.absoluteFill, { backgroundColor: colors.scrim }]} onPress={onClose} accessibilityLabel={t("app.close")} />
     <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={styles.sheetWrap}>
       <View style={[styles.sheet, { backgroundColor: colors.scheme === "dark" ? "#0B1022" : colors.paper }]}>
         <ScrollView keyboardShouldPersistTaps="handled">
           <Text style={[styles.sheetTitle, { color: colors.ink }]}>{title}</Text>
-          <Text style={[styles.hint, { color: colors.muted }]}>Your agent negotiates inside your rules. Nothing is binding until you tap Approve.</Text>
+          <Text style={[styles.hint, { color: colors.muted }]}>{t("negotiationBubble.yourAgentNegotiatesInside")}</Text>
           {field("title", "What", "Dinner on Friday")}
           {withGoal ? <View style={styles.field}>
-            <Text style={[styles.label, { color: colors.muted }]}>Goal (optional)</Text>
-            <TextInput value={goal} onChangeText={setGoal} maxLength={200} placeholder="What you want out of it, e.g. a quiet dinner before Friday" placeholderTextColor={colors.faint} style={[styles.input, { color: colors.ink, borderColor: colors.line }]} accessibilityLabel="Goal" />
+            <Text style={[styles.label, { color: colors.muted }]}>{t("negotiationBubble.goalOptional")}</Text>
+            <TextInput value={goal} onChangeText={setGoal} maxLength={200} placeholder={t("negotiationBubble.whatYouWantOut")} placeholderTextColor={colors.faint} style={[styles.input, { color: colors.ink, borderColor: colors.line }]} accessibilityLabel={t("negotiationBubble.goal")} />
           </View> : null}
           <View style={styles.rowFields}>
             <View style={styles.field}>
-              <Text style={[styles.label, { color: colors.muted }]}>Date</Text>
-              <DateField value={form.date} onChange={(date) => setForm((prev) => ({ ...prev, date }))} label="Date" placeholder="Any day" />
+              <Text style={[styles.label, { color: colors.muted }]}>{t("negotiationBubble.date")}</Text>
+              <DateField value={form.date} onChange={(date) => setForm((prev) => ({ ...prev, date }))} label={t("negotiationBubble.date")} placeholder={t("negotiationBubble.anyDay")} />
             </View>
           </View>
           <View style={styles.rowFields}>
             <View style={styles.field}>
-              <Text style={[styles.label, { color: colors.muted }]}>Start</Text>
-              <TimeField value={form.time} onChange={(time) => setForm((prev) => ({ ...prev, time }))} label="Start" placeholder="Any time" />
+              <Text style={[styles.label, { color: colors.muted }]}>{t("negotiationBubble.start")}</Text>
+              <TimeField value={form.time} onChange={(time) => setForm((prev) => ({ ...prev, time }))} label={t("negotiationBubble.start")} placeholder={t("negotiationBubble.anyTime")} />
             </View>
             {field("hours", "Hours", "2", { keyboardType: "decimal-pad" })}
           </View>
@@ -270,10 +271,10 @@ export function DealComposer({ open, title, initial, withGoal = false, onClose, 
             const checked = formToTerms(form);
             if (!checked.ok) { setError(checked.error); return; }
             setBusy(true);
-            void onSubmit(checked.terms, goal.trim() ? { goal: goal.trim() } : undefined).catch((reason) => setError(reason instanceof Error ? reason.message : "Could not send.")).finally(() => setBusy(false));
+            void onSubmit(checked.terms, goal.trim() ? { goal: goal.trim() } : undefined).catch((reason) => setError(reason instanceof Error ? reason.message : t("negotiationBubble.couldNotSend2"))).finally(() => setBusy(false));
           }} style={[styles.send, { opacity: busy ? 0.6 : 1 }]}>
             <Ionicons name="paper-plane" size={16} color="#04111A" />
-            <Text style={styles.sendText}>{busy ? "Sending…" : "Send"}</Text>
+            <Text style={styles.sendText}>{busy ? t("negotiationBubble.sending") : t("miniAppCard.send")}</Text>
           </PressableScale>
         </ScrollView>
       </View>
@@ -283,7 +284,7 @@ export function DealComposer({ open, title, initial, withGoal = false, onClose, 
 
 /** Start a new negotiation in a chat (from the composer's attach menu). */
 export function NewDealSheet({ open, conversationId, onClose }: { open: boolean; conversationId: string; onClose: () => void }) {
-  return <DealComposer open={open} title="Start a deal" withGoal onClose={onClose} onSubmit={async (terms, extras) => {
+  return <DealComposer open={open} title={t("negotiationBubble.startADeal")} withGoal onClose={onClose} onSubmit={async (terms, extras) => {
     const message = humanMessage(null, "proposal", terms, { now: new Date().toISOString(), newId: makeId, threadId: newThreadId(), goal: extras?.goal });
     await sendNegotiation(conversationId, message);
     playUi("send");
@@ -305,7 +306,7 @@ const styles = StyleSheet.create({
   action: { flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: 10, paddingVertical: 7, borderRadius: 999 },
   actionText: { fontSize: 12, fontWeight: "800" },
   sheetWrap: { flex: 1, justifyContent: "flex-end" },
-  sheet: { borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: 18, maxHeight: "88%" },
+  sheet: { borderTopStartRadius: 24, borderTopEndRadius: 24, padding: 18, maxHeight: "88%" },
   sheetTitle: { fontSize: 20, fontWeight: "900" },
   hint: { fontSize: 13, marginTop: 4, marginBottom: 10 },
   field: { flex: 1, marginBottom: 10 },

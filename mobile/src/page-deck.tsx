@@ -9,6 +9,7 @@ import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
 import { scheduleOnRN } from "react-native-worklets";
 import { MOTION, PressableScale } from "./motion";
 import { dragTurn, pageAngle, pageShade, PAGE_PERSPECTIVE, settleTarget, spineFor, underScale, underShadow } from "./page-turn-math";
+import { t } from "./i18n";
 
 export type DeckSide = "home" | "app";
 
@@ -210,8 +211,8 @@ function EdgeTab({ rtl, onPress }: { rtl: boolean; onPress: () => void }) {
   return (
     <PressableScale
       accessibilityRole="button"
-      accessibilityLabel="Open chats"
-      accessibilityHint="Turns Sophia's page to show your conversations"
+      accessibilityLabel={t("avatarRoom.openChats")}
+      accessibilityHint={t("pageDeck.turnsSophiaSPage")}
       haptic
       pressedScale={0.9}
       hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}

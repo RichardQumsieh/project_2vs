@@ -5,6 +5,7 @@ import Animated, { FadeInLeft, FadeOutLeft, useAnimatedStyle, useSharedValue, wi
 import { scheduleOnRN } from "react-native-worklets";
 import { useInCall } from "./call-session";
 import { MOTION, PressableScale } from "./motion";
+import { t } from "./i18n";
 
 /**
  * A slim neon ribbon on the left edge of every screen except Sophia's own page. Tapping it,
@@ -39,8 +40,8 @@ export function SophiaBookmark({ visible, onOpen, top }: { visible: boolean; onO
         <Animated.View style={style}>
           <PressableScale
             accessibilityRole="button"
-            accessibilityLabel="Back to Sophia"
-            accessibilityHint="Turns the page back to Sophia"
+            accessibilityLabel={t("sophiaBookmark.backToSophia")}
+            accessibilityHint={t("sophiaBookmark.turnsThePageBack")}
             haptic
             pressedScale={0.92}
             hitSlop={{ top: 8, bottom: 8, right: 10 }}

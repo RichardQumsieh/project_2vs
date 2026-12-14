@@ -21,10 +21,11 @@ import { useColors } from "./theme";
 import { markQuest } from "./quest-store";
 import { threadHandle } from "./thread-bridge";
 import { cardFitStyle } from "./bubble-fit";
+import { t as tx } from "./i18n";
 
 const NEON = "#67E8F9";
 const CONF: Confidence[] = ["low", "medium", "high"];
-const SIGNALS: { id: Signal; label: string }[] = [{ id: "supports", label: "Supports" }, { id: "neutral", label: "Neutral" }, { id: "concern", label: "Concern" }];
+const SIGNALS: { id: Signal; label: string }[] = [{ id: "supports", label: tx("roomUi.supports") }, { id: "neutral", label: tx("roomUi.neutral") }, { id: "concern", label: tx("roomUi.concern") }];
 
 /** Send a room move down the chat's normal E2EE path, after checking it locally and for private text. */
 export async function sendRoomMessage(conversationId: string, message: RoomMessage, knowledge: readonly KnowledgeItem[]) {
@@ -69,9 +70,9 @@ export function askShare(items: readonly KnowledgeItem[], where: string): Promis
       "Share with " + where + "?",
       "Your agent wants to use:\n" + items.map((item) => "• " + item.title).join("\n") + "\n\nPrivate items are never shared.",
       [
-        { text: "Don't share", style: "cancel", onPress: () => resolve("none") },
-        { text: "Share once", onPress: () => resolve("once") },
-        { text: "Always in this room", onPress: () => resolve("always") },
+        { text: tx("roomUi.donTShare"), style: "cancel", onPress: () => resolve("none") },
+        { text: tx("roomUi.shareOnce"), onPress: () => resolve("once") },
+        { text: tx("roomUi.alwaysInThisRoom"), onPress: () => resolve("always") },
       ],
       { cancelable: true, onDismiss: () => resolve("none") },
     );
@@ -104,7 +105,7 @@ export function RoomBubble({ conversationId, message, fromMe, maxWidth }: { conv
   const template = roomTemplate(room?.open.template ?? (message.kind === "open" ? message.open.template : "custom"));
   const status = room ? roomStatus(room, Date.now()) : null;
   if (message.kind !== "open") {
-    return <Pressable accessibilityRole="button" accessibilityLabel="Open deal room" onPress={() => setOpen(true)} style={styles.line}>
+    return <Pressable accessibilityRole="button" accessibilityLabel={tx("roomUi.openDealRoom")} onPress={() => setOpen(true)} style={styles.line}>
       <Text style={{ fontSize: 15 }}>🔎</Text>
       <Text style={[styles.lineText, { color: ink }]} numberOfLines={2}>{message.agentName} ({message.role}) {KIND_LINE[message.kind](message)}</Text>
       <RoomScreen roomId={message.room} visible={open} onClose={() => setOpen(false)} />
@@ -113,14 +114,14 @@ export function RoomBubble({ conversationId, message, fromMe, maxWidth }: { conv
   return <Animated.View entering={FadeIn.duration(180)} style={[styles.card, cardFitStyle(maxWidth), { borderColor: NEON + "77" }]}>
     <View style={styles.row}>
       <Text style={{ fontSize: 20 }}>{template.emoji}</Text>
-      <Text style={[styles.kicker, { color: NEON }]}>DEAL ROOM · {template.label.toUpperCase()}</Text>
+      <Text style={[styles.kicker, { color: NEON }]}>{tx("roomUi.dealRoom")}{" "}{template.label.toUpperCase()}</Text>
     </View>
     <Text style={[styles.title, { color: ink }]}>{message.open.goal}</Text>
     {message.open.subject ? <Text style={[styles.meta, { color: muted }]}>{template.subjectLabel}: {message.open.subject.name}</Text> : null}
-    {room ? <Text style={[styles.meta, { color: muted }]}>{room.participants.length} in room · {room.findings.length} findings · {status?.status === "open" ? "open" : status?.status === "complete" ? "complete" : "limit reached"}{needsConsent(room.open) ? " · consent " + room.consent.status : ""}</Text> : null}
+    {room ? <Text style={[styles.meta, { color: muted }]}>{room.participants.length}{" "}{tx("roomUi.inRoom")}{" "}{room.findings.length}{" "}{tx("roomUi.findings")}{" "}{status?.status === "open" ? "open" : status?.status === "complete" ? "complete" : tx("roomUi.limitReached")}{needsConsent(room.open) ? " · consent " + room.consent.status : ""}</Text> : null}
     <PressableScale accessibilityRole="button" onPress={() => setOpen(true)} style={styles.primary}>
       <Ionicons name="enter" size={15} color="#04111A" />
-      <Text style={styles.primaryText}>Open room</Text>
+      <Text style={styles.primaryText}>{tx("roomUi.openRoom")}</Text>
     </PressableScale>
     <RoomScreen roomId={message.room} visible={open} onClose={() => setOpen(false)} />
   </Animated.View>;
@@ -141,15 +142,15 @@ export function RoomsList() {
   const now = Date.now();
   return <ScrollView contentContainerStyle={styles.content}>
     {rooms && rooms.length === 0 ? <View style={[styles.box, { borderColor: colors.line }]}>
-      <Text style={[styles.body, { color: colors.ink }]}>No deal rooms yet</Text>
-      <Text style={[styles.meta, { color: colors.muted }]}>In any chat, tap + then "Deal room" to research a hire, a rental, a freelance job, a used car or a supplier together.</Text>
+      <Text style={[styles.body, { color: colors.ink }]}>{tx("roomUi.noDealRoomsYet")}</Text>
+      <Text style={[styles.meta, { color: colors.muted }]}>{tx("roomUi.inAnyChatTap")}</Text>
     </View> : null}
     {rooms?.map((room) => {
       const t = roomTemplate(room.open.template);
       const status = roomStatus(room, now);
-      return <PressableScale key={room.id} accessibilityRole="button" accessibilityLabel={room.open.goal} onPress={() => setOpenId(room.id)} onLongPress={() => Alert.alert("Remove from this phone?", room.open.goal, [{ text: "Cancel", style: "cancel" }, { text: "Remove", style: "destructive", onPress: () => void removeRoom(nativeLivingKv, room.id) }])} style={[styles.box, { borderColor: status.status === "open" ? NEON + "88" : colors.line }]}>
+      return <PressableScale key={room.id} accessibilityRole="button" accessibilityLabel={room.open.goal} onPress={() => setOpenId(room.id)} onLongPress={() => Alert.alert(tx("agentScreens.removeFromThisPhone"), room.open.goal, [{ text: tx("app.cancel"), style: "cancel" }, { text: tx("agentScreens.remove"), style: "destructive", onPress: () => void removeRoom(nativeLivingKv, room.id) }])} style={[styles.box, { borderColor: status.status === "open" ? NEON + "88" : colors.line }]}>
         <Text style={[styles.body, { color: colors.ink }]} numberOfLines={1}>{t.emoji} {room.open.goal}</Text>
-        <Text style={[styles.meta, { color: colors.muted }]}>{room.open.subject ? room.open.subject.name + " · " : ""}{room.participants.length} in room · {room.findings.length} findings · {status.status === "open" ? "open" : status.status === "complete" ? "brief ready" : "limit reached, brief ready"}</Text>
+        <Text style={[styles.meta, { color: colors.muted }]}>{room.open.subject ? room.open.subject.name + " · " : ""}{room.participants.length}{" "}{tx("roomUi.inRoom")}{" "}{room.findings.length}{" "}{tx("roomUi.findings")}{" "}{status.status === "open" ? "open" : status.status === "complete" ? tx("roomUi.briefReady") : tx("roomUi.limitReachedBriefReady")}</Text>
       </PressableScale>;
     })}
     {openId ? <RoomScreen roomId={openId} visible onClose={() => setOpenId(null)} /> : null}
@@ -186,7 +187,7 @@ export function NewRoomSheet({ open, conversationId, onClose }: { open: boolean;
   async function create() {
     setError("");
     const list = criteria.split("\n").map((c) => c.trim()).filter(Boolean);
-    if (!goal.trim() || !list.length) { setError("Add a goal and at least one thing to check."); return; }
+    if (!goal.trim() || !list.length) { setError(tx("roomUi.addAGoalAnd")); return; }
     setBusy(true);
     try {
       const me = await myIdentity(null, role);
@@ -206,35 +207,35 @@ export function NewRoomSheet({ open, conversationId, onClose }: { open: boolean;
   }
 
   return <Modal visible={open} transparent animationType="slide" onRequestClose={onClose}>
-    <Pressable style={[StyleSheet.absoluteFill, { backgroundColor: colors.scrim }]} onPress={onClose} accessibilityLabel="Close" />
+    <Pressable style={[StyleSheet.absoluteFill, { backgroundColor: colors.scrim }]} onPress={onClose} accessibilityLabel={tx("app.close")} />
     <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={styles.sheetWrap}>
       <View style={[styles.sheet, { backgroundColor: colors.scheme === "dark" ? "#0B1022" : colors.paper }]}>
         <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 10 }}>
-          <Text style={[styles.h1, { color: colors.ink }]}>Open a deal room</Text>
-          <Text style={[styles.meta, { color: colors.muted }]}>Agents in this chat pool what they know and research together, then everyone gets the same brief. People decide.</Text>
+          <Text style={[styles.h1, { color: colors.ink }]}>{tx("roomUi.openADealRoom")}</Text>
+          <Text style={[styles.meta, { color: colors.muted }]}>{tx("roomUi.agentsInThisChat")}</Text>
           <View style={styles.chips}>{ROOM_TEMPLATES.map((t) => chip(t.emoji + " " + t.label, templateId === t.id, () => setTemplateId(t.id), t.id))}</View>
-          <Text style={[styles.label, { color: colors.muted }]}>Goal</Text>
+          <Text style={[styles.label, { color: colors.muted }]}>{tx("negotiationBubble.goal")}</Text>
           {input(goal, setGoal, "Assess a candidate for a role", "Goal")}
-          <Text style={[styles.label, { color: colors.muted }]}>{template.subjectLabel} (optional)</Text>
+          <Text style={[styles.label, { color: colors.muted }]}>{template.subjectLabel}{" "}{tx("roomUi.optional")}</Text>
           {input(subject, setSubject, template.subjectLabel + " name", "Subject")}
           <View style={styles.chips}>{(["person", "thing", "organisation"] as SubjectKind[]).map((k) => chip(k === "person" ? "A person" : k === "organisation" ? "A company" : "A thing", subjectKind === k, () => setSubjectKind(k), k))}</View>
           {subjectKind === "person" && subject.trim() ? <Text style={[styles.consent, { color: colors.muted, borderColor: NEON + "55" }]}>{CONSENT_COPY}</Text> : null}
-          <Text style={[styles.label, { color: colors.muted }]}>What to check (one per line)</Text>
+          <Text style={[styles.label, { color: colors.muted }]}>{tx("roomUi.whatToCheckOne")}</Text>
           {input(criteria, setCriteria, "Relevant experience", "Criteria", true)}
-          <Text style={[styles.label, { color: colors.muted }]}>Your role</Text>
+          <Text style={[styles.label, { color: colors.muted }]}>{tx("roomUi.yourRole")}</Text>
           <View style={styles.chips}>{template.roles.filter((r) => r !== template.subjectLabel).map((r) => chip(r, role === r, () => setRole(r)))}</View>
-          <Text style={[styles.label, { color: colors.muted }]}>Research limits</Text>
+          <Text style={[styles.label, { color: colors.muted }]}>{tx("roomUi.researchLimits")}</Text>
           <View style={styles.chips}>
             {[1, 2, 3, 4, 6].map((n) => chip(n + (n === 1 ? " round" : " rounds"), rounds === n, () => setRounds(n), "r" + n))}
           </View>
           <View style={styles.chips}>
             {[24, 48, 72, 168].map((h) => chip(h < 168 ? h + " h" : "1 week", hours === h, () => setHours(h), "h" + h))}
           </View>
-          <Text style={[styles.meta, { color: colors.muted }]}>Up to {rounds * 3} web searches in total. Agents only work while someone has the app open: a round runs when a person opens the room or taps Continue research.</Text>
+          <Text style={[styles.meta, { color: colors.muted }]}>{tx("roomUi.upTo")}{" "}{rounds * 3}{" "}{tx("roomUi.webSearchesInTotal")}</Text>
           {error ? <Text style={styles.error}>{error}</Text> : null}
           <PressableScale accessibilityRole="button" disabled={busy} onPress={() => void create()} style={[styles.primary, busy && { opacity: 0.6 }]}>
             <Ionicons name="paper-plane" size={15} color="#04111A" />
-            <Text style={styles.primaryText}>{busy ? "Opening…" : "Open room in this chat"}</Text>
+            <Text style={styles.primaryText}>{busy ? tx("roomUi.opening") : tx("roomUi.openRoomInThis")}</Text>
           </PressableScale>
         </ScrollView>
       </View>
@@ -283,7 +284,7 @@ export function RoomScreen({ roomId, visible, onClose }: { roomId: string; visib
         research: (request) => api.dealRoomResearch(request),
         send: (message, knowledge) => send(message, knowledge),
       });
-      if (!auto || result.ran || result.notice) setNotice(result.ran ? (result.added ? "Added " + result.added + " finding" + (result.added === 1 ? "" : "s") + "." : "No new findings this round.") + (result.notice ? " " + result.notice : "") : result.notice);
+      if (!auto || result.ran || result.notice) setNotice(result.ran ? (result.added ? "Added " + result.added + " finding" + (result.added === 1 ? "" : "s") + "." : tx("roomUi.noNewFindingsThis")) + (result.notice ? " " + result.notice : "") : result.notice);
     } catch (cause) {
       if (!auto) setNotice(errorText(cause));
     } finally {
@@ -311,19 +312,19 @@ export function RoomScreen({ roomId, visible, onClose }: { roomId: string; visib
 
   function consent(granted: boolean) {
     if (!room) return;
-    Alert.alert(granted ? "Consent to research?" : "Decline research?", granted
+    Alert.alert(granted ? tx("roomUi.consentToResearch") : tx("roomUi.declineResearch"), granted
       ? "Agents in this room may search the web about you for: " + room.open.goal + ". You can add your own evidence and dispute findings."
-      : "Agents won't search the web about you. People can still add what they already know.", [
-      { text: "Cancel", style: "cancel" },
-      { text: granted ? "I consent" : "Decline", onPress: () => void act("consent", async () => send(roomMessage(await myIdentity(room), room.id, { kind: "consent", granted, approval: { by: "human", at: new Date().toISOString() } }))) },
+      : tx("roomUi.agentsWonTSearch"), [
+      { text: tx("app.cancel"), style: "cancel" },
+      { text: granted ? tx("roomUi.iConsent") : tx("callScreen.decline"), onPress: () => void act("consent", async () => send(roomMessage(await myIdentity(room), room.id, { kind: "consent", granted, approval: { by: "human", at: new Date().toISOString() } }))) },
     ]);
   }
 
   function complete() {
     if (!room) return;
-    Alert.alert("Mark complete?", "When every agent has marked it complete, everyone gets the same meeting brief.", [
-      { text: "Not yet", style: "cancel" },
-      { text: "Mark complete", onPress: () => void act("complete", async () => send(roomMessage(await myIdentity(room), room.id, { kind: "complete" }))) },
+    Alert.alert(tx("roomUi.markComplete"), tx("roomUi.whenEveryAgentHas"), [
+      { text: tx("groupPlanUi.notYet"), style: "cancel" },
+      { text: tx("roomUi.markComplete2"), onPress: () => void act("complete", async () => send(roomMessage(await myIdentity(room), room.id, { kind: "complete" }))) },
     ]);
   }
 
@@ -333,67 +334,67 @@ export function RoomScreen({ roomId, visible, onClose }: { roomId: string; visib
   return <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
     <View style={[styles.page, { backgroundColor: colors.scheme === "dark" ? "#070914" : colors.bg }]}>
       <View style={styles.header}>
-        <Pressable accessibilityRole="button" accessibilityLabel="Close room" onPress={onClose} hitSlop={12}><Ionicons name="chevron-down" size={24} color={colors.ink} /></Pressable>
-        <Text style={[styles.h1, { color: colors.ink, flex: 1 }]} numberOfLines={1}>{template.emoji} {room?.open.goal ?? "Deal room"}</Text>
+        <Pressable accessibilityRole="button" accessibilityLabel={tx("roomUi.closeRoom")} onPress={onClose} hitSlop={12}><Ionicons name="chevron-down" size={24} color={colors.ink} /></Pressable>
+        <Text style={[styles.h1, { color: colors.ink, flex: 1 }]} numberOfLines={1}>{template.emoji} {room?.open.goal ?? tx("mediaComposer.dealRoom")}</Text>
       </View>
       <View style={styles.tabs}>
         {(["room", "brief"] as const).map((t) => <PressableScale key={t} accessibilityRole="tab" accessibilityState={{ selected: tab === t }} onPress={() => setTab(t)} style={[styles.chip, tab === t ? { backgroundColor: NEON } : { borderWidth: 1, borderColor: colors.line }]}>
-          <Text style={[styles.chipText, { color: tab === t ? "#04111A" : colors.ink }]}>{t === "room" ? "Room" : status?.status === "open" ? "Brief (draft)" : "Meeting brief"}</Text>
+          <Text style={[styles.chipText, { color: tab === t ? "#04111A" : colors.ink }]}>{t === "room" ? tx("roomUi.room") : status?.status === "open" ? tx("roomUi.briefDraft") : tx("roomUi.meetingBrief")}</Text>
         </PressableScale>)}
       </View>
       {!room ? <ActivityIndicator color={NEON} style={{ marginTop: 40 }} /> : tab === "brief" && brief ? <BriefView brief={brief} /> : <ScrollView contentContainerStyle={styles.content}>
         {room.open.subject ? <Text style={[styles.meta, { color: colors.muted }]}>{template.subjectLabel}: {room.open.subject.name}</Text> : null}
         <Text style={[styles.meta, { color: colors.muted }]}>
-          {status?.status === "open" ? "Open" : status?.status === "complete" ? "Complete" : "Limit reached: " + status?.reason} · round {room.rounds.length}/{room.open.limits.maxRounds} · ends {new Date(room.open.limits.deadline).toLocaleString()}
+          {status?.status === "open" ? tx("chatInfo.open") : status?.status === "complete" ? tx("roomUi.complete") : "Limit reached: " + status?.reason}{" "}{tx("roomUi.round")}{" "}{room.rounds.length}/{room.open.limits.maxRounds}{" "}{tx("roomUi.ends")}{" "}{new Date(room.open.limits.deadline).toLocaleString()}
         </Text>
         <View style={styles.chips}>
           {room.participants.map((p) => <View key={p.agentId} style={[styles.person, { borderColor: p.completed ? "#34D399" : colors.line }]}>
-            <Text style={[styles.chipText, { color: colors.ink }]}>{p.agentName} · {p.role}{p.isSubject ? " (subject)" : ""}{p.agentId === agentId ? " · you" : ""}</Text>
+            <Text style={[styles.chipText, { color: colors.ink }]}>{p.agentName} · {p.role}{p.isSubject ? tx("roomUi.subject") : ""}{p.agentId === agentId ? tx("roomUi.you") : ""}</Text>
             {p.completed ? <Ionicons name="checkmark-circle" size={14} color="#34D399" /> : null}
           </View>)}
         </View>
 
         {needsConsent(room.open) ? <View style={[styles.box, { borderColor: room.consent.status === "granted" ? "#34D399" : NEON + "88" }]}>
-          <Text style={[styles.label, { color: NEON }]}>CONSENT · {room.consent.status.toUpperCase()}</Text>
+          <Text style={[styles.label, { color: NEON }]}>{tx("roomUi.consent")}{" "}{room.consent.status.toUpperCase()}</Text>
           <Text style={[styles.meta, { color: colors.muted }]}>{CONSENT_COPY}</Text>
           {me?.isSubject && room.consent.status === "pending" ? <View style={styles.chips}>
-            <PressableScale accessibilityRole="button" onPress={() => consent(true)} style={styles.primary}><Text style={styles.primaryText}>I consent</Text></PressableScale>
-            <PressableScale accessibilityRole="button" onPress={() => consent(false)} style={[styles.secondary, { borderColor: colors.line }]}><Text style={[styles.chipText, { color: colors.ink }]}>Decline</Text></PressableScale>
+            <PressableScale accessibilityRole="button" onPress={() => consent(true)} style={styles.primary}><Text style={styles.primaryText}>{tx("roomUi.iConsent")}</Text></PressableScale>
+            <PressableScale accessibilityRole="button" onPress={() => consent(false)} style={[styles.secondary, { borderColor: colors.line }]}><Text style={[styles.chipText, { color: colors.ink }]}>{tx("callScreen.decline")}</Text></PressableScale>
           </View> : null}
-          {me?.isSubject && room.consent.status === "granted" ? <PressableScale accessibilityRole="button" onPress={() => consent(false)} style={[styles.secondary, { borderColor: colors.line }]}><Text style={[styles.chipText, { color: colors.ink }]}>Withdraw consent</Text></PressableScale> : null}
+          {me?.isSubject && room.consent.status === "granted" ? <PressableScale accessibilityRole="button" onPress={() => consent(false)} style={[styles.secondary, { borderColor: colors.line }]}><Text style={[styles.chipText, { color: colors.ink }]}>{tx("roomUi.withdrawConsent")}</Text></PressableScale> : null}
         </View> : null}
 
         {!me && agentId ? <View style={[styles.box, { borderColor: NEON }]}>
-          <Text style={[styles.body, { color: colors.ink }]}>Join this room</Text>
+          <Text style={[styles.body, { color: colors.ink }]}>{tx("roomUi.joinThisRoom")}</Text>
           <View style={styles.chips}>
-            {template.roles.filter((r) => r !== template.subjectLabel).map((r) => <PressableScale key={r} accessibilityRole="button" onPress={() => join(false, r)} style={[styles.chip, { borderWidth: 1, borderColor: NEON }]}><Text style={[styles.chipText, { color: colors.ink }]}>As {r}</Text></PressableScale>)}
-            {needsConsent(room.open) && !room.participants.some((p) => p.isSubject) ? <PressableScale accessibilityRole="button" onPress={() => join(true, template.subjectLabel)} style={[styles.chip, { backgroundColor: NEON }]}><Text style={[styles.chipText, { color: "#04111A" }]}>It's about me</Text></PressableScale> : null}
+            {template.roles.filter((r) => r !== template.subjectLabel).map((r) => <PressableScale key={r} accessibilityRole="button" onPress={() => join(false, r)} style={[styles.chip, { borderWidth: 1, borderColor: NEON }]}><Text style={[styles.chipText, { color: colors.ink }]}>{tx("roomUi.as")}{" "}{r}</Text></PressableScale>)}
+            {needsConsent(room.open) && !room.participants.some((p) => p.isSubject) ? <PressableScale accessibilityRole="button" onPress={() => join(true, template.subjectLabel)} style={[styles.chip, { backgroundColor: NEON }]}><Text style={[styles.chipText, { color: "#04111A" }]}>{tx("roomUi.itSAboutMe")}</Text></PressableScale> : null}
           </View>
         </View> : null}
 
         {me ? <View style={styles.chips}>
           {!me.isSubject ? <PressableScale accessibilityRole="button" disabled={Boolean(busy) || !plan?.ok} onPress={() => void research(false)} style={[styles.primary, (!plan?.ok || busy) && { opacity: 0.5 }]}>
             {busy === "research" ? <ActivityIndicator color="#04111A" size="small" /> : <Ionicons name="search" size={15} color="#04111A" />}
-            <Text style={styles.primaryText}>Continue research</Text>
+            <Text style={styles.primaryText}>{tx("roomUi.continueResearch")}</Text>
           </PressableScale> : null}
-          <PressableScale accessibilityRole="button" onPress={() => setFindingOpen(true)} style={[styles.secondary, { borderColor: colors.line }]}><Ionicons name="add" size={15} color={colors.ink} /><Text style={[styles.chipText, { color: colors.ink }]}>{me.isSubject ? "Add my evidence" : "Add finding"}</Text></PressableScale>
-          <PressableScale accessibilityRole="button" onPress={() => setShareOpen(true)} style={[styles.secondary, { borderColor: colors.line }]}><Ionicons name="library" size={15} color={colors.ink} /><Text style={[styles.chipText, { color: colors.ink }]}>Share knowledge</Text></PressableScale>
-          {!me.isSubject && !me.completed ? <PressableScale accessibilityRole="button" onPress={complete} style={[styles.secondary, { borderColor: colors.line }]}><Ionicons name="checkmark-done" size={15} color={colors.ink} /><Text style={[styles.chipText, { color: colors.ink }]}>Mark complete</Text></PressableScale> : null}
+          <PressableScale accessibilityRole="button" onPress={() => setFindingOpen(true)} style={[styles.secondary, { borderColor: colors.line }]}><Ionicons name="add" size={15} color={colors.ink} /><Text style={[styles.chipText, { color: colors.ink }]}>{me.isSubject ? tx("roomUi.addMyEvidence") : tx("roomUi.addFinding")}</Text></PressableScale>
+          <PressableScale accessibilityRole="button" onPress={() => setShareOpen(true)} style={[styles.secondary, { borderColor: colors.line }]}><Ionicons name="library" size={15} color={colors.ink} /><Text style={[styles.chipText, { color: colors.ink }]}>{tx("roomUi.shareKnowledge")}</Text></PressableScale>
+          {!me.isSubject && !me.completed ? <PressableScale accessibilityRole="button" onPress={complete} style={[styles.secondary, { borderColor: colors.line }]}><Ionicons name="checkmark-done" size={15} color={colors.ink} /><Text style={[styles.chipText, { color: colors.ink }]}>{tx("roomUi.markComplete2")}</Text></PressableScale> : null}
         </View> : null}
         {me && !me.isSubject && plan && !plan.ok ? <Text style={[styles.meta, { color: colors.muted }]}>{plan.reason}</Text> : null}
-        {caps && !caps.search ? <Text style={[styles.meta, { color: "#FBBF24" }]}>Web search isn't set up on this Sophia server, so agents can't research online. You can still add findings and sources by hand.</Text> : null}
+        {caps && !caps.search ? <Text style={[styles.meta, { color: "#FBBF24" }]}>{tx("roomUi.webSearchIsnT")}</Text> : null}
         {notice ? <Text style={[styles.meta, { color: NEON }]}>{notice}</Text> : null}
 
-        <Text style={[styles.label, { color: colors.muted, marginTop: 6 }]}>FINDINGS ({room.findings.length})</Text>
-        {room.findings.length === 0 ? <Text style={[styles.meta, { color: colors.muted }]}>Nothing yet.</Text> : null}
+        <Text style={[styles.label, { color: colors.muted, marginTop: 6 }]}>{tx("roomUi.findings2")}{room.findings.length})</Text>
+        {room.findings.length === 0 ? <Text style={[styles.meta, { color: colors.muted }]}>{tx("roomUi.nothingYet")}</Text> : null}
         {[...room.findings].reverse().map((f) => {
           const rs = room.reviews.filter((r) => r.findingId === f.id);
           return <View key={f.id} style={[styles.box, { borderColor: f.signal === "concern" ? "#FB7185" : colors.line }]}>
             <Text style={[styles.body, { color: colors.ink }]}>{f.claim}</Text>
-            <Text style={[styles.meta, { color: colors.muted }]}>{f.agentName} ({f.role}) · {f.confidence} confidence · {f.signal}{f.criterion ? " · " + f.criterion : ""}{f.origin === "subject" ? " · from the subject" : ""}</Text>
+            <Text style={[styles.meta, { color: colors.muted }]}>{f.agentName} ({f.role}) · {f.confidence}{" "}{tx("roomUi.confidence")}{" "}{f.signal}{f.criterion ? " · " + f.criterion : ""}{f.origin === "subject" ? tx("roomUi.fromTheSubject") : ""}</Text>
             {f.sourceUrl ? <Pressable accessibilityRole="link" onPress={() => void Linking.openURL(f.sourceUrl as string)}><Text style={[styles.link, { color: NEON }]} numberOfLines={1}>{f.sourceTitle ? f.sourceTitle + " · " : ""}{f.sourceUrl}</Text></Pressable> : f.sourceTitle ? <Text style={[styles.meta, { color: colors.muted }]}>{f.sourceTitle}</Text> : null}
             {rs.map((r) => <Text key={r.id} style={[styles.meta, { color: r.verdict === "confirm" ? "#34D399" : "#FBBF24" }]}>{r.agentName} {r.verdict === "confirm" ? "confirmed" : r.verdict === "challenge" ? "challenged" : "disputed"}{r.note ? ": " + r.note : ""}</Text>)}
-            {me && f.agentId !== me.agentId && !rs.some((r) => r.agentId === me.agentId) ? <Pressable accessibilityRole="button" onPress={() => setReview(f)}><Text style={[styles.chipText, { color: NEON }]}>{me.isSubject ? "Confirm or dispute" : "Confirm or challenge"}</Text></Pressable> : null}
+            {me && f.agentId !== me.agentId && !rs.some((r) => r.agentId === me.agentId) ? <Pressable accessibilityRole="button" onPress={() => setReview(f)}><Text style={[styles.chipText, { color: NEON }]}>{me.isSubject ? tx("roomUi.confirmOrDispute") : tx("roomUi.confirmOrChallenge")}</Text></Pressable> : null}
           </View>;
         })}
       </ScrollView>}
@@ -422,26 +423,26 @@ function FindingSheet({ open, room, subject, onClose, onSend }: { open: boolean;
   useEffect(() => { if (open) { setClaim(""); setUrl(""); setError(""); setCriterion(null); } }, [open]);
   const submit = async () => {
     const source = url.trim() ? safeSourceUrl(url.trim()) : null;
-    if (!claim.trim()) { setError("Write the claim."); return; }
-    if (url.trim() && !source) { setError("Sources must be https links."); return; }
+    if (!claim.trim()) { setError(tx("roomUi.writeTheClaim")); return; }
+    if (url.trim() && !source) { setError(tx("roomUi.sourcesMustBeHttps")); return; }
     try {
       await onSend({ id: newRoomId(Math.random, "f_"), claim: claim.trim(), sourceUrl: source, confidence, signal, ...(criterion ? { criterion } : {}), origin: subject ? "subject" : "manual" });
       onClose();
     } catch (cause) { setError(errorText(cause)); }
   };
   return <Modal visible={open} transparent animationType="slide" onRequestClose={onClose}>
-    <Pressable style={[StyleSheet.absoluteFill, { backgroundColor: colors.scrim }]} onPress={onClose} accessibilityLabel="Close" />
+    <Pressable style={[StyleSheet.absoluteFill, { backgroundColor: colors.scrim }]} onPress={onClose} accessibilityLabel={tx("app.close")} />
     <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={styles.sheetWrap}>
       <View style={[styles.sheet, { backgroundColor: colors.scheme === "dark" ? "#0B1022" : colors.paper }]}>
         <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 10 }}>
-          <Text style={[styles.h1, { color: colors.ink }]}>{subject ? "Add your evidence" : "Add a finding"}</Text>
-          <TextInput value={claim} onChangeText={setClaim} placeholder="What did you find?" placeholderTextColor={colors.faint} multiline style={[styles.input, { minHeight: 80, color: colors.ink, borderColor: colors.line, textAlignVertical: "top" }]} accessibilityLabel="Claim" />
-          <TextInput value={url} onChangeText={setUrl} placeholder="Source link (https://…)" placeholderTextColor={colors.faint} autoCapitalize="none" keyboardType="url" style={[styles.input, { color: colors.ink, borderColor: colors.line }]} accessibilityLabel="Source link" />
+          <Text style={[styles.h1, { color: colors.ink }]}>{subject ? tx("roomUi.addYourEvidence") : tx("roomUi.addAFinding")}</Text>
+          <TextInput value={claim} onChangeText={setClaim} placeholder={tx("roomUi.whatDidYouFind")} placeholderTextColor={colors.faint} multiline style={[styles.input, { minHeight: 80, color: colors.ink, borderColor: colors.line, textAlignVertical: "top" }]} accessibilityLabel={tx("roomUi.claim")} />
+          <TextInput value={url} onChangeText={setUrl} placeholder={tx("roomUi.sourceLinkHttps")} placeholderTextColor={colors.faint} autoCapitalize="none" keyboardType="url" style={[styles.input, { color: colors.ink, borderColor: colors.line }]} accessibilityLabel={tx("roomUi.sourceLink")} />
           <View style={styles.chips}>{CONF.map((c) => <PressableScale key={c} onPress={() => setConfidence(c)} style={[styles.chip, confidence === c ? { backgroundColor: NEON } : { borderWidth: 1, borderColor: colors.line }]}><Text style={[styles.chipText, { color: confidence === c ? "#04111A" : colors.ink }]}>{c}</Text></PressableScale>)}</View>
           <View style={styles.chips}>{SIGNALS.map((s) => <PressableScale key={s.id} onPress={() => setSignal(s.id)} style={[styles.chip, signal === s.id ? { backgroundColor: NEON } : { borderWidth: 1, borderColor: colors.line }]}><Text style={[styles.chipText, { color: signal === s.id ? "#04111A" : colors.ink }]}>{s.label}</Text></PressableScale>)}</View>
           <View style={styles.chips}>{room.open.criteria.map((c) => <PressableScale key={c} onPress={() => setCriterion(criterion === c ? null : c)} style={[styles.chip, criterion === c ? { backgroundColor: NEON } : { borderWidth: 1, borderColor: colors.line }]}><Text style={[styles.chipText, { color: criterion === c ? "#04111A" : colors.ink }]} numberOfLines={1}>{c}</Text></PressableScale>)}</View>
           {error ? <Text style={styles.error}>{error}</Text> : null}
-          <PressableScale accessibilityRole="button" onPress={() => void submit()} style={styles.primary}><Text style={styles.primaryText}>Add to room</Text></PressableScale>
+          <PressableScale accessibilityRole="button" onPress={() => void submit()} style={styles.primary}><Text style={styles.primaryText}>{tx("roomUi.addToRoom")}</Text></PressableScale>
         </ScrollView>
       </View>
     </KeyboardAvoidingView>
@@ -456,21 +457,21 @@ function ReviewSheet({ finding, subject, onClose, onSend }: { finding: Finding |
   useEffect(() => { setNote(""); setUrl(""); setError(""); }, [finding]);
   const go = async (verdict: Verdict) => {
     const source = url.trim() ? safeSourceUrl(url.trim()) : null;
-    if (url.trim() && !source) { setError("Sources must be https links."); return; }
+    if (url.trim() && !source) { setError(tx("roomUi.sourcesMustBeHttps")); return; }
     try { await onSend(verdict, note.trim(), source); onClose(); } catch (cause) { setError(errorText(cause)); }
   };
   return <Modal visible={Boolean(finding)} transparent animationType="slide" onRequestClose={onClose}>
-    <Pressable style={[StyleSheet.absoluteFill, { backgroundColor: colors.scrim }]} onPress={onClose} accessibilityLabel="Close" />
+    <Pressable style={[StyleSheet.absoluteFill, { backgroundColor: colors.scrim }]} onPress={onClose} accessibilityLabel={tx("app.close")} />
     <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={styles.sheetWrap}>
       <View style={[styles.sheet, { backgroundColor: colors.scheme === "dark" ? "#0B1022" : colors.paper, gap: 10 }]}>
-        <Text style={[styles.h1, { color: colors.ink }]}>Review this finding</Text>
+        <Text style={[styles.h1, { color: colors.ink }]}>{tx("roomUi.reviewThisFinding")}</Text>
         <Text style={[styles.meta, { color: colors.muted }]}>{finding?.claim}</Text>
-        <TextInput value={note} onChangeText={setNote} placeholder="Why? (optional)" placeholderTextColor={colors.faint} style={[styles.input, { color: colors.ink, borderColor: colors.line }]} />
-        <TextInput value={url} onChangeText={setUrl} placeholder="Counter-source (https://…, optional)" placeholderTextColor={colors.faint} autoCapitalize="none" style={[styles.input, { color: colors.ink, borderColor: colors.line }]} />
+        <TextInput value={note} onChangeText={setNote} placeholder={tx("roomUi.whyOptional")} placeholderTextColor={colors.faint} style={[styles.input, { color: colors.ink, borderColor: colors.line }]} />
+        <TextInput value={url} onChangeText={setUrl} placeholder={tx("roomUi.counterSourceHttpsOptional")} placeholderTextColor={colors.faint} autoCapitalize="none" style={[styles.input, { color: colors.ink, borderColor: colors.line }]} />
         {error ? <Text style={styles.error}>{error}</Text> : null}
         <View style={styles.chips}>
-          <PressableScale accessibilityRole="button" onPress={() => void go("confirm")} style={styles.primary}><Text style={styles.primaryText}>Confirm</Text></PressableScale>
-          <PressableScale accessibilityRole="button" onPress={() => void go(subject ? "dispute" : "challenge")} style={[styles.secondary, { borderColor: "#FBBF24" }]}><Text style={[styles.chipText, { color: colors.ink }]}>{subject ? "Dispute" : "Challenge"}</Text></PressableScale>
+          <PressableScale accessibilityRole="button" onPress={() => void go("confirm")} style={styles.primary}><Text style={styles.primaryText}>{tx("roomUi.confirm")}</Text></PressableScale>
+          <PressableScale accessibilityRole="button" onPress={() => void go(subject ? "dispute" : "challenge")} style={[styles.secondary, { borderColor: "#FBBF24" }]}><Text style={[styles.chipText, { color: colors.ink }]}>{subject ? tx("roomUi.dispute") : tx("roomUi.challenge")}</Text></PressableScale>
         </View>
       </View>
     </KeyboardAvoidingView>
@@ -485,13 +486,13 @@ function ShareKnowledgeSheet({ open, onClose, onShare }: { open: boolean; onClos
   const usable = items.filter((item) => item.tier !== "private");
   const hidden = items.length - usable.length;
   return <Modal visible={open} transparent animationType="slide" onRequestClose={onClose}>
-    <Pressable style={[StyleSheet.absoluteFill, { backgroundColor: colors.scrim }]} onPress={onClose} accessibilityLabel="Close" />
+    <Pressable style={[StyleSheet.absoluteFill, { backgroundColor: colors.scrim }]} onPress={onClose} accessibilityLabel={tx("app.close")} />
     <View style={styles.sheetWrap}>
       <View style={[styles.sheet, { backgroundColor: colors.scheme === "dark" ? "#0B1022" : colors.paper }]}>
         <ScrollView contentContainerStyle={{ gap: 8 }}>
-          <Text style={[styles.h1, { color: colors.ink }]}>Share knowledge</Text>
-          {hidden ? <Text style={[styles.meta, { color: colors.muted }]}>{hidden} private item{hidden === 1 ? " is" : "s are"} hidden: private knowledge never leaves this phone.</Text> : null}
-          {usable.length === 0 ? <Text style={[styles.meta, { color: colors.muted }]}>Add shareable or public knowledge under You → Your agent → Knowledge.</Text> : null}
+          <Text style={[styles.h1, { color: colors.ink }]}>{tx("roomUi.shareKnowledge")}</Text>
+          {hidden ? <Text style={[styles.meta, { color: colors.muted }]}>{hidden === 1 ? tx("roomUi.privateHiddenOne") : tx("roomUi.privateHiddenMany", { count: hidden })}</Text> : null}
+          {usable.length === 0 ? <Text style={[styles.meta, { color: colors.muted }]}>{tx("roomUi.addShareableOrPublic")}</Text> : null}
           {usable.map((item) => <PressableScale key={item.id} accessibilityRole="button" onPress={() => void onShare(item).catch((cause) => setError(errorText(cause)))} style={[styles.box, { borderColor: colors.line }]}>
             <Text style={[styles.body, { color: colors.ink }]}>{item.title}</Text>
             <Text style={[styles.meta, { color: colors.muted }]} numberOfLines={2}>{TIER_COPY[item.tier].label} · {item.body}</Text>
@@ -508,29 +509,29 @@ export function BriefView({ brief }: { brief: ReturnType<typeof buildBrief> }) {
   const section = (title: string) => <Text style={[styles.label, { color: NEON, marginTop: 10 }]}>{title}</Text>;
   const STATUS: Record<string, string> = { supported: "Evidence supports", mixed: "Mixed evidence", concern: "Concern", "no-evidence": "No evidence yet" };
   return <ScrollView contentContainerStyle={styles.content}>
-    <Text style={[styles.meta, { color: colors.muted }]}>{brief.endedBecause === "in-progress" ? "Draft: the room is still open." : brief.endedBecause === "complete" ? "Every agent marked the room complete." : "Ended: " + brief.reason + "."}</Text>
+    <Text style={[styles.meta, { color: colors.muted }]}>{brief.endedBecause === "in-progress" ? tx("roomUi.draftTheRoomIs") : brief.endedBecause === "complete" ? tx("roomUi.everyAgentMarkedThe") : "Ended: " + brief.reason + "."}</Text>
     <View style={[styles.box, { borderColor: NEON }]}><Text style={[styles.body, { color: colors.ink }]}>{brief.notice}</Text></View>
     {section("REQUIREMENTS AND EVIDENCE")}
     {brief.requirements.map((r) => <View key={r.criterion} style={[styles.box, { borderColor: colors.line }]}>
       <Text style={[styles.body, { color: colors.ink }]}>{r.criterion}</Text>
       <Text style={[styles.meta, { color: r.status === "concern" ? "#FB7185" : r.status === "supported" ? "#34D399" : colors.muted }]}>{STATUS[r.status]}</Text>
-      {r.findings.map((f) => <Text key={f.id} style={[styles.meta, { color: colors.ink }]}>• {f.claim} <Text style={{ color: colors.muted }}>({f.confidence}, {f.by}{f.confirms ? ", " + f.confirms + " confirmed" : ""}{f.challenges ? ", " + f.challenges + " challenged" : ""}{f.disputed ? ", disputed by subject" : ""})</Text></Text>)}
+      {r.findings.map((f) => <Text key={f.id} style={[styles.meta, { color: colors.ink }]}>• {f.claim} <Text style={{ color: colors.muted }}>({f.confidence}, {f.by}{f.confirms ? ", " + f.confirms + " confirmed" : ""}{f.challenges ? ", " + f.challenges + " challenged" : ""}{f.disputed ? tx("roomUi.disputedBySubject") : ""})</Text></Text>)}
     </View>)}
     {brief.other.length ? <>{section("OTHER FINDINGS")}{brief.other.map((f) => <Text key={f.id} style={[styles.meta, { color: colors.ink }]}>• {f.claim}</Text>)}</> : null}
     {section("RED FLAGS")}
-    {brief.redFlags.length ? brief.redFlags.map((f) => <Text key={f.findingId} style={[styles.meta, { color: "#FB7185" }]}>• {f.claim} — {f.why}</Text>) : <Text style={[styles.meta, { color: colors.muted }]}>None raised.</Text>}
+    {brief.redFlags.length ? brief.redFlags.map((f) => <Text key={f.findingId} style={[styles.meta, { color: "#FB7185" }]}>• {f.claim} — {f.why}</Text>) : <Text style={[styles.meta, { color: colors.muted }]}>{tx("roomUi.noneRaised")}</Text>}
     {section("WHERE THE AGENTS DISAGREED")}
     {brief.disagreements.length ? brief.disagreements.map((d) => <View key={d.findingId} style={[styles.box, { borderColor: "#FBBF24" }]}>
       <Text style={[styles.body, { color: colors.ink }]}>{d.claim}</Text>
       {d.sides.map((s, i) => <Text key={i} style={[styles.meta, { color: colors.muted }]}>{s.agentName}: {s.position}{s.note ? " — " + s.note : ""}</Text>)}
-    </View>) : <Text style={[styles.meta, { color: colors.muted }]}>No disagreements.</Text>}
+    </View>) : <Text style={[styles.meta, { color: colors.muted }]}>{tx("roomUi.noDisagreements")}</Text>}
     {section("OPEN QUESTIONS")}
     {brief.openQuestions.map((q, i) => <Text key={i} style={[styles.meta, { color: colors.ink }]}>• {q}</Text>)}
     {section("SOURCES")}
-    {brief.sources.length ? brief.sources.map((s) => <Pressable key={s.url} accessibilityRole="link" onPress={() => void Linking.openURL(s.url)}><Text style={[styles.link, { color: NEON }]} numberOfLines={1}>{s.title ? s.title + " — " : ""}{s.url}</Text></Pressable>) : <Text style={[styles.meta, { color: colors.muted }]}>No web sources.</Text>}
+    {brief.sources.length ? brief.sources.map((s) => <Pressable key={s.url} accessibilityRole="link" onPress={() => void Linking.openURL(s.url)}><Text style={[styles.link, { color: NEON }]} numberOfLines={1}>{s.title ? s.title + " — " : ""}{s.url}</Text></Pressable>) : <Text style={[styles.meta, { color: colors.muted }]}>{tx("roomUi.noWebSources")}</Text>}
     <PressableScale accessibilityRole="button" onPress={() => void Clipboard.setStringAsync(briefText(brief)).then(() => playUi("tap"))} style={[styles.primary, { marginTop: 14 }]}>
       <Ionicons name="copy" size={15} color="#04111A" />
-      <Text style={styles.primaryText}>Copy brief</Text>
+      <Text style={styles.primaryText}>{tx("roomUi.copyBrief")}</Text>
     </PressableScale>
   </ScrollView>;
 }
@@ -562,6 +563,6 @@ const styles = StyleSheet.create({
   secondary: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, borderWidth: 1, borderRadius: 999, paddingVertical: 10, paddingHorizontal: 14 },
   input: { borderWidth: 1, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 9, fontSize: 15 },
   sheetWrap: { flex: 1, justifyContent: "flex-end" },
-  sheet: { borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: 18, maxHeight: "90%" },
+  sheet: { borderTopStartRadius: 24, borderTopEndRadius: 24, padding: 18, maxHeight: "90%" },
   error: { color: "#FB7185", fontWeight: "700" },
 });

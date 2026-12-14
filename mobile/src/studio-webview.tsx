@@ -6,6 +6,7 @@ import { createStudioBridge, studioReplyScript, type StudioLog } from "./studio-
 import { askStudioPermission, nativeStudioCapabilities } from "./studio-bridge-native";
 import { buildStudioHtml, isStudioNavigationAllowed, studioOrigin } from "./studio-html";
 import type { StudioFs, StudioPermissions } from "./studio-store";
+import { t } from "./i18n";
 
 // react-native-webview's class typings do not match this React version (App.tsx does the same).
 const NativeWebView: any = WebView;
@@ -109,7 +110,7 @@ export function StudioRunner({ appId, name, version, files, data, reloadKey, onL
       style={[styles.web, transparent && styles.clear]}
     />
     {loading ? <View pointerEvents="none" style={styles.loading}><ActivityIndicator color="#67E8F9" /></View> : null}
-    {crashed > 3 ? <View style={styles.loading}><Text style={styles.crash}>This app keeps crashing. Ask Sophia to fix it or restore an older version.</Text></View> : null}
+    {crashed > 3 ? <View style={styles.loading}><Text style={styles.crash}>{t("studioWebview.thisAppKeepsCrashing")}</Text></View> : null}
   </View>;
 }
 

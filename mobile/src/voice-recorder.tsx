@@ -10,6 +10,7 @@ import type { NativeMediaAsset } from "./prepare-chat-media";
 import { withAlpha } from "./color";
 import { useColors, useThemedStyles, type Palette } from "./theme";
 import { compactWave, formatDuration, meteringToLevel, nextVoicePhase, voiceCancelArmed, voiceLockArmed, type VoiceEvent, type VoicePhase } from "./voice-gesture";
+import { t } from "./i18n";
 
 export type RecordedVoiceNote = {
   asset: NativeMediaAsset;
@@ -192,10 +193,10 @@ export function NativeVoiceRecorder({ disabled, onRecorded, onError, onRecording
   if (locked) {
     return (
       <View style={styles.controls}>
-        <Pressable accessibilityRole="button" accessibilityLabel="Discard the locked recording" onPress={() => void finish(true)} style={styles.button}>
+        <Pressable accessibilityRole="button" accessibilityLabel={t("voiceRecorder.discardTheLockedRecording")} onPress={() => void finish(true)} style={styles.button}>
           <Ionicons name="trash-outline" size={18} color={colors.muted} />
         </Pressable>
-        <Pressable accessibilityRole="button" accessibilityLabel="Send the locked voice note" onPress={() => void finish(false)} style={[styles.button, styles.recording]}>
+        <Pressable accessibilityRole="button" accessibilityLabel={t("voiceRecorder.sendTheLockedVoice")} onPress={() => void finish(false)} style={[styles.button, styles.recording]}>
           <Ionicons name="send" size={18} color={colors.mineInk} />
         </Pressable>
       </View>
@@ -206,7 +207,7 @@ export function NativeVoiceRecorder({ disabled, onRecorded, onError, onRecording
     <GestureDetector gesture={gesture}>
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={holding ? "Release to send the voice note. Slide to cancel or slide up to lock." : "Hold to record a voice note"}
+        accessibilityLabel={holding ? t("voiceRecorder.releaseToSendThe") : t("voiceRecorder.holdToRecordA")}
         disabled={disabled}
         style={[styles.button, holding && styles.recording, disabled && styles.disabled]}
       >
@@ -219,14 +220,14 @@ export function NativeVoiceRecorder({ disabled, onRecorded, onError, onRecording
 export function VoiceRecordingBar({ preview }: { preview: { duration: number; levels: number[]; cancelArmed: boolean; locked?: boolean } }) {
   const styles = useThemedStyles(makeStyles);
   return (
-    <View style={[styles.bar, preview.cancelArmed && styles.barCancel]} accessibilityLabel="Recording voice note">
+    <View style={[styles.bar, preview.cancelArmed && styles.barCancel]} accessibilityLabel={t("voiceRecorder.recordingVoiceNote")}>
       <View style={styles.wave}>
         {preview.levels.slice(-24).map((level, index) => (
           <View key={`${index}-${level}`} style={[styles.barLine, { height: 6 + level * 22 }]} />
         ))}
       </View>
       <Text style={styles.time}>{formatDuration(preview.duration)}</Text>
-      <Text style={styles.cancel}>{preview.locked ? "Locked · tap send" : preview.cancelArmed ? "Release to cancel" : "Slide to cancel · slide up to lock"}</Text>
+      <Text style={styles.cancel}>{preview.locked ? t("voiceRecorder.lockedTapSend") : preview.cancelArmed ? t("voiceRecorder.releaseToCancel") : t("voiceRecorder.slideToCancelSlide")}</Text>
     </View>
   );
 }

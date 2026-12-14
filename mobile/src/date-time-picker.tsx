@@ -6,6 +6,7 @@ import {
   type Hm, type Ymd,
 } from "./date-time-model";
 import { useColors } from "./theme";
+import { t, dirIcon } from "./i18n";
 
 /**
  * A small pure-JS date and time picker (no native module, so no rebuild risk).
@@ -48,7 +49,7 @@ export function TimeField({ value, onChange, label = "Time", placeholder = "Pick
 function Sheet({ open, onClose, children }: { open: boolean; onClose: () => void; children: React.ReactNode }) {
   const colors = useColors();
   return <Modal visible={open} transparent animationType="fade" onRequestClose={onClose} statusBarTranslucent>
-    <Pressable accessibilityLabel="Close" style={[StyleSheet.absoluteFill, { backgroundColor: colors.scrim }]} onPress={onClose} />
+    <Pressable accessibilityLabel={t("app.close")} style={[StyleSheet.absoluteFill, { backgroundColor: colors.scrim }]} onPress={onClose} />
     <View style={styles.center} pointerEvents="box-none">
       <View style={[styles.sheet, { backgroundColor: colors.scheme === "dark" ? "#0B1022" : colors.paper, borderColor: colors.line }]}>{children}</View>
     </View>
@@ -58,10 +59,10 @@ function Sheet({ open, onClose, children }: { open: boolean; onClose: () => void
 function Footer({ onClear, onCancel, onDone }: { onClear?: () => void; onCancel: () => void; onDone: () => void }) {
   const colors = useColors();
   return <View style={styles.footer}>
-    {onClear ? <Pressable accessibilityRole="button" onPress={onClear} style={styles.footerButton}><Text style={[styles.footerText, { color: colors.muted }]}>Clear</Text></Pressable> : <View />}
+    {onClear ? <Pressable accessibilityRole="button" onPress={onClear} style={styles.footerButton}><Text style={[styles.footerText, { color: colors.muted }]}>{t("dateTimePicker.clear")}</Text></Pressable> : <View />}
     <View style={styles.footerRight}>
-      <Pressable accessibilityRole="button" onPress={onCancel} style={styles.footerButton}><Text style={[styles.footerText, { color: colors.muted }]}>Cancel</Text></Pressable>
-      <Pressable accessibilityRole="button" onPress={onDone} style={[styles.footerButton, styles.done, { backgroundColor: colors.purple }]}><Text style={[styles.footerText, { color: "#FFFFFF" }]}>Done</Text></Pressable>
+      <Pressable accessibilityRole="button" onPress={onCancel} style={styles.footerButton}><Text style={[styles.footerText, { color: colors.muted }]}>{t("app.cancel")}</Text></Pressable>
+      <Pressable accessibilityRole="button" onPress={onDone} style={[styles.footerButton, styles.done, { backgroundColor: colors.purple }]}><Text style={[styles.footerText, { color: "#FFFFFF" }]}>{t("dateTimePicker.done")}</Text></Pressable>
     </View>
   </View>;
 }
@@ -85,12 +86,12 @@ export function DatePickerSheet({ open, value, allowPast, clearable, onClose, on
   const canGoBack = allowPast || compareYmd({ ...addMonths(view.year, view.month, -1), day: 31 }, today) >= 0;
   return <Sheet open={open} onClose={onClose}>
     <View style={styles.monthRow}>
-      <Pressable accessibilityRole="button" accessibilityLabel="Previous month" disabled={!canGoBack} onPress={() => setView(addMonths(view.year, view.month, -1))} style={[styles.navButton, !canGoBack && { opacity: 0.3 }]}>
-        <Ionicons name="chevron-back" size={20} color={colors.ink} />
+      <Pressable accessibilityRole="button" accessibilityLabel={t("dateTimePicker.previousMonth")} disabled={!canGoBack} onPress={() => setView(addMonths(view.year, view.month, -1))} style={[styles.navButton, !canGoBack && { opacity: 0.3 }]}>
+        <Ionicons name={dirIcon("chevron-back")} size={20} color={colors.ink} />
       </Pressable>
       <Text style={[styles.monthTitle, { color: colors.ink }]}>{monthName} {view.year}</Text>
-      <Pressable accessibilityRole="button" accessibilityLabel="Next month" onPress={() => setView(addMonths(view.year, view.month, 1))} style={styles.navButton}>
-        <Ionicons name="chevron-forward" size={20} color={colors.ink} />
+      <Pressable accessibilityRole="button" accessibilityLabel={t("dateTimePicker.nextMonth")} onPress={() => setView(addMonths(view.year, view.month, 1))} style={styles.navButton}>
+        <Ionicons name={dirIcon("chevron-forward")} size={20} color={colors.ink} />
       </Pressable>
     </View>
     <View style={styles.grid}>
@@ -109,7 +110,7 @@ export function DatePickerSheet({ open, value, allowPast, clearable, onClose, on
         </Pressable>;
       })}
     </View>
-    <Text style={[styles.summary, { color: colors.muted }]}>{selected ? describeYmd(selected) : "No date picked"}</Text>
+    <Text style={[styles.summary, { color: colors.muted }]}>{selected ? describeYmd(selected) : t("dateTimePicker.noDatePicked")}</Text>
     <Footer onClear={clearable ? () => onPick("") : undefined} onCancel={onClose} onDone={() => (selected ? onPick(formatYmd(selected)) : onClose())} />
   </Sheet>;
 }

@@ -106,6 +106,7 @@ const appStateSchema = z.object({
   voiceMuted: z.boolean().nullish(),
   avatarAutomatic: z.boolean().nullish(),
   locale: z.string().max(20).nullish(),
+  language: z.enum(["en", "ar"]).nullish(),
   localTime: z.string().max(40).nullish(),
   lastMediaId: z.string().uuid().nullish(),
   timeZone: z.string().max(60).nullish(),

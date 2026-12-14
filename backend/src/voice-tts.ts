@@ -224,7 +224,7 @@ const EMOTION_STYLE: Record<string, SpeechStyle> = {
   friendly: "warm",
 };
 
-const EMPATHY = /\b(sorry|that's (hard|tough|rough)|i understand|i hear you|must be|it's okay|take care|loss|grief|stress(ed|ful)?|anxious|worried|hurt|sad|lonely|tired|overwhelm\w*)\b|آسف|أنا آسف|معك|الله يصبرك|حزين|صعب|سلامتك/i;
+const EMPATHY = /\b(sorry|that's (hard|tough|rough)|i understand|i hear you|must be|it's okay|take care|loss|grief|stress(ed|ful)?|anxious|worried|hurt|sad|lonely|tired|overwhelm\w*)\b|آسف|أنا آسف|معك|قلبي معك|حزين|صعب|سلامتك/i;
 const EXCITED = /\b(congrat\w*|amazing|awesome|incredible|fantastic|huge|you did it|let's go|woo+|wow|yay)\b|مبروك|رائع|ممتاز|واو|يا سلام/i;
 const CHEERFUL = /\b(great|glad|happy|love|fun|nice|perfect|good news|of course|sure thing|haha|lol)\b|تمام|حلو|أكيد|يسعدني|بكل سرور|هه+/i;
 const CALM = /\b(step|first|then|next|here's how|note that|make sure|remember)\b|أولا|ثم|بعدين|خطوة/i;

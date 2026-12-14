@@ -18,6 +18,7 @@ import { avoidKeyboard, clampFrame, defaultFrame, dockSide, type WindowBounds, t
 import { NativeThread } from "./native-thread";
 import { chatLabel } from "./sophia-client-tools";
 import { useColors, type Palette } from "./theme";
+import { t } from "./i18n";
 
 export type MiniWindowState = "open" | "minimised";
 
@@ -93,7 +94,7 @@ export function MiniChatWindow({
             <Ionicons name="chatbubble-ellipses" size={16} color={colors.purple} />
             <Text numberOfLines={1} style={styles.pillText}>{name}</Text>
           </Pressable>
-          <Pressable accessibilityRole="button" accessibilityLabel="Close the chat window" hitSlop={8} onPress={() => { tap(); onClose(); }} style={styles.pillClose}>
+          <Pressable accessibilityRole="button" accessibilityLabel={t("miniChatWindow.closeTheChatWindow")} hitSlop={8} onPress={() => { tap(); onClose(); }} style={styles.pillClose}>
             <Ionicons name="close" size={14} color={colors.muted} />
           </Pressable>
         </Animated.View>
@@ -118,10 +119,10 @@ export function MiniChatWindow({
             <View style={styles.grip} />
             <Ionicons name="lock-closed" size={12} color={colors.green} />
             <Text numberOfLines={1} style={styles.title}>{name}</Text>
-            <Pressable accessibilityRole="button" accessibilityLabel="Minimise the chat window" hitSlop={8} onPress={() => { tap(); onMinimise(); }} style={({ pressed }) => [styles.titleButton, pressed && styles.pressed]}>
+            <Pressable accessibilityRole="button" accessibilityLabel={t("miniChatWindow.minimiseTheChatWindow")} hitSlop={8} onPress={() => { tap(); onMinimise(); }} style={({ pressed }) => [styles.titleButton, pressed && styles.pressed]}>
               <Ionicons name="remove" size={18} color={colors.ink} />
             </Pressable>
-            <Pressable accessibilityRole="button" accessibilityLabel="Close the chat window" hitSlop={8} onPress={() => { tap(); onClose(); }} style={({ pressed }) => [styles.titleButton, pressed && styles.pressed]}>
+            <Pressable accessibilityRole="button" accessibilityLabel={t("miniChatWindow.closeTheChatWindow")} hitSlop={8} onPress={() => { tap(); onClose(); }} style={({ pressed }) => [styles.titleButton, pressed && styles.pressed]}>
               <Ionicons name="close" size={18} color={colors.ink} />
             </Pressable>
           </View>
@@ -131,7 +132,7 @@ export function MiniChatWindow({
           <NativeThread conversation={conversation} cookie={cookie} embedded />
         </View>
         <GestureDetector gesture={resize}>
-          <View style={styles.resize} accessibilityLabel="Resize the chat window" accessible>
+          <View style={styles.resize} accessibilityLabel={t("miniChatWindow.resizeTheChatWindow")} accessible>
             <Ionicons name="resize" size={14} color={colors.muted} style={styles.resizeIcon} />
           </View>
         </GestureDetector>

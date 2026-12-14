@@ -5,6 +5,7 @@ import Animated, { Easing, interpolate, useAnimatedStyle, useSharedValue, withTi
 import { scheduleOnRN } from "react-native-worklets";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { MOTION } from "./motion";
+import { t } from "./i18n";
 
 export type DiveOrigin = { x: number; y: number; width: number; height: number };
 
@@ -38,10 +39,10 @@ export class ChatErrorBoundary extends React.Component<{ onClose: () => void; ch
     return (
       <View style={styles.failed}>
         <Ionicons name="alert-circle-outline" size={28} color="#C4B0F0" />
-        <Text style={styles.failedTitle}>This conversation couldn’t open</Text>
-        <Text style={styles.failedCopy}>Your messages are safe. Go back and try again.</Text>
+        <Text style={styles.failedTitle}>{t("chatDive.thisConversationCouldnT")}</Text>
+        <Text style={styles.failedCopy}>{t("chatDive.yourMessagesAreSafe")}</Text>
         <Pressable accessibilityRole="button" onPress={this.props.onClose} style={styles.failedButton}>
-          <Text style={styles.failedButtonText}>Back to chats</Text>
+          <Text style={styles.failedButtonText}>{t("chatDive.backToChats")}</Text>
         </Pressable>
       </View>
     );

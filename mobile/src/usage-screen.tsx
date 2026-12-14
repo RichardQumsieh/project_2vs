@@ -4,9 +4,10 @@ import { ActivityIndicator, Pressable, RefreshControl, ScrollView, StyleSheet, T
 import { api } from "./api";
 import { useColors, type Palette } from "./theme";
 import { chartBars, compactNumber, featureBars, formatDataSize, shortDay, type MyUsage, type RankedUser, type UsageSummary, type UsageTotals } from "./usage-format";
+import { t, dirIcon } from "./i18n";
 
 type Range = "today" | "week" | "month";
-const RANGES: { id: Range; label: string }[] = [{ id: "today", label: "Today" }, { id: "week", label: "7 days" }, { id: "month", label: "30 days" }];
+const RANGES: { id: Range; label: string }[] = [{ id: "today", label: t("usageScreen.today") }, { id: "week", label: t("usageScreen.7Days") }, { id: "month", label: t("usageScreen.30Days") }];
 
 /**
  * You → Usage: how much you consume (AI tokens by feature, searches, uploads, messages sent).
@@ -26,14 +27,14 @@ export function UsageScreen({ cookie }: { cookie: string }) {
     try {
       setMine(await api.usageMe(cookie));
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Couldn't load your usage.");
+      setError(cause instanceof Error ? cause.message : t("usageScreen.couldnTLoadYour"));
     }
   }, [cookie]);
   const loadAll = useCallback(async () => {
     try {
       setUsers((await api.adminUsage(cookie)).users);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Couldn't load everyone's usage.");
+      setError(cause instanceof Error ? cause.message : t("usageScreen.couldnTLoadEveryone"));
     }
   }, [cookie]);
 
@@ -46,7 +47,7 @@ export function UsageScreen({ cookie }: { cookie: string }) {
     setRefreshing(false);
   }
   async function openUser(userId: string) {
-    try { setDetail(await api.adminUserUsage(userId, cookie)); } catch (cause) { setError(cause instanceof Error ? cause.message : "Couldn't load that user."); }
+    try { setDetail(await api.adminUserUsage(userId, cookie)); } catch (cause) { setError(cause instanceof Error ? cause.message : t("usageScreen.couldnTLoadThat")); }
   }
 
   const s = styles(colors);
@@ -55,32 +56,32 @@ export function UsageScreen({ cookie }: { cookie: string }) {
     {error ? <View style={s.notice}><Ionicons name="alert-circle-outline" size={16} color={colors.red} /><Text style={[s.meta, { color: colors.red, flex: 1 }]}>{error}</Text></View> : null}
     {mine?.admin ? <View style={s.segment}>
       {(["me", "all"] as const).map((id) => <Pressable key={id} accessibilityRole="button" accessibilityState={{ selected: tab === id }} onPress={() => { setTab(id); setDetail(null); }} style={[s.segmentItem, tab === id && s.segmentOn]}>
-        <Text style={[s.segmentText, tab === id && s.segmentTextOn]}>{id === "me" ? "Me" : "All users"}</Text>
+        <Text style={[s.segmentText, tab === id && s.segmentTextOn]}>{id === "me" ? t("usageScreen.me") : t("usageScreen.allUsers")}</Text>
       </Pressable>)}
     </View> : null}
     {tab === "me" && mine ? <UsageReport summary={mine} colors={colors} /> : null}
     {tab === "all" && detail ? <>
-      <Pressable accessibilityRole="button" onPress={() => setDetail(null)} style={s.back}><Ionicons name="chevron-back" size={18} color={colors.purple} /><Text style={[s.meta, { color: colors.purple }]}>All users</Text></Pressable>
+      <Pressable accessibilityRole="button" onPress={() => setDetail(null)} style={s.back}><Ionicons name={dirIcon("chevron-back")} size={18} color={colors.purple} /><Text style={[s.meta, { color: colors.purple }]}>{t("usageScreen.allUsers")}</Text></Pressable>
       <Text style={s.h1}>@{detail.username ?? detail.userId.slice(0, 8)}</Text>
       <Text style={s.meta} selectable>{detail.userId}</Text>
       <UsageReport summary={detail} colors={colors} />
     </> : null}
-    {tab === "all" && !detail ? (users === null ? <ActivityIndicator color={colors.purple} /> : users.length === 0 ? <Text style={s.meta}>No usage recorded in the last 30 days.</Text> : <View style={s.card}>
-      <Text style={s.cardTitle}>Last 30 days · heaviest first</Text>
+    {tab === "all" && !detail ? (users === null ? <ActivityIndicator color={colors.purple} /> : users.length === 0 ? <Text style={s.meta}>{t("usageScreen.noUsageRecordedIn")}</Text> : <View style={s.card}>
+      <Text style={s.cardTitle}>{t("usageScreen.last30DaysHeaviest")}</Text>
       {users.map((user, index) => <Pressable key={user.userId} accessibilityRole="button" accessibilityLabel={"Usage for " + (user.username ?? user.userId)} onPress={() => void openUser(user.userId)} style={[s.userRow, index > 0 && s.divider]}>
         <Text style={s.rank}>{index + 1}</Text>
         <View style={{ flex: 1 }}>
           <Text style={s.rowTitle}>@{user.username ?? user.userId.slice(0, 8)}</Text>
-          <Text style={s.meta}>{compactNumber(user.month.tokens)} tokens · {compactNumber(user.month.aiCalls)} AI · {compactNumber(user.month.messages)} msgs · {formatDataSize(user.month.uploadBytes)}</Text>
+          <Text style={s.meta}>{compactNumber(user.month.tokens)}{" "}{t("usageScreen.tokens")}{" "}{compactNumber(user.month.aiCalls)}{" "}{t("usageScreen.ai")}{" "}{compactNumber(user.month.messages)}{" "}{t("usageScreen.msgs")}{" "}{formatDataSize(user.month.uploadBytes)}</Text>
         </View>
         <View style={{ alignItems: "flex-end" }}>
           <Text style={s.rowTitle}>{compactNumber(user.today.tokens)}</Text>
           <Text style={s.meta}>today</Text>
         </View>
-        <Ionicons name="chevron-forward" size={16} color={colors.faint} />
+        <Ionicons name={dirIcon("chevron-forward")} size={16} color={colors.faint} />
       </Pressable>)}
     </View>) : null}
-    <Text style={[s.meta, { textAlign: "center" }]}>Informational only, no billing. Counts are metadata: your messages stay end-to-end encrypted. Days are UTC.</Text>
+    <Text style={[s.meta, { textAlign: "center" }]}>{t("usageScreen.informationalOnlyNoBilling")}</Text>
   </ScrollView>;
 }
 
@@ -91,12 +92,12 @@ function UsageReport({ summary, colors }: { summary: UsageSummary; colors: Palet
   const chart = chartBars(summary.daily);
   const bars = featureBars(summary.features);
   const stats: { icon: keyof typeof Ionicons.glyphMap; label: string; value: string; color: string }[] = [
-    { icon: "sparkles", label: "AI tokens", value: compactNumber(totals.tokens), color: colors.purple },
-    { icon: "flash", label: "AI calls", value: compactNumber(totals.aiCalls + totals.mediaGenerations), color: colors.amber },
-    { icon: "chatbubble", label: "Messages", value: compactNumber(totals.messages), color: colors.green },
-    { icon: "search", label: "Searches", value: compactNumber(totals.searches), color: colors.purpleDark },
-    { icon: "cloud-upload", label: "Uploads", value: formatDataSize(totals.uploadBytes), color: colors.red },
-    { icon: "document", label: "Files", value: compactNumber(totals.uploads), color: colors.muted },
+    { icon: "sparkles", label: t("usageScreen.aiTokens"), value: compactNumber(totals.tokens), color: colors.purple },
+    { icon: "flash", label: t("usageScreen.aiCalls"), value: compactNumber(totals.aiCalls + totals.mediaGenerations), color: colors.amber },
+    { icon: "chatbubble", label: t("chatInfo.messages"), value: compactNumber(totals.messages), color: colors.green },
+    { icon: "search", label: t("usageScreen.searches"), value: compactNumber(totals.searches), color: colors.purpleDark },
+    { icon: "cloud-upload", label: t("usageScreen.uploads"), value: formatDataSize(totals.uploadBytes), color: colors.red },
+    { icon: "document", label: t("chatInfo.files"), value: compactNumber(totals.uploads), color: colors.muted },
   ];
   return <>
     <View style={s.segment}>
@@ -111,17 +112,17 @@ function UsageReport({ summary, colors }: { summary: UsageSummary; colors: Palet
         <Text style={s.meta}>{stat.label}</Text>
       </View>)}
     </View>
-    {totals.estimatedCalls > 0 ? <Text style={s.meta}>Tokens for {compactNumber(totals.estimatedCalls)} calls are estimates (the provider didn't report exact counts).</Text> : null}
+    {totals.estimatedCalls > 0 ? <Text style={s.meta}>{t("usageScreen.tokensFor")}{" "}{compactNumber(totals.estimatedCalls)}{" "}{t("usageScreen.callsAreEstimatesThe")}</Text> : null}
     <View style={s.card}>
-      <Text style={s.cardTitle}>Last 30 days · {chart.unit}</Text>
+      <Text style={s.cardTitle}>{t("usageScreen.last30Days")}{" "}{chart.unit}</Text>
       <View style={s.chart} accessibilityLabel={"Daily " + chart.unit + " for the last 30 days"}>
         {chart.bars.map((bar) => <View key={bar.day} style={s.chartSlot}><View style={[s.chartBar, { height: Math.max(2, bar.height * 88), opacity: bar.value > 0 ? 1 : 0.25 }]} /></View>)}
       </View>
       <View style={s.chartAxis}><Text style={s.meta}>{shortDay(chart.bars[0]?.day ?? "")}</Text><Text style={s.meta}>{shortDay(summary.asOf)}</Text></View>
     </View>
     <View style={s.card}>
-      <Text style={s.cardTitle}>By feature · 30 days</Text>
-      {bars.length === 0 ? <Text style={s.meta}>Nothing yet. Chat with Sophia, build in Studio or send a photo and it shows up here.</Text> : bars.map((bar) => <View key={bar.feature} style={s.featureRow}>
+      <Text style={s.cardTitle}>{t("usageScreen.byFeature30Days")}</Text>
+      {bars.length === 0 ? <Text style={s.meta}>{t("usageScreen.nothingYetChatWith")}</Text> : bars.map((bar) => <View key={bar.feature} style={s.featureRow}>
         <View style={s.featureHead}><Text style={s.rowTitle}>{bar.label}</Text><Text style={s.meta}>{bar.text}</Text></View>
         <View style={s.track}><View style={[s.fill, { width: (bar.fraction * 100 + "%") as "0%" }]} /></View>
       </View>)}

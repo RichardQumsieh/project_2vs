@@ -40,7 +40,7 @@ export const STATUS_PRESETS: StatusPreset[] = [
 
 export const STATUS_EMOJI = [
   "😊", "💬", "📅", "🎧", "💻", "🚗", "✈️", "🏡", "🤒", "🌴", "🌙", "☕",
-  "🍽️", "🏋️", "📚", "🎉", "🙏", "❤️", "🔥", "✨", "🎯", "🧠", "🎵", "🕌",
+  "🍽️", "🏋️", "📚", "🎉", "🙏", "❤️", "🔥", "✨", "🎯", "🧠", "🎵", "🌍",
 ];
 
 /** When a "clear after" choice ends, in the device's local time. Null = never. */

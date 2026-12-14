@@ -356,8 +356,8 @@ export const api = {
     request<{ muted: boolean }>(`/notifications/mutes/${conversationId}`, { method: "PUT", body: JSON.stringify({ muted, mutedUntil: null }) }, cookie),
   callInvite: (callId: string, cookie?: string | null) =>
     request<{ invite: { callId: string; conversationId: string; senderId: string; mode: "audio" | "video"; scope: "direct" | "group"; offer?: { type: "offer"; sdp: string } } }>(`/calls/${callId}/invite`, {}, cookie),
-  avatarTurn: (cookie: string, text: string) =>
-    request<AvatarTurnResponse>("/sophia/avatar/turn", { method: "POST", body: JSON.stringify({ text }) }, cookie),
+  avatarTurn: (cookie: string, text: string, language?: "en" | "ar") =>
+    request<AvatarTurnResponse>("/sophia/avatar/turn", { method: "POST", body: JSON.stringify(language ? { text, language } : { text }) }, cookie),
   sophiaMemory: (cookie: string) => request<{ memories: SophiaMemoryItem[] }>("/sophia/memory", {}, cookie),
   deleteSophiaMemory: (cookie: string, id?: string) =>
     request<{ deleted: number }>(id ? `/sophia/memory/${encodeURIComponent(id)}` : "/sophia/memory", { method: "DELETE" }, cookie),

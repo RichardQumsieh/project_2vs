@@ -16,6 +16,7 @@ import { TimeField } from "./date-time-picker";
 import { useColors } from "./theme";
 import { markQuest } from "./quest-store";
 import { InterviewPersonaHints } from "./interview-screen";
+import { t } from "./i18n";
 
 const NEON = "#67E8F9";
 const DAYS = ["S", "M", "T", "W", "T", "F", "S"];
@@ -53,18 +54,18 @@ export function AgentPersonaScreen({ onOpenNegotiations, onOpenKnowledge }: { on
 
   const save = async () => {
     if (!HHMM.test(hours.start) || !HHMM.test(hours.end) || hours.end <= hours.start) {
-      Alert.alert("Check the hours", "Use 24-hour times like 09:00 and 21:00, with the end after the start.");
+      Alert.alert(t("agentScreens.checkTheHours"), t("agentScreens.use24HourTimes"));
       return;
     }
     let spendLimit: AgentPersona["spendLimit"] = null;
     if (limitText.trim()) {
       spendLimit = validateMoney({ amount: Number(limitText.replace(",", ".")), currency: currency.trim().toUpperCase() });
-      if (!spendLimit) { Alert.alert("Check the limit", "Use a number and a 3-letter currency such as JOD or USD."); return; }
+      if (!spendLimit) { Alert.alert(t("agentScreens.checkTheLimit"), t("agentScreens.useANumberAnd")); return; }
     }
     let earnFloor: AgentPersona["earnFloor"] = null;
     if (floorText.trim()) {
       earnFloor = validateMoney({ amount: Number(floorText.replace(",", ".")), currency: currency.trim().toUpperCase() });
-      if (!earnFloor) { Alert.alert("Check the lowest price", "Use a number and a 3-letter currency such as JOD or USD."); return; }
+      if (!earnFloor) { Alert.alert(t("agentScreens.checkTheLowestPrice"), t("agentScreens.useANumberAnd")); return; }
     }
     const clean = await savePersona(nativeLivingKv, validatePersona({ ...persona, hours, spendLimit, earnFloor }));
     setPersona(clean);
@@ -87,10 +88,10 @@ export function AgentPersonaScreen({ onOpenNegotiations, onOpenKnowledge }: { on
     {card(<>
       <View style={styles.rowBetween}>
         <View style={{ flex: 1 }}>
-          <Text style={[styles.h1, { color: colors.ink }]}>Your negotiating agent</Text>
-          <Text style={[styles.meta, { color: colors.muted }]}>When someone sends you a deal, your agent can counter or agree in principle inside these rules. It never commits: binding steps always wait for your tap.</Text>
+          <Text style={[styles.h1, { color: colors.ink }]}>{t("agentScreens.yourNegotiatingAgent")}</Text>
+          <Text style={[styles.meta, { color: colors.muted }]}>{t("agentScreens.whenSomeoneSendsYou")}</Text>
         </View>
-        <Switch value={persona.enabled} onValueChange={(enabled) => patch({ enabled })} accessibilityLabel="Agent on" trackColor={{ true: NEON }} />
+        <Switch value={persona.enabled} onValueChange={(enabled) => patch({ enabled })} accessibilityLabel={t("agentScreens.agentOn")} trackColor={{ true: NEON }} />
       </View>
     </>, "intro")}
     {card(<>
@@ -106,9 +107,9 @@ export function AgentPersonaScreen({ onOpenNegotiations, onOpenKnowledge }: { on
     {card(<>
       {label("Hours it may agree to")}
       <View style={styles.row}>
-        <View style={styles.half}><TimeField value={hours.start} onChange={(start) => { setSaved(false); setHours((h) => ({ ...h, start })); }} label="Earliest time" clearable={false} quick={["07:00", "08:00", "09:00", "10:00", "12:00"]} /></View>
+        <View style={styles.half}><TimeField value={hours.start} onChange={(start) => { setSaved(false); setHours((h) => ({ ...h, start })); }} label={t("agentScreens.earliestTime")} clearable={false} quick={["07:00", "08:00", "09:00", "10:00", "12:00"]} /></View>
         <Text style={{ color: colors.muted }}>to</Text>
-        <View style={styles.half}><TimeField value={hours.end} onChange={(end) => { setSaved(false); setHours((h) => ({ ...h, end })); }} label="Latest time" clearable={false} quick={["17:00", "19:00", "21:00", "22:00", "23:00"]} /></View>
+        <View style={styles.half}><TimeField value={hours.end} onChange={(end) => { setSaved(false); setHours((h) => ({ ...h, end })); }} label={t("agentScreens.latestTime")} clearable={false} quick={["17:00", "19:00", "21:00", "22:00", "23:00"]} /></View>
       </View>
       {label("Days")}
       <View style={styles.chips}>
@@ -126,7 +127,7 @@ export function AgentPersonaScreen({ onOpenNegotiations, onOpenKnowledge }: { on
       </View>
       {label("Lowest price you'd accept when you're paid (secret)")}
       {input(floorText, setFloorText, "e.g. 350", "Lowest price you would accept", { keyboardType: "decimal-pad" })}
-      <Text style={[styles.meta, { color: colors.muted }]}>Your limits stay sealed: when a price is in play, your agent compares them privately with the other side's and only learns whether a deal is possible and at what price. Nobody sees your number.</Text>
+      <Text style={[styles.meta, { color: colors.muted }]}>{t("agentScreens.yourLimitsStaySealed")}</Text>
       {label("Counter-offers before handing to you")}
       <View style={styles.chips}>
         {[0, 1, 2, 3, 5, 8].map((n) => <PressableScale key={n} accessibilityRole="button" accessibilityState={{ selected: persona.maxRounds === n }} onPress={() => patch({ maxRounds: n })} style={[styles.day, persona.maxRounds === n ? { backgroundColor: NEON } : { borderColor: colors.line, borderWidth: 1 }]}>
@@ -134,43 +135,43 @@ export function AgentPersonaScreen({ onOpenNegotiations, onOpenKnowledge }: { on
         </PressableScale>)}
       </View>
       <View style={styles.rowBetween}>
-        <Text style={[styles.body, { color: colors.ink }]}>Agree in principle when it fits</Text>
-        <Switch value={persona.autoAccept} onValueChange={(autoAccept) => patch({ autoAccept })} accessibilityLabel="Agree in principle when it fits" trackColor={{ true: NEON }} />
+        <Text style={[styles.body, { color: colors.ink }]}>{t("agentScreens.agreeInPrincipleWhen")}</Text>
+        <Switch value={persona.autoAccept} onValueChange={(autoAccept) => patch({ autoAccept })} accessibilityLabel={t("agentScreens.agreeInPrincipleWhen")} trackColor={{ true: NEON }} />
       </View>
       <View style={styles.rowBetween}>
         <View style={{ flex: 1 }}>
-          <Text style={[styles.body, { color: colors.ink }]}>Answer people who step in</Text>
-          <Text style={[styles.meta, { color: colors.muted }]}>When the other person sends their own counter, your agent normally waits for you.</Text>
+          <Text style={[styles.body, { color: colors.ink }]}>{t("agentScreens.answerPeopleWhoStep")}</Text>
+          <Text style={[styles.meta, { color: colors.muted }]}>{t("agentScreens.whenTheOtherPerson")}</Text>
         </View>
-        <Switch value={persona.answerHumans} onValueChange={(answerHumans) => patch({ answerHumans })} accessibilityLabel="Let my agent answer people who step in personally" trackColor={{ true: NEON }} />
+        <Switch value={persona.answerHumans} onValueChange={(answerHumans) => patch({ answerHumans })} accessibilityLabel={t("agentScreens.letMyAgentAnswer")} trackColor={{ true: NEON }} />
       </View>
     </>, "rules")}
     {card(<>
       <View style={styles.rowBetween}>
         <View style={{ flex: 1 }}>
-          <Text style={[styles.body, { color: colors.ink }]}>Trust scores</Text>
-          <Text style={[styles.meta, { color: colors.muted }]}>Kept only on this phone. Deals you commit raise a chat's score; declines lower it a little. Below your minimum, the agent always hands over.</Text>
+          <Text style={[styles.body, { color: colors.ink }]}>{t("agentScreens.trustScores")}</Text>
+          <Text style={[styles.meta, { color: colors.muted }]}>{t("agentScreens.keptOnlyOnThis")}</Text>
         </View>
-        <Switch value={persona.trustEnabled} onValueChange={(trustEnabled) => patch({ trustEnabled })} accessibilityLabel="Use trust scores" trackColor={{ true: NEON }} />
+        <Switch value={persona.trustEnabled} onValueChange={(trustEnabled) => patch({ trustEnabled })} accessibilityLabel={t("agentScreens.useTrustScores")} trackColor={{ true: NEON }} />
       </View>
       {persona.trustEnabled ? <View style={styles.chips}>
         {[0, 30, 50, 70].map((n) => <PressableScale key={n} accessibilityRole="button" accessibilityState={{ selected: persona.minTrust === n }} onPress={() => patch({ minTrust: n })} style={[styles.chip, persona.minTrust === n ? { backgroundColor: NEON } : { borderColor: colors.line, borderWidth: 1 }]}>
           <Text style={[styles.chipText, { color: persona.minTrust === n ? "#04111A" : colors.ink }]}>min {n}</Text>
         </PressableScale>)}
       </View> : null}
-      {persona.trustEnabled && Object.keys(trust).length ? <Text style={[styles.meta, { color: colors.muted }]}>{Object.keys(trust).length} chat(s) scored · avg {Math.round(Object.values(trust).reduce((s, t) => s + t.score, 0) / Object.keys(trust).length)}</Text> : null}
+      {persona.trustEnabled && Object.keys(trust).length ? <Text style={[styles.meta, { color: colors.muted }]}>{Object.keys(trust).length}{" "}{t("agentScreens.chatSScoredAvg")}{" "}{Math.round(Object.values(trust).reduce((s, t) => s + t.score, 0) / Object.keys(trust).length)}</Text> : null}
     </>, "trust")}
     <PressableScale accessibilityRole="button" onPress={() => void save()} style={styles.primary}>
       <Ionicons name={saved ? "checkmark" : "save"} size={16} color="#04111A" />
-      <Text style={styles.primaryText}>{saved ? "Saved" : "Save rules"}</Text>
+      <Text style={styles.primaryText}>{saved ? t("agentScreens.saved") : t("agentScreens.saveRules")}</Text>
     </PressableScale>
     <PressableScale accessibilityRole="button" onPress={onOpenKnowledge} style={[styles.secondary, { borderColor: colors.line }]}>
       <Ionicons name="library" size={16} color={colors.ink} />
-      <Text style={[styles.secondaryText, { color: colors.ink }]}>Knowledge (private, shareable, public)</Text>
+      <Text style={[styles.secondaryText, { color: colors.ink }]}>{t("agentScreens.knowledgePrivateShareablePublic")}</Text>
     </PressableScale>
     <PressableScale accessibilityRole="button" onPress={onOpenNegotiations} style={[styles.secondary, { borderColor: colors.line }]}>
       <Ionicons name="chatbubbles" size={16} color={colors.ink} />
-      <Text style={[styles.secondaryText, { color: colors.ink }]}>Negotiations and deal rooms</Text>
+      <Text style={[styles.secondaryText, { color: colors.ink }]}>{t("agentScreens.negotiationsAndDealRooms")}</Text>
     </PressableScale>
   </ScrollView>;
 }
@@ -192,15 +193,15 @@ export function NegotiationsScreen({ onOpenChat }: { onOpenChat: (conversationId
   return <View style={styles.page}>
     <View style={[styles.chips, { paddingHorizontal: 16, paddingTop: 12 }]}>
       {(["deals", "rooms", "promises"] as const).map((id) => <PressableScale key={id} accessibilityRole="tab" accessibilityState={{ selected: tab === id }} onPress={() => setTab(id)} style={[styles.chip, tab === id ? { backgroundColor: NEON } : { borderColor: colors.line, borderWidth: 1 }]}>
-        <Text style={[styles.chipText, { color: tab === id ? "#04111A" : colors.ink }]}>{id === "deals" ? "Deals" : id === "rooms" ? "Deal rooms" : "Promises"}</Text>
+        <Text style={[styles.chipText, { color: tab === id ? "#04111A" : colors.ink }]}>{id === "deals" ? t("agentScreens.deals") : id === "rooms" ? t("agentScreens.dealRooms") : t("agentScreens.promises")}</Text>
       </PressableScale>)}
     </View>
     {tab === "promises" ? <PromisesList onOpenChat={onOpenChat} /> : tab === "rooms" ? <RoomsList /> : <ScrollView contentContainerStyle={styles.content}>
       {threads && threads.length === 0 ? <View style={[styles.card, { borderColor: colors.line }]}>
-        <Text style={[styles.body, { color: colors.ink }]}>No negotiations yet</Text>
-        <Text style={[styles.meta, { color: colors.muted }]}>In any chat, tap + then "Agent deal" to propose a time or price. Your agents talk; you approve.</Text>
+        <Text style={[styles.body, { color: colors.ink }]}>{t("agentScreens.noNegotiationsYet")}</Text>
+        <Text style={[styles.meta, { color: colors.muted }]}>{t("agentScreens.inAnyChatTap")}</Text>
       </View> : null}
-      {threads?.map((thread) => <NegotiationListRow key={thread.id} thread={thread} onPress={() => setOpenId(thread.id)} onLongPress={() => Alert.alert("Remove from this phone?", thread.title, [{ text: "Cancel", style: "cancel" }, { text: "Remove", style: "destructive", onPress: () => void removeThread(nativeLivingKv, thread.id) }])} />)}
+      {threads?.map((thread) => <NegotiationListRow key={thread.id} thread={thread} onPress={() => setOpenId(thread.id)} onLongPress={() => Alert.alert(t("agentScreens.removeFromThisPhone"), thread.title, [{ text: t("app.cancel"), style: "cancel" }, { text: t("agentScreens.remove"), style: "destructive", onPress: () => void removeThread(nativeLivingKv, thread.id) }])} />)}
     </ScrollView>}
     <NegotiationThreadScreen threadId={openId} visible={Boolean(open)} onClose={() => setOpenId(null)} onOpenChat={onOpenChat} />
   </View>;

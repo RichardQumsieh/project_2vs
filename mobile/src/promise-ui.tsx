@@ -16,6 +16,7 @@ import { afterSealed, ingestSealed, sealedFor, sealedLine, subscribeSealed } fro
 import { useColors } from "./theme";
 import { threadHandle } from "./thread-bridge";
 import { cardFitStyle } from "./bubble-fit";
+import { t } from "./i18n";
 
 const NEON = "#67E8F9";
 const GREEN = "#34D399";
@@ -66,7 +67,7 @@ async function scheduleDueReminder(view: ReceiptView) {
   if (!Number.isFinite(due) || due < Date.now() + 60_000 || view.receipt.remindedAt || view.state === "kept") return;
   try {
     await Notifications.scheduleNotificationAsync({
-      content: { title: "Promise due", body: view.check.agreedTerms?.title ?? "A promise is due", data: { kind: "promise", receipt: view.receipt.id, conversationId: view.receipt.conversationId } },
+      content: { title: t("promiseUi.promiseDue"), body: view.check.agreedTerms?.title ?? t("promiseUi.aPromiseIsDue"), data: { kind: "promise", receipt: view.receipt.id, conversationId: view.receipt.conversationId } },
       trigger: { type: Notifications.SchedulableTriggerInputTypes.DATE, date: new Date(due) },
     });
     await markNudged(nativeLivingKv, view.receipt.id, "remindedAt");
@@ -77,33 +78,33 @@ async function act(conversationId: string, run: () => Promise<string>) {
   try {
     await sendAgentPayload(conversationId, await run());
   } catch (error) {
-    Alert.alert("Could not sign", error instanceof Error ? error.message : "Unlock this device and try again.");
+    Alert.alert(t("promiseUi.couldNotSign"), error instanceof Error ? error.message : t("promiseUi.unlockThisDeviceAnd"));
   }
 }
 
 function confirmNudge(view: ReceiptView) {
   const text = nudgeDraft(view.receipt);
-  Alert.alert("Send this reminder?", "Sophia will send exactly this to the other person:\n\n" + text, [
-    { text: "Cancel", style: "cancel" },
-    { text: "Send", onPress: () => void sendAgentPayload(view.receipt.conversationId, nudgePlaintext(view.receipt.id, text)).then(() => markNudged(nativeLivingKv, view.receipt.id, "nudgedAt")).catch(() => Alert.alert("Could not send", "Try again.")) },
+  Alert.alert(t("promiseUi.sendThisReminder"), "Sophia will send exactly this to the other person:\n\n" + text, [
+    { text: t("app.cancel"), style: "cancel" },
+    { text: t("miniAppCard.send"), onPress: () => void sendAgentPayload(view.receipt.conversationId, nudgePlaintext(view.receipt.id, text)).then(() => markNudged(nativeLivingKv, view.receipt.id, "nudgedAt")).catch(() => Alert.alert(t("negotiationBubble.couldNotSend"), t("groupPlanUi.tryAgain"))) },
   ]);
 }
 
 function confirmKept(view: ReceiptView) {
   const signer = currentSigner();
-  if (!signer) { Alert.alert("Unlock first", "Unlock secure messages to sign."); return; }
-  Alert.alert("Mark as kept?", "This is signed with this phone's key and shared with the other person.", [
-    { text: "Cancel", style: "cancel" },
-    { text: "Mark kept", onPress: () => void act(view.receipt.conversationId, () => markKept(nativeLivingKv, signer, view.receipt.id)) },
+  if (!signer) { Alert.alert(t("promiseUi.unlockFirst"), t("promiseUi.unlockSecureMessagesTo")); return; }
+  Alert.alert(t("promiseUi.markAsKept"), t("promiseUi.thisIsSignedWith"), [
+    { text: t("app.cancel"), style: "cancel" },
+    { text: t("promiseUi.markKept"), onPress: () => void act(view.receipt.conversationId, () => markKept(nativeLivingKv, signer, view.receipt.id)) },
   ]);
 }
 
 function confirmSign(view: ReceiptView) {
   const signer = currentSigner();
-  if (!signer) { Alert.alert("Unlock first", "Unlock secure messages to sign."); return; }
-  Alert.alert("Sign this version?", describeTerms(view.check.terms) || view.check.terms.title, [
-    { text: "Cancel", style: "cancel" },
-    { text: "Sign", onPress: () => void act(view.receipt.conversationId, () => countersign(nativeLivingKv, signer, view.receipt.id)) },
+  if (!signer) { Alert.alert(t("promiseUi.unlockFirst"), t("promiseUi.unlockSecureMessagesTo")); return; }
+  Alert.alert(t("promiseUi.signThisVersion"), describeTerms(view.check.terms) || view.check.terms.title, [
+    { text: t("app.cancel"), style: "cancel" },
+    { text: t("promiseUi.sign"), onPress: () => void act(view.receipt.conversationId, () => countersign(nativeLivingKv, signer, view.receipt.id)) },
   ]);
 }
 
@@ -121,16 +122,16 @@ function EditSheet({ view, onClose }: { view: ReceiptView | null; onClose: () =>
   if (!view || !terms) return null;
   const submit = () => {
     const signer = currentSigner();
-    if (!signer) { Alert.alert("Unlock first", "Unlock secure messages to sign."); return; }
+    if (!signer) { Alert.alert(t("promiseUi.unlockFirst"), t("promiseUi.unlockSecureMessagesTo")); return; }
     const next: PromiseTerms = { ...terms, title: title.trim() || terms.title };
     if (amount.trim()) {
       const n = Number(amount.replace(",", "."));
-      if (!Number.isFinite(n) || n < 0) { Alert.alert("Check the amount"); return; }
+      if (!Number.isFinite(n) || n < 0) { Alert.alert(t("promiseUi.checkTheAmount")); return; }
       next.amount = { amount: n, currency: terms.amount?.currency ?? "USD" };
     } else delete next.amount;
     if (due.trim()) {
       const ms = Date.parse(due.trim().replace(" ", "T") + (due.includes("Z") ? "" : ":00Z"));
-      if (!Number.isFinite(ms)) { Alert.alert("Check the date", "Use YYYY-MM-DD HH:MM (UTC)."); return; }
+      if (!Number.isFinite(ms)) { Alert.alert(t("promiseUi.checkTheDate"), t("promiseUi.useYyyyMmDd")); return; }
       next.due = new Date(ms).toISOString();
     } else delete next.due;
     void act(view.receipt.conversationId, () => proposeEdit(nativeLivingKv, signer, view.receipt.id, next)).then(onClose);
@@ -142,12 +143,12 @@ function EditSheet({ view, onClose }: { view: ReceiptView | null; onClose: () =>
   return <Modal visible transparent animationType="slide" onRequestClose={onClose}>
     <Pressable style={styles.scrim} onPress={onClose} />
     <View style={[styles.sheet, { backgroundColor: colors.scheme === "dark" ? "#0B1022" : colors.paper }]}>
-      <Text style={[styles.title, { color: colors.ink }]}>Change the promise</Text>
-      <Text style={[styles.meta, { color: colors.muted }]}>A change makes a new version. The old one stays in the history, and the new terms count only after both of you sign.</Text>
+      <Text style={[styles.title, { color: colors.ink }]}>{t("promiseUi.changeThePromise")}</Text>
+      <Text style={[styles.meta, { color: colors.muted }]}>{t("promiseUi.aChangeMakesA")}</Text>
       {field(title, setTitle, "What was promised")}
       {field(amount, setAmount, "Amount" + (terms.amount ? " (" + terms.amount.currency + ")" : ""))}
       {field(due, setDue, "Due (YYYY-MM-DD HH:MM, UTC)")}
-      <PressableScale accessibilityRole="button" onPress={submit} style={styles.primary}><Text style={styles.primaryText}>Sign & send change</Text></PressableScale>
+      <PressableScale accessibilityRole="button" onPress={submit} style={styles.primary}><Text style={styles.primaryText}>{t("promiseUi.signSendChange")}</Text></PressableScale>
     </View>
   </Modal>;
 }
@@ -161,23 +162,23 @@ export function ReceiptCard({ view, expanded = true, onEdit, maxWidth }: { view:
   const canNudge = state === "due" || state === "overdue";
   return <View style={[styles.card, cardFitStyle(maxWidth), { borderColor: colors.line, backgroundColor: colors.scheme === "dark" ? "#0B1022" : colors.paper }]}>
     <View style={styles.rowBetween}>
-      <Text style={[styles.eyebrow, { color: colors.muted }]}>🧾 PROMISE RECEIPT</Text>
+      <Text style={[styles.eyebrow, { color: colors.muted }]}>{t("promiseUi.promiseReceipt")}</Text>
       <Text style={[styles.state, { color: STATE_COLOR[state] }]}>{STATE_LABEL[state]}</Text>
     </View>
     <Text style={[styles.title, { color: colors.ink }]}>{shown.title}</Text>
     {describeTerms(shown) ? <Text style={[styles.meta, { color: colors.muted }]}>{describeTerms(shown)}</Text> : null}
     <Badge check={check} />
-    {check.pendingFor.length && check.agreedTerms && check.terms !== check.agreedTerms ? <Text style={[styles.meta, { color: AMBER }]}>Proposed change: {check.terms.title}{describeTerms(check.terms) ? " · " + describeTerms(check.terms) : ""}</Text> : null}
+    {check.pendingFor.length && check.agreedTerms && check.terms !== check.agreedTerms ? <Text style={[styles.meta, { color: AMBER }]}>{t("promiseUi.proposedChange")}{" "}{check.terms.title}{describeTerms(check.terms) ? " · " + describeTerms(check.terms) : ""}</Text> : null}
     {expanded ? <View style={{ gap: 2 }}>
       {check.versions.map((v) => <Text key={v.version} style={[styles.history, { color: colors.faint }]}>
-        v{v.version} · {v.kind === "create" ? "created" : v.kind === "amend" ? "changed" : "marked kept"} · {v.signers.length} signature{v.signers.length === 1 ? "" : "s"}{v.complete ? " ✓" : ""}{v.linked ? "" : " · broken link"}
+        v{v.version} · {v.kind === "create" ? "created" : v.kind === "amend" ? "changed" : t("promiseUi.markedKept")} · {v.signers.length} signature{v.signers.length === 1 ? "" : "s"}{v.complete ? " ✓" : ""}{v.linked ? "" : t("promiseUi.brokenLink")}
       </Text>)}
     </View> : null}
     {expanded && check.intact ? <View style={styles.actions}>
-      {check.pendingFor.includes(me) ? <PressableScale accessibilityRole="button" onPress={() => confirmSign(view)} style={styles.primarySmall}><Text style={styles.primaryText}>Sign</Text></PressableScale> : null}
-      {check.verified && state !== "kept" ? <PressableScale accessibilityRole="button" onPress={() => confirmKept(view)} style={[styles.secondary, { borderColor: colors.line }]}><Text style={[styles.secondaryText, { color: colors.ink }]}>Mark kept</Text></PressableScale> : null}
-      {check.verified && state !== "kept" && onEdit ? <PressableScale accessibilityRole="button" onPress={() => onEdit(view)} style={[styles.secondary, { borderColor: colors.line }]}><Text style={[styles.secondaryText, { color: colors.ink }]}>Change</Text></PressableScale> : null}
-      {canNudge ? <PressableScale accessibilityRole="button" onPress={() => confirmNudge(view)} style={[styles.secondary, { borderColor: colors.line }]}><Text style={[styles.secondaryText, { color: colors.ink }]}>Remind them</Text></PressableScale> : null}
+      {check.pendingFor.includes(me) ? <PressableScale accessibilityRole="button" onPress={() => confirmSign(view)} style={styles.primarySmall}><Text style={styles.primaryText}>{t("promiseUi.sign")}</Text></PressableScale> : null}
+      {check.verified && state !== "kept" ? <PressableScale accessibilityRole="button" onPress={() => confirmKept(view)} style={[styles.secondary, { borderColor: colors.line }]}><Text style={[styles.secondaryText, { color: colors.ink }]}>{t("promiseUi.markKept")}</Text></PressableScale> : null}
+      {check.verified && state !== "kept" && onEdit ? <PressableScale accessibilityRole="button" onPress={() => onEdit(view)} style={[styles.secondary, { borderColor: colors.line }]}><Text style={[styles.secondaryText, { color: colors.ink }]}>{t("promiseUi.change")}</Text></PressableScale> : null}
+      {canNudge ? <PressableScale accessibilityRole="button" onPress={() => confirmNudge(view)} style={[styles.secondary, { borderColor: colors.line }]}><Text style={[styles.secondaryText, { color: colors.ink }]}>{t("promiseUi.remindThem")}</Text></PressableScale> : null}
     </View> : null}
   </View>;
 }
@@ -214,13 +215,13 @@ export function PromiseBubble({ payload, fromMe, maxWidth }: { payload: PromiseP
   useEffect(() => { if (view) void scheduleDueReminder(view); }, [view]);
   if (payload.kind === "nudge") {
     return <View style={[styles.card, cardFitStyle(maxWidth), { borderColor: colors.line }]}>
-      <Text style={[styles.eyebrow, { color: colors.muted }]}>🤝 FRIENDLY REMINDER{fromMe ? " (YOU SENT)" : ""}</Text>
+      <Text style={[styles.eyebrow, { color: colors.muted }]}>{t("promiseUi.friendlyReminder")}{fromMe ? t("promiseUi.youSent") : ""}</Text>
       <Text style={[styles.meta, { color: colors.ink }]}>{payload.text}</Text>
       {view ? <ReceiptCard view={view} expanded={false} maxWidth={maxWidth} /> : null}
     </View>;
   }
-  if (error && !view) return <View style={[styles.card, cardFitStyle(maxWidth), { borderColor: RED }]}><Text style={[styles.meta, { color: RED }]}>⚠️ Promise receipt rejected: {error}</Text></View>;
-  return view ? <ReceiptCard view={view} maxWidth={maxWidth} /> : <Text style={[styles.meta, { color: colors.muted }]}>🧾 Checking signatures…</Text>;
+  if (error && !view) return <View style={[styles.card, cardFitStyle(maxWidth), { borderColor: RED }]}><Text style={[styles.meta, { color: RED }]}>{t("promiseUi.promiseReceiptRejected")}{" "}{error}</Text></View>;
+  return view ? <ReceiptCard view={view} maxWidth={maxWidth} /> : <Text style={[styles.meta, { color: colors.muted }]}>{t("promiseUi.checkingSignatures")}</Text>;
 }
 
 /** A PM1SBD message in the chat: runs the sealed-bid step and shows only the public outcome. */
@@ -272,13 +273,13 @@ export function PromisesList({ onOpenChat }: { onOpenChat: (conversationId: stri
   return <ScrollView contentContainerStyle={styles.content}>
     {due.length ? <View style={[styles.card, { borderColor: AMBER }]}>
       <Text style={[styles.title, { color: colors.ink }]}>{due.length} promise{due.length === 1 ? "" : "s"} due</Text>
-      <Text style={[styles.meta, { color: colors.muted }]}>Sophia only reminds you. "Remind them" shows you the exact message first and sends nothing until you tap Send.</Text>
+      <Text style={[styles.meta, { color: colors.muted }]}>{t("promiseUi.sophiaOnlyRemindsYou")}</Text>
     </View> : null}
     {views && views.length === 0 ? <View style={[styles.card, { borderColor: colors.line }]}>
-      <Text style={[styles.title, { color: colors.ink }]}>No promises yet</Text>
-      <Text style={[styles.meta, { color: colors.muted }]}>When you and someone approve an agent deal, both phones sign a promise receipt. It shows up here with its due date.</Text>
+      <Text style={[styles.title, { color: colors.ink }]}>{t("promiseUi.noPromisesYet")}</Text>
+      <Text style={[styles.meta, { color: colors.muted }]}>{t("promiseUi.whenYouAndSomeone")}</Text>
     </View> : null}
-    {views?.map((view) => <Pressable key={view.receipt.id} onLongPress={() => onOpenChat(view.receipt.conversationId)} accessibilityHint="Long-press to open the chat">
+    {views?.map((view) => <Pressable key={view.receipt.id} onLongPress={() => onOpenChat(view.receipt.conversationId)} accessibilityHint={t("promiseUi.longPressToOpen")}>
       <ReceiptCard view={view} onEdit={setEditing} />
     </Pressable>)}
     <EditSheet view={editing} onClose={() => setEditing(null)} />
@@ -306,7 +307,7 @@ const styles = StyleSheet.create({
   secondary: { borderWidth: 1, paddingVertical: 8, paddingHorizontal: 14, borderRadius: 999 },
   secondaryText: { fontWeight: "800", fontSize: 14 },
   scrim: { flex: 1, backgroundColor: "rgba(0,0,0,0.4)" },
-  sheet: { padding: 18, gap: 10, borderTopLeftRadius: 24, borderTopRightRadius: 24, paddingBottom: 36 },
+  sheet: { padding: 18, gap: 10, borderTopStartRadius: 24, borderTopEndRadius: 24, paddingBottom: 36 },
 });
 
 /** The sealed-bid line in the live negotiation view (only the public outcome, never a number anyone set). */

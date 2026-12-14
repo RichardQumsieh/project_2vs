@@ -10,6 +10,7 @@ import {
   closeAlert, currentAlert, installAlertOverride, subscribeAlerts, swipeDismisses, type AlertRequest, type CloseReason,
 } from "./alert-toast";
 import { useColors } from "./theme";
+import { t } from "./i18n";
 
 /**
  * Shows Alert.alert calls as a card at the bottom of the screen that never blocks the rest of the UI.
@@ -162,7 +163,7 @@ function AlertCard({ alert }: { alert: AlertRequest }) {
       </ScrollView>
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel="Dismiss"
+        accessibilityLabel={t("alertToastUi.dismiss")}
         hitSlop={6}
         onPress={() => close("close")}
         style={({ pressed }) => [s.close, { backgroundColor: pressed ? colors.lilac2 : colors.lilac }]}
@@ -180,7 +181,7 @@ function AlertCard({ alert }: { alert: AlertRequest }) {
           onPress={() => close("button", index)}
           style={({ pressed }) => [s.button, cancel ? { borderColor: colors.line, borderWidth: StyleSheet.hairlineWidth } : { backgroundColor: destructive ? colors.red : colors.purple }, pressed && { opacity: 0.8 }]}
         >
-          <Text numberOfLines={1} style={[s.buttonText, { color: cancel ? colors.ink : "#FFFFFF" }]}>{button.text ?? "OK"}</Text>
+          <Text numberOfLines={1} style={[s.buttonText, { color: cancel ? colors.ink : "#FFFFFF" }]}>{button.text ?? t("alertToastUi.ok")}</Text>
         </Pressable>;
       })}
     </View> : null}

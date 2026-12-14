@@ -14,6 +14,7 @@ import { StudioRunner, type StudioRunnerData } from "./studio-webview";
 import { useViewerChrome } from "./viewer-chrome";
 import { sketchPreviewSize } from "./bubble-fit";
 import { useColors } from "./theme";
+import { t, dirIcon } from "./i18n";
 
 const ACCENT = "#67E8F9";
 
@@ -72,12 +73,12 @@ function SketchShareCard({ conversationId, shareRef, fromMe, width, messageId }:
     setState("loading");
     setError("");
     nativeLoadStudioShare(conversationId, shareRef).then((loaded) => { setState("idle"); then(loaded); }, (cause: unknown) => {
-      setError(cause instanceof Error ? cause.message : "Couldn't open this app.");
+      setError(cause instanceof Error ? cause.message : t("studioCard.couldnTOpenThis"));
       setState("failed");
     });
   }
   function remix(next: StudioBundle) {
-    void remixStudioBundle(next).catch((cause: unknown) => Alert.alert("Couldn't remix", cause instanceof Error ? cause.message : "Try again."));
+    void remixStudioBundle(next).catch((cause: unknown) => Alert.alert(t("studioCard.couldnTRemix"), cause instanceof Error ? cause.message : t("groupPlanUi.tryAgain")));
   }
   // Square, as large as the card allows (at most 236), so it always stays inside the card.
   const size = sketchPreviewSize(width);
@@ -108,11 +109,11 @@ function SketchShareCard({ conversationId, shareRef, fromMe, width, messageId }:
     {state === "failed" ? <Text style={[styles.error, { color: colors.red }]}>{error}</Text> : null}
     <View style={styles.actions}>
       <Pressable accessibilityRole="button" accessibilityLabel={"Open " + shareRef.name} disabled={state === "loading"} onPress={open} style={({ pressed }) => [styles.open, { backgroundColor: colors.purple }, pressed && { opacity: 0.8 }]}>
-        {state === "loading" ? <ActivityIndicator color="#FFFFFF" /> : <Text numberOfLines={1} style={styles.openText}>Open</Text>}
+        {state === "loading" ? <ActivityIndicator color="#FFFFFF" /> : <Text numberOfLines={1} style={styles.openText}>{t("chatInfo.open")}</Text>}
       </Pressable>
       <Pressable accessibilityRole="button" accessibilityLabel={"Remix " + shareRef.name} disabled={state === "loading"} onPress={() => load(remix)} style={({ pressed }) => [styles.open, styles.remix, pressed && { opacity: 0.8 }]}>
         <Ionicons name="color-wand" size={15} color="#061018" />
-        <Text numberOfLines={1} style={[styles.openText, styles.shrinkText, { color: "#061018" }]}>Remix</Text>
+        <Text numberOfLines={1} style={[styles.openText, styles.shrinkText, { color: "#061018" }]}>{t("studioCard.remix")}</Text>
       </Pressable>
     </View>
     <StudioPreviewModal bundle={running} onClose={() => setRunning(null)} onRemix={(next) => { setRunning(null); remix(next); }} />
@@ -129,12 +130,12 @@ function PlainStudioShareCard({ conversationId, shareRef, fromMe, width }: { con
     setState("loading");
     setError("");
     nativeLoadStudioShare(conversationId, shareRef).then((bundle) => { setState("idle"); then(bundle); }, (cause: unknown) => {
-      setError(cause instanceof Error ? cause.message : "Couldn't open this app.");
+      setError(cause instanceof Error ? cause.message : t("studioCard.couldnTOpenThis"));
       setState("failed");
     });
   }
   function remix(bundle: StudioBundle) {
-    void remixStudioBundle(bundle).catch((cause: unknown) => Alert.alert("Couldn't remix", cause instanceof Error ? cause.message : "Try again."));
+    void remixStudioBundle(bundle).catch((cause: unknown) => Alert.alert(t("studioCard.couldnTRemix"), cause instanceof Error ? cause.message : t("groupPlanUi.tryAgain")));
   }
 
   return <View style={[styles.card, { width, borderColor: "rgba(103,232,249,0.45)", backgroundColor: colors.scheme === "dark" ? "#0B1022" : colors.paper }]}>
@@ -147,16 +148,16 @@ function PlainStudioShareCard({ conversationId, shareRef, fromMe, width }: { con
     </View>
     <View style={styles.meta}>
       <Ionicons name="lock-closed" size={12} color={colors.green} />
-      <Text style={[styles.metaText, { color: colors.muted }]}>Studio app · v{shareRef.version} · {formatBytes(shareRef.bytes)}{fromMe ? " · sent by you" : ""}</Text>
+      <Text style={[styles.metaText, { color: colors.muted }]}>{t("studioCard.studioAppV")}{shareRef.version} · {formatBytes(shareRef.bytes)}{fromMe ? t("studioCard.sentByYou") : ""}</Text>
     </View>
     {state === "failed" ? <Text style={[styles.error, { color: colors.red }]}>{error}</Text> : null}
     <View style={styles.actions}>
       <Pressable accessibilityRole="button" accessibilityLabel={"Open " + shareRef.name} disabled={state === "loading"} onPress={() => load(setRunning)} style={({ pressed }) => [styles.open, { backgroundColor: colors.purple }, pressed && { opacity: 0.8 }]}>
-        {state === "loading" ? <ActivityIndicator color="#FFFFFF" /> : <Text numberOfLines={1} style={styles.openText}>Open</Text>}
+        {state === "loading" ? <ActivityIndicator color="#FFFFFF" /> : <Text numberOfLines={1} style={styles.openText}>{t("chatInfo.open")}</Text>}
       </Pressable>
       <Pressable accessibilityRole="button" accessibilityLabel={"Remix " + shareRef.name} disabled={state === "loading"} onPress={() => load(remix)} style={({ pressed }) => [styles.open, styles.remix, pressed && { opacity: 0.8 }]}>
         <Ionicons name="color-wand" size={15} color="#061018" />
-        <Text numberOfLines={1} style={[styles.openText, styles.shrinkText, { color: "#061018" }]}>Remix</Text>
+        <Text numberOfLines={1} style={[styles.openText, styles.shrinkText, { color: "#061018" }]}>{t("studioCard.remix")}</Text>
       </Pressable>
     </View>
     <StudioPreviewModal bundle={running} onClose={() => setRunning(null)} onRemix={(bundle) => { setRunning(null); remix(bundle); }} />
@@ -191,12 +192,12 @@ function StudioPreviewModal({ bundle, onClose, onRemix }: { bundle: StudioBundle
       <View style={styles.modalBar}>
         <Text style={styles.emoji}>{bundle?.emoji}</Text>
         <Text numberOfLines={1} style={[styles.name, { color: ink, flex: 1 }]}>{bundle?.name}</Text>
-        {bundle ? <PressableScale accessibilityRole="button" accessibilityLabel="Remix into my Studio" onPress={() => onRemix(bundle)} style={[styles.pill, { backgroundColor: ACCENT }]}>
-          <Ionicons name="color-wand" size={14} color="#061018" /><Text style={styles.pillText}>Remix</Text>
+        {bundle ? <PressableScale accessibilityRole="button" accessibilityLabel={t("studioCard.remixIntoMyStudio")} onPress={() => onRemix(bundle)} style={[styles.pill, { backgroundColor: ACCENT }]}>
+          <Ionicons name="color-wand" size={14} color="#061018" /><Text style={styles.pillText}>{t("studioCard.remix")}</Text>
         </PressableScale> : null}
-        <Pressable accessibilityRole="button" accessibilityLabel="Close" onPress={onClose} hitSlop={8} style={styles.close}><Ionicons name="close" size={22} color={ink} /></Pressable>
+        <Pressable accessibilityRole="button" accessibilityLabel={t("app.close")} onPress={onClose} hitSlop={8} style={styles.close}><Ionicons name="close" size={22} color={ink} /></Pressable>
       </View>
-      <Text style={[styles.metaText, { color: muted, paddingHorizontal: 14, paddingBottom: 6 }]}>Trying it out: nothing it saves is kept, and permissions end when you close it.</Text>
+      <Text style={[styles.metaText, { color: muted, paddingHorizontal: 14, paddingBottom: 6 }]}>{t("studioCard.tryingItOutNothing")}</Text>
       {bundle ? <StudioRunner appId={"preview-" + bundle.id} name={bundle.name} version={bundle.version} files={bundle.files} data={runnerData} transparent={sketch} style={{ flex: 1 }} /> : null}
     </View>
   </Modal>;
@@ -220,21 +221,21 @@ export function StudioAppPicker({ open, conversationId, onClose, onSend }: { ope
       onSend(await nativeStudioSharePlaintext(conversationId, { id: meta.id, name: meta.name, emoji: meta.emoji, description: meta.description, version: meta.version, files: version.files }));
       onClose();
     } catch (cause) {
-      Alert.alert("Couldn't send the app", cause instanceof Error ? cause.message : "Try again.");
+      Alert.alert(t("studioCard.couldnTSendThe"), cause instanceof Error ? cause.message : t("groupPlanUi.tryAgain"));
     } finally {
       setSending(null);
     }
   }
-  return <BottomSheet open={open} title="Send a Studio app" onClose={onClose}>
-    <PressableScale accessibilityRole="button" accessibilityLabel="Build a new app in Living Studio" onPress={() => { onClose(); requestOpenStudio(null); }} style={[styles.row, { borderColor: ACCENT }]}>
+  return <BottomSheet open={open} title={t("studioCard.sendAStudioApp")} onClose={onClose}>
+    <PressableScale accessibilityRole="button" accessibilityLabel={t("studioCard.buildANewApp")} onPress={() => { onClose(); requestOpenStudio(null); }} style={[styles.row, { borderColor: ACCENT }]}>
       <Ionicons name="sparkles" size={18} color={ACCENT} />
-      <Text style={[styles.name, { color: colors.ink, flex: 1 }]}>Build a new app in Living Studio</Text>
-      <Ionicons name="chevron-forward" size={16} color={colors.muted} />
+      <Text style={[styles.name, { color: colors.ink, flex: 1 }]}>{t("studioCard.buildANewApp")}</Text>
+      <Ionicons name={dirIcon("chevron-forward")} size={16} color={colors.muted} />
     </PressableScale>
     {!apps ? <ActivityIndicator color={ACCENT} /> : <FlatList
       data={apps}
       keyExtractor={(item) => item.id}
-      ListEmptyComponent={<Text style={{ color: colors.muted }}>You haven't built any apps yet.</Text>}
+      ListEmptyComponent={<Text style={{ color: colors.muted }}>{t("studioCard.youHavenTBuilt")}</Text>}
       renderItem={({ item }) => <PressableScale accessibilityRole="button" accessibilityLabel={"Send " + item.name} disabled={Boolean(sending)} onPress={() => void send(item)} style={[styles.row, { borderColor: colors.line }]}>
         <Text style={styles.emoji}>{item.emoji}</Text>
         <View style={{ flex: 1 }}>

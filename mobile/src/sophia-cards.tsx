@@ -17,6 +17,7 @@ import { relativeTime } from "./sophia-cards-time";
 export { relativeTime };
 import type { ConfirmRequest } from "./sophia-client-tools";
 import { useColors, type Palette } from "./theme";
+import { t } from "./i18n";
 
 const ENTER = FadeIn.duration(200).reduceMotion(ReduceMotion.System);
 const EXIT = FadeOut.duration(150).reduceMotion(ReduceMotion.System);
@@ -74,13 +75,13 @@ export function DraftCard({
       <View style={styles.cardHeader}>
         <Ionicons name={isEmail ? "mail-outline" : isEvent ? "calendar-outline" : isCall ? "call-outline" : isMedia ? "image-outline" : "create-outline"} size={16} color={colors.purple} />
         <Text style={styles.cardTitle} numberOfLines={2}>{title}</Text>
-        {isEmail || isEvent || isApp ? null : <Ionicons name="lock-closed" size={12} color={colors.green} accessibilityLabel="End-to-end encrypted" />}
+        {isEmail || isEvent || isApp ? null : <Ionicons name="lock-closed" size={12} color={colors.green} accessibilityLabel={t("callScreen.endToEndEncrypted")} />}
       </View>
       {isEmail && request?.email ? (
         <View style={{ gap: 2 }}>
-          <Text style={styles.meta} numberOfLines={2}>To: {request.email.to.join(", ")}{request.email.cc?.length ? ` · Cc: ${request.email.cc.join(", ")}` : ""}</Text>
-          <Text style={[styles.cardTitle, { flex: 0 }]} numberOfLines={2}>{request.email.subject || "(no subject)"}</Text>
-          {request.email.account ? <Text style={styles.meta}>From your {request.email.account === "microsoft" ? "Outlook" : "Gmail"}</Text> : null}
+          <Text style={styles.meta} numberOfLines={2}>{t("sophiaCards.to")}{" "}{request.email.to.join(", ")}{request.email.cc?.length ? ` · Cc: ${request.email.cc.join(", ")}` : ""}</Text>
+          <Text style={[styles.cardTitle, { flex: 0 }]} numberOfLines={2}>{request.email.subject || t("sophiaCards.noSubject")}</Text>
+          {request.email.account ? <Text style={styles.meta}>{t("sophiaCards.fromYour")}{" "}{request.email.account === "microsoft" ? "Outlook" : "Gmail"}</Text> : null}
         </View>
       ) : null}
       {isEvent && request?.event ? (
@@ -88,7 +89,7 @@ export function DraftCard({
           <Text style={[styles.cardTitle, { flex: 0 }]}>{request.event.title}</Text>
           {request.event.start ? <Text style={styles.meta}>{formatRange(request.event.start, request.event.end, request.event.timeZone)}</Text> : null}
           {request.event.location ? <Text style={styles.meta}>{request.event.location}</Text> : null}
-          {request.event.attendees?.length ? <Text style={styles.meta}>Invites: {request.event.attendees.join(", ")}</Text> : null}
+          {request.event.attendees?.length ? <Text style={styles.meta}>{t("sophiaCards.invites")}{" "}{request.event.attendees.join(", ")}</Text> : null}
         </View>
       ) : null}
       {isMedia && media ? <MediaThumb media={media} cookie={cookie} /> : null}
@@ -97,32 +98,32 @@ export function DraftCard({
           value={text}
           onChangeText={onChangeText}
           multiline
-          placeholder={isMedia ? "Add a caption (optional)" : "Message"}
+          placeholder={isMedia ? t("sophiaCards.addACaptionOptional") : t("mediaComposer.message")}
           placeholderTextColor={colors.muted}
           style={styles.draftInput}
           maxLength={isMedia ? 500 : 4000}
           editable={!busy}
-          accessibilityLabel={isMedia ? "Caption" : "Message to send"}
+          accessibilityLabel={isMedia ? t("sophiaCards.caption") : t("sophiaCards.messageToSend")}
         />
       ) : null}
       <View style={styles.actions}>
         <Pressable accessibilityRole="button" disabled={busy} onPress={onCancel} style={({ pressed }) => [styles.ghost, pressed && styles.pressed]}>
-          <Text style={styles.ghostText}>{state.kind === "draft" ? "Discard" : "Cancel"}</Text>
+          <Text style={styles.ghostText}>{state.kind === "draft" ? t("livingStudio.discard") : t("app.cancel")}</Text>
         </Pressable>
         {state.kind === "draft" && onEdit ? (
           <Pressable accessibilityRole="button" disabled={busy} onPress={onEdit} style={({ pressed }) => [styles.ghost, pressed && styles.pressed]}>
-            <Text style={styles.ghostText}>Edit in chat</Text>
+            <Text style={styles.ghostText}>{t("sophiaCards.editInChat")}</Text>
           </Pressable>
         ) : null}
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={isCall ? "Start call" : "Send"}
+          accessibilityLabel={isCall ? t("sophiaCards.startCall") : t("miniAppCard.send")}
           disabled={busy || (!isCall && !isMedia && !text.trim())}
           onPress={onSend}
           style={({ pressed }) => [styles.primary, (busy || (!isCall && !isMedia && !text.trim())) && styles.disabled, pressed && styles.pressed]}
         >
           {busy ? <ActivityIndicator size="small" color={colors.mineInk} /> : <Ionicons name={isCall ? "call" : "send"} size={14} color={colors.mineInk} />}
-          <Text style={styles.primaryText}>{isEvent ? (request?.tool === "update_event" ? "Change" : "Add") : isApp ? "Open" : isCall ? "Call" : "Send"}</Text>
+          <Text style={styles.primaryText}>{isEvent ? (request?.tool === "update_event" ? t("promiseUi.change") : t("sophiaCards.add")) : isApp ? t("chatInfo.open") : isCall ? t("sophiaCards.call") : t("miniAppCard.send")}</Text>
         </Pressable>
       </View>
     </Animated.View>
@@ -156,7 +157,7 @@ export function SearchResultCards({ results, onOpen, onDismiss }: { results: Sea
         <Ionicons name={results.kind === "x" ? "logo-twitter" : results.kind === "news" ? "newspaper-outline" : "globe-outline"} size={16} color={colors.purple} />
         <Text style={styles.cardTitle} numberOfLines={1}>{label}{results.query ? ` · ${results.query}` : ""}</Text>
         {onDismiss ? (
-          <Pressable accessibilityRole="button" accessibilityLabel="Hide results" hitSlop={8} onPress={onDismiss}>
+          <Pressable accessibilityRole="button" accessibilityLabel={t("sophiaCards.hideResults")} hitSlop={8} onPress={onDismiss}>
             <Ionicons name="close" size={16} color={colors.muted} />
           </Pressable>
         ) : null}
@@ -175,7 +176,7 @@ export function SearchResultCards({ results, onOpen, onDismiss }: { results: Sea
               <Text style={styles.resultSource} numberOfLines={1}>{item.handle ? `@${item.handle}` : item.source}{item.publishedAt ? ` · ${relativeTime(item.publishedAt)}` : ""}</Text>
               <Text style={styles.resultTitle} numberOfLines={2}>{results.kind === "x" ? item.snippet || item.title : item.title}</Text>
               {results.kind !== "x" && item.snippet ? <Text style={styles.meta} numberOfLines={3}>{item.snippet}</Text> : null}
-              {metrics ? <Text style={styles.meta}>{metrics}{results.approximateMetrics ? " (approx.)" : ""}</Text> : null}
+              {metrics ? <Text style={styles.meta}>{metrics}{results.approximateMetrics ? t("sophiaCards.approx") : ""}</Text> : null}
               <View style={styles.resultLink}>
                 <Ionicons name="open-outline" size={12} color={colors.purple} />
                 <Text style={styles.resultLinkText} numberOfLines={1}>{hostLabel(item.url)}</Text>
@@ -202,7 +203,7 @@ function MediaThumb({ media, cookie }: { media: SophiaMedia; cookie: string }) {
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const source = mediaSource(media, cookie);
   if (!source) return null;
-  if (media.kind === "video") return <View style={styles.thumb}><Ionicons name="videocam" size={22} color={colors.purple} /><Text style={styles.meta}>{media.durationSeconds ? `${Math.round(media.durationSeconds)}s video` : "Video"}</Text></View>;
+  if (media.kind === "video") return <View style={styles.thumb}><Ionicons name="videocam" size={22} color={colors.purple} /><Text style={styles.meta}>{media.durationSeconds ? `${Math.round(media.durationSeconds)}s video` : t("mediaComposer.video")}</Text></View>;
   return <Image source={source} style={styles.thumbImage} contentFit="cover" accessibilityLabel={media.prompt} />;
 }
 
@@ -251,7 +252,7 @@ export function MediaCard({
           {media.status === "pending" ? `Making your ${label}…` : media.status === "failed" ? `The ${label} didn't work` : media.prompt}
         </Text>
         {onDismiss ? (
-          <Pressable accessibilityRole="button" accessibilityLabel="Hide" hitSlop={8} onPress={onDismiss}>
+          <Pressable accessibilityRole="button" accessibilityLabel={t("sophiaCards.hide")} hitSlop={8} onPress={onDismiss}>
             <Ionicons name="close" size={16} color={colors.muted} />
           </Pressable>
         ) : null}
@@ -261,8 +262,8 @@ export function MediaCard({
           <View style={[styles.fill, { width: `${progress}%` }]} />
         </View>
       ) : null}
-      {media.status === "pending" && !compact ? <Text style={styles.meta}>{progress}% · {media.kind === "video" ? "videos take a minute or two" : "a few seconds"}</Text> : null}
-      {media.status === "failed" ? <Text style={styles.error}>{media.error ?? "The generator refused or failed."}</Text> : null}
+      {media.status === "pending" && !compact ? <Text style={styles.meta}>{progress}% · {media.kind === "video" ? t("sophiaCards.videosTakeAMinute") : t("sophiaCards.aFewSeconds")}</Text> : null}
+      {media.status === "failed" ? <Text style={styles.error}>{media.error ?? t("sophiaCards.theGeneratorRefusedOr")}</Text> : null}
       {media.status === "ready" && source && !compact ? (
         media.kind === "video"
           ? <VideoPreview uri={source.uri} headers={source.headers} style={styles.preview} />
@@ -270,8 +271,8 @@ export function MediaCard({
       ) : null}
       {media.status === "ready" && !compact ? (
         <Text style={styles.meta}>
-          {media.saved ? "Saved to your Sophia media" : `Kept until ${new Date(media.expiresAt).toLocaleString()}`}
-          {!media.sendable ? " · too large to send in a chat" : ""}
+          {media.saved ? t("sophiaCards.savedToYourSophia") : `Kept until ${new Date(media.expiresAt).toLocaleString()}`}
+          {!media.sendable ? t("sophiaCards.tooLargeToSend") : ""}
         </Text>
       ) : null}
       {!compact ? (
@@ -279,13 +280,13 @@ export function MediaCard({
           {onRegenerate && media.status !== "pending" ? (
             <Pressable accessibilityRole="button" onPress={onRegenerate} style={({ pressed }) => [styles.ghost, pressed && styles.pressed]}>
               <Ionicons name="refresh" size={14} color={colors.muted} />
-              <Text style={styles.ghostText}>Regenerate</Text>
+              <Text style={styles.ghostText}>{t("sophiaCards.regenerate")}</Text>
             </Pressable>
           ) : null}
           {onSave && media.status === "ready" ? (
             <Pressable accessibilityRole="button" accessibilityState={{ selected: media.saved }} onPress={onSave} style={({ pressed }) => [styles.ghost, pressed && styles.pressed]}>
               <Ionicons name={media.saved ? "bookmark" : "bookmark-outline"} size={14} color={media.saved ? colors.purple : colors.muted} />
-              <Text style={styles.ghostText}>{media.saved ? "Saved" : "Save"}</Text>
+              <Text style={styles.ghostText}>{media.saved ? t("agentScreens.saved") : t("contactQrUi.save")}</Text>
             </Pressable>
           ) : null}
           {onSend && media.status === "ready" ? (
@@ -296,7 +297,7 @@ export function MediaCard({
               style={({ pressed }) => [styles.primary, (sending || !media.sendable || !canSend) && styles.disabled, pressed && styles.pressed]}
             >
               {sending ? <ActivityIndicator size="small" color={colors.mineInk} /> : <Ionicons name="send" size={14} color={colors.mineInk} />}
-              <Text style={styles.primaryText}>Send</Text>
+              <Text style={styles.primaryText}>{t("miniAppCard.send")}</Text>
             </Pressable>
           ) : null}
         </View>

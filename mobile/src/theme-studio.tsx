@@ -7,6 +7,7 @@ import { parseGeneratedTheme, readSavedTheme, type GeneratedTheme, type SavedThe
 import { useMobileTheme } from "./theme-provider";
 import { saveChromeTheme } from "./theme-preference";
 import { ActionButton, Card, Notice } from "./ui";
+import { t } from "./i18n";
 
 function message(error: unknown) {
   if (error instanceof ApiError && error.code === "theme_storage") {
@@ -66,7 +67,7 @@ export function ThemeStudio({ cookie }: { cookie: string }) {
       setSource(result.source);
       markQuest("theme");
       const detail = result.notice ? NOTICES[result.notice] : "";
-      setNotice(detail || (result.adjustments.length ? "Some colors were adjusted for contrast." : "Preview is live across Sophia. Save it to keep it on your other devices."));
+      setNotice(detail || (result.adjustments.length ? t("themeStudio.someColorsWereAdjusted") : t("themeStudio.previewIsLiveAcross")));
     } catch (cause) {
       setError(message(cause));
     } finally {
@@ -80,7 +81,7 @@ export function ThemeStudio({ cookie }: { cookie: string }) {
     try {
       await api.saveTheme({ prompt, theme: draft }, cookie);
       await load();
-      setNotice("Saved to My Themes.");
+      setNotice(t("themeStudio.savedToMyThemes"));
     } catch (cause) {
       setError(message(cause));
     } finally {
@@ -93,7 +94,7 @@ export function ThemeStudio({ cookie }: { cookie: string }) {
       await api.applyTheme({ themeId: id, scope: "app" }, cookie);
       themes.setPreview(null);
       await themes.refresh();
-      setNotice("Applied across Sophia. This theme is saved to your account and will show on your other devices.");
+      setNotice(t("themeStudio.appliedAcrossSophiaThis"));
     } catch (cause) {
       setError(message(cause));
     }
@@ -105,7 +106,7 @@ export function ThemeStudio({ cookie }: { cookie: string }) {
     try {
       await api.clearAppliedTheme({ scope: "app" }, cookie);
       await themes.refresh();
-      setNotice("Restored Sophia’s floating colours.");
+      setNotice(t("themeStudio.restoredSophiaSFloating"));
     } catch (cause) {
       setError(message(cause));
     }
@@ -113,42 +114,42 @@ export function ThemeStudio({ cookie }: { cookie: string }) {
 
   const preview = draft?.light;
   return <KeyboardAwareScrollView bottomOffset={24} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, gap: 12 }}>
-    <Text style={{ fontSize: 22 }}>Themes</Text>
-    <Text>Describe a look. Sophia builds colors and a pattern, not a logo or a photo.</Text>
+    <Text style={{ fontSize: 22 }}>{t("app.themes")}</Text>
+    <Text>{t("themeStudio.describeALookSophia")}</Text>
     <TextInput value={prompt} onChangeText={setPrompt} maxLength={180} style={{ borderWidth: 1, borderRadius: 12, padding: 10, minHeight: 72 }} />
     <TextInput value={tweak} onChangeText={setTweak} placeholder="darker" maxLength={120} style={{ borderWidth: 1, borderRadius: 12, padding: 10 }} />
     <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
       {TWEAKS.map((value) => <Pressable key={value} onPress={() => setTweak(value)} style={{ borderWidth: 1, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 6 }}><Text>{value}</Text></Pressable>)}
     </View>
-    <ActionButton title={draft ? "Regenerate" : "Generate"} onPress={() => void generate()} busy={busy} />
-    <ActionButton title="Restore Sophia default" onPress={() => void restoreDefault()} secondary />
-    <ActionButton title="Save to My Themes" onPress={() => void save()} disabled={!draft} secondary />
-    {draft ? <ActionButton title="Dismiss preview" onPress={() => themes.setPreview(null)} secondary /> : null}
-    {source === "mock" ? <Text>Preview built on this server without a model key.</Text> : null}
-    {source === "fallback" ? <Text>The model did not return a usable theme. This preview is a built-in palette.</Text> : null}
+    <ActionButton title={draft ? t("sophiaCards.regenerate") : t("themeStudio.generate")} onPress={() => void generate()} busy={busy} />
+    <ActionButton title={t("app.restoreSophiaDefault")} onPress={() => void restoreDefault()} secondary />
+    <ActionButton title={t("themeStudio.saveToMyThemes")} onPress={() => void save()} disabled={!draft} secondary />
+    {draft ? <ActionButton title={t("themeStudio.dismissPreview")} onPress={() => themes.setPreview(null)} secondary /> : null}
+    {source === "mock" ? <Text>{t("themeStudio.previewBuiltOnThis")}</Text> : null}
+    {source === "fallback" ? <Text>{t("themeStudio.theModelDidNot")}</Text> : null}
     {preview ? <Card>
       <Text style={{ color: preview.text }}>{draft?.emoji} {draft?.name}</Text>
       <View style={{ alignSelf: "flex-start", backgroundColor: preview.bubbleTheirs, borderRadius: draft?.cornerRadius, padding: 8, marginTop: 8 }}>
-        <Text style={{ color: preview.textOnTheirs }}>A message from someone else</Text>
+        <Text style={{ color: preview.textOnTheirs }}>{t("themeStudio.aMessageFromSomeone")}</Text>
       </View>
       <View style={{ alignSelf: "flex-end", backgroundColor: preview.bubbleMine, borderRadius: draft?.cornerRadius, padding: 8, marginTop: 8 }}>
-        <Text style={{ color: preview.textOnMine }}>Your reply</Text>
+        <Text style={{ color: preview.textOnMine }}>{t("themeStudio.yourReply")}</Text>
       </View>
     </Card> : null}
     {!!error && <Notice text={error} />}
     {!!notice && <Notice text={notice} tone="success" />}
-    <Text style={{ fontWeight: "700" }}>My Themes</Text>
+    <Text style={{ fontWeight: "700" }}>{t("themeStudio.myThemes")}</Text>
     {mine.map((theme) => <Card key={theme.id}>
       <Text>{theme.emoji} {theme.name}</Text>
-      <ActionButton title="Use in the app" onPress={() => void apply(theme.id)} secondary />
-      <ActionButton title={theme.published ? "Unpublish" : "Publish"} onPress={() => void api.publishTheme(theme.id, !theme.published, cookie).then(load)} secondary />
+      <ActionButton title={t("themeStudio.useInTheApp")} onPress={() => void apply(theme.id)} secondary />
+      <ActionButton title={theme.published ? t("themeStudio.unpublish") : t("themeStudio.publish")} onPress={() => void api.publishTheme(theme.id, !theme.published, cookie).then(load)} secondary />
     </Card>)}
-    <Text style={{ fontWeight: "700" }}>Theme Gallery</Text>
+    <Text style={{ fontWeight: "700" }}>{t("themeStudio.themeGallery")}</Text>
     {gallery.map((theme) => <Card key={theme.id}>
       <Text>{theme.emoji} {theme.name}</Text>
-      <ActionButton title="Install" onPress={() => void api.installTheme(theme.id, cookie).then(load)} secondary />
-      <ActionButton title="Like" onPress={() => void api.likeTheme(theme.id, cookie)} secondary />
-      <ActionButton title="Report" onPress={() => void api.reportTheme(theme.id, cookie).then(() => setNotice("Reported."))} secondary />
+      <ActionButton title={t("themeStudio.install")} onPress={() => void api.installTheme(theme.id, cookie).then(load)} secondary />
+      <ActionButton title={t("themeStudio.like")} onPress={() => void api.likeTheme(theme.id, cookie)} secondary />
+      <ActionButton title={t("themeStudio.report")} onPress={() => void api.reportTheme(theme.id, cookie).then(() => setNotice(t("themeStudio.reported")))} secondary />
     </Card>)}
   </KeyboardAwareScrollView>;
 }

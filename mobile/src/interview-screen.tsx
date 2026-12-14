@@ -13,6 +13,7 @@ import {
 import { PressableScale } from "./motion";
 import { loadVoiceMuted, SOPHIA_RATE, speechEngine, stopSophiaVoice } from "./sophia-voice";
 import { useColors } from "./theme";
+import { appLocale, t } from "./i18n";
 
 const ACCENT = "#8B5CF6";
 type Person = React.ComponentProps<typeof AvatarStage>["person"];
@@ -50,14 +51,14 @@ export function InterviewSheet({ visible, cookie, person, firstRun = false, onCl
     setBusy(true);
     setError("");
     try {
-      const result = await api.interviewNext(cookie, { recent: recent.current, locale: Intl.DateTimeFormat().resolvedOptions().locale });
+      const result = await api.interviewNext(cookie, { recent: recent.current, locale: appLocale() });
       setState(result.state);
       setProgress(result.state.progress);
       setQuestion(result.question);
       if (result.question) say(result.question.text);
       else { setDone(true); say("That's everything I wanted to ask for now. I'll check in now and then. Thank you!"); }
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Sophia couldn't think of a question right now.");
+      setError(cause instanceof Error ? cause.message : t("interviewScreen.sophiaCouldnTThink"));
     } finally {
       setBusy(false);
     }
@@ -89,7 +90,7 @@ export function InterviewSheet({ visible, cookie, person, firstRun = false, onCl
       setProgress(result.state.progress);
       say(result.ack);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "That answer didn't save. Try again.");
+      setError(cause instanceof Error ? cause.message : t("interviewScreen.thatAnswerDidnT"));
       setBusy(false);
       return;
     }
@@ -98,7 +99,7 @@ export function InterviewSheet({ visible, cookie, person, firstRun = false, onCl
 
   async function skip() {
     if (!question || busy) return;
-    setLines((prev) => [...prev, { from: "you", text: "Skip", id: ++seq.current }]);
+    setLines((prev) => [...prev, { from: "you", text: t("interviewScreen.skip"), id: ++seq.current }]);
     await api.interviewSkip(cookie, { key: question.key }).catch(() => undefined);
     recent.current = pushExchange(recent.current, question.text, "(skipped)");
     await ask();
@@ -122,10 +123,10 @@ export function InterviewSheet({ visible, cookie, person, firstRun = false, onCl
     <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : "height"} style={[styles.fill, { backgroundColor: dark ? "#070914" : colors.bg, paddingTop: insets.top + 8, paddingBottom: insets.bottom + 8 }]}>
       <View style={styles.topRow}>
         <View style={{ flex: 1 }}>
-          <Text style={[styles.eyebrow, { color: ACCENT }]}>GETTING TO KNOW YOU</Text>
+          <Text style={[styles.eyebrow, { color: ACCENT }]}>{t("interviewScreen.gettingToKnowYou")}</Text>
           <Text style={[styles.meta, { color: colors.muted }]}>{progressLabel(progress)}</Text>
         </View>
-        <Pressable accessibilityRole="button" accessibilityLabel="Close, continue later from You" onPress={() => void close()} hitSlop={12}><Ionicons name="close" size={24} color={colors.ink} /></Pressable>
+        <Pressable accessibilityRole="button" accessibilityLabel={t("interviewScreen.closeContinueLaterFrom")} onPress={() => void close()} hitSlop={12}><Ionicons name="close" size={24} color={colors.ink} /></Pressable>
       </View>
       <View style={[styles.bar, { backgroundColor: dark ? "#1E2340" : "#ECE8F7" }]} accessibilityRole="progressbar" accessibilityValue={{ min: 0, max: 100, now: percent }}>
         <Animated.View style={[styles.barFill, { width: Math.max(4, percent) + "%" as `${number}%` }]} />
@@ -137,19 +138,19 @@ export function InterviewSheet({ visible, cookie, person, firstRun = false, onCl
         {lines.map((line) => <Animated.View key={line.id} entering={(line.from === "sophia" ? FadeInUp : FadeInDown).duration(220)} style={[styles.bubble, line.from === "sophia" ? [styles.sophia, { backgroundColor: dark ? "#161B33" : "#F3EFFE" }] : styles.you]}>
           <Text style={[styles.bubbleText, { color: line.from === "you" ? "#FFFFFF" : colors.ink }]}>{line.text}</Text>
         </Animated.View>)}
-        {question?.why ? <Text style={[styles.why, { color: colors.muted }]}>Why I ask: {question.why}</Text> : null}
+        {question?.why ? <Text style={[styles.why, { color: colors.muted }]}>{t("interviewScreen.whyIAsk")}{" "}{question.why}</Text> : null}
         {busy ? <ActivityIndicator color={ACCENT} style={{ marginTop: 8, alignSelf: "flex-start" }} /> : null}
-        {error ? <Pressable onPress={() => void ask()}><Text style={styles.error}>{error} Tap to retry.</Text></Pressable> : null}
+        {error ? <Pressable onPress={() => void ask()}><Text style={styles.error}>{error}{" "}{t("interviewScreen.tapToRetry")}</Text></Pressable> : null}
         {firstRun && lines.length <= 2 ? <Text style={[styles.privacy, { color: colors.muted }]}>{PRIVACY_NOTE}</Text> : null}
       </ScrollView>
-      {done ? <PressableScale accessibilityRole="button" onPress={() => void close()} style={styles.primary}><Text style={styles.primaryText}>Done</Text></PressableScale> : <>
+      {done ? <PressableScale accessibilityRole="button" onPress={() => void close()} style={styles.primary}><Text style={styles.primaryText}>{t("dateTimePicker.done")}</Text></PressableScale> : <>
         <View style={[styles.inputRow, { borderColor: colors.line }]}>
-          <TextInput value={answer} onChangeText={setAnswer} editable={Boolean(question)} placeholder={question ? "Your answer" : "Sophia is thinking"} placeholderTextColor={colors.faint} multiline style={[styles.input, { color: colors.ink }]} accessibilityLabel="Your answer" onSubmitEditing={() => void send()} />
-          <PressableScale accessibilityRole="button" accessibilityLabel="Send answer" disabled={!answer.trim() || busy} onPress={() => void send()} style={[styles.send, { opacity: answer.trim() && !busy ? 1 : 0.4 }]}><Ionicons name="arrow-up" size={20} color="#fff" /></PressableScale>
+          <TextInput value={answer} onChangeText={setAnswer} editable={Boolean(question)} placeholder={question ? t("interviewScreen.yourAnswer") : t("interviewScreen.sophiaIsThinking")} placeholderTextColor={colors.faint} multiline style={[styles.input, { color: colors.ink }]} accessibilityLabel={t("interviewScreen.yourAnswer")} onSubmitEditing={() => void send()} />
+          <PressableScale accessibilityRole="button" accessibilityLabel={t("interviewScreen.sendAnswer")} disabled={!answer.trim() || busy} onPress={() => void send()} style={[styles.send, { opacity: answer.trim() && !busy ? 1 : 0.4 }]}><Ionicons name="arrow-up" size={20} color="#fff" /></PressableScale>
         </View>
         <View style={styles.actions}>
-          <Pressable accessibilityRole="button" onPress={() => void skip()} disabled={!question || busy}><Text style={[styles.link, { color: colors.muted }]}>Skip this one</Text></Pressable>
-          <Pressable accessibilityRole="button" onPress={() => void later()}><Text style={[styles.link, { color: colors.muted }]}>Later</Text></Pressable>
+          <Pressable accessibilityRole="button" onPress={() => void skip()} disabled={!question || busy}><Text style={[styles.link, { color: colors.muted }]}>{t("interviewScreen.skipThisOne")}</Text></Pressable>
+          <Pressable accessibilityRole="button" onPress={() => void later()}><Text style={[styles.link, { color: colors.muted }]}>{t("appUpdateUi.later")}</Text></Pressable>
         </View>
       </>}
     </KeyboardAvoidingView>
@@ -183,9 +184,9 @@ export function InterviewHost({ cookie, person }: { cookie: string; person?: Per
   return <>
     {offer && !open ? <Animated.View entering={FadeIn.duration(260)} style={[styles.offer, { bottom: insets.bottom + 86, backgroundColor: colors.scheme === "dark" ? "#141933" : "#FFFFFF", borderColor: colors.line }]}>
       <Ionicons name="chatbubble-ellipses" size={20} color={ACCENT} />
-      <Text style={[styles.offerText, { color: colors.ink }]}>Can I ask you something?</Text>
-      <Pressable accessibilityRole="button" onPress={() => { setOffer(false); setOpen("checkin"); }}><Text style={[styles.link, { color: ACCENT }]}>Sure</Text></Pressable>
-      <Pressable accessibilityRole="button" onPress={() => { setOffer(false); void api.interviewSkip(cookie, { later: true }).catch(() => undefined); }}><Text style={[styles.link, { color: colors.muted }]}>Not now</Text></Pressable>
+      <Text style={[styles.offerText, { color: colors.ink }]}>{t("interviewScreen.canIAskYou")}</Text>
+      <Pressable accessibilityRole="button" onPress={() => { setOffer(false); setOpen("checkin"); }}><Text style={[styles.link, { color: ACCENT }]}>{t("interviewScreen.sure")}</Text></Pressable>
+      <Pressable accessibilityRole="button" onPress={() => { setOffer(false); void api.interviewSkip(cookie, { later: true }).catch(() => undefined); }}><Text style={[styles.link, { color: colors.muted }]}>{t("contactQrUi.notNow")}</Text></Pressable>
     </Animated.View> : null}
     <InterviewSheet visible={open !== null} cookie={cookie} person={person} firstRun={open === "first"} onClose={() => setOpen(null)} />
   </>;
@@ -207,22 +208,22 @@ export function SophiaKnowsSection({ cookie }: { cookie: string }) {
       setProgress(result.progress);
       setError("");
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Couldn't load what Sophia knows.");
+      setError(cause instanceof Error ? cause.message : t("interviewScreen.couldnTLoadWhat"));
     }
   }, [cookie]);
   useEffect(() => { void load(); }, [load]);
 
   async function run(work: () => Promise<unknown>) {
-    try { await work(); await load(); } catch (cause) { setError(cause instanceof Error ? cause.message : "That didn't save."); }
+    try { await work(); await load(); } catch (cause) { setError(cause instanceof Error ? cause.message : t("interviewScreen.thatDidnTSave")); }
   }
 
   return <View style={{ gap: 10 }}>
-    <Text style={{ color: colors.ink, fontFamily: "Georgia", fontSize: 26 }}>What Sophia knows about me</Text>
+    <Text style={{ color: colors.ink, fontFamily: "Georgia", fontSize: 26 }}>{t("app.whatSophiaKnowsAbout")}</Text>
     <Text style={{ color: colors.muted, fontSize: 13, lineHeight: 19 }}>{PRIVACY_NOTE}</Text>
     <View style={[styles.card, { borderColor: colors.line }]}>
       <Text style={{ color: colors.ink, fontWeight: "700" }}>{progressLabel(progress)}</Text>
       <View style={[styles.bar, { backgroundColor: colors.scheme === "dark" ? "#1E2340" : "#ECE8F7", marginHorizontal: 0 }]}><View style={[styles.barFill, { width: Math.max(4, progress?.percent ?? 0) + "%" as `${number}%` }]} /></View>
-      <PressableScale accessibilityRole="button" onPress={() => setInterview(true)} style={styles.primary}><Text style={styles.primaryText}>{facts.length ? "Let Sophia ask a few more" : "Let Sophia get to know you"}</Text></PressableScale>
+      <PressableScale accessibilityRole="button" onPress={() => setInterview(true)} style={styles.primary}><Text style={styles.primaryText}>{facts.length ? t("interviewScreen.letSophiaAskA") : t("interviewScreen.letSophiaGetTo")}</Text></PressableScale>
     </View>
     {groupFacts(facts).map((group) => <View key={group.category} style={{ gap: 6 }}>
       <Text style={[styles.eyebrow, { color: ACCENT }]}>{group.label.toUpperCase()}</Text>
@@ -233,15 +234,15 @@ export function SophiaKnowsSection({ cookie }: { cookie: string }) {
             ? <TextInput value={editing.value} onChangeText={(value) => setEditing({ id: fact.id, value })} autoFocus style={[styles.editInput, { color: colors.ink, borderColor: colors.line }]} onSubmitEditing={() => { const value = editing.value.trim(); setEditing(null); if (value) void run(() => api.updateSophiaProfileFact(cookie, fact.id, { value })); }} accessibilityLabel={"Edit " + fact.label} />
             : <Text style={{ color: colors.ink, fontSize: 15 }}>{fact.value}</Text>}
           <Pressable accessibilityRole="switch" accessibilityState={{ checked: fact.share === "deals" }} onPress={() => void run(() => api.updateSophiaProfileFact(cookie, fact.id, { share: fact.share === "deals" ? "private" : "deals" }))}>
-            <Text style={{ color: fact.share === "deals" ? "#0EA5A4" : colors.muted, fontSize: 12, fontWeight: "600" }}>{fact.share === "deals" ? "✓ Use in deals and negotiations" : "Private to your Sophia · tap to use in deals"}</Text>
+            <Text style={{ color: fact.share === "deals" ? "#0EA5A4" : colors.muted, fontSize: 12, fontWeight: "600" }}>{fact.share === "deals" ? t("interviewScreen.useInDealsAnd") : t("interviewScreen.privateToYourSophia")}</Text>
           </Pressable>
         </View>
         <Pressable accessibilityRole="button" accessibilityLabel={"Edit " + fact.label} hitSlop={8} onPress={() => setEditing(editing?.id === fact.id ? null : { id: fact.id, value: fact.value })}><Ionicons name="create-outline" size={18} color={colors.muted} /></Pressable>
         <Pressable accessibilityRole="button" accessibilityLabel={"Delete " + fact.label} hitSlop={8} onPress={() => void run(() => api.deleteSophiaProfile(cookie, fact.id))}><Ionicons name="trash-outline" size={18} color="#E5484D" /></Pressable>
       </View>)}
     </View>)}
-    {facts.length ? <Pressable accessibilityRole="button" onPress={() => Alert.alert("Forget everything?", "Sophia forgets what she learned by asking and starts the interview over.", [{ text: "Cancel", style: "cancel" }, { text: "Forget", style: "destructive", onPress: () => void run(() => api.deleteSophiaProfile(cookie)) }])}>
-      <Text style={{ color: "#E5484D", fontWeight: "700" }}>Forget everything Sophia learned by asking</Text>
+    {facts.length ? <Pressable accessibilityRole="button" onPress={() => Alert.alert(t("interviewScreen.forgetEverything"), t("interviewScreen.sophiaForgetsWhatShe"), [{ text: t("app.cancel"), style: "cancel" }, { text: t("interviewScreen.forget"), style: "destructive", onPress: () => void run(() => api.deleteSophiaProfile(cookie)) }])}>
+      <Text style={{ color: "#E5484D", fontWeight: "700" }}>{t("interviewScreen.forgetEverythingSophiaLearned")}</Text>
     </Pressable> : null}
     {error ? <Text style={styles.error}>{error}</Text> : null}
     <InterviewSheet visible={interview} cookie={cookie} onClose={() => { setInterview(false); void load(); }} />
@@ -258,9 +259,9 @@ export function InterviewPersonaHints({ onApply }: { onApply: (hints: PersonaHin
   if (!hints || (!hints.tone && !hints.hours && !hints.spendLimit)) return null;
   const parts = [hints.tone ? "tone " + hints.tone : "", hints.hours ? "hours " + hints.hours.start + "–" + hints.hours.end : "", hints.spendLimit ? "limit " + hints.spendLimit.amount + " " + hints.spendLimit.currency : ""].filter(Boolean);
   return <View style={[styles.card, { borderColor: colors.line }]}>
-    <Text style={{ color: colors.ink, fontWeight: "700" }}>From what you told Sophia</Text>
+    <Text style={{ color: colors.ink, fontWeight: "700" }}>{t("interviewScreen.fromWhatYouTold")}</Text>
     <Text style={{ color: colors.muted, fontSize: 13 }}>{parts.join(" · ")}</Text>
-    <Pressable accessibilityRole="button" onPress={() => onApply(hints)}><Text style={[styles.link, { color: ACCENT }]}>Apply to my agent</Text></Pressable>
+    <Pressable accessibilityRole="button" onPress={() => onApply(hints)}><Text style={[styles.link, { color: ACCENT }]}>{t("interviewScreen.applyToMyAgent")}</Text></Pressable>
   </View>;
 }
 
@@ -276,8 +277,8 @@ const styles = StyleSheet.create({
   stage: { alignItems: "center", marginTop: 4 },
   lines: { paddingHorizontal: 18, paddingVertical: 8, gap: 8 },
   bubble: { maxWidth: "86%", borderRadius: 18, paddingHorizontal: 14, paddingVertical: 10 },
-  sophia: { alignSelf: "flex-start", borderBottomLeftRadius: 6 },
-  you: { alignSelf: "flex-end", backgroundColor: ACCENT, borderBottomRightRadius: 6 },
+  sophia: { alignSelf: "flex-start", borderBottomStartRadius: 6 },
+  you: { alignSelf: "flex-end", backgroundColor: ACCENT, borderBottomEndRadius: 6 },
   bubbleText: { fontSize: 15, lineHeight: 21 },
   why: { fontSize: 12, fontStyle: "italic" },
   privacy: { fontSize: 11, lineHeight: 16, marginTop: 10 },
