@@ -2,6 +2,7 @@ import CookieManager from "@preeternal/react-native-cookie-manager";
 import * as SecureStore from "expo-secure-store";
 import { Platform } from "react-native";
 import { isMissingRoute } from "./sophia-errors";
+import type { ProfileStatus, StatusPrivacy } from "../../frontend/lib/profile-status";
 import { isSessionRejection, reportSessionRejected, SESSION_MAX_AGE_SECONDS } from "./session-guard";
 
 export const API_URL = (process.env.EXPO_PUBLIC_API_URL || "https://api.sophia-build.com").replace(/\/$/, "");
@@ -132,12 +133,19 @@ export type User = {
   username: string;
   displayName: string | null;
   avatarUrl: string | null;
+  /** Wide profile cover photo. */
+  coverUrl?: string | null;
+  bio?: string | null;
+  /** Status line, already filtered by the owner's privacy setting and expiry on the server. */
+  status?: ProfileStatus | null;
+  /** Only present on your own profile. */
+  statusPrivacy?: StatusPrivacy;
 };
 export type TotpSetup = { setupRequired: true; setupToken: string; secret: string; otpauthUrl: string };
 export type SessionUser = User & { vaultVersion: number; interests: string[] };
 export type Conversation = {
   id: string; type: "DIRECT" | "GROUP"; title?: string | null; createdAt?: string; memberUserIds?: string[];
-  members?: { userId: string; username: string; displayName: string | null; avatarUrl?: string | null; role: "ADMIN" | "MEMBER"; readCursor?: { blobId: string; createdAt: string } | null }[];
+  members?: { userId: string; username: string; displayName: string | null; avatarUrl?: string | null; status?: ProfileStatus | null; role: "ADMIN" | "MEMBER"; readCursor?: { blobId: string; createdAt: string } | null }[];
   updatedAt: string; peer: User | null; lastMessageAt: string | null; unreadCount?: number;
 };
 export type Task = {

@@ -100,6 +100,6 @@ export async function avatarRoutes(app: FastifyInstance) {
     });
 
     reply.header("Cache-Control", "no-store");
-    return { user: publicUser(updatedUser) };
+    return { user: publicUser(updatedUser, { relation: "self" }) };
   });
 }

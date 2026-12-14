@@ -4,6 +4,7 @@ import { prisma } from "../db.js";
 import { personLikePattern, rankPeople } from "../people-lookup.js";
 import { updateProfileSchema, userLookupQuery } from "../schemas.js";
 import { publicUser } from "../util.js";
+import { contactIdsAmong } from "./profile.js";
 
 type RecommendedUser = {
   id: string;
@@ -13,6 +14,12 @@ type RecommendedUser = {
   avatarConfig: unknown;
   greetingText: string | null;
   greetingAnimation: string | null;
+  coverUrl: string | null;
+  bio: string | null;
+  statusText: string | null;
+  statusEmoji: string | null;
+  statusExpiresAt: Date | null;
+  statusPrivacy: string | null;
   interests: string[];
   sharedInterestCount: number;
 };
@@ -79,8 +86,15 @@ export async function discoveryRoutes(app: FastifyInstance) {
         avatarConfig: unknown;
         greetingText: string | null;
         greetingAnimation: string | null;
+        coverUrl: string | null;
+        bio: string | null;
+        statusText: string | null;
+        statusEmoji: string | null;
+        statusExpiresAt: Date | null;
+        statusPrivacy: string | null;
       }>>`
-        SELECT "id", "username", "displayName", "avatarUrl", "avatarConfig", "greetingText", "greetingAnimation"
+        SELECT "id", "username", "displayName", "avatarUrl", "avatarConfig", "greetingText", "greetingAnimation",
+          "coverUrl", "bio", "statusText", "statusEmoji", "statusExpiresAt", "statusPrivacy"
         FROM "User"
         WHERE "id" <> ${session.sub}
           AND (
@@ -90,9 +104,11 @@ export async function discoveryRoutes(app: FastifyInstance) {
         ORDER BY "username" ASC
         LIMIT 20
       `;
+      const ranked = rankPeople(rows, parsed.data.q).slice(0, 8);
+      const contacts = await contactIdsAmong(session.sub, ranked.map((user) => user.id));
       reply.header("Cache-Control", "no-store");
       return {
-        users: rankPeople(rows, parsed.data.q).slice(0, 8).map((user) => publicUser(user)),
+        users: ranked.map((user) => publicUser(user, { relation: contacts.has(user.id) ? "contact" : "stranger" })),
       };
     },
   );
@@ -133,6 +149,12 @@ export async function discoveryRoutes(app: FastifyInstance) {
           candidate."avatarConfig",
           candidate."greetingText",
           candidate."greetingAnimation",
+          candidate."coverUrl",
+          candidate."bio",
+          candidate."statusText",
+          candidate."statusEmoji",
+          candidate."statusExpiresAt",
+          candidate."statusPrivacy",
           candidate."interests",
           (
             SELECT COUNT(*)::int

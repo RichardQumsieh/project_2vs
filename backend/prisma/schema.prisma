@@ -136,11 +136,21 @@ model User {
   greetingText       String?   @db.VarChar(80)
   greetingAnimation  String?   @db.VarChar(16)
   interests   String[] @default([])
+  // Profile: a short bio, a wide cover photo and a Slack/WhatsApp-style status line.
+  bio             String?   @db.VarChar(160)
+  coverUrl        String?   @db.VarChar(512)
+  statusText      String?   @db.VarChar(80)
+  statusEmoji     String?   @db.VarChar(16)
+  // Null = never clears. Expired statuses are hidden on read and wiped on the next write.
+  statusExpiresAt DateTime?
+  // everyone | contacts | nobody: who may see the status line.
+  statusPrivacy   String    @default("everyone") @db.VarChar(16)
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
   devices              Device[]
+  profileImages        ProfileImage[]
   usageDaily           UsageDaily[]
   memberships          ConversationMember[]
   authSessions         AuthSession[]
@@ -1203,4 +1213,23 @@ model SophiaInterviewState {
   updatedAt              DateTime  @updatedAt
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+// Profile and cover photos. Small, already-compressed images; the bytes live here unless
+// Backblaze B2 media storage is configured, in which case objectKey points at the bucket.
+model ProfileImage {
+  id        String   @id @default(uuid())
+  userId    String
+  kind      String   @db.VarChar(16)
+  mime      String   @db.VarChar(32)
+  byteSize  Int
+  width     Int
+  height    Int
+  bytes     Bytes?
+  objectKey String?
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, kind])
 }
