@@ -32,6 +32,7 @@ import {
 } from "../schemas.js";
 import { passwordErrorFromBody, passwordPolicyFailure } from "../password-policy.js";
 import { publicUser } from "../util.js";
+import { normalizePrivacy } from "../profile.js";
 import { networkPrefixForIp } from "../trusted-browser.js";
 import { closeSessionSockets } from "../ws.js";
 
@@ -292,7 +293,7 @@ export async function authRoutes(app: FastifyInstance) {
           });
           return {
             setupRequired: false,
-            user: publicUser(user),
+            user: publicUser(user, { relation: "self" }),
           };
         }
         reply.header("Cache-Control", "no-store");
@@ -361,7 +362,7 @@ export async function authRoutes(app: FastifyInstance) {
       });
       return {
         setupRequired: false,
-        user: publicUser(user),
+        user: publicUser(user, { relation: "self" }),
       };
     },
   );
@@ -537,7 +538,8 @@ export async function authRoutes(app: FastifyInstance) {
 
     return {
       user: {
-        ...publicUser(user),
+        ...publicUser(user, { relation: "self" }),
+        statusPrivacy: normalizePrivacy(user.statusPrivacy),
         interests: user.interests,
         vaultVersion: user.vaultVersion,
       },

@@ -486,7 +486,7 @@ export async function deviceRoutes(app: FastifyInstance) {
     });
 
     return {
-      user: publicUser(user),
+      user: publicUser(user, { relation: "self" }),
       deviceId: device.id,
       identityPublicKey: bytesToB64(device.identityPublicKey),
       signingPublicKey: bytesToB64(device.signingPublicKey),
