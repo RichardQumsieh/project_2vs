@@ -53,7 +53,7 @@ function senderName(message: LocalMessage, conversation: Conversation) {
     || "Member";
 }
 
-export function SwipeableMessage({
+function SwipeableMessageRow({
   message,
   conversation,
   pending,
@@ -250,3 +250,6 @@ const styles = StyleSheet.create({
   meta: { flexDirection: "row", justifyContent: "flex-end", alignItems: "center", gap: 4, marginTop: 3 },
   time: { fontSize: 11 },
 });
+
+// Memoized: a new message or a typing ping no longer re-renders every visible bubble.
+export const SwipeableMessage = React.memo(SwipeableMessageRow);
