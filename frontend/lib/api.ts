@@ -1,3 +1,4 @@
+import type { ProfileStatus } from "./profile-status";
 import { resolveApiUrl } from "./api-url";
 import type { DailyBriefResponse } from "./daily-brief/types";
 import { assertGroupE2eeEnabled } from "./group-e2ee-flag";
@@ -113,6 +114,10 @@ export type PublicUser = {
   username: string;
   displayName: string | null;
   avatarUrl: string | null;
+  coverUrl?: string | null;
+  bio?: string | null;
+  /** Already filtered by the owner's privacy setting and expiry on the server. */
+  status?: ProfileStatus | null;
 };
 
 export type AccountActivityEvent = {

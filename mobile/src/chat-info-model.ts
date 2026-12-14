@@ -1,5 +1,6 @@
 import { parseChatPayload } from "../../frontend/lib/chat-payload";
 import type { LocalMessage } from "../../frontend/lib/crypto/types";
+import type { ProfileStatus } from "../../frontend/lib/profile-status";
 
 /** Pure logic behind the chat info screen (Board, Members, Media). No React, no network. */
 
@@ -8,6 +9,7 @@ export type InfoMember = {
   username: string;
   displayName: string | null;
   avatarUrl?: string | null;
+  status?: ProfileStatus | null;
   role: "ADMIN" | "MEMBER";
 };
 
@@ -56,11 +58,11 @@ export function confirmCopy(action: MemberAction, label: string) {
 }
 
 /** Members of a 1:1 chat: you and the other person, with no roles to manage. */
-export function directMembers(conversation: { peer: { id: string; username: string; displayName?: string | null; avatarUrl?: string | null } | null }, selfUserId: string | null): InfoMember[] {
+export function directMembers(conversation: { peer: { id: string; username: string; displayName?: string | null; avatarUrl?: string | null; status?: ProfileStatus | null } | null }, selfUserId: string | null): InfoMember[] {
   const list: InfoMember[] = [];
   if (selfUserId) list.push({ userId: selfUserId, username: "you", displayName: "You", role: "MEMBER" });
   if (conversation.peer) {
-    list.push({ userId: conversation.peer.id, username: conversation.peer.username, displayName: conversation.peer.displayName ?? null, avatarUrl: conversation.peer.avatarUrl ?? null, role: "MEMBER" });
+    list.push({ userId: conversation.peer.id, username: conversation.peer.username, displayName: conversation.peer.displayName ?? null, avatarUrl: conversation.peer.avatarUrl ?? null, status: conversation.peer.status ?? null, role: "MEMBER" });
   }
   return list;
 }

@@ -27,7 +27,7 @@ Voice and video calls use WebRTC (`react-native-webrtc`) over the existing authe
 ## Product architecture
 
 - Native screens call the existing backend directly. Authentication cookies and the SQLCipher database key are stored with Expo SecureStore.
-- The native Plan surface shows tasks and, at the top, a compact collapsible Daily brief card with the backend Daily Brief, meetings and mail follow-ups (the former Today page was removed; mini-app links to "today" open Plan). Ask Sophia uses the backend's existing consent gate and explains which prompt and connected metadata can go to the cloud model.
+- The bottom bar has Inbox and You (the Plan tab was removed). Inbox shows a compact collapsible Daily brief card at the top, with the backend Daily Brief, meetings and mail follow-ups; it remembers whether it was collapsed. Mini-app links to "today" or "plan" open Inbox.
 - Inbox, person lookup, direct and group creation, message history, composer, and conversation sync use native React Native controls.
 - One-to-one messages use Sophia's existing X3DH and Double Ratchet implementation. Group conversations use the existing MLS 1.6.4 implementation and cipher suite. These shared protocol modules retain the same message envelopes and backend endpoints as the web client.
 - Ratchet sessions, messages, and group state are stored in a SQLCipher database. The database key is protected by the iOS Keychain or Android Keystore through SecureStore; the message vault password is required again when a new app process unlocks messaging.

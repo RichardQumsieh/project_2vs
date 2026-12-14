@@ -1,4 +1,5 @@
 import {
+  DeleteObjectCommand,
   GetObjectCommand,
   PutBucketCorsCommand,
   PutObjectCommand,
@@ -99,4 +100,21 @@ export async function createMediaDownloadUrl(objectKey: string) {
     Key: objectKey,
   });
   return getSignedUrl(s3(), command, { expiresIn: downloadUrlExpiresSeconds });
+}
+
+/** Server-side upload of a small public object (profile and cover photos). */
+export async function putMediaObject(objectKey: string, bytes: Uint8Array, contentType: string) {
+  const config = requireB2();
+  await s3().send(new PutObjectCommand({
+    Bucket: config.bucket,
+    Key: objectKey,
+    Body: bytes,
+    ContentType: contentType,
+    ContentLength: bytes.byteLength,
+  }));
+}
+
+export async function deleteMediaObject(objectKey: string) {
+  const config = requireB2();
+  await s3().send(new DeleteObjectCommand({ Bucket: config.bucket, Key: objectKey }));
 }

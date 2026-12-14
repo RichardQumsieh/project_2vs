@@ -21,6 +21,7 @@ import { loadWebAppLock } from "@/lib/app-lock-policy";
 import { useChatWallpaper } from "@/components/generated-theme-provider";
 import { forgetWebPushToken, storedWebPushToken } from "@/lib/notifications/web-push";
 import { BidiText, LtrIsolate } from "@/lib/i18n/bidi";
+import { statusLabel } from "@/lib/profile-status";
 import { localizedRuntimeMessage } from "@/lib/i18n/action-summary";
 import { useI18n } from "@/lib/i18n/locale";
 import {
@@ -797,6 +798,8 @@ export function InboxShell({
                 <p className="mt-0.5 truncate text-xs text-white/40">
                   {conversation.type === "GROUP" ? (
                     <BidiText>{t("group.memberCount", { count: memberCount })}</BidiText>
+                  ) : statusLabel(conversation.peer?.status) ? (
+                    <span title={statusLabel(conversation.peer?.status)}><BidiText>{statusLabel(conversation.peer?.status, { max: 48 })}</BidiText></span>
                   ) : conversation.peer?.username ? (
                     <LtrIsolate>@{conversation.peer.username}</LtrIsolate>
                   ) : null}
@@ -3573,6 +3576,10 @@ function ThreadConversation({
               {t("chat.encrypted")}
               {" · "}
               <LtrIsolate>@{conversation.peer?.username}</LtrIsolate>
+              {statusLabel(conversation.peer?.status) ? <>
+                {" · "}
+                <span className="text-white/60" title={statusLabel(conversation.peer?.status)}><BidiText>{statusLabel(conversation.peer?.status, { max: 60 })}</BidiText></span>
+              </> : null}
             </p>
           </div>
         </div>

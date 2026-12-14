@@ -14,6 +14,8 @@ import { NativeMessageBody } from "./message-body";
 import type { DeleteScope } from "./message-actions";
 import { PressableScale } from "./motion";
 import { PersonBadge } from "./person-badge";
+import { PersonProfileSheet } from "./profile-screen";
+import { StatusLine, StatusPill } from "./status-line";
 import { useColors } from "./theme";
 
 const NEON = "#67E8F9";
@@ -59,6 +61,7 @@ export function ChatInfoScreen({
   const [focusedId, setFocusedId] = useState<string | null>(null);
   const [viewerId, setViewerId] = useState<string | null>(null);
   const [shown, setShown] = useState(PAGE);
+  const [profileOpen, setProfileOpen] = useState(false);
 
   useEffect(() => {
     setMembers(group ? (conversation.members ?? []) : directMembers(conversation, selfUserId));
@@ -193,9 +196,16 @@ export function ChatInfoScreen({
             <View style={styles.hero}>
               {group
                 ? <View style={[styles.avatar, { backgroundColor: memberColor(conversation.id) }]}><Text style={styles.avatarText}>{memberInitials(heading)}</Text></View>
-                : <PersonBadge person={conversation.peer} title={heading} size={72} />}
+                : <Pressable accessibilityRole="button" accessibilityLabel={"View " + heading + "'s profile"} disabled={!conversation.peer} onPress={() => setProfileOpen(true)}>
+                  <PersonBadge person={conversation.peer} title={heading} size={72} />
+                </Pressable>}
               <Text style={[styles.name, { color: colors.ink }]}>{heading}</Text>
               <Text style={{ color: colors.muted }}>{group ? members.length + " members" : conversation.peer ? "@" + conversation.peer.username : "Direct chat"}</Text>
+              {!group && conversation.peer ? <>
+                <StatusPill status={conversation.peer.status} style={{ marginTop: 4 }} />
+                {conversation.peer.bio ? <Text numberOfLines={3} style={{ color: colors.ink, textAlign: "center", lineHeight: 20, paddingHorizontal: 12 }}>{conversation.peer.bio}</Text> : null}
+                <Pressable accessibilityRole="button" onPress={() => setProfileOpen(true)} hitSlop={6}><Text style={{ color: colors.purple, fontWeight: "700", fontSize: 13 }}>View profile</Text></Pressable>
+              </> : null}
               <View style={styles.secure}><Ionicons name="shield-checkmark" size={13} color="#34D399" /><Text style={styles.secureText}>End-to-end encrypted</Text></View>
             </View>
             <View style={styles.statGrid}>
@@ -257,6 +267,7 @@ export function ChatInfoScreen({
                   <View style={{ flex: 1 }}>
                     <Text style={{ color: colors.ink, fontWeight: "700" }}>{label}{member.userId === selfUserId ? " (you)" : ""}</Text>
                     <Text style={{ color: colors.muted, fontSize: 12 }}>@{member.username}{group ? " · " + (member.role === "ADMIN" ? "Admin" : "Member") : ""}</Text>
+                    <StatusLine status={member.status} size={12} max={60} style={{ marginTop: 2 }} />
                   </View>
                 </View>
                 {group && (plan.canPromote || plan.canDemote || plan.canRemove || plan.blocked) ? <View style={styles.memberActions}>
@@ -292,6 +303,7 @@ export function ChatInfoScreen({
           onDelete={confirmDeleteMedia}
         />
       </View>
+      {profileOpen && conversation.peer ? <PersonProfileSheet person={conversation.peer} onClose={() => setProfileOpen(false)} /> : null}
     </Modal>
   );
 }

@@ -11,6 +11,7 @@ import { apiSecurityHeaders } from "./security-config.js";
 import { prisma } from "./db.js";
 import { redis, redisSub } from "./redis.js";
 import { authRoutes } from "./routes/auth.js";
+import { socialAuthRoutes } from "./routes/social-auth.js";
 import { deviceRoutes } from "./routes/devices.js";
 import { conversationRoutes } from "./routes/conversations.js";
 import { groupRoutes } from "./routes/groups.js";
@@ -40,6 +41,7 @@ import { workspaceRoutes } from "./routes/workspaces.js";
 import { waitlistRoutes } from "./routes/waitlist.js";
 import { registerRealtime } from "./ws.js";
 import { avatarRoutes } from "./routes/avatars.js";
+import { profileRoutes } from "./routes/profile.js";
 import { isSophiaModelConfigured } from "./model-provider.js";
 import { isSchemaMissing, describeError, sophiaErrorBody } from "./sophia-errors.js";
 import { buildDiagnostics } from "./sophia-diagnostics.js";
@@ -217,9 +219,11 @@ app.addHook("onResponse", (request, reply, done) => {
 });
 
 await app.register(authRoutes);
+await app.register(socialAuthRoutes);
 await app.register(usageRoutes);
 await app.register(appReleaseRoutes);
 await app.register(avatarRoutes);
+await app.register(profileRoutes);
 await app.register(deviceRoutes);
 await app.register(conversationRoutes);
 await app.register(groupRoutes);

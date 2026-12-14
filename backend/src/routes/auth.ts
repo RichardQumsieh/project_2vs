@@ -1,6 +1,6 @@
-import type { FastifyInstance } from "fastify";
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import argon2 from "argon2";
-import { Prisma } from "@prisma/client";
+import { Prisma, type User } from "@prisma/client";
 import {
   beginTotpSetup as createTotpSetup,
   createOpaqueToken,
@@ -32,13 +32,14 @@ import {
 } from "../schemas.js";
 import { passwordErrorFromBody, passwordPolicyFailure } from "../password-policy.js";
 import { publicUser } from "../util.js";
+import { normalizePrivacy } from "../profile.js";
 import { networkPrefixForIp } from "../trusted-browser.js";
 import { closeSessionSockets } from "../ws.js";
 
 const trustedBrowserCookieName = "messenger_trusted_browser";
 const trustedBrowserLifetimeMs = 30 * 24 * 60 * 60 * 1000;
 
-async function beginTotpSetup(
+export async function beginTotpSetup(
   user: { id: string; email: string },
 ) {
   const setup = createTotpSetup(user.email);
@@ -105,6 +106,137 @@ function setTrustedBrowserCookie(reply: Parameters<typeof setSessionCookie>[0], 
 
 function clearTrustedBrowserCookie(reply: Parameters<typeof clearSessionCookie>[0]) {
   reply.clearCookie(trustedBrowserCookieName, authCookieBase());
+}
+
+/**
+ * Second half of every sign-in (password, Google): authenticator setup for accounts without one,
+ * the trusted-browser shortcut, then the authenticator or recovery code, then the session cookie.
+ * Shared so a social sign-in can never be weaker than a password sign-in.
+ */
+export async function completeSignIn(
+  request: FastifyRequest,
+  reply: FastifyReply,
+  user: User,
+  input: { code?: string; trustBrowser: boolean; invalidCodeMessage?: string },
+) {
+  if (!user.totpSecret) {
+    reply.header("Cache-Control", "no-store");
+    return beginTotpSetup(user);
+  }
+
+  const currentNetworkPrefix = networkPrefixForIp(request.ip);
+  const trustedBrowserToken = request.cookies[trustedBrowserCookieName];
+  const trustedBrowser = trustedBrowserToken
+    ? await prisma.trustedBrowser.findUnique({
+        where: { tokenHash: hashToken(trustedBrowserToken) },
+        select: { id: true, userId: true, networkPrefix: true, expiresAt: true },
+      })
+    : null;
+  if (trustedBrowser && trustedBrowser.expiresAt <= new Date()) {
+    await prisma.trustedBrowser.deleteMany({
+      where: { id: trustedBrowser.id },
+    });
+  }
+  const trustedBrowserIsValid = Boolean(
+    trustedBrowser &&
+    trustedBrowser.userId === user.id &&
+    trustedBrowser.expiresAt > new Date() &&
+    currentNetworkPrefix &&
+    trustedBrowser.networkPrefix === currentNetworkPrefix,
+  );
+
+  if (!input.code) {
+    if (trustedBrowserIsValid) {
+      await prisma.trustedBrowser.update({
+        where: { id: trustedBrowser!.id },
+        data: { lastUsedAt: new Date() },
+      });
+      const token = await signSession({
+        sub: user.id,
+        username: user.username,
+      });
+      setSessionCookie(reply, token);
+      reply.header("Cache-Control", "no-store");
+      await tryRecordAccountActivity({
+        ownerUserId: user.id,
+        actorUserId: user.id,
+        actorLabel: user.username,
+        action: "LOGIN",
+        summary: "Signed in",
+      });
+      return {
+        setupRequired: false,
+        user: publicUser(user, { relation: "self" }),
+      };
+    }
+    reply.header("Cache-Control", "no-store");
+    return {
+      mfaRequired: true as const,
+      reason: trustedBrowser &&
+        trustedBrowser.userId === user.id &&
+        trustedBrowser.expiresAt > new Date()
+        ? "network_changed" as const
+        : "new_browser" as const,
+    };
+  }
+
+  const validFactor = await verifyAndConsumeLoginFactor(
+    user.id,
+    user.totpSecret,
+    input.code,
+  );
+
+  if (!validFactor) {
+    return reply.code(401).send({
+      error: input.invalidCodeMessage ?? "Invalid email, password, or authenticator code",
+    });
+  }
+
+  if (validFactor === "totp" && input.trustBrowser) {
+    const trustedToken = createOpaqueToken();
+    const expiresAt = new Date(Date.now() + trustedBrowserLifetimeMs);
+    await prisma.$transaction(async (tx) => {
+      if (trustedBrowserToken) {
+        await tx.trustedBrowser.deleteMany({
+          where: { tokenHash: hashToken(trustedBrowserToken) },
+        });
+      }
+      await tx.trustedBrowser.create({
+        data: {
+          userId: user.id,
+          tokenHash: hashToken(trustedToken),
+          networkPrefix: currentNetworkPrefix,
+          expiresAt,
+        },
+      });
+    });
+    setTrustedBrowserCookie(reply, trustedToken);
+  } else {
+    if (trustedBrowserToken) {
+      await prisma.trustedBrowser.deleteMany({
+        where: { tokenHash: hashToken(trustedBrowserToken) },
+      });
+    }
+    clearTrustedBrowserCookie(reply);
+  }
+
+  const token = await signSession({
+    sub: user.id,
+    username: user.username,
+  });
+  setSessionCookie(reply, token);
+  reply.header("Cache-Control", "no-store");
+  await tryRecordAccountActivity({
+    ownerUserId: user.id,
+    actorUserId: user.id,
+    actorLabel: user.username,
+    action: "LOGIN",
+    summary: "Signed in",
+  });
+  return {
+    setupRequired: false,
+    user: publicUser(user, { relation: "self" }),
+  };
 }
 
 export async function authRoutes(app: FastifyInstance) {
@@ -245,124 +377,10 @@ export async function authRoutes(app: FastifyInstance) {
         });
       }
 
-      if (!user.totpSecret) {
-        reply.header("Cache-Control", "no-store");
-        return beginTotpSetup(user);
-      }
-
-      const currentNetworkPrefix = networkPrefixForIp(request.ip);
-      const trustedBrowserToken = request.cookies[trustedBrowserCookieName];
-      const trustedBrowser = trustedBrowserToken
-        ? await prisma.trustedBrowser.findUnique({
-            where: { tokenHash: hashToken(trustedBrowserToken) },
-            select: { id: true, userId: true, networkPrefix: true, expiresAt: true },
-          })
-        : null;
-      if (trustedBrowser && trustedBrowser.expiresAt <= new Date()) {
-        await prisma.trustedBrowser.deleteMany({
-          where: { id: trustedBrowser.id },
-        });
-      }
-      const trustedBrowserIsValid = Boolean(
-        trustedBrowser &&
-        trustedBrowser.userId === user.id &&
-        trustedBrowser.expiresAt > new Date() &&
-        currentNetworkPrefix &&
-        trustedBrowser.networkPrefix === currentNetworkPrefix,
-      );
-
-      if (!parsed.data.code) {
-        if (trustedBrowserIsValid) {
-          await prisma.trustedBrowser.update({
-            where: { id: trustedBrowser!.id },
-            data: { lastUsedAt: new Date() },
-          });
-          const token = await signSession({
-            sub: user.id,
-            username: user.username,
-          });
-          setSessionCookie(reply, token);
-          reply.header("Cache-Control", "no-store");
-          await tryRecordAccountActivity({
-            ownerUserId: user.id,
-            actorUserId: user.id,
-            actorLabel: user.username,
-            action: "LOGIN",
-            summary: "Signed in",
-          });
-          return {
-            setupRequired: false,
-            user: publicUser(user),
-          };
-        }
-        reply.header("Cache-Control", "no-store");
-        return {
-          mfaRequired: true as const,
-          reason: trustedBrowser &&
-            trustedBrowser.userId === user.id &&
-            trustedBrowser.expiresAt > new Date()
-            ? "network_changed" as const
-            : "new_browser" as const,
-        };
-      }
-
-      const validFactor = await verifyAndConsumeLoginFactor(
-        user.id,
-        user.totpSecret,
-        parsed.data.code,
-      );
-
-      if (!validFactor) {
-        return reply.code(401).send({
-          error: "Invalid email, password, or authenticator code",
-        });
-      }
-
-      if (validFactor === "totp" && parsed.data.trustBrowser) {
-        const trustedToken = createOpaqueToken();
-        const expiresAt = new Date(Date.now() + trustedBrowserLifetimeMs);
-        await prisma.$transaction(async (tx) => {
-          if (trustedBrowserToken) {
-            await tx.trustedBrowser.deleteMany({
-              where: { tokenHash: hashToken(trustedBrowserToken) },
-            });
-          }
-          await tx.trustedBrowser.create({
-            data: {
-              userId: user.id,
-              tokenHash: hashToken(trustedToken),
-              networkPrefix: currentNetworkPrefix,
-              expiresAt,
-            },
-          });
-        });
-        setTrustedBrowserCookie(reply, trustedToken);
-      } else {
-        if (trustedBrowserToken) {
-          await prisma.trustedBrowser.deleteMany({
-            where: { tokenHash: hashToken(trustedBrowserToken) },
-          });
-        }
-        clearTrustedBrowserCookie(reply);
-      }
-
-      const token = await signSession({
-        sub: user.id,
-        username: user.username,
+      return completeSignIn(request, reply, user, {
+        code: parsed.data.code,
+        trustBrowser: parsed.data.trustBrowser,
       });
-      setSessionCookie(reply, token);
-      reply.header("Cache-Control", "no-store");
-      await tryRecordAccountActivity({
-        ownerUserId: user.id,
-        actorUserId: user.id,
-        actorLabel: user.username,
-        action: "LOGIN",
-        summary: "Signed in",
-      });
-      return {
-        setupRequired: false,
-        user: publicUser(user),
-      };
     },
   );
 
@@ -537,7 +555,8 @@ export async function authRoutes(app: FastifyInstance) {
 
     return {
       user: {
-        ...publicUser(user),
+        ...publicUser(user, { relation: "self" }),
+        statusPrivacy: normalizePrivacy(user.statusPrivacy),
         interests: user.interests,
         vaultVersion: user.vaultVersion,
       },

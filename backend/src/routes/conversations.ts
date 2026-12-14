@@ -15,6 +15,7 @@ import {
   sendMessageSchema,
 } from "../schemas.js";
 import { b64ToBytes, bytesToB64, directKeyFor, publicUser } from "../util.js";
+import type { StatusFields } from "../profile.js";
 import { redis } from "../redis.js";
 import { canListConversation } from "../conversation-visibility.js";
 import {
@@ -885,7 +886,9 @@ export function serializeConversation(
         avatarConfig?: unknown;
         greetingText?: string | null;
         greetingAnimation?: string | null;
-      };
+        coverUrl?: string | null;
+        bio?: string | null;
+      } & StatusFields;
     }[];
     messages?: { createdAt: Date }[];
   },
@@ -893,6 +896,7 @@ export function serializeConversation(
   unreadCount = 0,
   readCursors?: ReadonlyMap<string, { blobId: string; createdAt: string }>,
 ) {
+  const now = new Date();
   const peer = conversation.members.find(
     (member) => member.userId !== userId,
   )?.user;
@@ -904,7 +908,8 @@ export function serializeConversation(
     memberUserIds: conversation.members.map((member) => member.userId).sort(),
     members: conversation.members
       .map((member) => {
-        const profile = publicUser(member.user);
+        // Everyone in a shared conversation is a contact for status privacy.
+        const profile = publicUser(member.user, { relation: member.userId === userId ? "self" : "contact", now });
         return {
         userId: member.userId,
         username: profile.username,
@@ -913,6 +918,7 @@ export function serializeConversation(
         avatarConfig: profile.avatarConfig,
         greetingText: profile.greetingText,
         greetingAnimation: profile.greetingAnimation,
+        status: profile.status,
         role: member.role ?? "MEMBER",
         ...(conversation.type === "GROUP"
           ? { readCursor: readCursors?.get(member.userId) ?? null }
@@ -921,7 +927,7 @@ export function serializeConversation(
       })
       .sort((left, right) => left.username.localeCompare(right.username)),
     updatedAt: conversation.updatedAt.toISOString(),
-    peer: peer ? publicUser(peer) : null,
+    peer: peer ? publicUser(peer, { relation: "contact", now }) : null,
     lastMessageAt: conversation.messages?.[0]?.createdAt.toISOString() ?? null,
     unreadCount: conversation.type === "GROUP" ? unreadCount : 0,
     ...(conversation.createdAt ? { createdAt: conversation.createdAt.toISOString() } : {}),
