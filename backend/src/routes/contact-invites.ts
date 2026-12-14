@@ -8,7 +8,6 @@ import {
   parseContactInviteCode,
   type ContactInviteStore,
 } from "../contact-invite.js";
-import { serializeConversation } from "./conversations.js";
 
 const prismaStore: ContactInviteStore = {
   async getOrCreate(userId) {
@@ -83,6 +82,8 @@ async function prismaOpenDirect(userId: string, peerId: string) {
       data: { initiatedByUserId: userId },
     });
   }
+  // Imported lazily so loading these routes never opens Redis connections (serializeConversation lives in the conversations routes).
+  const { serializeConversation } = await import("./conversations.js");
   return serializeConversation(conversation, userId);
 }
 
