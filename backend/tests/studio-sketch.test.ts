@@ -88,8 +88,9 @@ describe("sketch to 3D: spec and runtime contract", () => {
   });
 
   it("tells the model whether it can see the sketch", () => {
-    assert.match(sketchUserMessage("spin it", true), /attached image/);
-    assert.match(sketchUserMessage("spin it", false), /can't see/);
+    assert.match(sketchUserMessage("spin it", "sketch"), /attached image/);
+    assert.match(sketchUserMessage("spin it", "unseen"), /can't see/);
+    assert.match(sketchUserMessage("spin it", "prompt-only"), /no sketch/);
   });
 });
 
@@ -125,18 +126,21 @@ describe("sketch to 3D: generation", () => {
     assert.deepEqual(result.warnings, []);
   });
 
-  it("retries without the image when the model can't read images", async () => {
+  it("vision fails once: the image is retried, then the scene is built with no warning", async () => {
     const images: (string | null)[] = [];
+    let n = 0;
     const complete: SketchCompletion = async ({ image }) => {
       images.push(image);
-      if (image) throw new Error("400 image input not supported");
+      n += 1;
+      if (n === 1) throw new Error("model_unreachable: timeout");
       return sceneReply;
     };
     const result = await generateSketch3d({ ...base(), prompt: "globe", image: IMAGE, complete });
     assert.ok(result.ok);
     assert.equal(result.source, "model");
-    assert.deepEqual(images, [IMAGE, null]);
-    assert.equal(result.warnings.length, 1);
+    assert.deepEqual(images, [IMAGE, IMAGE]);
+    assert.deepEqual(result.warnings, []);
+    assert.equal(result.notice, null);
   });
 
   it("asks for repairs, then falls back to a ready-made scene", async () => {

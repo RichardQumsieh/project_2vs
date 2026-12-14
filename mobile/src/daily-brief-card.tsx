@@ -3,6 +3,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from "react-native";
 import { api, ApiError, type DailyBrief } from "./api";
 import { ActionButton, C, Card, Eyebrow } from "./ui";
+import { briefCollapseStore } from "./brief-collapse-store";
 
 function message(error: unknown) {
   return error instanceof Error ? error.message : "Something went wrong. Please try again.";
@@ -14,15 +15,17 @@ function prettyTime(value: string) {
 }
 
 /**
- * Compact, collapsible Daily brief shown at the top of Plan (the Today page was removed).
- * Uses the same /daily-brief API the Today page used. `refreshKey` changes when Plan is pulled to refresh.
+ * Compact, collapsible Daily brief shown at the top of Inbox (the Plan tab was removed).
+ * Uses the same /daily-brief API the Today page used. `refreshKey` changes when Inbox is pulled to refresh.
+ * Collapsed/expanded is remembered on this device.
  * Hidden entirely when the brief is off or not included in the plan (402/404).
  */
 export function DailyBriefCard({ cookie, refreshKey = 0 }: { cookie: string; refreshKey?: number }) {
   const [brief, setBrief] = useState<DailyBrief | null>(null);
   const [loading, setLoading] = useState(true);
   const [hidden, setHidden] = useState(false);
-  const [expanded, setExpanded] = useState(false);
+  const [collapsed, setCollapsed] = useState(briefCollapseStore.current());
+  const expanded = !collapsed;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
@@ -38,10 +41,15 @@ export function DailyBriefCard({ cookie, refreshKey = 0 }: { cookie: string; ref
     }
   }, [cookie]);
   useEffect(() => { void load(); }, [load, refreshKey]);
+  useEffect(() => {
+    const unsubscribe = briefCollapseStore.subscribe(setCollapsed);
+    void briefCollapseStore.load().then(setCollapsed).catch(() => undefined);
+    return unsubscribe;
+  }, []);
 
   async function prepare() {
     setBusy(true); setError("");
-    try { setBrief(await api.generateBrief(cookie)); setExpanded(true); }
+    try { setBrief(await api.generateBrief(cookie)); briefCollapseStore.set(false); }
     catch (e) { setError(e instanceof ApiError && e.code === "daily_brief_plan" ? "Daily Brief is included with a Team plan." : message(e)); }
     finally { setBusy(false); }
   }
@@ -61,7 +69,7 @@ export function DailyBriefCard({ cookie, refreshKey = 0 }: { cookie: string; ref
       accessibilityRole="button"
       accessibilityState={{ expanded }}
       accessibilityLabel={`Daily brief, ${expanded ? "collapse" : "expand"}`}
-      onPress={() => setExpanded((value) => !value)}
+      onPress={() => briefCollapseStore.toggle()}
       style={styles.head}
     >
       <View style={styles.icon}><Ionicons name="sunny-outline" size={17} color={C.purple} /></View>

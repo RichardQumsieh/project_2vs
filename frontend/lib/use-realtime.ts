@@ -115,10 +115,13 @@ export function useRealtime(unlocked: boolean, userId: string | null) {
       };
       socket.onclose = (event) => {
         if (event.code === 4401 || event.code === 4403) {
-          stopped = true;
+          // Don't stop for good: older servers closed every socket with 4401 right
+          // after connecting (session-expiry timer overflow). Re-check the session
+          // and retry slowly; a real sign-out unmounts this hook.
           if (event.code === 4401) {
             void queryClient.invalidateQueries({ queryKey: ["me"] });
           }
+          if (!stopped) retryTimer = setTimeout(connect, 15_000);
           return;
         }
         if (!stopped) retryTimer = setTimeout(connect, 1000);

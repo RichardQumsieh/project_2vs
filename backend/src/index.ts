@@ -11,6 +11,7 @@ import { apiSecurityHeaders } from "./security-config.js";
 import { prisma } from "./db.js";
 import { redis, redisSub } from "./redis.js";
 import { authRoutes } from "./routes/auth.js";
+import { socialAuthRoutes } from "./routes/social-auth.js";
 import { deviceRoutes } from "./routes/devices.js";
 import { conversationRoutes } from "./routes/conversations.js";
 import { groupRoutes } from "./routes/groups.js";
@@ -217,6 +218,7 @@ app.addHook("onResponse", (request, reply, done) => {
 });
 
 await app.register(authRoutes);
+await app.register(socialAuthRoutes);
 await app.register(usageRoutes);
 await app.register(appReleaseRoutes);
 await app.register(avatarRoutes);
