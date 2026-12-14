@@ -382,13 +382,14 @@ export function wsUrl() {
   return url.toString();
 }
 
-export function openSignalingSocket() {
+export function openSignalingSocket(session?: string | null) {
   const Socket = WebSocket as unknown as new (
     url: string,
     protocols?: string[] | null,
     options?: { headers?: Record<string, string> },
   ) => WebSocket;
-  const cookie = activeApiCookie;
+  // Prefer the signed-in session the caller holds; the module copy can lag behind it.
+  const cookie = session ?? activeApiCookie;
   return new Socket(wsUrl(), null, {
     headers: {
       Origin: REQUEST_ORIGIN,
