@@ -18,7 +18,12 @@ import {
   PhoneOff,
 } from "lucide-react";
 import { PersonAvatar } from "@/components/avatar/person-avatar";
-import { api, type PublicUser, wsUrl } from "@/lib/api";
+import { api, ApiError, type PublicUser, wsUrl } from "@/lib/api";
+import {
+  sessionVerdict,
+  signalingRetryDelay,
+  waitForSignalingSocket,
+} from "@/lib/calls/signaling-reconnect";
 import { callActionFromMessage, incomingCallDecision } from "@/lib/calls/incoming-alert";
 import { Button } from "@/components/ui/button";
 
@@ -158,6 +163,8 @@ export function CallProvider({
   const localSignalingReadyRef = useRef(false);
   const handleSignalRef = useRef<(value: unknown) => void>(() => {});
   const finishCallRef = useRef<() => void>(() => {});
+  const reconnectSignalRef = useRef<(() => void) | null>(null);
+  const sessionDeadRef = useRef(false);
 
   const updateCall = useCallback((next: CallView | null) => {
     callRef.current = next;
@@ -171,43 +178,11 @@ export function CallProvider({
   }, []);
 
   const sendSignal = useCallback(async (signal: OutgoingSignal) => {
-    const connectingSocket = socketRef.current;
-    if (
-      !connectingSocket ||
-      connectingSocket.readyState === WebSocket.CLOSED ||
-      connectingSocket.readyState === WebSocket.CLOSING
-    ) {
-      throw new Error("Call signaling is reconnecting. Please try again.");
-    }
-    if (connectingSocket.readyState === WebSocket.CONNECTING) {
-      await new Promise<void>((resolve, reject) => {
-        const timeout = setTimeout(() => {
-          cleanup();
-          reject(new Error("Could not connect to call signaling."));
-        }, 5_000);
-        const cleanup = () => {
-          clearTimeout(timeout);
-          connectingSocket.removeEventListener("open", onOpen);
-          connectingSocket.removeEventListener("error", onError);
-          connectingSocket.removeEventListener("close", onError);
-        };
-        const onOpen = () => {
-          cleanup();
-          resolve();
-        };
-        const onError = () => {
-          cleanup();
-          reject(new Error("Could not connect to call signaling."));
-        };
-        connectingSocket.addEventListener("open", onOpen, { once: true });
-        connectingSocket.addEventListener("error", onError, { once: true });
-        connectingSocket.addEventListener("close", onError, { once: true });
-      });
-    }
-    const socket = socketRef.current;
-    if (!socket || socket.readyState !== WebSocket.OPEN) {
-      throw new Error("Call signaling is unavailable. Please try again.");
-    }
+    // Wait for a reconnecting socket (and nudge it) instead of failing on the first try.
+    const socket = await waitForSignalingSocket(() => socketRef.current, {
+      reconnect: () => reconnectSignalRef.current?.(),
+      sessionExpired: () => sessionDeadRef.current,
+    });
     socket.send(JSON.stringify(signal));
   }, []);
 
@@ -565,33 +540,95 @@ export function CallProvider({
     if (!enabled || !userId) return;
     let stopped = false;
     let socket: WebSocket | null = null;
+    let retry: ReturnType<typeof setTimeout> | null = null;
+    let attempt = 0;
+    let checking = false;
+    sessionDeadRef.current = false;
+
+    const scheduleRetry = (delay?: number) => {
+      if (stopped || retry) return;
+      const wait = delay ?? signalingRetryDelay(attempt);
+      attempt += 1;
+      retry = setTimeout(() => {
+        retry = null;
+        connect();
+      }, wait);
+      retryTimerRef.current = retry;
+    };
+
+    // 4401 is not proof the session ended: confirm over HTTP before telling the user.
+    const checkSession = async () => {
+      if (checking || stopped) return;
+      checking = true;
+      let status: number | null = null;
+      try {
+        await api.me();
+        status = 200;
+      } catch (cause) {
+        status = cause instanceof ApiError && cause.status ? cause.status : null;
+      }
+      checking = false;
+      if (stopped) return;
+      if (sessionVerdict(status) === "rejected") {
+        sessionDeadRef.current = true;
+        stopped = true;
+        finishCallRef.current();
+        showError("Your session expired. Sign in again to continue calling.");
+        return;
+      }
+      scheduleRetry();
+    };
+
     const connect = () => {
       if (stopped) return;
+      if (socket && (socket.readyState === WebSocket.OPEN || socket.readyState === WebSocket.CONNECTING)) return;
+      const openedAt = Date.now();
       socket = new WebSocket(wsUrl());
-      socketRef.current = socket;
-      socket.onmessage = (event) => {
+      const current = socket;
+      socketRef.current = current;
+      current.onmessage = (event) => {
         try {
           handleSignalRef.current(JSON.parse(event.data) as unknown);
         } catch {
           showError("Could not read a call signaling message.");
         }
       };
-      socket.onclose = (event) => {
-        if (socketRef.current === socket) socketRef.current = null;
-        if (event.code === 4401 || event.code === 4403) {
-          stopped = true;
-          finishCallRef.current();
-          if (event.code === 4401) showError("Your session expired. Sign in again to continue calling.");
+      current.onclose = (event) => {
+        if (socketRef.current === current) socketRef.current = null;
+        if (socket === current) socket = null;
+        if (stopped) return;
+        if (Date.now() - openedAt > 30_000) attempt = 0;
+        if (event.code === 4401) {
+          void checkSession();
           return;
         }
-        if (!stopped) retryTimerRef.current = setTimeout(connect, 1_000);
+        if (event.code === 4403) {
+          scheduleRetry(30_000);
+          return;
+        }
+        scheduleRetry();
       };
-      socket.onerror = () => socket?.close();
+      current.onerror = () => current.close();
     };
+
+    reconnectSignalRef.current = () => {
+      if (stopped || sessionDeadRef.current) return;
+      if (socket && (socket.readyState === WebSocket.OPEN || socket.readyState === WebSocket.CONNECTING)) return;
+      if (retry) { clearTimeout(retry); retry = null; }
+      connect();
+    };
+    const onVisible = () => {
+      if (document.visibilityState === "visible") reconnectSignalRef.current?.();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("online", onVisible);
     connect();
     return () => {
       stopped = true;
-      if (retryTimerRef.current) clearTimeout(retryTimerRef.current);
+      reconnectSignalRef.current = null;
+      document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("online", onVisible);
+      if (retry) clearTimeout(retry);
       retryTimerRef.current = null;
       socket?.close();
       if (socketRef.current === socket) socketRef.current = null;

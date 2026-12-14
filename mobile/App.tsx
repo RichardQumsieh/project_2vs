@@ -29,6 +29,7 @@ import {
 import { WebView } from "react-native-webview";
 import { KeyboardAvoidingView, KeyboardAwareScrollView, KeyboardProvider } from "react-native-keyboard-controller";
 import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
+import { AlertToastHost } from "./src/alert-toast-ui";
 import * as SystemUI from "expo-system-ui";
 import Animated, { FadeIn as RFadeIn, FadeOut as RFadeOut, SlideInLeft, SlideInRight, ZoomIn } from "react-native-reanimated";
 import { PageDeck, type DeckSide } from "./src/page-deck";
@@ -130,7 +131,7 @@ export default function App() {
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
       <KeyboardProvider statusBarTranslucent navigationBarTranslucent>
-        <SafeAreaProvider><AppContent /><UpdateNoticeHost /></SafeAreaProvider>
+        <SafeAreaProvider><AppContent /><UpdateNoticeHost /><AlertToastHost /></SafeAreaProvider>
       </KeyboardProvider>
     </GestureHandlerRootView>
   );
