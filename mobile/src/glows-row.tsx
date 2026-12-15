@@ -59,7 +59,7 @@ function UploadRing({ pending }: { pending: PendingGlow }) {
   const c = 2 * Math.PI * r;
   return <Svg width={r * 2 + 4} height={r * 2 + 4} style={styles.ring} pointerEvents="none">
     <Circle cx={r + 2} cy={r + 2} r={r} stroke="rgba(168,85,247,0.25)" strokeWidth={3} fill="none" />
-    <Circle cx={r + 2} cy={r + 2} r={r} stroke={pending.error ? "#EF4444" : pending.previewColor} strokeWidth={3} fill="none" strokeDasharray={c + " " + c} strokeDashoffset={c * (1 - Math.max(0.03, pending.progress))} strokeLinecap="round" transform={"rotate(-90 " + (r + 2) + " " + (r + 2) + ")"} />
+    <Circle cx={r + 2} cy={r + 2} r={r} stroke={pending.error ? "#EF4444" : pending.previewColor} strokeWidth={3} fill="none" strokeOpacity={pending.phase === "compressing" ? 0.7 : 1} strokeDasharray={c + " " + c} strokeDashoffset={c * (1 - Math.max(0.03, pending.progress))} strokeLinecap="round" transform={"rotate(-90 " + (r + 2) + " " + (r + 2) + ")"} />
   </Svg>;
 }
 
@@ -103,12 +103,12 @@ export function GlowsRow({ cookie, profile, refreshKey }: { cookie: string; prof
         <Pressable accessibilityRole="button" accessibilityLabel={mineRow ? t("glows.yourGlow") : t("glows.addGlow")} onPress={openMine} onLongPress={() => setComposer(true)} style={styles.tileWrap}>
           <Halo colors={mineRow ? bubbleColors(mineRow.glows[mineRow.glows.length - 1]!.design, 3) : ["#A855F7", "#22D3EE", "#FF2D95"]} active={!!mineRow} calm={calm} />
           <Portrait name={me} avatarUrl={profile.avatarUrl} />
-          {pending ? <UploadRing pending={pending} /> : null}
+          {pending ? <UploadRing key={pending.phase} pending={pending} /> : null}
           <Pressable accessibilityRole="button" accessibilityLabel={t("glows.addGlow")} onPress={() => setComposer(true)} hitSlop={8} style={styles.plus}>
             <Ionicons name={pending?.error ? "refresh" : "add"} size={14} color="#FFFFFF" />
           </Pressable>
         </Pressable>
-        <Text style={[styles.label, { color: colors.ink }]} numberOfLines={1}>{pending ? (pending.error ? t("glows.failed").split(".")[0] : t("glows.uploading", { percent: Math.round(pending.progress * 100) })) : t("glows.yourGlow")}</Text>
+        <Text style={[styles.label, { color: colors.ink }]} numberOfLines={1}>{pending ? (pending.error ? t("glows.failed").split(".")[0] : t(pending.phase === "compressing" ? "glows.compressing" : "glows.uploading", { percent: Math.round(pending.progress * 100) })) : t("glows.yourGlow")}</Text>
         {pending?.error ? <Pressable accessibilityRole="button" onPress={() => void cancelGlowUpload()}><Text style={styles.cancel}>{t("cancel")}</Text></Pressable> : null}
       </Animated.View>
       {(feed?.people ?? []).map((row, index) => {

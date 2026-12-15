@@ -30,7 +30,7 @@ import {
   type GlowPerson,
   type GlowSticker,
 } from "./glows-model";
-import { notifyGlowsChanged, startGlowUpload } from "./glows-store";
+import { notifyGlowsChanged, startGlowUpload, startGlowVideoShare } from "./glows-store";
 import { localFileSize } from "./glows-upload";
 import { NativePhotoEditor } from "./photo-editor";
 import { readUriBytes } from "./media-io";
@@ -170,14 +170,13 @@ export function GlowComposer({ visible, cookie, onClose }: { visible: boolean; c
     const result = await withExternalActivity(async () => {
       const permission = source === "camera" ? await ImagePicker.requestCameraPermissionsAsync() : await ImagePicker.requestMediaLibraryPermissionsAsync();
       if (!permission.granted) return null;
-      // iOS transcodes to 720p H.264 here (on-device compression). Android cameras record with their own
-      // encoder settings; the size limit below and on the server still applies.
+      // Picked as-is (no picker transcode); the share step compresses to 720p H.264 on both
+      // platforms with react-native-compressor, then checks the size limit.
       const options: ImagePicker.ImagePickerOptions = {
         mediaTypes: ["videos"],
         videoMaxDuration: MAX_GLOW_VIDEO_SECONDS,
-        videoQuality: ImagePicker.UIImagePickerControllerQualityType.Medium,
-        videoExportPreset: ImagePicker.VideoExportPreset.H264_1280x720,
-        quality: 0.7,
+        videoExportPreset: ImagePicker.VideoExportPreset.Passthrough,
+        quality: 1,
       };
       return source === "camera" ? ImagePicker.launchCameraAsync(options) : ImagePicker.launchImageLibraryAsync(options);
     });
@@ -186,7 +185,7 @@ export function GlowComposer({ visible, cookie, onClose }: { visible: boolean; c
     const asset = result.assets[0];
     const durationSec = pickerSeconds(asset.duration);
     const bytes = asset.fileSize || localFileSize(asset.uri);
-    const problem = videoProblem(durationSec, bytes);
+    const problem = videoProblem(durationSec, 1);
     if (problem) { setError(t(("glows." + problem) as CopyKey)); return; }
     setBusy(true);
     try {
@@ -224,6 +223,17 @@ export function GlowComposer({ visible, cookie, onClose }: { visible: boolean; c
     if (kind !== "text" && !media) return;
     setBusy(true);
     try {
+      if (kind === "video" && media) {
+        // Compress (with progress in the Glows row), then create and upload, all after the composer closes.
+        void startGlowVideoShare({
+          sourceUri: media.uri,
+          previewColor: design.palette[0] ?? "#A855F7",
+          create: { kind, audience, customUserIds: audience === "custom" ? customIds : [], design: { ...design, link }, media: { mime: "video/mp4", byteSize: media.size, durationSec: media.durationSec, width: media.width || undefined, height: media.height || undefined } },
+        });
+        reset();
+        onClose();
+        return;
+      }
       const created = await glowsApi.create({
         kind,
         audience,
