@@ -1,19 +1,17 @@
 {
   "android": {
     "version": "1.0.0",
-    "build": 51,
+    "build": 52,
     "notes": [
-      "Calling fix: no more 'session expired' or stuck reconnecting on calls",
-      "Alerts have a close (x) button and can be swiped away",
-      "More realistic 3D sketches, plus prompt-only mode",
-      "Settings cleanup with smooth transitions; Plan tab removed, daily brief now at the top of Inbox",
-      "Google sign-in",
-      "Profile status, plus avatar and cover photos",
-      "QR codes to add contacts"
+      "Pulse: your AI daily innovation magazine",
+      "New tab bar: Inbox, Moments (Glows + Journeys), Pulse, You",
+      "Glows videos up to 60 seconds",
+      "Chat: reactions, edit, polls, search and starred messages, Sophia catch-up, Arabic/English translate",
+      "Smoother, more elegant transitions"
     ],
-    "downloadUrl": "https://github.com/RichardQumsieh/project_2vs/releases/download/build-47/Sophia-build-47.apk",
+    "downloadUrl": "https://github.com/RichardQumsieh/project_2vs/releases/download/build-48/Sophia-build-48.apk",
     "minSupportedBuild": 0,
-    "publishedAt": "2026-12-14T16:56:11.484Z"
+    "publishedAt": "2026-12-15T01:54:32.327Z"
   },
   "ios": {
     "version": "1.0.0",
