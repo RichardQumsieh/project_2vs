@@ -162,6 +162,7 @@ model User {
   journeyMemberships   JourneyMember[]
   journeyStops         JourneyStop[]
   journeyLiveShares    JourneyLiveShare[]
+  birthday             UserBirthday?
   authSessions         AuthSession[]
   authIdentities       AuthIdentity[]
   trustedBrowsers      TrustedBrowser[]
@@ -1407,6 +1408,25 @@ model JourneyPhoto {
   journey Journey @relation(fields: [journeyId], references: [id], onDelete: Cascade)
 
   @@index([journeyId])
+}
+
+/// Birthdays: optional, set by the person. Never public: "contacts" = people you have a direct chat
+/// with, "chosen" = only viewerIds (who must also be direct contacts), "nobody" = hidden. The birth
+/// year is optional and shown (as an age) only when showYear is true.
+model UserBirthday {
+  userId     String   @id
+  month      Int
+  day        Int
+  year       Int?
+  showYear   Boolean  @default(false)
+  visibility String   @default("contacts") @db.VarChar(16)
+  viewerIds  String[] @default([])
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([month, day])
 }
 
 /// Pulse: one shared, AI-edited innovation magazine edition per UTC day (date = YYYY-MM-DD).

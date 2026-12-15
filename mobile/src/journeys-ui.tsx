@@ -25,10 +25,13 @@ import { appLocale, dirIcon, isRTL, t, type CopyKey } from "./i18n";
 import { currentPosition, ensureLocationPermission, isSharingLive, startLiveRunner, stopLiveRunner, subscribeLiveRunners } from "./journey-location";
 import {
   COVER_IDS, KEEP_DAYS, LENGTH_CHOICES, LIVE_DURATIONS, MOODS, START_CHOICES, aiErrorKind, coverGradient, coverPhotoId, durationParts, formatClock, formatDay,
-  formatRange, glowColor, groupByDay, journeyDates, minutesLeft, moodEmoji, personName, planFromItinerary, projectPoints, smoothPath,
+  formatRange, glowColor, groupByDay, journeyDates, journeyDays, momentTime, pastJourneyDates, minutesLeft, moodEmoji, personName, planFromItinerary, projectPoints, smoothPath,
   type Itinerary, type JourneyDetail, type JourneyMood, type JourneyPerson, type JourneyStop, type JourneySummary, type LengthChoice, type LocationPrecision, type StartChoice,
 } from "./journey-model";
 import { journeysApi } from "./journeys-api";
+import { JourneyPhotoViewer, journeyPhotos } from "./journey-photo-viewer";
+import { JourneyMapCard, JourneyMapScreen, MapPicker, MapSnapshotHost, MiniMapPreview, runOverlayBack, useLiveTrails } from "./journey-map";
+import { CalendarPicker, MemoriesEntry, MemoriesOverlay, OnThisDayCard } from "./memories-ui";
 import { PressableScale, useReduceMotion } from "./motion";
 import { PersonBadge } from "./person-badge";
 import { useColors, type Palette } from "./theme";
@@ -42,16 +45,20 @@ const TIMELINE_TOP = 280 - 22;
 
 // ---------- Opening the host from anywhere ----------
 
-type HostRequest = { open: boolean; journeyId: string | null; seq: number };
+type HostRequest = { open: boolean; journeyId: string | null; seq: number; memories?: boolean };
 let hostRequest: HostRequest = { open: false, journeyId: null, seq: 0 };
 const hostListeners = new Set<() => void>();
 let changeSeq = 0;
 const changeListeners = new Set<() => void>();
 
 /** Opens Journeys, optionally straight on one journey's timeline. */
-export function openJourneys(journeyId?: string) {
-  hostRequest = { open: true, journeyId: journeyId ?? null, seq: hostRequest.seq + 1 };
+export function openJourneys(journeyId?: string, options?: { memories?: boolean }) {
+  hostRequest = { open: true, journeyId: journeyId ?? null, seq: hostRequest.seq + 1, memories: Boolean(options?.memories) };
   for (const listener of hostListeners) listener();
+}
+/** Opens Journeys on the memories reel. */
+export function openMemories() {
+  openJourneys(undefined, { memories: true });
 }
 function closeJourneys() {
   hostRequest = { ...hostRequest, open: false, seq: hostRequest.seq + 1 };
@@ -284,10 +291,10 @@ export function JourneysHost({ cookie, profile }: { cookie: string; profile: Ses
   const detailStyle = useAnimatedStyle(() => ({ transform: [{ translateX: (1 - pane.value) * width * dir }] }));
 
   if (!visible) return null;
-  return <Modal visible transparent animationType="none" statusBarTranslucent navigationBarTranslucent onRequestClose={() => (openId ? back() : closeJourneys())}>
+  return <Modal visible transparent animationType="none" statusBarTranslucent navigationBarTranslucent onRequestClose={() => { if (runOverlayBack()) return; if (openId) back(); else closeJourneys(); }}>
     <Animated.View style={[StyleSheet.absoluteFill, { backgroundColor: colors.bg }, layer]}>
       {listMounted ? <Animated.View style={[StyleSheet.absoluteFill, listStyle]}>
-        <JourneyList cookie={cookie} profile={profile} onOpen={showJourney} onToast={toast.show} />
+        <JourneyList cookie={cookie} profile={profile} onOpen={showJourney} onToast={toast.show} memoriesSeq={request.memories ? request.seq : 0} />
       </Animated.View> : null}
       {openId ? <Animated.View style={[StyleSheet.absoluteFill, { backgroundColor: colors.bg }, detailStyle]}>
         <JourneyTimeline key={openId} journeyId={openId} cookie={cookie} profile={profile} onBack={back} onToast={toast.show} />
@@ -299,7 +306,7 @@ export function JourneysHost({ cookie, profile }: { cookie: string; profile: Ses
 
 // ---------- List ----------
 
-function JourneyList({ cookie, profile, onOpen, onToast }: { cookie: string; profile: SessionUser; onOpen: (id: string) => void; onToast: (text: string, tone?: "error" | "info") => void }) {
+function JourneyList({ cookie, profile, onOpen, onToast, memoriesSeq }: { cookie: string; profile: SessionUser; onOpen: (id: string) => void; onToast: (text: string, tone?: "error" | "info") => void; memoriesSeq: number }) {
   const colors = useColors();
   const insets = useSafeAreaInsets();
   const changed = useJourneysChanged();
@@ -308,7 +315,9 @@ function JourneyList({ cookie, profile, onOpen, onToast }: { cookie: string; pro
   const [prompt, setPrompt] = useState("");
   const [planning, setPlanning] = useState(false);
   const [itinerary, setItinerary] = useState<Itinerary | null>(null);
-  const [composer, setComposer] = useState<{ open: boolean; itinerary: Itinerary | null }>({ open: false, itinerary: null });
+  const [composer, setComposer] = useState<{ open: boolean; itinerary: Itinerary | null; past?: boolean }>({ open: false, itinerary: null });
+  const [memories, setMemories] = useState(false);
+  useEffect(() => { if (memoriesSeq) setMemories(true); }, [memoriesSeq]);
   const load = useCallback(async () => {
     try { setData(await journeysApi.list()); setFailed(false); } catch { setFailed(true); }
   }, []);
@@ -351,6 +360,8 @@ function JourneyList({ cookie, profile, onOpen, onToast }: { cookie: string; pro
         <Primary label={planning ? t("journeys.planning") : t("journeys.planIt")} icon="sparkles-outline" busy={planning} disabled={prompt.trim().length < 3} onPress={() => void plan()} colors={colors} tone="sophia" />
       </View>
 
+      <OnThisDayCard cookie={cookie} refreshKey={changed} onOpenJourney={onOpen} />
+      <MemoriesEntry onPress={() => setMemories(true)} />
       {!data && !failed ? <ActivityIndicator color={colors.purple} style={{ marginTop: 30 }} /> : null}
       {failed ? <Pressable onPress={() => void load()} style={[ui.notice, { backgroundColor: colors.paper, borderColor: colors.line }]}><Text style={{ color: colors.muted, textAlign: "center" }}>{t("journeys.loadFailed")}</Text></Pressable> : null}
 
@@ -368,11 +379,12 @@ function JourneyList({ cookie, profile, onOpen, onToast }: { cookie: string; pro
       <View style={ui.privacyNote}><Ionicons name="lock-closed-outline" size={13} color={colors.faint} /><Text style={[ui.privacyText, { color: colors.faint }]}>{t("journeys.privacyNote")}</Text></View>
     </ScrollView>
 
+    <MemoriesOverlay open={memories} cookie={cookie} onClose={() => setMemories(false)} onOpenJourney={(id) => onOpen(id)} onAddPast={() => setComposer({ open: true, itinerary: null, past: true })} />
     <Sheet open={Boolean(itinerary)} onClose={() => setItinerary(null)} title={itinerary?.title ?? ""}>
       {itinerary ? <ItineraryPreview itinerary={itinerary} colors={colors} /> : null}
       <Primary label={t("journeys.useThisPlan")} icon="checkmark" onPress={() => { const plan = itinerary; setItinerary(null); setTimeout(() => setComposer({ open: true, itinerary: plan }), 260); }} colors={colors} />
     </Sheet>
-    <ComposerSheet open={composer.open} itinerary={composer.itinerary} cookie={cookie} profile={profile} onClose={() => setComposer({ open: false, itinerary: null })}
+    <ComposerSheet open={composer.open} itinerary={composer.itinerary} past={Boolean(composer.past)} cookie={cookie} profile={profile} onClose={() => setComposer({ open: false, itinerary: null })}
       onCreated={(id) => { setComposer({ open: false, itinerary: null }); setPrompt(""); journeysChanged(); setTimeout(() => onOpen(id), 240); }} onToast={onToast} />
   </View>;
 }
@@ -419,13 +431,17 @@ function ItineraryPreview({ itinerary, colors }: { itinerary: Itinerary; colors:
 
 // ---------- Composer ----------
 
-function ComposerSheet({ open, itinerary, cookie, profile, onClose, onCreated, onToast }: { open: boolean; itinerary: Itinerary | null; cookie: string; profile: SessionUser; onClose: () => void; onCreated: (id: string) => void; onToast: (text: string) => void }) {
+function ComposerSheet({ open, itinerary, past: startPast, cookie, profile, onClose, onCreated, onToast }: { open: boolean; itinerary: Itinerary | null; past: boolean; cookie: string; profile: SessionUser; onClose: () => void; onCreated: (id: string) => void; onToast: (text: string) => void }) {
   const colors = useColors();
   const [title, setTitle] = useState("");
   const [cover, setCover] = useState("gradient:dusk");
   const [start, setStart] = useState<StartChoice>("now");
   const [length, setLength] = useState<LengthChoice>("open");
-  const [audience, setAudience] = useState<"contacts" | "group">("contacts");
+  const [audience, setAudience] = useState<"contacts" | "group" | "me">("contacts");
+  const [past, setPast] = useState(false);
+  const [pastFrom, setPastFrom] = useState(() => new Date(Date.now() - 7 * 86_400_000));
+  const [pastTo, setPastTo] = useState(() => new Date(Date.now() - 5 * 86_400_000));
+  const [editing, setEditing] = useState<"from" | "to">("from");
   const [conversations, setConversations] = useState<Conversation[] | null>(null);
   const [picked, setPicked] = useState<string[]>([]);
   const [groupId, setGroupId] = useState<string | null>(null);
@@ -434,9 +450,11 @@ function ComposerSheet({ open, itinerary, cookie, profile, onClose, onCreated, o
   useEffect(() => {
     if (!open) return;
     setTitle(itinerary?.title ?? "");
+    setPast(startPast && !itinerary);
+    if (startPast) setAudience("me");
     if (itinerary) setLength(itinerary.stops.some((s) => s.day > 1) ? (Math.max(...itinerary.stops.map((s) => s.day)) > 3 ? "week" : "weekend") : "day");
     api.conversations(cookie).then((reply) => setConversations(reply.conversations)).catch(() => setConversations([]));
-  }, [open, itinerary, cookie]);
+  }, [open, itinerary, cookie, startPast]);
 
   const contacts = useMemo(() => {
     const seen = new Map<string, JourneyPerson>();
@@ -447,22 +465,22 @@ function ComposerSheet({ open, itinerary, cookie, profile, onClose, onCreated, o
   }, [conversations, profile.id]);
   const groups = (conversations ?? []).filter((row) => row.type === "GROUP");
   const group = groups.find((row) => row.id === groupId);
-  const travellerChoices: JourneyPerson[] = audience === "contacts"
+  const travellerChoices: JourneyPerson[] = audience === "me" ? [] : audience === "contacts"
     ? contacts.filter((person) => picked.includes(person.id))
     : (group?.members ?? []).filter((m) => m.userId !== profile.id).map((m) => ({ id: m.userId, username: m.username, displayName: m.displayName, avatarUrl: m.avatarUrl ?? null }));
   const toggle = (list: string[], id: string) => (list.includes(id) ? list.filter((value) => value !== id) : [...list, id]);
-  const canCreate = title.trim().length > 0 && (audience === "contacts" ? picked.length > 0 : Boolean(groupId));
+  const canCreate = title.trim().length > 0 && (audience === "me" ? true : audience === "contacts" ? picked.length > 0 : Boolean(groupId));
 
   const create = async () => {
     if (!canCreate || busy) return;
     setBusy(true);
     try {
-      const { startsAt, endsAt } = journeyDates(start, length, new Date());
+      const { startsAt, endsAt } = past ? pastJourneyDates(pastFrom, pastTo) : journeyDates(start, length, new Date());
       const reply = await journeysApi.create({
         title: title.trim(), cover, startsAt: startsAt.toISOString(), endsAt: endsAt ? endsAt.toISOString() : null,
-        audience: audience === "contacts" ? { kind: "contacts", userIds: picked } : { kind: "group", groupId: groupId! },
+        audience: audience === "me" ? { kind: "contacts", userIds: [] } : audience === "contacts" ? { kind: "contacts", userIds: picked } : { kind: "group", groupId: groupId! },
         participantIds: travellers.filter((id) => travellerChoices.some((person) => person.id === id)),
-        ...(itinerary ? { plan: planFromItinerary(itinerary, startsAt) } : {}),
+        ...(itinerary && !past ? { plan: planFromItinerary(itinerary, startsAt) } : {}),
       });
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => undefined);
       setPicked([]); setTravellers([]); setGroupId(null); setTitle("");
@@ -484,14 +502,26 @@ function ComposerSheet({ open, itinerary, cookie, profile, onClose, onCreated, o
       </PressableScale>)}
     </ScrollView>
     <SectionLabel colors={colors}>{t("journeys.when")}</SectionLabel>
-    <View style={ui.chips}>{START_CHOICES.map((choice) => <Chip key={choice} colors={colors} active={start === choice} onPress={() => setStart(choice)} label={t(("journeys.start." + choice) as CopyKey)} />)}</View>
-    <View style={ui.chips}>{LENGTH_CHOICES.map((choice) => <Chip key={choice} colors={colors} active={length === choice} onPress={() => setLength(choice)} label={t(("journeys.length." + choice) as CopyKey)} />)}</View>
+    <View style={ui.chips}>
+      {START_CHOICES.map((choice) => <Chip key={choice} colors={colors} active={!past && start === choice} onPress={() => { setPast(false); setStart(choice); }} label={t(("journeys.start." + choice) as CopyKey)} />)}
+      <Chip colors={colors} icon="time-outline" active={past} onPress={() => setPast(true)} label={t("past.when")} />
+    </View>
+    {past ? <>
+      <Text style={[ui.cardCopy, { color: colors.muted, marginTop: -6 }]}>{t("past.earlierHint")}</Text>
+      <View style={ui.chips}>
+        <Chip colors={colors} active={editing === "from"} onPress={() => setEditing("from")} label={t("past.from") + " · " + formatRange(pastFrom.toISOString(), null, appLocale())} />
+        <Chip colors={colors} active={editing === "to"} onPress={() => setEditing("to")} label={t("past.to") + " · " + formatRange(pastTo.toISOString(), null, appLocale())} />
+      </View>
+      <CalendarPicker colors={colors} value={editing === "from" ? pastFrom : pastTo} max={new Date()} min={editing === "to" ? pastFrom : undefined}
+        onChange={(date) => { if (editing === "from") { setPastFrom(date); if (date.getTime() > pastTo.getTime()) setPastTo(date); setEditing("to"); } else setPastTo(date); }} />
+    </> : <View style={ui.chips}>{LENGTH_CHOICES.map((choice) => <Chip key={choice} colors={colors} active={length === choice} onPress={() => setLength(choice)} label={t(("journeys.length." + choice) as CopyKey)} />)}</View>}
     <SectionLabel colors={colors}>{t("journeys.whoCanSee")}</SectionLabel>
     <View style={ui.chips}>
       <Chip colors={colors} icon="people-outline" active={audience === "contacts"} onPress={() => { setAudience("contacts"); setTravellers([]); }} label={t("journeys.chosenContacts")} />
       <Chip colors={colors} icon="chatbubbles-outline" active={audience === "group"} onPress={() => { setAudience("group"); setTravellers([]); }} label={t("journeys.aGroup")} />
+      <Chip colors={colors} icon="lock-closed-outline" active={audience === "me"} onPress={() => { setAudience("me"); setTravellers([]); }} label={t("past.justMe")} />
     </View>
-    {conversations === null ? <ActivityIndicator color={colors.purple} /> : audience === "contacts"
+    {audience === "me" ? <Text style={[ui.cardCopy, { color: colors.muted }]}>{t("past.justMeHint")}</Text> : conversations === null ? <ActivityIndicator color={colors.purple} /> : audience === "contacts"
       ? contacts.length ? <View style={ui.people}>{contacts.map((person) => <PersonPick key={person.id} person={person} active={picked.includes(person.id)} onPress={() => setPicked((list) => toggle(list, person.id))} colors={colors} />)}</View>
         : <Text style={[ui.cardCopy, { color: colors.muted }]}>{t("journeys.noContacts")}</Text>
       : groups.length ? <View style={ui.chips}>{groups.map((row) => <Chip key={row.id} colors={colors} icon="people" active={groupId === row.id} onPress={() => { setGroupId(row.id); setTravellers([]); }} label={row.title || t("journeys.untitledGroup")} />)}</View>
@@ -527,6 +557,8 @@ function JourneyTimeline({ journeyId, cookie, profile, onBack, onToast }: { jour
   const [sheet, setSheet] = useState<"none" | "moment" | "live" | "recap" | "settings">("none");
   const [prefill, setPrefill] = useState<{ place: string; note: string; mood: JourneyMood | null; planned?: boolean } | null>(null);
   const [suggesting, setSuggesting] = useState(false);
+  const [map, setMap] = useState<{ open: boolean; focusId: string | null }>({ open: false, focusId: null });
+  const [viewer, setViewer] = useState<{ open: boolean; index: number }>({ open: false, index: 0 });
   const [, bump] = useState(0);
   const scrollY = useSharedValue(0);
   const coverH = 280;
@@ -536,9 +568,10 @@ function JourneyTimeline({ journeyId, cookie, profile, onBack, onToast }: { jour
   }, [journeyId]);
   useEffect(() => {
     void load();
-    const timer = setInterval(() => void load(), 20_000);
+    // Faster refresh while the full map is open, so live markers glide along.
+    const timer = setInterval(() => void load(), map.open ? 8_000 : 20_000);
     return () => clearInterval(timer);
-  }, [load]);
+  }, [load, map.open]);
   useEffect(() => subscribeLiveRunners(() => bump((v) => v + 1)), []);
   // Resume this device's live sharing if the server still has it on (app restarted while sharing).
   useEffect(() => {
@@ -555,6 +588,10 @@ function JourneyTimeline({ journeyId, cookie, profile, onBack, onToast }: { jour
   const barStyle = useAnimatedStyle(() => ({ opacity: interpolate(scrollY.value, [coverH - insets.top - 110, coverH - insets.top - 50], [0, 1], Extrapolation.CLAMP) }));
 
   const journey = detail?.journey;
+  const trails = useLiveTrails(journey?.live);
+  const openMap = useCallback((focusId: string | null) => setMap({ open: true, focusId }), []);
+  const photos = useMemo(() => journeyPhotos(journey?.stops.filter((stop) => !stop.planned) ?? []), [journey?.stops]);
+  const openPhoto = useCallback((photoId: string) => setViewer({ open: true, index: Math.max(0, photos.findIndex((p) => p.photoId === photoId)) }), [photos]);
   const canAdd = journey ? journey.role === "owner" || journey.role === "participant" : false;
   const owner = journey ? detail?.people[journey.ownerId] : undefined;
   const locale = appLocale();
@@ -575,7 +612,7 @@ function JourneyTimeline({ journeyId, cookie, profile, onBack, onToast }: { jour
     <Primary label={t("journeys.back")} onPress={onBack} colors={colors} />
   </View>;
 
-  return <View style={{ flex: 1 }}>
+  return <MapSnapshotHost accent={journey ? glowColor(journey.cover) : "#A855F7"}><View style={{ flex: 1 }}>
     <Animated.ScrollView onScroll={onScroll} scrollEventThrottle={16} showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: insets.bottom + (canAdd ? 120 : 50) }}>
       <Animated.View style={[{ height: coverH }, coverStyle]}>
         {journey ? <CoverArt cover={journey.cover} journeyId={journey.id} cookie={cookie} style={StyleSheet.absoluteFill} /> : <View style={[StyleSheet.absoluteFill, { backgroundColor: colors.lilac }]} />}
@@ -602,10 +639,11 @@ function JourneyTimeline({ journeyId, cookie, profile, onBack, onToast }: { jour
           </View> : journey.role === "owner" ? <View style={ui.actions}><ActionPill icon="options-outline" label={t("journeys.manage")} onPress={() => setSheet("settings")} colors={colors} /></View> : null}
 
           {journey.live.length ? <LiveStrip journey={journey} people={detail!.people} viewerId={profile.id} colors={colors} /> : null}
-          <MiniMap journey={journey} people={detail!.people} colors={colors} />
+          <JourneyMapCard journey={journey} people={detail!.people} accent={glowColor(journey.cover)} trails={trails} onOpen={() => openMap(null)}
+            fallback={<MiniMap journey={journey} people={detail!.people} colors={colors} />} />
           {journey.recap || (canAdd && journey.stops.some((s) => !s.planned)) ? <RecapCard journey={journey} canWrite={canAdd} onOpen={() => setSheet("recap")} colors={colors} /> : null}
 
-          {journey.stops.length ? <Timeline journey={journey} detail={detail!} cookie={cookie} viewerId={profile.id} scrollY={scrollY} screenH={screenH} colors={colors} onChanged={load} onToast={onToast} />
+          {journey.stops.length ? <Timeline journey={journey} detail={detail!} cookie={cookie} viewerId={profile.id} scrollY={scrollY} screenH={screenH} colors={colors} onChanged={load} onToast={onToast} onOpenMap={openMap} onOpenPhoto={openPhoto} />
             : <View style={[ui.empty, { borderColor: colors.line }]}>
               <Ionicons name="footsteps-outline" size={28} color={colors.purple} />
               <Text style={[ui.cardTitle, { color: colors.ink, textAlign: "center" }]}>{t("journeys.noStopsTitle")}</Text>
@@ -621,9 +659,9 @@ function JourneyTimeline({ journeyId, cookie, profile, onBack, onToast }: { jour
     <PressableScale accessibilityRole="button" accessibilityLabel={t("journeys.back")} pressedScale={0.9} haptic onPress={onBack} style={[ui.floatBack, { top: insets.top + 8 }]}>
       <Ionicons name={dirIcon("chevron-back")} size={21} color="white" />
     </PressableScale>
-    {canAdd && journey && journey.status !== "ended" ? <View style={[ui.fabWrap, { bottom: insets.bottom + 22 }]} pointerEvents="box-none">
+    {canAdd && journey ? <View style={[ui.fabWrap, { bottom: insets.bottom + 22 }]} pointerEvents="box-none">
       <PressableScale accessibilityRole="button" pressedScale={0.95} haptic onPress={() => { setPrefill(null); setSheet("moment"); }} style={[ui.fab, { backgroundColor: colors.purple, shadowColor: glowColor(journey.cover) }]}>
-        <Ionicons name="add-circle-outline" size={20} color="white" /><Text style={ui.fabText}>{t("journeys.addMoment")}</Text>
+        <Ionicons name="add-circle-outline" size={20} color="white" /><Text style={ui.fabText}>{journey.status === "ended" ? t("past.addMemory") : t("journeys.addMoment")}</Text>
       </PressableScale>
     </View> : null}
 
@@ -632,8 +670,10 @@ function JourneyTimeline({ journeyId, cookie, profile, onBack, onToast }: { jour
       <LiveSheet open={sheet === "live"} journey={journey} people={detail!.people} viewerId={profile.id} onClose={() => setSheet("none")} onChanged={() => void load()} onToast={onToast} />
       <RecapSheet open={sheet === "recap"} journey={journey} canWrite={canAdd} onClose={() => setSheet("none")} onChanged={() => void load()} onToast={onToast} />
       {journey.role === "owner" ? <SettingsSheet open={sheet === "settings"} journey={journey} onClose={() => setSheet("none")} onChanged={() => void load()} onDeleted={() => { setSheet("none"); journeysChanged(); onBack(); }} onToast={onToast} /> : null}
+      <JourneyPhotoViewer open={viewer.open} journeyId={journey.id} photos={photos} startIndex={viewer.index} people={detail!.people} cookie={cookie} onClose={() => setViewer((v) => ({ ...v, open: false }))} />
+      <JourneyMapScreen open={map.open} journey={journey} people={detail!.people} accent={glowColor(journey.cover)} viewerId={profile.id} trails={trails} focusId={map.focusId} onClose={() => setMap((m) => ({ ...m, open: false }))} />
     </> : null}
-  </View>;
+  </View></MapSnapshotHost>;
 }
 
 function ActionPill({ icon, label, onPress, colors, active, busy }: { icon: keyof typeof Ionicons.glyphMap; label: string; onPress: () => void; colors: Palette; active?: boolean; busy?: boolean }) {
@@ -645,7 +685,7 @@ function ActionPill({ icon, label, onPress, colors, active, busy }: { icon: keyo
 }
 
 /** The glowing line with its nodes. Rows reveal as they scroll into view; the lit part of the line grows to "now". */
-function Timeline({ journey, detail, cookie, viewerId, scrollY, screenH, colors, onChanged, onToast }: { journey: JourneyDetail; detail: Detail; cookie: string; viewerId: string; scrollY: SharedValue<number>; screenH: number; colors: Palette; onChanged: () => void; onToast: (text: string, tone?: "error" | "info") => void }) {
+function Timeline({ journey, detail, cookie, viewerId, scrollY, screenH, colors, onChanged, onToast, onOpenMap, onOpenPhoto }: { journey: JourneyDetail; detail: Detail; cookie: string; viewerId: string; scrollY: SharedValue<number>; screenH: number; colors: Palette; onChanged: () => void; onToast: (text: string, tone?: "error" | "info") => void; onOpenMap: (focusId: string | null) => void; onOpenPhoto: (photoId: string) => void }) {
   const [height, setHeight] = useState(0);
   const [containerY, setContainerY] = useState(0);
   const [currentY, setCurrentY] = useState(0);
@@ -674,7 +714,7 @@ function Timeline({ journey, detail, cookie, viewerId, scrollY, screenH, colors,
       </View>
       {section.items.map(({ stop, index }) => <Reveal key={stop.id} scrollY={scrollY} screenH={screenH} offsetY={TIMELINE_TOP + containerY}
         onY={index === journey.currentIndex ? setCurrentY : undefined}>
-        <StopRow stop={stop} journey={journey} detail={detail} cookie={cookie} viewerId={viewerId} current={index === journey.currentIndex} colors={colors} onChanged={onChanged} onToast={onToast} />
+        <StopRow stop={stop} journey={journey} detail={detail} cookie={cookie} viewerId={viewerId} current={index === journey.currentIndex} colors={colors} onChanged={onChanged} onToast={onToast} onOpenMap={onOpenMap} onOpenPhoto={onOpenPhoto} />
       </Reveal>)}
     </React.Fragment>)}
   </View>;
@@ -697,7 +737,7 @@ function Reveal({ children, scrollY, screenH, offsetY, onY }: { children: React.
   }}>{children}</Animated.View>;
 }
 
-function StopRow({ stop, journey, detail, cookie, viewerId, current, colors, onChanged, onToast }: { stop: JourneyStop; journey: JourneyDetail; detail: Detail; cookie: string; viewerId: string; current: boolean; colors: Palette; onChanged: () => void; onToast: (text: string, tone?: "error" | "info") => void }) {
+function StopRow({ stop, journey, detail, cookie, viewerId, current, colors, onChanged, onToast, onOpenMap, onOpenPhoto }: { stop: JourneyStop; journey: JourneyDetail; detail: Detail; cookie: string; viewerId: string; current: boolean; colors: Palette; onChanged: () => void; onToast: (text: string, tone?: "error" | "info") => void; onOpenMap: (focusId: string | null) => void; onOpenPhoto: (photoId: string) => void }) {
   const glow = glowColor(journey.cover);
   const author = detail.people[stop.authorId];
   const canEdit = journey.role === "owner" || (journey.role === "participant" && stop.authorId === viewerId);
@@ -735,12 +775,15 @@ function StopRow({ stop, journey, detail, cookie, viewerId, current, colors, onC
       {stop.note ? <Text style={[ui.stopNote, { color: colors.ink }]}>{stop.note}</Text> : null}
       {stop.caption ? <View style={{ flexDirection: "row", gap: 6, marginTop: 8 }}><Ionicons name="sparkles" size={13} color={colors.purple} style={{ marginTop: 2 }} /><Text style={[ui.caption, { color: colors.purple }]}>{stop.caption}</Text></View> : null}
       {stop.photoIds.length ? <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginTop: 10 }} contentContainerStyle={{ gap: 8 }}>
-        {stop.photoIds.map((id) => <Image key={id} source={{ uri: API_URL + journeysApi.photoPath(journey.id, id), headers: authHeaders(cookie) }} style={[ui.photo, { backgroundColor: colors.lilac }]} contentFit="cover" transition={240} />)}
+        {stop.photoIds.map((id) => <PressableScale key={id} accessibilityRole="imagebutton" accessibilityLabel={t("photos.open")} pressedScale={0.96} onPress={() => onOpenPhoto(id)}>
+          <Image source={{ uri: API_URL + journeysApi.photoPath(journey.id, id), headers: authHeaders(cookie) }} style={[ui.photo, { backgroundColor: colors.lilac }]} contentFit="cover" transition={240} />
+        </PressableScale>)}
       </ScrollView> : null}
       {stop.location ? <View style={[ui.locChip, { backgroundColor: colors.lilac }]}>
         <Ionicons name={stop.location.precision === "precise" ? "location" : "location-outline"} size={12} color={colors.purple} />
-        <Text style={[ui.locText, { color: colors.purple }]}>{stop.location.precision === "precise" ? t("journeys.preciseSpot") : t("journeys.approxArea")} · {t("journeys.locationExpires", { date: formatRange(stop.location.expiresAt, null, appLocale()) })}</Text>
+        <Text style={[ui.locText, { color: colors.purple }]}>{stop.location.precision === "precise" ? t("journeys.preciseSpot") : t("journeys.approxArea")} · {Date.parse(stop.location.expiresAt) - Date.now() > 5 * 365 * 86_400_000 ? t("jmap.pinnedPlace") : t("journeys.locationExpires", { date: formatRange(stop.location.expiresAt, null, appLocale()) })}</Text>
       </View> : null}
+      {stop.location ? <MiniMapPreview lat={stop.location.lat} lng={stop.location.lng} precision={stop.location.precision} accent={glow} onPress={() => onOpenMap("stop:" + stop.id)} /> : null}
       {canEdit ? <View style={ui.stopActions}>
         {stop.planned ? <StopAction icon="checkmark-circle-outline" label={t("journeys.checkIn")} busy={busy === "checkin"} onPress={() => void run("checkin")} colors={colors} /> : null}
         {!stop.planned ? <StopAction icon="sparkles-outline" label={stop.caption ? t("journeys.recaption") : t("journeys.caption")} busy={busy === "caption"} onPress={() => void run("caption")} colors={colors} /> : null}
@@ -836,73 +879,117 @@ async function pickPhotos(limit: number) {
 
 function MomentSheet({ open, journey, prefill, onClose, onSaved, onToast }: { open: boolean; journey: JourneyDetail; prefill: { place: string; note: string; mood: JourneyMood | null; planned?: boolean } | null; onClose: () => void; onSaved: () => void; onToast: (text: string, tone?: "error" | "info") => void }) {
   const colors = useColors();
+  const ended = journey.status === "ended";
   const [place, setPlace] = useState("");
   const [note, setNote] = useState("");
   const [mood, setMood] = useState<JourneyMood | null>(null);
-  const [planned, setPlanned] = useState(false);
+  const [when, setWhen] = useState<"now" | "later" | "earlier">("now");
   const [photos, setPhotos] = useState<{ uri: string; base64: string }[]>([]);
   const [withLocation, setWithLocation] = useState(false);
+  const [locMode, setLocMode] = useState<"here" | "map">("here");
+  const [picked, setPicked] = useState<{ lat: number; lng: number } | null>(null);
+  const [picking, setPicking] = useState(false);
   const [precision, setPrecision] = useState<LocationPrecision>("coarse");
-  const [keepDays, setKeepDays] = useState<1 | 7 | 30>(7);
+  const [keepDays, setKeepDays] = useState<0 | 1 | 7 | 30>(7);
+  const [day, setDay] = useState(() => new Date());
+  const [minutes, setMinutes] = useState(12 * 60);
   const [busy, setBusy] = useState(false);
+  const planned = when === "later";
+  const earlier = when === "earlier";
+  const days = useMemo(() => journeyDays(journey.startsAt, journey.endsAt, new Date()), [journey.startsAt, journey.endsAt]);
+  const lastPin = useMemo(() => [...journey.stops].reverse().find((stop) => stop.location)?.location ?? null, [journey.stops]);
   useEffect(() => {
     if (!open) return;
-    setPlace(prefill?.place ?? ""); setNote(prefill?.note ?? ""); setMood(prefill?.mood ?? null); setPlanned(Boolean(prefill?.planned));
-    setPhotos([]); setWithLocation(false);
-  }, [open, prefill]);
+    setPlace(prefill?.place ?? ""); setNote(prefill?.note ?? ""); setMood(prefill?.mood ?? null);
+    setWhen(ended ? "earlier" : prefill?.planned ? "later" : "now");
+    setPhotos([]); setWithLocation(false); setPicked(null);
+    setLocMode(ended ? "map" : "here"); setKeepDays(ended ? 0 : 7);
+    setDay(days[days.length - 1] ?? new Date()); setMinutes(12 * 60);
+  }, [open, prefill, ended, days]);
+  useEffect(() => { if (earlier) { setLocMode("map"); setKeepDays(0); } }, [earlier]);
+  const at = earlier ? momentTime(day, minutes, journey, new Date()) : null;
 
   const save = async () => {
     if (!place.trim() || busy) return;
     setBusy(true);
     try {
-      let location: { lat: number; lng: number; precision: LocationPrecision; keepDays: 1 | 7 | 30 } | null = null;
+      let location: { lat: number; lng: number; precision: LocationPrecision; keepDays: 0 | 1 | 7 | 30 } | null = null;
       if (withLocation && !planned) {
-        const position = await currentPosition(precision);
-        if (!position) { onToast(t("journeys.locationDenied")); setBusy(false); return; }
-        location = { lat: position.lat, lng: position.lng, precision, keepDays };
+        if (locMode === "map") {
+          if (!picked) { setPicking(true); setBusy(false); return; }
+          location = { ...picked, precision, keepDays };
+        } else {
+          const position = await currentPosition(precision);
+          if (!position) { onToast(t("journeys.locationDenied")); setBusy(false); return; }
+          location = { lat: position.lat, lng: position.lng, precision, keepDays };
+        }
       }
       const photoIds: string[] = [];
       for (const photo of photos) photoIds.push((await journeysApi.uploadPhoto(journey.id, photo.base64)).id);
-      await journeysApi.addStop(journey.id, { place: place.trim(), ...(note.trim() ? { note: note.trim() } : {}), mood, planned, location, photoIds });
+      await journeysApi.addStop(journey.id, { place: place.trim(), ...(note.trim() ? { note: note.trim() } : {}), mood, planned, location, photoIds, ...(at ? { at: at.toISOString() } : {}) });
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => undefined);
       onSaved();
     } catch (error) { onToast(errorText(error)); } finally { setBusy(false); }
   };
 
-  return <Sheet open={open} onClose={onClose} title={prefill ? t("journeys.sophiaSuggests") : t("journeys.addMoment")}>
-    <Field value={place} onChangeText={setPlace} placeholder={t("journeys.placePlaceholder")} colors={colors} maxLength={80} />
-    <Field value={note} onChangeText={setNote} placeholder={t("journeys.notePlaceholder")} colors={colors} maxLength={600} multiline />
-    <SectionLabel colors={colors}>{t("journeys.mood")}</SectionLabel>
-    <View style={ui.chips}>{MOODS.map((entry) => <Chip key={entry.id} colors={colors} active={mood === entry.id} onPress={() => setMood(mood === entry.id ? null : entry.id)} label={entry.emoji + " " + t(("journeys.mood." + entry.id) as CopyKey)} />)}</View>
-    <View style={ui.chips}>
-      <Chip colors={colors} icon="flag-outline" active={!planned} onPress={() => setPlanned(false)} label={t("journeys.happeningNow")} />
-      <Chip colors={colors} icon="time-outline" active={planned} onPress={() => setPlanned(true)} label={t("journeys.planForLater")} />
-    </View>
-    {!planned ? <>
-      <SectionLabel colors={colors}>{t("journeys.photos")}</SectionLabel>
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
-        {photos.map((photo, index) => <Pressable key={photo.uri} accessibilityRole="button" accessibilityLabel={t("journeys.removePhoto")} onPress={() => setPhotos((list) => list.filter((_, i) => i !== index))}>
-          <Image source={{ uri: photo.uri }} style={[ui.photo, { width: 76, height: 76 }]} contentFit="cover" />
-          <View style={ui.photoRemove}><Ionicons name="close" size={12} color="white" /></View>
-        </Pressable>)}
-        {photos.length < 6 ? <PressableScale accessibilityRole="button" accessibilityLabel={t("journeys.addPhotos")} pressedScale={0.94} onPress={() => void pickPhotos(6 - photos.length).then((more) => setPhotos((list) => [...list, ...more].slice(0, 6))).catch(() => onToast(t("journeys.somethingWrong")))}
-          style={[ui.addPhoto, { borderColor: colors.line, backgroundColor: colors.paper }]}><Ionicons name="images-outline" size={22} color={colors.purple} /></PressableScale> : null}
-      </ScrollView>
-      <Pressable accessibilityRole="switch" accessibilityState={{ checked: withLocation }} onPress={() => setWithLocation((v) => !v)} style={[ui.toggleRow, { borderColor: colors.line, backgroundColor: colors.paper }]}>
-        <Ionicons name={withLocation ? "location" : "location-outline"} size={18} color={colors.purple} />
-        <View style={{ flex: 1 }}><Text style={{ color: colors.ink, fontWeight: "700", fontSize: 13, textAlign: "left" }}>{t("journeys.addLocation")}</Text><Text style={{ color: colors.muted, fontSize: 11, marginTop: 2, textAlign: "left" }}>{t("journeys.addLocationHint")}</Text></View>
-        <Switch on={withLocation} colors={colors} />
-      </Pressable>
-      {withLocation ? <>
-        <View style={ui.chips}>
-          <Chip colors={colors} active={precision === "coarse"} onPress={() => setPrecision("coarse")} label={t("journeys.approximate")} />
-          <Chip colors={colors} active={precision === "precise"} onPress={() => setPrecision("precise")} label={t("journeys.precise")} />
+  const locale = appLocale();
+  const keepChoices: (0 | 1 | 7 | 30)[] = earlier ? [0, 30] : [0, ...KEEP_DAYS];
+  return <>
+    <Sheet open={open} onClose={onClose} title={prefill ? t("journeys.sophiaSuggests") : ended ? t("past.addMemory") : t("journeys.addMoment")}>
+      <Field value={place} onChangeText={setPlace} placeholder={t("journeys.placePlaceholder")} colors={colors} maxLength={80} />
+      <Field value={note} onChangeText={setNote} placeholder={t("journeys.notePlaceholder")} colors={colors} maxLength={600} multiline />
+      <SectionLabel colors={colors}>{t("journeys.mood")}</SectionLabel>
+      <View style={ui.chips}>{MOODS.map((entry) => <Chip key={entry.id} colors={colors} active={mood === entry.id} onPress={() => setMood(mood === entry.id ? null : entry.id)} label={entry.emoji + " " + t(("journeys.mood." + entry.id) as CopyKey)} />)}</View>
+      {!ended ? <View style={ui.chips}>
+        <Chip colors={colors} icon="flag-outline" active={when === "now"} onPress={() => setWhen("now")} label={t("journeys.happeningNow")} />
+        <Chip colors={colors} icon="time-outline" active={planned} onPress={() => setWhen("later")} label={t("journeys.planForLater")} />
+        <Chip colors={colors} icon="calendar-outline" active={earlier} onPress={() => setWhen("earlier")} label={t("past.when")} />
+      </View> : null}
+      {earlier ? <>
+        <SectionLabel colors={colors}>{t("past.whenWasIt")}</SectionLabel>
+        {days.length > 1 ? <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
+          {days.map((d) => <Chip key={d.toISOString()} colors={colors} active={d.toDateString() === day.toDateString()} onPress={() => setDay(d)} label={formatDay(d, locale)} />)}
+        </ScrollView> : null}
+        <View style={[ui.toggleRow, { borderColor: colors.line, backgroundColor: colors.paper }]}>
+          <Ionicons name="time-outline" size={18} color={colors.purple} />
+          <Text style={{ flex: 1, color: colors.ink, fontWeight: "700", fontSize: 14, textAlign: "left" }}>{at ? formatDay(at, locale) + " · " + formatClock(at.toISOString(), locale) : ""}</Text>
+          <PressableScale accessibilityRole="button" accessibilityLabel="-30" pressedScale={0.9} onPress={() => setMinutes((m) => Math.max(0, m - 30))} style={[ui.round, { backgroundColor: colors.bg, borderColor: colors.line }]}><Ionicons name="remove" size={18} color={colors.ink} /></PressableScale>
+          <PressableScale accessibilityRole="button" accessibilityLabel="+30" pressedScale={0.9} onPress={() => setMinutes((m) => Math.min(24 * 60 - 30, m + 30))} style={[ui.round, { backgroundColor: colors.bg, borderColor: colors.line }]}><Ionicons name="add" size={18} color={colors.ink} /></PressableScale>
         </View>
-        <View style={ui.chips}>{KEEP_DAYS.map((days) => <Chip key={days} colors={colors} active={keepDays === days} onPress={() => setKeepDays(days)} label={(days === 1 ? t("journeys.keepOneDay") : t("journeys.keepDays", { count: days }))} />)}</View>
       </> : null}
-    </> : null}
-    <Primary label={t("journeys.saveMoment")} icon="checkmark" busy={busy} disabled={!place.trim()} onPress={() => void save()} colors={colors} />
-  </Sheet>;
+      {!planned ? <>
+        <SectionLabel colors={colors}>{t("journeys.photos")}</SectionLabel>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
+          {photos.map((photo, index) => <Pressable key={photo.uri} accessibilityRole="button" accessibilityLabel={t("journeys.removePhoto")} onPress={() => setPhotos((list) => list.filter((_, i) => i !== index))}>
+            <Image source={{ uri: photo.uri }} style={[ui.photo, { width: 76, height: 76 }]} contentFit="cover" />
+            <View style={ui.photoRemove}><Ionicons name="close" size={12} color="white" /></View>
+          </Pressable>)}
+          {photos.length < 6 ? <PressableScale accessibilityRole="button" accessibilityLabel={t("journeys.addPhotos")} pressedScale={0.94} onPress={() => void pickPhotos(6 - photos.length).then((more) => setPhotos((list) => [...list, ...more].slice(0, 6))).catch(() => onToast(t("journeys.somethingWrong")))}
+            style={[ui.addPhoto, { borderColor: colors.line, backgroundColor: colors.paper }]}><Ionicons name="images-outline" size={22} color={colors.purple} /></PressableScale> : null}
+        </ScrollView>
+        <Pressable accessibilityRole="switch" accessibilityState={{ checked: withLocation }} onPress={() => setWithLocation((v) => !v)} style={[ui.toggleRow, { borderColor: colors.line, backgroundColor: colors.paper }]}>
+          <Ionicons name={withLocation ? "location" : "location-outline"} size={18} color={colors.purple} />
+          <View style={{ flex: 1 }}><Text style={{ color: colors.ink, fontWeight: "700", fontSize: 13, textAlign: "left" }}>{t("journeys.addLocation")}</Text><Text style={{ color: colors.muted, fontSize: 11, marginTop: 2, textAlign: "left" }}>{t("journeys.addLocationHint")}</Text></View>
+          <Switch on={withLocation} colors={colors} />
+        </Pressable>
+        {withLocation ? <>
+          <View style={ui.chips}>
+            {!earlier ? <Chip colors={colors} icon="navigate-outline" active={locMode === "here"} onPress={() => setLocMode("here")} label={t("past.useCurrent")} /> : null}
+            <Chip colors={colors} icon="map-outline" active={locMode === "map"} onPress={() => { setLocMode("map"); setPicking(true); }} label={picked && locMode === "map" ? t("past.chosenPlace") + " ✓" : t("past.pickOnMap")} />
+          </View>
+          <View style={ui.chips}>
+            <Chip colors={colors} active={precision === "coarse"} onPress={() => setPrecision("coarse")} label={t("journeys.approximate")} />
+            <Chip colors={colors} active={precision === "precise"} onPress={() => setPrecision("precise")} label={t("journeys.precise")} />
+          </View>
+          <View style={ui.chips}>{keepChoices.map((days) => <Chip key={days} colors={colors} active={keepDays === days} onPress={() => setKeepDays(days)} label={days === 0 ? t("past.keepPin") : days === 1 ? t("journeys.keepOneDay") : t("journeys.keepDays", { count: days })} />)}</View>
+        </> : null}
+      </> : null}
+      <Primary label={t("journeys.saveMoment")} icon="checkmark" busy={busy} disabled={!place.trim()} onPress={() => void save()} colors={colors} />
+    </Sheet>
+    <MapPicker open={picking} initial={picked ?? (lastPin ? { lat: lastPin.lat, lng: lastPin.lng } : null)} accent={glowColor(journey.cover)}
+      onCancel={() => setPicking(false)} onPick={(point) => { setPicked(point); setLocMode("map"); setPicking(false); }}
+      onLocateMe={async () => { const position = await currentPosition("precise").catch(() => null); return position ? { lat: position.lat, lng: position.lng } : null; }} />
+  </>;
 }
 
 function Switch({ on, colors }: { on: boolean; colors: Palette }) {

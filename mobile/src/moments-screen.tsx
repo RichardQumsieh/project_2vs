@@ -7,7 +7,9 @@ import { GlowsRow, requestGlowComposer } from "./glows-row";
 import { dirIcon, t } from "./i18n";
 import type { JourneyPerson, JourneySummary } from "./journey-model";
 import { journeysApi } from "./journeys-api";
-import { JourneyRow, openJourneys, useJourneysChanged } from "./journeys-ui";
+import { JourneyRow, openJourneys, openMemories, useJourneysChanged } from "./journeys-ui";
+import { BirthdaysCard } from "./birthdays-ui";
+import { MemoriesEntry, OnThisDayCard } from "./memories-ui";
 import { PressableScale } from "./motion";
 import { subscribeTabReselect } from "./tab-events";
 import { useColors } from "./theme";
@@ -100,6 +102,8 @@ export function MomentsScreen({ cookie, profile }: { cookie: string; profile: Se
       </View>
       <Ionicons name={dirIcon("chevron-forward")} size={16} color={colors.faint} />
     </PressableScale>
+    <BirthdaysCard cookie={cookie} refreshKey={refreshKey} />
+    <OnThisDayCard cookie={cookie} refreshKey={refreshKey + changed} onOpenJourney={(id) => openJourneys(id)} />
     {!journeys && !failed ? <SkeletonGroup style={{ gap: 10 }}>{[0, 1].map((i) => <View key={i} style={[styles.skRow, { borderColor: colors.line }]}>
       <Skeleton width={56} height={56} radius={16} />
       <View style={{ flex: 1, gap: 8 }}><Skeleton width="60%" height={12} /><Skeleton width="85%" height={10} /></View>
@@ -109,6 +113,7 @@ export function MomentsScreen({ cookie, profile }: { cookie: string; profile: Se
     {moving.map((journey) => <JourneyRow key={journey.id} journey={journey} owner={journeys?.people[journey.ownerId]} cookie={cookie} onPress={() => openJourneys(journey.id)} />)}
     {mine.length ? <Text style={[styles.label, { color: colors.muted }]}>{t("journeys.yourJourneys")}</Text> : null}
     {mine.map((journey) => <JourneyRow key={journey.id} journey={journey} cookie={cookie} onPress={() => openJourneys(journey.id)} />)}
+    <MemoriesEntry onPress={openMemories} />
     {nothing ? <EmptyState icon="trail-sign-outline" title={t("journeys.emptyTitle")} detail={t("journeys.emptyCopy")} action={<PressableScale accessibilityRole="button" haptic pressedScale={0.96} onPress={() => openJourneys()} style={[styles.newJourney, { backgroundColor: colors.purple }]}>
       <Ionicons name="add" size={16} color="#FFFFFF" /><Text style={styles.newJourneyText}>{t("journeys.newJourney")}</Text>
     </PressableScale>} /> : null}

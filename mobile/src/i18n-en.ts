@@ -4,6 +4,7 @@
  */
 import { glowsEn } from "./i18n-glows";
 import { momentsEn } from "./i18n-moments";
+import { journeysExtraEn } from "./i18n-journeys-extra";
 
 import { chatExtrasEn } from "./i18n-chat-extras";
 import { emojiEn } from "./i18n-emoji";
@@ -13,6 +14,7 @@ export const en = {
   ...emojiEn,
   ...glowsEn,
   ...momentsEn,
+  ...journeysExtraEn,
   // Journeys
   "journeys.title": "Journeys",
   "journeys.entrySubtitle": "Share a trip as a living timeline",

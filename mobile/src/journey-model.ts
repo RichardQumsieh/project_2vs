@@ -219,3 +219,70 @@ export function aiErrorKind(code: string | undefined): AiErrorKind {
 export function personName(person: JourneyPerson | undefined | null, fallback: string) {
   return person ? person.displayName || person.username : fallback;
 }
+
+// ---------- Past journeys and memories ----------
+
+export type MemoryItem = { journeyId: string; title: string; cover: string | null; yearsAgo: number; date: string; stop: JourneyStop | null };
+export type ReelJourney = { id: string; ownerId: string; title: string; cover: string | null; startsAt: string; endsAt: string | null; role: JourneyRole; stopCount: number; photoIds: string[]; places: string[]; recapTitle: string | null };
+export type MemoriesReply = { onThisDay: MemoryItem[]; reel: ReelJourney[]; people: Record<string, JourneyPerson> };
+
+/** The device's local date as YYYY-MM-DD and its UTC offset in minutes (east positive). */
+export function localToday(now: Date) {
+  const y = now.getFullYear(), m = now.getMonth() + 1, d = now.getDate();
+  return { date: y + "-" + String(m).padStart(2, "0") + "-" + String(d).padStart(2, "0"), tz: -now.getTimezoneOffset() };
+}
+
+export function startOfDay(date: Date) {
+  const out = new Date(date);
+  out.setHours(0, 0, 0, 0);
+  return out;
+}
+
+export function sameDay(a: Date, b: Date) {
+  return a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
+}
+
+/** A past trip from its first to its last day: 09:00 on the first day to 21:00 on the last (local time). */
+export function pastJourneyDates(from: Date, to: Date) {
+  const [first, last] = from.getTime() <= to.getTime() ? [from, to] : [to, from];
+  const startsAt = startOfDay(first);
+  startsAt.setHours(9, 0, 0, 0);
+  const endsAt = startOfDay(last);
+  endsAt.setHours(21, 0, 0, 0);
+  return { startsAt, endsAt };
+}
+
+/** Weeks of a month for a calendar: null for the blank cells before the 1st (weeks start on Saturday or Sunday). */
+export function monthGrid(year: number, month: number, weekStartsOn: 0 | 6 = 0) {
+  const first = new Date(year, month, 1);
+  const days = new Date(year, month + 1, 0).getDate();
+  const lead = (first.getDay() - weekStartsOn + 7) % 7;
+  const cells: (number | null)[] = [...Array.from({ length: lead }, () => null), ...Array.from({ length: days }, (_, i) => i + 1)];
+  while (cells.length % 7) cells.push(null);
+  const weeks: (number | null)[][] = [];
+  for (let i = 0; i < cells.length; i += 7) weeks.push(cells.slice(i, i + 7));
+  return weeks;
+}
+
+/** Calendar days of a journey (at most maxDays), for picking when a memory happened. */
+export function journeyDays(startsAt: string, endsAt: string | null, now: Date, maxDays = 31) {
+  const start = startOfDay(new Date(startsAt));
+  const endRaw = endsAt ? new Date(endsAt) : now;
+  const end = startOfDay(endRaw.getTime() < start.getTime() ? start : endRaw);
+  const days: Date[] = [];
+  for (let d = new Date(start); d.getTime() <= end.getTime() && days.length < maxDays; d.setDate(d.getDate() + 1)) days.push(new Date(d));
+  return days;
+}
+
+/** A moment time on a day at minutes after midnight, clamped to the journey and never in the future. */
+export function momentTime(day: Date, minutes: number, journey: { startsAt: string; endsAt: string | null }, now: Date) {
+  const at = startOfDay(day);
+  at.setMinutes(Math.max(0, Math.min(24 * 60 - 1, minutes)));
+  const min = Date.parse(journey.startsAt);
+  const max = Math.min(journey.endsAt ? Date.parse(journey.endsAt) : now.getTime(), now.getTime());
+  return new Date(Math.min(Math.max(at.getTime(), min), Math.max(min, max)));
+}
+
+export function yearsAgoLabelKey(years: number) {
+  return years === 1 ? "mem.oneYearAgo" as const : "mem.yearsAgo" as const;
+}

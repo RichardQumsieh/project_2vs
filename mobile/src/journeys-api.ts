@@ -1,5 +1,5 @@
 import { request } from "./api";
-import type { Itinerary, JourneyDetail, JourneyMood, JourneyPerson, JourneyStop, JourneySummary, LocationPrecision } from "./journey-model";
+import type { MemoriesReply, Itinerary, JourneyDetail, JourneyMood, JourneyPerson, JourneyStop, JourneySummary, LocationPrecision } from "./journey-model";
 
 type DetailReply = { journey: JourneyDetail; people: Record<string, JourneyPerson> };
 const path = (id: string) => "/journeys/" + encodeURIComponent(id);
@@ -19,13 +19,14 @@ export type StopInput = {
   mood?: JourneyMood | null;
   at?: string;
   planned?: boolean;
-  location?: { lat: number; lng: number; precision: LocationPrecision; keepDays?: 1 | 7 | 30 } | null;
+  location?: { lat: number; lng: number; precision: LocationPrecision; keepDays?: 0 | 1 | 7 | 30 } | null;
   photoIds?: string[];
   caption?: string | null;
 };
 
 export const journeysApi = {
   list: () => request<{ mine: JourneySummary[]; friends: JourneySummary[]; people: Record<string, JourneyPerson> }>("/journeys"),
+  memories: (date: string, tz: number) => request<MemoriesReply>("/journeys/memories?date=" + encodeURIComponent(date) + "&tz=" + tz),
   get: (id: string) => request<DetailReply>(path(id)),
   create: (input: NewJourneyInput) => request<DetailReply>("/journeys", { method: "POST", body: JSON.stringify(input) }),
   update: (id: string, patch: { title?: string; cover?: string | null; end?: true; endsAt?: string | null; participantIds?: string[]; audienceUserIds?: string[] }) =>
