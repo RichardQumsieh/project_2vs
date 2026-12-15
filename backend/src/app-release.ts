@@ -171,12 +171,21 @@ export function applySet(base: AppReleaseSet, set: Partial<Record<ReleasePlatfor
   };
 }
 
-/** Reads backend/app-release.json from the working dir, the backend folder, or next to dist/. */
-export function loadReleaseFile(explicitPath?: string): { set: Partial<Record<ReleasePlatform, ReleasePatch>>; path: string | null; error?: string } {
-  const here = dirname(fileURLToPath(import.meta.url));
-  const candidates = explicitPath
-    ? [explicitPath]
-    : [resolve(process.cwd(), "app-release.json"), resolve(here, "..", "app-release.json"), resolve(here, "..", "..", "app-release.json")];
+/** Where app-release.json is looked for: the working dir, inside dist/ (copied by npm run build), next to dist/, the repo's backend folder. */
+export function releaseFileCandidates(moduleDir: string = dirname(fileURLToPath(import.meta.url)), cwd: string = process.cwd()): string[] {
+  const list = [
+    resolve(cwd, "app-release.json"),
+    resolve(moduleDir, "app-release.json"),
+    resolve(moduleDir, "..", "app-release.json"),
+    resolve(moduleDir, "..", "..", "app-release.json"),
+    resolve(cwd, "backend", "app-release.json"),
+  ];
+  return [...new Set(list)];
+}
+
+/** Reads backend/app-release.json from the first candidate path that exists. */
+export function loadReleaseFile(explicitPath?: string, candidatesOverride?: string[]): { set: Partial<Record<ReleasePlatform, ReleasePatch>>; path: string | null; error?: string; searched: string[] } {
+  const candidates = explicitPath ? [explicitPath] : (candidatesOverride ?? releaseFileCandidates());
   for (const path of candidates) {
     let text: string;
     try {
@@ -185,12 +194,12 @@ export function loadReleaseFile(explicitPath?: string): { set: Partial<Record<Re
       continue;
     }
     try {
-      return { ...parseReleaseSet(JSON.parse(text), false), path };
+      return { ...parseReleaseSet(JSON.parse(text), false), path, searched: candidates };
     } catch {
-      return { set: {}, path, error: "app-release.json is not valid JSON" };
+      return { set: {}, path, error: "app-release.json is not valid JSON", searched: candidates };
     }
   }
-  return { set: {}, path: null };
+  return { set: {}, path: null, searched: candidates };
 }
 
 /** Environment overrides. Per platform: SOPHIA_APP_RELEASE_<PLATFORM>_<FIELD>; unprefixed applies to all. */

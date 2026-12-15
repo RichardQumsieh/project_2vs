@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "node:test";
 import { engagementEmailsEnabled, readMailConfig } from "../src/mail-config.js";
-import { sendMail, setMailLogger, setMailTransportForTests, mailEnabled } from "../src/mailer.js";
+import { checkSmtp, classifySmtpError, sendMail, setMailLogger, setMailTransportForTests, mailEnabled } from "../src/mailer.js";
+import { diagnoseMailConfig, parseAddress } from "../src/mail-config.js";
+import { formatSmtpCheck } from "../src/scripts/smtp-check.js";
 import { digestMail, escapeHtml, missYouMail, resetPasswordMail, updateMail, verifyEmailMail, welcomeMail } from "../src/email-templates.js";
 
 afterEach(() => setMailTransportForTests(null));
@@ -15,7 +17,8 @@ describe("mail config", () => {
 
   it("works for Gmail with an app password (465, implicit TLS)", () => {
     const config = readMailConfig({ SMTP_HOST: "smtp.gmail.com", SMTP_PORT: "465", SMTP_SECURE: "true", SMTP_USER: "me@gmail.com", SMTP_PASS: "abcd efgh ijkl mnop", MAIL_FROM: "Sophia <me@gmail.com>", APP_PUBLIC_URL: "https://sophia.example.com/" });
-    assert.deepEqual(config, { host: "smtp.gmail.com", port: 465, secure: true, user: "me@gmail.com", pass: "abcd efgh ijkl mnop", from: "Sophia <me@gmail.com>", appUrl: "https://sophia.example.com" });
+    // Google shows app passwords in groups of four; the spaces are removed before login.
+    assert.deepEqual(config, { host: "smtp.gmail.com", port: 465, secure: true, user: "me@gmail.com", pass: "abcdefghijklmnop", from: "Sophia <me@gmail.com>", appUrl: "https://sophia.example.com" });
   });
 
   it("works for Brevo (587, STARTTLS)", () => {
@@ -58,7 +61,7 @@ describe("mailer", () => {
   it("reports failures without throwing or leaking the recipient", async () => {
     setMailTransportForTests({ config, transport: { sendMail: async () => { throw Object.assign(new Error("550 x@y.z rejected"), { code: "EENVELOPE" }); } } });
     const result = await sendMail({ to: "x@y.z", subject: "S", text: "T", html: "H" });
-    assert.deepEqual(result, { ok: false, reason: "send_failed", error: "EENVELOPE" });
+    assert.deepEqual(result, { ok: false, reason: "send_failed", error: "EENVELOPE", kind: "config" });
   });
 
   it("is off without SMTP and logs that once", async () => {
@@ -119,5 +122,103 @@ describe("templates", () => {
     }
     // Security mail has no marketing footer.
     assert.ok(!all[0]!.html.includes("Unsubscribe"));
+  });
+});
+
+describe("mail config: forgiving Gmail setup", () => {
+  const gmail = { host: "smtp.gmail.com", port: 465, secure: true, user: "me@gmail.com", pass: "abcdefghijklmnop", from: "Sophia <me@gmail.com>", appUrl: "" };
+
+  it("defaults to smtp.gmail.com:465 TLS and the login as sender when only user and password are set", () => {
+    const d = diagnoseMailConfig({ SMTP_USER: "me@gmail.com", SMTP_PASS: "abcd efgh ijkl mnop" });
+    assert.deepEqual(d.config, gmail);
+    assert.ok(d.warnings.some((w) => /smtp\.gmail\.com/.test(w)));
+    assert.ok(d.warnings.some((w) => /MAIL_FROM is not set/.test(w)));
+  });
+
+  it("accepts common aliases and quoted values", () => {
+    const d = diagnoseMailConfig({ MAIL_HOST: "smtp.gmail.com", MAIL_PORT: "465", MAIL_USERNAME: "me@gmail.com", SMTP_PASSWORD: '"abcd efgh ijkl mnop"', EMAIL_FROM: "'Sophia <me@gmail.com>'" });
+    assert.deepEqual(d.config, gmail);
+    assert.deepEqual(d.sources, { host: "MAIL_HOST", port: "MAIL_PORT", user: "MAIL_USERNAME", pass: "SMTP_PASSWORD", from: "EMAIL_FROM" });
+    assert.equal(diagnoseMailConfig({ SMTP_HOST: "smtp.gmail.com", EMAIL_USER: "me@gmail.com", GMAIL_APP_PASSWORD: "abcdefghijklmnop" }).config?.pass, "abcdefghijklmnop");
+  });
+
+  it("pins the Gmail sender to the login address but keeps the display name", () => {
+    const d = diagnoseMailConfig({ SMTP_HOST: "smtp.gmail.com", SMTP_USER: "me@gmail.com", SMTP_PASS: "abcdefghijklmnop", MAIL_FROM: "Sophia App <noreply@sophia-build.com>" });
+    assert.equal(d.config?.from, "Sophia App <me@gmail.com>");
+    // Other providers keep the configured sender.
+    assert.equal(readMailConfig({ SMTP_HOST: "smtp-relay.brevo.com", SMTP_USER: "x@smtp-brevo.com", SMTP_PASS: "k", MAIL_FROM: "Sophia <hi@d.com>" })?.from, "Sophia <hi@d.com>");
+  });
+
+  it("fixes port/TLS mismatches and moves Gmail off port 25", () => {
+    const base = { SMTP_HOST: "smtp.gmail.com", SMTP_USER: "me@gmail.com", SMTP_PASS: "abcdefghijklmnop" };
+    assert.deepEqual([readMailConfig({ ...base, SMTP_PORT: "465", SMTP_SECURE: "false" })?.port, readMailConfig({ ...base, SMTP_PORT: "465", SMTP_SECURE: "false" })?.secure], [465, true]);
+    assert.deepEqual([readMailConfig({ ...base, SMTP_PORT: "587", SMTP_SECURE: "true" })?.port, readMailConfig({ ...base, SMTP_PORT: "587", SMTP_SECURE: "true" })?.secure], [587, false]);
+    assert.equal(readMailConfig({ ...base, SMTP_PORT: "25" })?.port, 465);
+    assert.equal(readMailConfig({ ...base, SMTP_SECURE: "yes" })?.secure, true);
+    assert.equal(readMailConfig({ ...base, SMTP_PORT: "abc" })?.port, 465);
+  });
+
+  it("warns when the Gmail password is not a 16-letter app password and explains what is missing", () => {
+    assert.ok(diagnoseMailConfig({ SMTP_USER: "me@gmail.com", SMTP_PASS: "MyNormalPassword1!" }).warnings.some((w) => /16 letters/.test(w)));
+    assert.deepEqual(diagnoseMailConfig({ SMTP_HOST: "smtp.gmail.com", SMTP_USER: "me@gmail.com" }).problems, ["SMTP_USER is set but SMTP_PASS is empty", "MAIL_FROM is not set (and SMTP_USER is not an email address to fall back to)"].slice(0, 1));
+    assert.equal(diagnoseMailConfig({}).config, null);
+  });
+
+  it("parses display-name addresses", () => {
+    assert.deepEqual(parseAddress("Sophia <a@b.c>"), { name: "Sophia", address: "a@b.c" });
+    assert.deepEqual(parseAddress('"Sophia App" <a@b.c>'), { name: "Sophia App", address: "a@b.c" });
+    assert.deepEqual(parseAddress("a@b.c"), { address: "a@b.c" });
+  });
+});
+
+describe("SMTP errors are classified and logged without secrets", () => {
+  const config = { host: "smtp.gmail.com", port: 465, secure: true, user: "me@gmail.com", pass: "abcdefghijklmnop", from: "Sophia <me@gmail.com>", appUrl: "" };
+
+  it("maps nodemailer errors to a kind and a hint", () => {
+    const auth = classifySmtpError(Object.assign(new Error("Invalid login: 535-5.7.8 Username and Password not accepted"), { code: "EAUTH", responseCode: 535, command: "AUTH PLAIN" }), config);
+    assert.equal(auth.kind, "config");
+    assert.match(auth.hint, /app password/);
+    assert.equal(classifySmtpError(Object.assign(new Error("Connection timeout"), { code: "ETIMEDOUT" }), config).kind, "temporary");
+    assert.equal(classifySmtpError(Object.assign(new Error("4.7.0 Try again later"), { code: "EMESSAGE", responseCode: 421 }), config).kind, "temporary");
+    assert.match(classifySmtpError(Object.assign(new Error("ssl3_get_record:wrong version number"), { code: "ESOCKET" }), config).hint, /465/);
+    assert.equal(classifySmtpError(Object.assign(new Error("getaddrinfo ENOTFOUND smtp.gmial.com"), { code: "EDNS" }), config).kind, "config");
+    assert.match(classifySmtpError(Object.assign(new Error("connect ECONNREFUSED"), { code: "ECONNREFUSED" }), config).hint, /port 25/);
+  });
+
+  it("logs the code, kind and hint but never the password or full addresses", async () => {
+    const logs: string[] = [];
+    setMailLogger((message) => logs.push(message));
+    setMailTransportForTests({ config, transport: { sendMail: async () => { throw Object.assign(new Error("535 auth abcdefghijklmnop for me@gmail.com rejected"), { code: "EAUTH", responseCode: 535, command: "AUTH PLAIN" }); } } });
+    try {
+      const result = await sendMail({ to: "friend@example.com", subject: "S", text: "T", html: "H" });
+      assert.deepEqual(result, { ok: false, reason: "send_failed", error: "EAUTH", kind: "config" });
+      assert.equal(logs.length, 1);
+      assert.match(logs[0]!, /\[smtp\] send failed code=EAUTH response=535 command=AUTH PLAIN kind=config/);
+      assert.doesNotMatch(logs[0]!, /abcdefghijklmnop/);
+      assert.doesNotMatch(logs[0]!, /friend@example\.com|me@gmail\.com/);
+    } finally {
+      setMailLogger((message) => console.warn(message));
+    }
+  });
+
+  it("smtp-check reports OK, a failure with a fix, or not configured", async () => {
+    const env = { SMTP_USER: "me@gmail.com", SMTP_PASS: "abcd efgh ijkl mnop" };
+    const sent: unknown[] = [];
+    const ok = await checkSmtp({ env, sendTo: "me@gmail.com", transport: { verify: async () => true, sendMail: async (m) => { sent.push(m); } } });
+    assert.equal(ok.ok, true);
+    assert.equal(ok.summary.passLength, 16);
+    assert.equal(sent.length, 1);
+    const okText = formatSmtpCheck(ok).join("\n");
+    assert.match(okText, /RESULT   : OK/);
+    assert.doesNotMatch(okText, /abcd ?efgh/);
+
+    const bad = await checkSmtp({ env, transport: { verify: async () => { throw Object.assign(new Error("535 BadCredentials"), { code: "EAUTH", responseCode: 535 }); }, sendMail: async () => undefined } });
+    assert.equal(bad.ok, false);
+    assert.equal(bad.failure?.code, "EAUTH");
+    assert.match(formatSmtpCheck(bad).join("\n"), /FAILED code=EAUTH[\s\S]*FIX/);
+
+    const off = await checkSmtp({ env: {} });
+    assert.equal(off.configured, false);
+    assert.match(formatSmtpCheck(off).join("\n"), /NOT CONFIGURED/);
   });
 });
