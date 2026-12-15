@@ -150,7 +150,7 @@ export function parseMapEvent(raw: unknown): MapEvent | null {
   switch (value.type) {
     case "ready": return { type: "ready" };
     case "error": return { type: "error", message: String(value.message ?? "").slice(0, 200) };
-    case "center": return isFiniteLatLng(value) && typeof value.zoom === "number" ? { type: "center", lat: value.lat, lng: value.lng, zoom: value.zoom } : null;
+    case "center": { const zoom: unknown = value.zoom; return typeof zoom === "number" && Number.isFinite(zoom) && isFiniteLatLng(value) ? { type: "center", lat: value.lat, lng: value.lng, zoom } : null; }
     case "marker": return typeof value.id === "string" ? { type: "marker", id: value.id.slice(0, 80) } : null;
     case "snapshot": return typeof value.id === "string" ? { type: "snapshot", id: value.id.slice(0, 120), data: typeof value.data === "string" && value.data.startsWith("data:image/") ? value.data : null } : null;
     default: return null;

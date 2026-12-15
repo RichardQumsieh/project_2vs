@@ -29,6 +29,7 @@ import {
   type Itinerary, type JourneyDetail, type JourneyMood, type JourneyPerson, type JourneyStop, type JourneySummary, type LengthChoice, type LocationPrecision, type StartChoice,
 } from "./journey-model";
 import { journeysApi } from "./journeys-api";
+import { JourneyMapCard, JourneyMapScreen, MapSnapshotHost, MiniMapPreview, runOverlayBack, useLiveTrails } from "./journey-map";
 import { PressableScale, useReduceMotion } from "./motion";
 import { PersonBadge } from "./person-badge";
 import { useColors, type Palette } from "./theme";
@@ -284,7 +285,7 @@ export function JourneysHost({ cookie, profile }: { cookie: string; profile: Ses
   const detailStyle = useAnimatedStyle(() => ({ transform: [{ translateX: (1 - pane.value) * width * dir }] }));
 
   if (!visible) return null;
-  return <Modal visible transparent animationType="none" statusBarTranslucent navigationBarTranslucent onRequestClose={() => (openId ? back() : closeJourneys())}>
+  return <Modal visible transparent animationType="none" statusBarTranslucent navigationBarTranslucent onRequestClose={() => { if (runOverlayBack()) return; if (openId) back(); else closeJourneys(); }}>
     <Animated.View style={[StyleSheet.absoluteFill, { backgroundColor: colors.bg }, layer]}>
       {listMounted ? <Animated.View style={[StyleSheet.absoluteFill, listStyle]}>
         <JourneyList cookie={cookie} profile={profile} onOpen={showJourney} onToast={toast.show} />
@@ -527,6 +528,7 @@ function JourneyTimeline({ journeyId, cookie, profile, onBack, onToast }: { jour
   const [sheet, setSheet] = useState<"none" | "moment" | "live" | "recap" | "settings">("none");
   const [prefill, setPrefill] = useState<{ place: string; note: string; mood: JourneyMood | null; planned?: boolean } | null>(null);
   const [suggesting, setSuggesting] = useState(false);
+  const [map, setMap] = useState<{ open: boolean; focusId: string | null }>({ open: false, focusId: null });
   const [, bump] = useState(0);
   const scrollY = useSharedValue(0);
   const coverH = 280;
@@ -536,9 +538,10 @@ function JourneyTimeline({ journeyId, cookie, profile, onBack, onToast }: { jour
   }, [journeyId]);
   useEffect(() => {
     void load();
-    const timer = setInterval(() => void load(), 20_000);
+    // Faster refresh while the full map is open, so live markers glide along.
+    const timer = setInterval(() => void load(), map.open ? 8_000 : 20_000);
     return () => clearInterval(timer);
-  }, [load]);
+  }, [load, map.open]);
   useEffect(() => subscribeLiveRunners(() => bump((v) => v + 1)), []);
   // Resume this device's live sharing if the server still has it on (app restarted while sharing).
   useEffect(() => {
@@ -555,6 +558,8 @@ function JourneyTimeline({ journeyId, cookie, profile, onBack, onToast }: { jour
   const barStyle = useAnimatedStyle(() => ({ opacity: interpolate(scrollY.value, [coverH - insets.top - 110, coverH - insets.top - 50], [0, 1], Extrapolation.CLAMP) }));
 
   const journey = detail?.journey;
+  const trails = useLiveTrails(journey?.live);
+  const openMap = useCallback((focusId: string | null) => setMap({ open: true, focusId }), []);
   const canAdd = journey ? journey.role === "owner" || journey.role === "participant" : false;
   const owner = journey ? detail?.people[journey.ownerId] : undefined;
   const locale = appLocale();
@@ -575,7 +580,7 @@ function JourneyTimeline({ journeyId, cookie, profile, onBack, onToast }: { jour
     <Primary label={t("journeys.back")} onPress={onBack} colors={colors} />
   </View>;
 
-  return <View style={{ flex: 1 }}>
+  return <MapSnapshotHost accent={journey ? glowColor(journey.cover) : "#A855F7"}><View style={{ flex: 1 }}>
     <Animated.ScrollView onScroll={onScroll} scrollEventThrottle={16} showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: insets.bottom + (canAdd ? 120 : 50) }}>
       <Animated.View style={[{ height: coverH }, coverStyle]}>
         {journey ? <CoverArt cover={journey.cover} journeyId={journey.id} cookie={cookie} style={StyleSheet.absoluteFill} /> : <View style={[StyleSheet.absoluteFill, { backgroundColor: colors.lilac }]} />}
@@ -602,10 +607,11 @@ function JourneyTimeline({ journeyId, cookie, profile, onBack, onToast }: { jour
           </View> : journey.role === "owner" ? <View style={ui.actions}><ActionPill icon="options-outline" label={t("journeys.manage")} onPress={() => setSheet("settings")} colors={colors} /></View> : null}
 
           {journey.live.length ? <LiveStrip journey={journey} people={detail!.people} viewerId={profile.id} colors={colors} /> : null}
-          <MiniMap journey={journey} people={detail!.people} colors={colors} />
+          <JourneyMapCard journey={journey} people={detail!.people} accent={glowColor(journey.cover)} trails={trails} onOpen={() => openMap(null)}
+            fallback={<MiniMap journey={journey} people={detail!.people} colors={colors} />} />
           {journey.recap || (canAdd && journey.stops.some((s) => !s.planned)) ? <RecapCard journey={journey} canWrite={canAdd} onOpen={() => setSheet("recap")} colors={colors} /> : null}
 
-          {journey.stops.length ? <Timeline journey={journey} detail={detail!} cookie={cookie} viewerId={profile.id} scrollY={scrollY} screenH={screenH} colors={colors} onChanged={load} onToast={onToast} />
+          {journey.stops.length ? <Timeline journey={journey} detail={detail!} cookie={cookie} viewerId={profile.id} scrollY={scrollY} screenH={screenH} colors={colors} onChanged={load} onToast={onToast} onOpenMap={openMap} />
             : <View style={[ui.empty, { borderColor: colors.line }]}>
               <Ionicons name="footsteps-outline" size={28} color={colors.purple} />
               <Text style={[ui.cardTitle, { color: colors.ink, textAlign: "center" }]}>{t("journeys.noStopsTitle")}</Text>
@@ -632,8 +638,9 @@ function JourneyTimeline({ journeyId, cookie, profile, onBack, onToast }: { jour
       <LiveSheet open={sheet === "live"} journey={journey} people={detail!.people} viewerId={profile.id} onClose={() => setSheet("none")} onChanged={() => void load()} onToast={onToast} />
       <RecapSheet open={sheet === "recap"} journey={journey} canWrite={canAdd} onClose={() => setSheet("none")} onChanged={() => void load()} onToast={onToast} />
       {journey.role === "owner" ? <SettingsSheet open={sheet === "settings"} journey={journey} onClose={() => setSheet("none")} onChanged={() => void load()} onDeleted={() => { setSheet("none"); journeysChanged(); onBack(); }} onToast={onToast} /> : null}
+      <JourneyMapScreen open={map.open} journey={journey} people={detail!.people} accent={glowColor(journey.cover)} viewerId={profile.id} trails={trails} focusId={map.focusId} onClose={() => setMap((m) => ({ ...m, open: false }))} />
     </> : null}
-  </View>;
+  </View></MapSnapshotHost>;
 }
 
 function ActionPill({ icon, label, onPress, colors, active, busy }: { icon: keyof typeof Ionicons.glyphMap; label: string; onPress: () => void; colors: Palette; active?: boolean; busy?: boolean }) {
@@ -645,7 +652,7 @@ function ActionPill({ icon, label, onPress, colors, active, busy }: { icon: keyo
 }
 
 /** The glowing line with its nodes. Rows reveal as they scroll into view; the lit part of the line grows to "now". */
-function Timeline({ journey, detail, cookie, viewerId, scrollY, screenH, colors, onChanged, onToast }: { journey: JourneyDetail; detail: Detail; cookie: string; viewerId: string; scrollY: SharedValue<number>; screenH: number; colors: Palette; onChanged: () => void; onToast: (text: string, tone?: "error" | "info") => void }) {
+function Timeline({ journey, detail, cookie, viewerId, scrollY, screenH, colors, onChanged, onToast, onOpenMap }: { journey: JourneyDetail; detail: Detail; cookie: string; viewerId: string; scrollY: SharedValue<number>; screenH: number; colors: Palette; onChanged: () => void; onToast: (text: string, tone?: "error" | "info") => void; onOpenMap: (focusId: string | null) => void }) {
   const [height, setHeight] = useState(0);
   const [containerY, setContainerY] = useState(0);
   const [currentY, setCurrentY] = useState(0);
@@ -674,7 +681,7 @@ function Timeline({ journey, detail, cookie, viewerId, scrollY, screenH, colors,
       </View>
       {section.items.map(({ stop, index }) => <Reveal key={stop.id} scrollY={scrollY} screenH={screenH} offsetY={TIMELINE_TOP + containerY}
         onY={index === journey.currentIndex ? setCurrentY : undefined}>
-        <StopRow stop={stop} journey={journey} detail={detail} cookie={cookie} viewerId={viewerId} current={index === journey.currentIndex} colors={colors} onChanged={onChanged} onToast={onToast} />
+        <StopRow stop={stop} journey={journey} detail={detail} cookie={cookie} viewerId={viewerId} current={index === journey.currentIndex} colors={colors} onChanged={onChanged} onToast={onToast} onOpenMap={onOpenMap} />
       </Reveal>)}
     </React.Fragment>)}
   </View>;
@@ -697,7 +704,7 @@ function Reveal({ children, scrollY, screenH, offsetY, onY }: { children: React.
   }}>{children}</Animated.View>;
 }
 
-function StopRow({ stop, journey, detail, cookie, viewerId, current, colors, onChanged, onToast }: { stop: JourneyStop; journey: JourneyDetail; detail: Detail; cookie: string; viewerId: string; current: boolean; colors: Palette; onChanged: () => void; onToast: (text: string, tone?: "error" | "info") => void }) {
+function StopRow({ stop, journey, detail, cookie, viewerId, current, colors, onChanged, onToast, onOpenMap }: { stop: JourneyStop; journey: JourneyDetail; detail: Detail; cookie: string; viewerId: string; current: boolean; colors: Palette; onChanged: () => void; onToast: (text: string, tone?: "error" | "info") => void; onOpenMap: (focusId: string | null) => void }) {
   const glow = glowColor(journey.cover);
   const author = detail.people[stop.authorId];
   const canEdit = journey.role === "owner" || (journey.role === "participant" && stop.authorId === viewerId);
@@ -739,8 +746,9 @@ function StopRow({ stop, journey, detail, cookie, viewerId, current, colors, onC
       </ScrollView> : null}
       {stop.location ? <View style={[ui.locChip, { backgroundColor: colors.lilac }]}>
         <Ionicons name={stop.location.precision === "precise" ? "location" : "location-outline"} size={12} color={colors.purple} />
-        <Text style={[ui.locText, { color: colors.purple }]}>{stop.location.precision === "precise" ? t("journeys.preciseSpot") : t("journeys.approxArea")} · {t("journeys.locationExpires", { date: formatRange(stop.location.expiresAt, null, appLocale()) })}</Text>
+        <Text style={[ui.locText, { color: colors.purple }]}>{stop.location.precision === "precise" ? t("journeys.preciseSpot") : t("journeys.approxArea")} · {Date.parse(stop.location.expiresAt) - Date.now() > 5 * 365 * 86_400_000 ? t("jmap.pinnedPlace") : t("journeys.locationExpires", { date: formatRange(stop.location.expiresAt, null, appLocale()) })}</Text>
       </View> : null}
+      {stop.location ? <MiniMapPreview lat={stop.location.lat} lng={stop.location.lng} precision={stop.location.precision} accent={glow} onPress={() => onOpenMap("stop:" + stop.id)} /> : null}
       {canEdit ? <View style={ui.stopActions}>
         {stop.planned ? <StopAction icon="checkmark-circle-outline" label={t("journeys.checkIn")} busy={busy === "checkin"} onPress={() => void run("checkin")} colors={colors} /> : null}
         {!stop.planned ? <StopAction icon="sparkles-outline" label={stop.caption ? t("journeys.recaption") : t("journeys.caption")} busy={busy === "caption"} onPress={() => void run("caption")} colors={colors} /> : null}

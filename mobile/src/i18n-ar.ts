@@ -1,6 +1,7 @@
 import type { CopyKey } from "./i18n-en";
 import { glowsAr } from "./i18n-glows";
 import { momentsAr } from "./i18n-moments";
+import { journeysExtraAr } from "./i18n-journeys-extra";
 
 /** Arabic (Modern Standard Arabic) copy for the mobile app. Keys mirror i18n-en.ts. */
 import { chatExtrasAr } from "./i18n-chat-extras";
@@ -9,6 +10,7 @@ export const ar: Record<CopyKey, string> = {
   ...chatExtrasAr,
   ...glowsAr,
   ...momentsAr,
+  ...journeysExtraAr,
   // Journeys
   "journeys.title": "الرحلات",
   "journeys.entrySubtitle": "شارك رحلتك كخطٍّ زمني حيّ",
