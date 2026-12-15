@@ -1,17 +1,17 @@
 {
   "android": {
     "version": "1.0.0",
-    "build": 52,
+    "build": 53,
     "notes": [
-      "Pulse: your AI daily innovation magazine",
-      "New tab bar: Inbox, Moments (Glows + Journeys), Pulse, You",
-      "Glows videos up to 60 seconds",
-      "Chat: reactions, edit, polls, search and starred messages, Sophia catch-up, Arabic/English translate",
-      "Smoother, more elegant transitions"
+      "Pulse story photos",
+      "Glows: delete, video playback, drag/pinch/rotate captions",
+      "Full emoji picker, smart links and @mentions",
+      "Journeys: maps, photos, past journeys, memories and birthdays",
+      "Email verification fixes"
     ],
-    "downloadUrl": "https://github.com/RichardQumsieh/project_2vs/releases/download/build-48/Sophia-build-48.apk",
+    "downloadUrl": "https://github.com/RichardQumsieh/project_2vs/releases/download/build-49/Sophia-build-49.apk",
     "minSupportedBuild": 0,
-    "publishedAt": "2026-12-15T01:54:32.327Z"
+    "publishedAt": "2026-12-15T14:29:23.034Z"
   },
   "ios": {
     "version": "1.0.0",
