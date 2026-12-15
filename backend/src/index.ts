@@ -60,6 +60,7 @@ import { sophiaInterviewRoutes } from "./routes/sophia-interview.js";
 import { notificationRoutes } from "./routes/notifications.js";
 import { accountMailRoutes } from "./routes/account-mail.js";
 import { startEngagementScheduler } from "./engagement-runtime.js";
+import { pulseRoutes, startPulseScheduler } from "./routes/pulse.js";
 
 const app = Fastify({
   logger: createLoggerOptions(),
@@ -259,11 +260,15 @@ await app.register(dealRoomRoutes);
 await app.register(groupPlanRoutes);
 await app.register(notificationRoutes);
 await app.register(accountMailRoutes);
+await app.register(pulseRoutes);
 startDailyBriefScheduler((fields) => {
   app.log.info(fields, "daily brief scheduler");
 });
 startEngagementScheduler((fields) => {
   app.log.info(fields, "engagement email scheduler");
+});
+startPulseScheduler((fields) => {
+  app.log.info(fields, "pulse scheduler");
 });
 await registerCallIceServerRoute(app);
 await registerRealtime(app);

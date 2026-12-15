@@ -154,6 +154,9 @@ model User {
   devices              Device[]
   profileImages        ProfileImage[]
   usageDaily           UsageDaily[]
+  pulseReads           PulseRead[]
+  pulseSaves           PulseSave[]
+  pulseSparks          PulseSpark[]
   memberships          ConversationMember[]
   authSessions         AuthSession[]
   authIdentities       AuthIdentity[]
@@ -1234,4 +1237,58 @@ model ProfileImage {
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId, kind])
+}
+
+
+/// Pulse: one shared, AI-edited innovation magazine edition per UTC day (date = YYYY-MM-DD).
+/// The document holds titles, links, short source excerpts (max 300 chars) and Sophia's original
+/// copy in English and Arabic. Never full article text.
+model PulseEdition {
+  date        String   @id @db.VarChar(10)
+  mode        String   @db.VarChar(16)
+  aiCalls     Int      @default(0)
+  document    Json
+  generatedAt DateTime @default(now())
+}
+
+/// Which Pulse stories a reader opened on a local day (drives the reading streak).
+model PulseRead {
+  userId    String
+  day       String   @db.VarChar(10)
+  itemIds   String[] @default([])
+  updatedAt DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([userId, day])
+}
+
+/// A bookmarked Pulse story (a small snapshot so it survives after the edition rotates).
+model PulseSave {
+  userId      String
+  itemId      String   @db.VarChar(40)
+  editionDate String   @db.VarChar(10)
+  item        Json
+  createdAt   DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([userId, itemId])
+  @@index([userId, createdAt])
+}
+
+/// "Spark an idea": a personal idea Sophia wrote from a Pulse story (also the per-user daily cap).
+model PulseSpark {
+  id        String   @id @default(uuid())
+  userId    String
+  itemId    String   @db.VarChar(40)
+  title     String   @db.VarChar(120)
+  idea      String   @db.VarChar(600)
+  firstStep String   @db.VarChar(300)
+  language  String   @db.VarChar(4)
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
 }
