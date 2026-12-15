@@ -148,10 +148,15 @@ describe("glow rules", () => {
     assert.equal(canViewGlow({ ...base, viewerId: ALICE, audience: "custom" }), true);
   });
 
-  it("enforces 50 minute video and size limits", () => {
-    const ok = createGlowSchema.safeParse({ kind: "video", design: {}, media: { mime: "video/mp4", byteSize: 900_000_000, durationSec: MAX_GLOW_VIDEO_SECONDS } });
+  it("enforces the 60 second video and size limits", () => {
+    assert.equal(MAX_GLOW_VIDEO_SECONDS, 60);
+    assert.ok(MAX_GLOW_VIDEO_BYTES <= 64_000_000);
+    const ok = createGlowSchema.safeParse({ kind: "video", design: {}, media: { mime: "video/mp4", byteSize: 19_000_000, durationSec: MAX_GLOW_VIDEO_SECONDS } });
     assert.equal(ok.success, true);
-    assert.equal(createGlowSchema.safeParse({ kind: "video", design: {}, media: { mime: "video/mp4", byteSize: 1000, durationSec: MAX_GLOW_VIDEO_SECONDS + 1 } }).success, false);
+    // Recorders round up a little: 60.4 s is still a 60 second Glow.
+    assert.equal(createGlowSchema.safeParse({ kind: "video", design: {}, media: { mime: "video/mp4", byteSize: 1000, durationSec: 60.4 } }).success, true);
+    assert.equal(createGlowSchema.safeParse({ kind: "video", design: {}, media: { mime: "video/mp4", byteSize: 1000, durationSec: MAX_GLOW_VIDEO_SECONDS + 2 } }).success, false);
+    assert.equal(createGlowSchema.safeParse({ kind: "video", design: {}, media: { mime: "video/mp4", byteSize: 1000, durationSec: 50 * 60 } }).success, false);
     assert.equal(createGlowSchema.safeParse({ kind: "video", design: {}, media: { mime: "video/mp4", byteSize: MAX_GLOW_VIDEO_BYTES + 1, durationSec: 60 } }).success, false);
     assert.equal(createGlowSchema.safeParse({ kind: "video", design: {}, media: { mime: "video/mp4", byteSize: 1000 } }).success, false);
     assert.equal(createGlowSchema.safeParse({ kind: "photo", design: {}, media: { mime: "video/mp4", byteSize: 1000, durationSec: 3 } }).success, false);
@@ -165,7 +170,7 @@ describe("glow rules", () => {
   it("plans parts, links and signed URL lifetimes", () => {
     assert.equal(glowPartCount(1), 1);
     assert.equal(glowPartCount(16 * 1024 * 1024 + 1), 2);
-    assert.ok(glowPartCount(MAX_GLOW_VIDEO_BYTES) <= 200);
+    assert.ok(glowPartCount(MAX_GLOW_VIDEO_BYTES) <= 4);
     assert.equal(isSafeGlowLink("https://example.com/x"), true);
     assert.equal(isSafeGlowLink("javascript:alert(1)"), false);
     assert.equal(isSafeGlowLink("http://example.com"), false);

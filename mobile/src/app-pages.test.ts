@@ -1,9 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { SUBPAGE_TITLES, TABS, isSubpage, isTab, pageForNavTarget, subpageParent } from "./app-pages";
+import { SUBPAGE_TITLES, TABS, isSubpage, isTab, pageForNavTarget, subpageParent, tabIndex } from "./app-pages";
 
 describe("app pages", () => {
-  it("has only Inbox and You in the bottom bar (Plan was removed)", () => {
-    expect(TABS).toEqual(["inbox", "you"]);
+  it("has Inbox, Moments, Pulse and You in the bottom bar, You last (Plan was removed)", () => {
+    expect(TABS).toEqual(["inbox", "moments", "pulse", "you"]);
+    expect(tabIndex("you")).toBe(TABS.length - 1);
+    expect(isTab("moments")).toBe(true);
+    expect(isTab("pulse")).toBe(true);
+    expect(isSubpage("moments")).toBe(false);
+    expect(isSubpage("pulse")).toBe(false);
     expect(isTab("plan")).toBe(false);
     expect(isTab("inbox")).toBe(true);
   });
@@ -12,6 +17,13 @@ describe("app pages", () => {
     expect(pageForNavTarget("today")).toBe("inbox");
     expect(pageForNavTarget("plan")).toBe("inbox");
     expect(pageForNavTarget("inbox")).toBe("inbox");
+  });
+
+  it("opens Moments for Glows and Journeys links and Pulse for the magazine", () => {
+    expect(pageForNavTarget("moments")).toBe("moments");
+    expect(pageForNavTarget("glows")).toBe("moments");
+    expect(pageForNavTarget("journeys")).toBe("moments");
+    expect(pageForNavTarget("pulse")).toBe("pulse");
   });
 
   it("keeps the other nav targets as before", () => {

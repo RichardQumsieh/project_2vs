@@ -7,6 +7,7 @@ import {
   ActivityIndicator,
   Alert,
   BackHandler,
+  I18nManager,
   FlatList,
   Linking,
   Modal,
@@ -27,7 +28,7 @@ import { KeyboardAvoidingView, KeyboardAwareScrollView, KeyboardProvider } from 
 import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import { AlertToastHost } from "./src/alert-toast-ui";
 import * as SystemUI from "expo-system-ui";
-import Animated, { Easing, FadeIn as RFadeIn, ZoomIn, useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
+import Animated, { Easing, FadeIn as RFadeIn, useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
 import { PageDeck, type DeckSide } from "./src/page-deck";
 import { ChatDive, useDiveBackdropStyle, useDiveProgress, type DiveOrigin } from "./src/chat-dive";
 import { PressableScale, useReduceMotion } from "./src/motion";
@@ -82,7 +83,13 @@ import { avatarActionForPage, type AvatarAction } from "./src/avatar-director";
 import type { SophiaActionDirective } from "./src/avatar-motion";
 import { SophiaMemoryScreen } from "./src/sophia-memory-screen";
 import { InterviewHost } from "./src/interview-screen";
-import { JourneysEntryCard, JourneysHost, openJourneys } from "./src/journeys-ui";
+import { JourneysHost } from "./src/journeys-ui";
+import { MomentsScreen } from "./src/moments-screen";
+import { PulseScreen } from "./src/pulse-screen";
+import { TabBar, type TabSpec } from "./src/tab-bar";
+import { TabPager } from "./src/tab-pager";
+import { emitTabReselect, setTabBadge, subscribeTabReselect } from "./src/tab-events";
+import { unreadChats } from "./src/tab-bar-model";
 import { ContactLinkPreview, MyQrSheet, QrScanner } from "./src/contact-qr-ui";
 import { parseContactLink } from "./src/contact-qr";
 import { ConnectedAppsScreen } from "./src/connected-apps-screen";
@@ -120,8 +127,11 @@ const SUBPAGE_TITLE_KEYS: Partial<Record<Page, CopyKey>> = {
   usage: "pages.usage",
 };
 
-const TABS: { id: Tab; title: string; icon: keyof typeof Ionicons.glyphMap; selected: keyof typeof Ionicons.glyphMap }[] = [
+/** Inbox · Moments · Pulse · You. You stays last, where people expect their own page. */
+const TABS: TabSpec[] = [
   { id: "inbox", title: t("app.inbox"), icon: "chatbubbles-outline", selected: "chatbubbles" },
+  { id: "moments", title: t("tabs.moments"), icon: "sparkles-outline", selected: "sparkles" },
+  { id: "pulse", title: t("tabs.pulse"), icon: "pulse-outline", selected: "pulse" },
   { id: "you", title: t("app.you"), icon: "person-outline", selected: "person" },
 ];
 function message(error: unknown) {
@@ -183,7 +193,14 @@ function AppContent() {
     tabBarShown.value = withTiming(isSubpageOf(page) ? 0 : 1, { duration: reduceMotion ? 0 : PUSH_MS, easing: motionEasing });
   }, [page, reduceMotion]);
   const tabBarInsetStyle = useAnimatedStyle(() => ({ paddingBottom: tabBarShown.value * tabBarHeight }));
-  const tabBarSlideStyle = useAnimatedStyle(() => ({ opacity: tabBarShown.value, transform: [{ translateY: (1 - tabBarShown.value) * tabBarHeight }] }));
+  // The tab pages stay mounted underneath a settings sub-page; they drift aside and dim as it slides over
+  // (the same parallax the push used before), then hide so a see-through theme never shows them through it.
+  const { width: windowWidth } = useWindowDimensions();
+  const tabLayerStyle = useAnimatedStyle(() => {
+    const covered = 1 - tabBarShown.value;
+    const drift = reduceMotion ? 0 : (I18nManager.isRTL ? 1 : -1) * 0.3 * windowWidth * covered;
+    return { opacity: covered > 0.995 ? 0 : reduceMotion ? 1 - covered : 1 - 0.3 * covered, transform: [{ translateX: drift }] };
+  });
   const [avatarAction, setAvatarAction] = useState<AvatarAction>("idle");
   const [avatarAutomatic, setAvatarAutomatic] = useState(true);
   const [avatarDirectives, setAvatarDirectives] = useState<SophiaActionDirective[]>([]);
@@ -335,6 +352,8 @@ const token = currentPushToken();
       if (chatOpen) { setChatOpen(false); return true; }
       if (deck === "home") return false;
       if (isSubpage) { goBack(); return true; }
+      // Other tabs step back to Inbox first, like most apps with a bottom bar.
+      if (activeTab !== "inbox") { navigate("inbox"); return true; }
       // Top of chats: turn the page back to Sophia.
       setDeck("home");
       return true;
@@ -355,6 +374,13 @@ const token = currentPushToken();
     setDirection(tab ? "tab" : "forward");
     setPage(next);
     if (tab) setActiveTab(next as Tab);
+  }
+
+  /** Tapping the tab you're already on scrolls it back to the top. */
+  function reselectTab(tab: Tab) {
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => undefined);
+    if (page !== tab) { navigate(tab); return; }
+    emitTabReselect(tab);
   }
 
   /** Where a Sophia-generated screen or mini-app may navigate (a fixed allow-list). */
@@ -378,7 +404,9 @@ const token = currentPushToken();
   function goBack() {
     void Haptics.selectionAsync().catch(() => undefined);
     setDirection("back");
-    setPage(parentOf(page));
+    // Sub-pages return to the tab they were opened from (Quests opens from Inbox, settings from You).
+    const parent = parentOf(page);
+    setPage(isTab(parent) ? activeTab : parent);
   }
 
   function openConversation(conversation: Conversation, origin?: DiveOrigin) {
@@ -463,9 +491,13 @@ const token = currentPushToken();
       </View>
 
       <Animated.View style={[styles.main, { backgroundColor: floating ? "transparent" : colors.bg }, tabBarInsetStyle]}>
-        <Animated.View key={page} entering={entering} exiting={exiting} style={styles.fill}>
-          {page === "inbox" && <Inbox cookie={cookie} profile={profile} onOpen={openConversation} onQuest={goQuest} onQuests={() => navigate("quests")} />}
-          {page === "you" && <You profile={profile} cookie={cookie} onSignOut={signOut} onThemes={() => navigate("themes")} onNotifications={() => navigate("notifications")} onAvatar={() => navigate("avatar")} onMemory={() => navigate("sophia-memory")} onConnectedApps={() => navigate("connected-apps")} onLiving={() => navigate("living")} onAgent={() => navigate("agent")} onQuests={() => navigate("quests")} onUsage={() => navigate("usage")} />}
+        <Animated.View pointerEvents={isSubpage ? "none" : "auto"} accessibilityElementsHidden={isSubpage} importantForAccessibility={isSubpage ? "no-hide-descendants" : "auto"} style={[styles.fill, tabLayerStyle]}>
+          <TabPager active={activeTab} reduceMotion={reduceMotion} render={(tab) => tab === "inbox" ? <Inbox cookie={cookie} profile={profile} onOpen={openConversation} onQuest={goQuest} onQuests={() => navigate("quests")} onSeeAllGlows={() => navigate("moments")} />
+            : tab === "moments" ? <MomentsScreen cookie={cookie} profile={profile} />
+            : tab === "pulse" ? <PulseScreen />
+            : <You profile={profile} cookie={cookie} onSignOut={signOut} onThemes={() => navigate("themes")} onNotifications={() => navigate("notifications")} onAvatar={() => navigate("avatar")} onMemory={() => navigate("sophia-memory")} onConnectedApps={() => navigate("connected-apps")} onLiving={() => navigate("living")} onAgent={() => navigate("agent")} onQuests={() => navigate("quests")} onUsage={() => navigate("usage")} />} />
+        </Animated.View>
+        {isSubpage ? <Animated.View key={page} entering={entering} exiting={exiting} style={[StyleSheet.absoluteFill, { backgroundColor: floating ? "transparent" : colors.bg }]}>
           {page === "themes" && <ThemeStudio cookie={cookie} />}
           {page === "notifications" && <NotificationSettings cookie={cookie} />}
           {page === "sophia-memory" && <SophiaMemoryScreen cookie={cookie} />}
@@ -477,21 +509,24 @@ const token = currentPushToken();
           {page === "negotiations" && <NegotiationsScreen onOpenChat={openConversationById} />}
           {page === "studio" && <LivingStudioBuilder cookie={cookie} onOpenConversation={(conversation) => openConversation(conversation)} />}
           {page === "living" && <LivingStudio cookie={cookie} onNavigate={navigateTo} onOpenConversation={(conversation) => openConversation(conversation)} />}
-        </Animated.View>
+        </Animated.View> : null}
       </Animated.View>
 
-      <Animated.View pointerEvents={isSubpage ? "none" : "auto"} accessibilityElementsHidden={isSubpage} importantForAccessibility={isSubpage ? "no-hide-descendants" : "auto"} onLayout={(event) => setTabBarHeight(event.nativeEvent.layout.height)} style={[styles.tabBar, styles.tabBarFloating, tabBarSlideStyle, { backgroundColor: tabBarBg, paddingBottom: insets.bottom + (Platform.OS === "ios" ? 1 : 6) }, floating ? { borderTopColor: "rgba(186,230,253,0.28)" } : dark ? { borderTopColor: colors.line } : null]} accessibilityRole="tablist">
-        {TABS.map((tab) => {
-          const selected = activeTab === tab.id;
-          return <PressableScale key={tab.id} accessibilityRole="tab" accessibilityState={{ selected }} pressedScale={0.9} onPress={() => navigate(tab.id)} style={styles.tab}>
-            <View style={styles.tabIcon}>
-              {selected ? <Animated.View entering={reduceMotion ? RFadeIn : ZoomIn.springify().damping(16)} style={[StyleSheet.absoluteFill, styles.tabIconActive, (floating || dark) && { backgroundColor: colors.lilac }]} /> : null}
-              <Ionicons name={selected ? tab.selected : tab.icon} size={20} color={selected ? colors.purple : colors.muted} />
-            </View>
-            <Text style={[styles.tabText, selected && styles.tabTextActive, floating && { color: selected ? "#67E8F9" : colors.muted }, !floating && dark && { color: selected ? colors.purple : colors.muted }]}>{tab.title}</Text>
-          </PressableScale>;
-        })}
-      </Animated.View>
+      <TabBar
+        tabs={TABS}
+        active={activeTab}
+        onSelect={(tab) => navigate(tab)}
+        onReselect={reselectTab}
+        colors={colors}
+        floating={floating}
+        dark={dark}
+        background={tabBarBg}
+        bottomInset={insets.bottom}
+        shown={tabBarShown}
+        onHeight={setTabBarHeight}
+        reduceMotion={reduceMotion}
+        disabled={isSubpage}
+      />
       <QuestToast bottom={insets.bottom + (isSubpage ? 24 : 84)} />
     </Animated.View>
   </View>;
@@ -633,11 +668,14 @@ function Brand({ large = false }: { large?: boolean }) {
   return <View style={styles.brandRow}><View style={[styles.brandMark, large && { width: 58, height: 58, borderRadius: 20 }, lightInk && { backgroundColor: "#67E8F9" }]}><Text style={[styles.brandLetter, large && { fontSize: 37 }, lightInk && { color: "#071018" }]}>s</Text></View>{large && <Text style={[styles.brandLarge, lightInk && { color: colors.ink }]}>sophia</Text>}</View>;
 }
 
-function ScrollPage({ children, refreshing, onRefresh, contentStyle }: { children: React.ReactNode; refreshing?: boolean; onRefresh?: () => void; contentStyle?: object }) {
-  return <KeyboardAwareScrollView bottomOffset={28} contentContainerStyle={[styles.pageContent, contentStyle]} keyboardShouldPersistTaps="handled" refreshControl={onRefresh ? <RefreshControl refreshing={!!refreshing} onRefresh={onRefresh} tintColor={C.purple} colors={[C.purple]} /> : undefined}>{children}</KeyboardAwareScrollView>;
+function ScrollPage({ children, refreshing, onRefresh, contentStyle, tab }: { children: React.ReactNode; refreshing?: boolean; onRefresh?: () => void; contentStyle?: object; tab?: Tab }) {
+  // Tab pages scroll back to the top when their tab is tapped again.
+  const ref = useRef<React.ComponentRef<typeof KeyboardAwareScrollView>>(null);
+  useEffect(() => (tab ? subscribeTabReselect(tab, () => ref.current?.scrollTo({ y: 0, animated: true })) : undefined), [tab]);
+  return <KeyboardAwareScrollView ref={ref} bottomOffset={28} contentContainerStyle={[styles.pageContent, contentStyle]} keyboardShouldPersistTaps="handled" refreshControl={onRefresh ? <RefreshControl refreshing={!!refreshing} onRefresh={onRefresh} tintColor={C.purple} colors={[C.purple]} /> : undefined}>{children}</KeyboardAwareScrollView>;
 }
 
-function Inbox({ cookie, profile, onOpen, onQuest, onQuests }: { cookie: string; profile: SessionUser; onOpen: (conversation: Conversation, origin?: DiveOrigin) => void; onQuest: (id: QuestId) => void; onQuests: () => void }) {
+function Inbox({ cookie, profile, onOpen, onQuest, onQuests, onSeeAllGlows }: { cookie: string; profile: SessionUser; onOpen: (conversation: Conversation, origin?: DiveOrigin) => void; onQuest: (id: QuestId) => void; onQuests: () => void; onSeeAllGlows: () => void }) {
   const colors = useColors();
   const [rows, setRows] = useState<Conversation[]>([]);
   const [previews, setPreviews] = useState<Record<string, string>>({});
@@ -655,6 +693,8 @@ function Inbox({ cookie, profile, onOpen, onQuest, onQuests }: { cookie: string;
     finally { setLoading(false); setRefreshing(false); }
   }, [cookie]);
   useEffect(() => { void load(); }, [load]);
+  // The Inbox tab badge: how many chats have unread messages.
+  useEffect(() => { setTabBadge("inbox", unreadChats(rows)); }, [rows]);
   useEffect(() => {
     if (!rows.length || !isUnlocked()) return;
     let alive = true;
@@ -674,11 +714,10 @@ function Inbox({ cookie, profile, onOpen, onQuest, onQuests }: { cookie: string;
     return () => { alive = false; };
   }, [rows]);
   return <View style={[styles.fill, { backgroundColor: colors.bg }]}>
-    <ScrollPage refreshing={refreshing} onRefresh={() => { setRefreshing(true); setBriefRefresh((value) => value + 1); void load(); }} contentStyle={styles.inboxPage}>
-      <GlowsRow cookie={cookie} profile={profile} refreshKey={briefRefresh} />
+    <ScrollPage refreshing={refreshing} onRefresh={() => { setRefreshing(true); setBriefRefresh((value) => value + 1); void load(); }} contentStyle={styles.inboxPage} tab="inbox">
+      <GlowsRow cookie={cookie} profile={profile} refreshKey={briefRefresh} variant="compact" onSeeAll={onSeeAllGlows} />
       <DailyBriefCard cookie={cookie} refreshKey={briefRefresh} />
       <QuestCard onGo={onQuest} onOpenAll={onQuests} />
-      <JourneysEntryCard />
       <FadeIn><Heading title={t("app.yourPeople")} subtitle={t("app.aQuieterPlaceFor")} right={<View style={{ flexDirection: "row", gap: 8 }}><RoundAction icon="qr-code-outline" accessibilityLabel={t("app.myQrCode")} onPress={() => setQrView("mine")} /><RoundAction icon="create-outline" accessibilityLabel={t("app.startAConversation")} active onPress={() => setShowPeople(true)} /></View>} />
         <View style={styles.encryptionCallout}><Ionicons name="lock-closed" size={16} color={C.green} /><Text style={styles.encryptionCopy}>{t("app.privateConversationsAreEnd")}</Text></View>
         {loading ? <InboxSkeleton /> : error ? <Notice text={error} /> : rows.length ? <View style={[styles.conversationList, { backgroundColor: colors.paper, borderColor: colors.line }]}>{rows.map((row) => <ConversationRow key={row.id} onDelete={() => confirmDeleteChat(row, () => { setRows((current) => current.filter((item) => item.id !== row.id)); })} conversation={row} preview={previews[row.id]} onPress={(origin) => onOpen(row, origin)} />)}</View> : <Card><EmptyState icon="chatbubbles-outline" title={t("app.yourInboxStartsHere")} detail={t("app.findSomeoneYouTrust")} action={<Pressable accessibilityRole="button" style={styles.emptyAction} onPress={() => setShowPeople(true)}><Text style={styles.emptyActionText}>{t("app.findSomeone")}</Text></Pressable>} /></Card>}
@@ -871,7 +910,7 @@ function You({ profile, cookie, onSignOut, onThemes, onNotifications, onAvatar, 
     setBusy(true);
     try { await onSignOut(); } finally { setBusy(false); }
   }
-  return <ScrollPage>
+  return <ScrollPage tab="you">
     <FadeIn><Heading title={t("app.aSpaceThatS")} subtitle={t("app.yourAccountPrivacyAnd")} />
       <ProfileCard profile={profile} />
       <Eyebrow>{t("app.yourSophia")}</Eyebrow>
@@ -879,7 +918,6 @@ function You({ profile, cookie, onSignOut, onThemes, onNotifications, onAvatar, 
       <PressableScale accessibilityRole="button" style={styles.settingRow} onPress={onLiving}><View style={[styles.settingIcon,{backgroundColor:C.lilac}]}><Ionicons name="sparkles" size={18} color={C.purple} /></View><View style={{flex:1}}><Text style={[styles.settingTitle, colors.bg === "#070914" && { color: colors.ink }]}>{t("app.livingCanvas")}</Text><Text style={[styles.settingMeta, colors.bg === "#070914" && { color: colors.muted }]}>{t("app.sophiaBuildsScreensThemes")}</Text></View><Ionicons name={dirIcon("chevron-forward")} size={17} color={C.faint} /></PressableScale>
       <PressableScale accessibilityRole="button" style={styles.settingRow} onPress={onAgent}><View style={[styles.settingIcon,{backgroundColor:C.lilac}]}><Ionicons name="git-compare" size={18} color={C.purple} /></View><View style={{flex:1}}><Text style={[styles.settingTitle, colors.bg === "#070914" && { color: colors.ink }]}>{t("app.negotiatingAgent")}</Text><Text style={[styles.settingMeta, colors.bg === "#070914" && { color: colors.muted }]}>{t("app.rulesForTimesAnd")}</Text></View><Ionicons name={dirIcon("chevron-forward")} size={17} color={C.faint} /></PressableScale>
       <Pressable accessibilityRole="button" style={styles.settingRow} onPress={onAvatar}><View style={[styles.settingIcon,{backgroundColor:C.lilac}]}><Ionicons name="body-outline" size={18} color={C.purple} /></View><View style={{flex:1}}><Text style={[styles.settingTitle, colors.bg === "#070914" && { color: colors.ink }]}>{t("app.talkWithSophia")}</Text><Text style={[styles.settingMeta, colors.bg === "#070914" && { color: colors.muted }]}>{t("app.fullLengthAvatarFace")}</Text></View><Ionicons name={dirIcon("chevron-forward")} size={17} color={C.faint} /></Pressable>
-      <Pressable accessibilityRole="button" style={styles.settingRow} onPress={() => openJourneys()}><View style={[styles.settingIcon,{backgroundColor:C.lilac}]}><Ionicons name="trail-sign-outline" size={18} color={C.purple} /></View><View style={{flex:1}}><Text style={[styles.settingTitle, colors.bg === "#070914" && { color: colors.ink }]}>{t("journeys.title")}</Text><Text style={[styles.settingMeta, colors.bg === "#070914" && { color: colors.muted }]}>{t("journeys.youRowMeta")}</Text></View><Ionicons name={dirIcon("chevron-forward")} size={17} color={C.faint} /></Pressable>
       <Pressable accessibilityRole="button" style={styles.settingRow} onPress={onMemory}><View style={[styles.settingIcon,{backgroundColor:C.lilac}]}><Ionicons name="book-outline" size={18} color={C.purple} /></View><View style={{flex:1}}><Text style={[styles.settingTitle, colors.bg === "#070914" && { color: colors.ink }]}>{t("app.whatSophiaKnowsAbout")}</Text><Text style={[styles.settingMeta, colors.bg === "#070914" && { color: colors.muted }]}>{t("app.viewOrDeleteNotes")}</Text></View><Ionicons name={dirIcon("chevron-forward")} size={17} color={C.faint} /></Pressable>
       <Pressable accessibilityRole="button" style={styles.settingRow} onPress={onConnectedApps}><View style={[styles.settingIcon,{backgroundColor:C.lilac}]}><Ionicons name="apps-outline" size={18} color={C.purple} /></View><View style={{flex:1}}><Text style={[styles.settingTitle, colors.bg === "#070914" && { color: colors.ink }]}>{t("app.connectedApps")}</Text><Text style={[styles.settingMeta, colors.bg === "#070914" && { color: colors.muted }]}>{t("app.gmailOutlookAndCalendars")}</Text></View><Ionicons name={dirIcon("chevron-forward")} size={17} color={C.faint} /></Pressable>
       <Pressable style={styles.settingRow} onPress={() => Alert.alert(t("app.yourPrivacy"), t("app.sophiaStoresEncryptedMessage"))}><View style={[styles.settingIcon,{backgroundColor:C.greenWash}]}><Ionicons name="lock-closed-outline" size={18} color={C.green} /></View><View style={{flex:1}}><Text style={[styles.settingTitle, colors.bg === "#070914" && { color: colors.ink }]}>{t("app.privacySecurity")}</Text><Text style={[styles.settingMeta, colors.bg === "#070914" && { color: colors.muted }]}>{t("app.endToEndEncrypted")}</Text></View><Ionicons name={dirIcon("chevron-forward")} size={17} color={C.faint} /></Pressable>

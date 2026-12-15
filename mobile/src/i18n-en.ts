@@ -3,9 +3,11 @@
  * (a test checks the key sets match). Use {name} placeholders for values.
  */
 import { glowsEn } from "./i18n-glows";
+import { momentsEn } from "./i18n-moments";
 
 export const en = {
   ...glowsEn,
+  ...momentsEn,
   // Journeys
   "journeys.title": "Journeys",
   "journeys.entrySubtitle": "Share a trip as a living timeline",

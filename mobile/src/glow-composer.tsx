@@ -1,7 +1,7 @@
 import { Ionicons } from "@expo/vector-icons";
 import * as ImagePicker from "expo-image-picker";
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, Alert, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from "react-native";
+import { ActivityIndicator, Alert, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from "react-native";
 import { Gesture, GestureDetector, GestureHandlerRootView } from "react-native-gesture-handler";
 import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 import Animated, { Easing, FadeIn, FadeInDown, FadeOut, LinearTransition } from "react-native-reanimated";
@@ -81,7 +81,7 @@ function Chip({ label, active, onPress, children }: { label: string; active?: bo
   </Pressable>;
 }
 
-/** Full-screen composer for a Glow: text, photo, video (up to 50 min) or sketch, with styles and motion. */
+/** Full-screen composer for a Glow: text, photo, video (up to 60 seconds) or sketch, with styles and motion. */
 export function GlowComposer({ visible, cookie, onClose }: { visible: boolean; cookie: string; onClose: () => void }) {
   const chrome = useViewerChrome();
   const { width, height } = useWindowDimensions();
@@ -174,7 +174,10 @@ export function GlowComposer({ visible, cookie, onClose }: { visible: boolean; c
       // platforms with react-native-compressor, then checks the size limit.
       const options: ImagePicker.ImagePickerOptions = {
         mediaTypes: ["videos"],
+        // The camera stops recording at 60 s. On iOS, allowsEditing opens the system trimmer for
+        // library clips, capped at the same length; Android has no trimmer, so longer clips get a message.
         videoMaxDuration: MAX_GLOW_VIDEO_SECONDS,
+        allowsEditing: Platform.OS === "ios",
         videoExportPreset: ImagePicker.VideoExportPreset.Passthrough,
         quality: 1,
       };
@@ -287,6 +290,7 @@ export function GlowComposer({ visible, cookie, onClose }: { visible: boolean; c
         </> : kind === "video" ? <>
           <BigButton icon="radio-button-on" label={t("glows.recordVideo")} onPress={() => void pickVideo("camera")} />
           <BigButton icon="film" label={t("glows.chooseVideo")} onPress={() => void pickVideo("library")} />
+          <Text style={styles.videoHint} maxFontSizeMultiplier={1.4}>{t("glows.videoHint")}</Text>
         </> : <BigButton icon="brush" label={t("glows.sketchTitle")} onPress={() => setSketching(true)} />}
       </Animated.View> : null}
       {busy && !media ? <View style={styles.pickers}><ActivityIndicator color="#FFFFFF" size="large" /></View> : null}
@@ -449,6 +453,7 @@ function PeopleSheet({ sheet, contacts, audience, selected, onAudience, onEditCl
 
 const glass = "rgba(12,8,30,0.55)";
 const styles = StyleSheet.create({
+  videoHint: { width: "100%", textAlign: "center", color: "rgba(255,255,255,0.78)", fontSize: 12, marginTop: 4 },
   root: { flex: 1, backgroundColor: "#05060F" },
   top: { position: "absolute", left: 0, right: 0, top: 0, flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 14 },
   round: { width: 40, height: 40, borderRadius: 20, alignItems: "center", justifyContent: "center", backgroundColor: glass },

@@ -61,7 +61,7 @@ function journeysChanged() {
   changeSeq += 1;
   for (const listener of changeListeners) listener();
 }
-function useJourneysChanged() {
+export function useJourneysChanged() {
   const [seq, setSeq] = useState(changeSeq);
   useEffect(() => { const listener = () => setSeq(changeSeq); changeListeners.add(listener); return () => { changeListeners.delete(listener); }; }, []);
   return seq;
@@ -377,7 +377,7 @@ function JourneyList({ cookie, profile, onOpen, onToast }: { cookie: string; pro
   </View>;
 }
 
-function JourneyRow({ journey, owner, cookie, onPress }: { journey: JourneySummary; owner?: JourneyPerson; cookie: string; onPress: () => void }) {
+export function JourneyRow({ journey, owner, cookie, onPress }: { journey: JourneySummary; owner?: JourneyPerson; cookie: string; onPress: () => void }) {
   const colors = useColors();
   const glow = glowColor(journey.cover);
   const statusLabel = journey.status === "active" ? t("journeys.statusActive") : journey.status === "upcoming" ? t("journeys.statusUpcoming") : t("journeys.statusEnded");
