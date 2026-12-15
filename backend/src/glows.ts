@@ -8,16 +8,19 @@ import { z } from "zod";
 export const GLOW_LIFETIME_MS = 24 * 60 * 60 * 1000;
 /** Abandoned uploads are aborted after this long. */
 export const GLOW_UPLOAD_GRACE_MS = 6 * 60 * 60 * 1000;
-export const MAX_GLOW_VIDEO_SECONDS = 50 * 60;
+/** Glow videos are short clips: up to 60 seconds. */
+export const MAX_GLOW_VIDEO_SECONDS = 60;
 /**
- * 50 minutes at about 4 Mbps (720p H.264 plus AAC) is roughly 1.5 GB. Phones compress before
- * upload where they can; anything bigger is refused by the server after the upload completes too.
+ * 60 seconds of 720p H.264 is about 19 MB after the phone compresses it; 60 MB leaves room for
+ * clips that could not be compressed. Anything bigger is refused after the upload completes too.
  */
-export const MAX_GLOW_VIDEO_BYTES = 1_600_000_000;
+export const MAX_GLOW_VIDEO_BYTES = 60_000_000;
+/** Recorders round a 60 s clip up a little (60.4 s and so on), so one second of slack is allowed. */
+export const GLOW_VIDEO_SLACK_SECONDS = 1;
 export const MAX_GLOW_PHOTO_BYTES = 15_000_000;
 /** Inline (database) storage is only for photos and sketches when no bucket is configured. */
 export const MAX_GLOW_INLINE_BYTES = 8_000_000;
-/** S3 parts must be at least 5 MiB except the last; 16 MiB keeps a 50 min video near 100 parts. */
+/** S3 parts must be at least 5 MiB except the last; 16 MiB means a 60 second video is at most 4 parts. */
 export const GLOW_PART_BYTES = 16 * 1024 * 1024;
 export const MAX_GLOW_PARTS = 200;
 export const MAX_LIVE_GLOWS_PER_USER = 30;
@@ -69,7 +72,7 @@ export type GlowDesign = z.infer<typeof glowDesignSchema>;
 export const glowMediaSchema = z.object({
   mime: z.string().regex(/^(image\/(jpeg|png|webp|gif)|video\/(mp4|quicktime|webm|3gpp))$/),
   byteSize: z.number().int().positive(),
-  durationSec: z.number().min(0).max(MAX_GLOW_VIDEO_SECONDS).optional(),
+  durationSec: z.number().min(0).max(MAX_GLOW_VIDEO_SECONDS + GLOW_VIDEO_SLACK_SECONDS).optional(),
   width: z.number().int().positive().max(10000).optional(),
   height: z.number().int().positive().max(10000).optional(),
 });
@@ -105,7 +108,7 @@ export function glowCreateProblem(value: {
     if (value.kind !== "video" && isVideo) return "Choose a photo";
     if (isVideo) {
       if (value.media.durationSec === undefined) return "Video length is missing";
-      if (value.media.durationSec > MAX_GLOW_VIDEO_SECONDS) return "Videos can be up to 50 minutes";
+      if (value.media.durationSec > MAX_GLOW_VIDEO_SECONDS + GLOW_VIDEO_SLACK_SECONDS) return "Videos can be up to 60 seconds";
       if (value.media.byteSize > MAX_GLOW_VIDEO_BYTES) return "This video is too large";
     } else if (value.media.byteSize > MAX_GLOW_PHOTO_BYTES) {
       return "This photo is too large";
@@ -155,9 +158,9 @@ export function isGlowExpired(expiresAt: Date, now = new Date()) {
   return expiresAt.getTime() <= now.getTime();
 }
 
-/** Signed media links: long enough to stream a 50 minute video with pauses, short for photos. */
+/** Signed media links: long enough to watch and rewatch a video Glow, short for photos. */
 export function glowMediaUrlSeconds(mime: string | null | undefined, durationSec?: number | null) {
-  if (mime?.startsWith("video/")) return Math.min(6 * 60 * 60, Math.max(30 * 60, Math.ceil((durationSec ?? 0) * 3)));
+  if (mime?.startsWith("video/")) return Math.max(30 * 60, Math.ceil((durationSec ?? 0) * 3));
   return 10 * 60;
 }
 

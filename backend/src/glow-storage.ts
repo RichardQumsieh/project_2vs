@@ -14,7 +14,7 @@ import { b2Configured, env } from "./env.js";
 
 /**
  * Glow media in the same Backblaze B2 (S3 API) bucket as chat media, under glows/.
- * Uploads are multipart so a 50 minute video goes up in resumable 16 MiB parts straight
+ * Uploads are multipart so a video goes up in resumable 16 MiB parts straight
  * from the phone to the bucket; the API only hands out short-lived signed part URLs.
  */
 export type GlowStorage = {

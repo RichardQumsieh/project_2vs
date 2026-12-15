@@ -2,7 +2,7 @@ import * as Haptics from "expo-haptics";
 import React, { useEffect, useState } from "react";
 import { playUi, type UiSound } from "./sounds";
 import { AccessibilityInfo, Pressable, type PressableProps, type StyleProp, type ViewStyle } from "react-native";
-import Animated, { useAnimatedStyle, useSharedValue, withSpring, withTiming, type WithSpringConfig } from "react-native-reanimated";
+import Animated, { Easing, useAnimatedStyle, useSharedValue, withSpring, withTiming, type WithSpringConfig } from "react-native-reanimated";
 
 /**
  * One motion language for the whole app. Durations and springs live here so every
@@ -12,6 +12,8 @@ export const MOTION = {
   /** Press feedback: quick in, soft settle out. */
   pressIn: { duration: 90 },
   pressOut: { damping: 16, stiffness: 320, mass: 0.6 } satisfies WithSpringConfig,
+  /** Release of a press without a theme vibe: timing, never past 1. */
+  pressOutMs: 170,
   /** Screen pushes, tab changes and sheets. */
   screen: { damping: 22, stiffness: 210, mass: 0.9 } satisfies WithSpringConfig,
   /** The book page turn between Sophia and chats. Heavier, like paper. */
@@ -56,7 +58,7 @@ type PressableScaleProps = Omit<PressableProps, "style"> & {
 };
 
 /**
- * A Pressable that sinks under the finger and springs back, so no tap in the app is a cut.
+ * A Pressable that sinks under the finger and eases back, so no tap in the app is a cut.
  * Drop-in for Pressable: same props, including the `({ pressed }) => style` form.
  */
 export function PressableScale({ pressedScale, haptic = false, sound = "tap", style, onPressIn, onPressOut, onPress, children, ...rest }: PressableScaleProps) {
@@ -74,7 +76,8 @@ export function PressableScale({ pressedScale, haptic = false, sound = "tap", st
       }}
       onPressOut={(event) => {
         setPressed(false);
-        scale.value = withSpring(1, motionVibe?.spring ?? MOTION.pressOut);
+        // Default release is a short ease-out (no spring, so nothing wobbles); a theme with a "bouncy" vibe opts in.
+        scale.value = motionVibe?.spring ? withSpring(1, motionVibe.spring) : withTiming(1, { duration: MOTION.pressOutMs, easing: Easing.out(Easing.cubic) });
         onPressOut?.(event);
       }}
       onPress={(event) => {
