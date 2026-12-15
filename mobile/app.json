@@ -76,6 +76,7 @@
         }
       ],
       "react-native-quick-crypto",
+      "react-native-compressor",
       [
         "expo-image-picker",
         {

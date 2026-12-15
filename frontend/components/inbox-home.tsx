@@ -3,6 +3,7 @@
 import { InboxActivityLog } from "@/components/inbox-activity-log";
 import { InboxHomeActivity } from "@/components/inbox-activity-panel";
 import { SophiaCommandBar } from "@/components/sophia-command-bar";
+import { GlowsStrip } from "@/components/glows-strip";
 import { WorkspaceAdmin } from "@/components/workspace-admin";
 import type { InboxHub } from "@/lib/inbox-hub";
 import { useI18n } from "@/lib/i18n/locale";
@@ -28,6 +29,7 @@ function InboxChatPlaceholder() {
   const { t } = useI18n();
   return (
     <div className="min-h-0 overflow-auto p-4 text-(--muted)">
+      <GlowsStrip />
       <p className="text-sm font-medium text-(--foreground)">{t("chat.select")}</p>
       <p className="mt-1 max-w-sm text-sm leading-6">{t("inbox.hub.pickChat")}</p>
       <div className="mt-4">
