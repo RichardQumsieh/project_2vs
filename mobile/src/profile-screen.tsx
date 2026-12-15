@@ -33,6 +33,7 @@ import {
 import type { SessionUser } from "./api";
 import { PressableScale, useReduceMotion } from "./motion";
 import { PersonBadge } from "./person-badge";
+import { BirthdayRow } from "./birthdays-ui";
 import { profileApi, type ProfileImageKind, type ProfileView } from "./profile-api";
 import { pickProfileImage } from "./profile-image";
 import { getMyProfile, publishMyProfile, subscribeMyProfile } from "./profile-store";
@@ -192,6 +193,7 @@ export function ProfileSheet({ self, person, onClose }: { self?: ProfileView; pe
               <Ionicons name="eye-outline" size={17} color={colors.muted} />
               <Text style={[styles.privacyText, { color: colors.muted }]}>{t("profileScreen.statusVisibleTo")}{" "}<Text style={{ color: colors.ink, fontWeight: "700" }}>{STATUS_PRIVACY_OPTIONS.find((option) => option.id === (profile.statusPrivacy ?? "everyone"))?.label.toLowerCase()}</Text></Text>
             </View> : null}
+            {editable ? <BirthdayRow /> : null}
             {live.error ? <Text style={[styles.error, { color: colors.red }]}>{live.error}</Text> : null}
           </Animated.View> : <ProfileSkeleton colors={colors} />}
         </View>
