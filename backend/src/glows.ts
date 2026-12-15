@@ -50,6 +50,28 @@ export const glowStickerSchema = z.object({
   rotate: z.number().min(-360).max(360).default(0),
 });
 
+/** A free placement: centre as canvas fractions, pinch scale and rotation in degrees. */
+export const glowTransformSchema = z.object({
+  x: z.number().min(0).max(1),
+  y: z.number().min(0).max(1),
+  scale: z.number().min(0.2).max(5),
+  rotate: z.number().min(-360).max(360),
+}).strip();
+
+export const MAX_GLOW_STROKES = 40;
+export const MAX_GLOW_STROKE_NUMBERS = 600;
+export const MAX_GLOW_TOTAL_STROKE_NUMBERS = 8000;
+export const MAX_GLOW_MENTIONS = 10;
+
+/** Drawing over a Glow: flattened x,y pairs on a 0..1000 grid, width in thousandths of the canvas width. */
+export const glowStrokeSchema = z.object({
+  color: hexColor,
+  width: z.number().int().min(1).max(80),
+  points: z.array(z.number().int().min(0).max(1000)).min(2).max(MAX_GLOW_STROKE_NUMBERS),
+}).strip();
+
+export const glowMentionSchema = z.object({ userId: uuid, username: z.string().min(1).max(40) }).strip();
+
 export const glowDesignSchema = z.object({
   text: z.string().max(700).default(""),
   font: z.enum(GLOW_FONTS).default("neon"),
@@ -65,7 +87,16 @@ export const glowDesignSchema = z.object({
   stickers: z.array(glowStickerSchema).max(12).default([]),
   mentionUserId: uuid.nullable().default(null),
   link: z.string().max(500).nullable().default(null),
-}).strict();
+  textTransform: glowTransformSchema.nullable().default(null),
+  captionTransform: glowTransformSchema.nullable().default(null),
+  textAnimation: z.enum(GLOW_CAPTION_ANIMATIONS).default("none"),
+  strokes: z.array(glowStrokeSchema).max(MAX_GLOW_STROKES).default([]),
+  mentions: z.array(glowMentionSchema).max(MAX_GLOW_MENTIONS).default([]),
+  // Unknown fields from newer or older app builds are dropped instead of failing the whole Glow.
+}).strip().superRefine((value, ctx) => {
+  const total = value.strokes.reduce((sum, stroke) => sum + stroke.points.length, 0);
+  if (total > MAX_GLOW_TOTAL_STROKE_NUMBERS) ctx.addIssue({ code: "custom", message: "This drawing is too detailed" });
+});
 
 export type GlowDesign = z.infer<typeof glowDesignSchema>;
 

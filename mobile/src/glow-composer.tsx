@@ -264,7 +264,7 @@ export function GlowComposer({ visible, cookie, onClose }: { visible: boolean; c
 
   return <Modal visible={visible} animationType="fade" presentationStyle="overFullScreen" transparent statusBarTranslucent onRequestClose={close}>
     <GestureHandlerRootView style={styles.root}>
-      <GlowCanvas design={{ ...design, stickers: [] }} kind={kind} mediaUri={media?.uri ?? null} size={size} calm={reduceMotion} hideText mentionName={mentionName ? "@" + (mentionName.displayName || mentionName.username) : null} />
+      <GlowCanvas design={{ ...design, stickers: [] }} kind={kind} mediaUri={media?.uri ?? null} size={size} calm={reduceMotion} hideLayers />
       <View pointerEvents="box-none" style={[StyleSheet.absoluteFill, { direction: "ltr" }]}>
       {design.stickers.map((sticker, index) => <DraggableSticker key={index} sticker={sticker} index={index} size={size}
         onMove={(i, x, y) => patch({ stickers: design.stickers.map((s, j) => (j === i ? { ...s, x, y } : s)) })}

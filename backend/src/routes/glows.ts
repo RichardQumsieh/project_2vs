@@ -381,7 +381,12 @@ export async function glowRoutes(app: FastifyInstance, options: GlowRouteOptions
     const contacts = new Set(await store.contactIds(session.sub));
     const customUserIds = input.audience === "custom" ? [...new Set(input.customUserIds)].filter((id) => contacts.has(id)) : [];
     if (input.audience === "custom" && !customUserIds.length) return reply.code(400).send({ error: "Pick at least one of your contacts" });
-    const design = { ...input.design, mentionUserId: input.design.mentionUserId && contacts.has(input.design.mentionUserId) ? input.design.mentionUserId : null };
+    const design = {
+      ...input.design,
+      mentionUserId: input.design.mentionUserId && contacts.has(input.design.mentionUserId) ? input.design.mentionUserId : null,
+      // Inline @mentions only keep people who are actually your contacts.
+      mentions: input.design.mentions.filter((mention, index, list) => contacts.has(mention.userId) && list.findIndex((other) => other.userId === mention.userId) === index),
+    };
 
     let upload: { mode: "multipart"; partBytes: number; partCount: number } | { mode: "inline" } | null = null;
     let objectKey: string | null = null;

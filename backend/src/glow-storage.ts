@@ -97,7 +97,9 @@ export const bucketGlowStorage: GlowStorage = {
   async remove(objectKey) {
     await s3().send(new DeleteObjectCommand({ Bucket: bucket(), Key: objectKey }));
   },
-  async downloadUrl(objectKey, expiresSeconds) {
-    return getSignedUrl(s3(), new GetObjectCommand({ Bucket: bucket(), Key: objectKey }), { expiresIn: expiresSeconds });
+  async downloadUrl(objectKey, expiresSeconds, mime) {
+    // Serve with the Glow's real type so players never have to sniff a generic octet-stream.
+    const contentType = /^(image|video)\/[a-z0-9.+-]+$/i.test(mime) ? mime : undefined;
+    return getSignedUrl(s3(), new GetObjectCommand({ Bucket: bucket(), Key: objectKey, ResponseContentType: contentType }), { expiresIn: expiresSeconds });
   },
 };

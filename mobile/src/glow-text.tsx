@@ -1,7 +1,8 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { Platform, StyleSheet, Text, View, type TextStyle } from "react-native";
+import { Platform, StyleSheet, Text, View, type StyleProp, type TextStyle } from "react-native";
 import Animated, { Easing, cancelAnimation, useAnimatedStyle, useSharedValue, withDelay, withRepeat, withTiming, type SharedValue } from "react-native-reanimated";
-import { GLOW_FONT_PRESETS, captionChars, type GlowCaptionAnimation, type GlowFont, type GlowPosition, type GlowSticker } from "./glows-model";
+import { richSegments } from "./glow-layout";
+import { GLOW_FONT_PRESETS, captionChars, type GlowCaptionAnimation, type GlowFont, type GlowSticker, type GlowTransform } from "./glows-model";
 import { isRTL } from "./i18n";
 
 const ARABIC = /\p{Script=Arabic}/u;
@@ -26,16 +27,21 @@ export function fontStyle(font: GlowFont, color: string, size: number): TextStyl
 const OUTLINE_OFFSETS = [[-1.5, 0], [1.5, 0], [0, -1.5], [0, 1.5], [-1.1, -1.1], [1.1, 1.1], [-1.1, 1.1], [1.1, -1.1]] as const;
 
 /** Text in one of the writing styles. Outline draws offset copies behind a dark fill. */
-export function GlowStyledText({ text, font, color, size = 34, align = "center", numberOfLines }: { text: string; font: GlowFont; color: string; size?: number; align?: "start" | "center" | "end"; numberOfLines?: number }) {
+export function GlowStyledText({ text, font, color, size = 34, align = "center", numberOfLines, rich = false }: { text: string; font: GlowFont; color: string; size?: number; align?: "start" | "center" | "end"; numberOfLines?: number; rich?: boolean }) {
+  const Body = rich ? RichText : PlainText;
   const base = fontStyle(font, color, size);
   const textAlign = align === "start" ? (isRTL() ? "right" : "left") : align === "end" ? (isRTL() ? "left" : "right") : "center";
   if (GLOW_FONT_PRESETS[font]?.outline) {
     return <View>
-      {OUTLINE_OFFSETS.map(([x, y], index) => <Text key={index} numberOfLines={numberOfLines} style={[base, { textAlign, position: "absolute", left: x, right: -x, top: y, textShadowRadius: 0 }]}>{text}</Text>)}
-      <Text numberOfLines={numberOfLines} style={[base, { textAlign, color: "rgba(10,6,24,0.92)", textShadowRadius: 0 }]}>{text}</Text>
+      {OUTLINE_OFFSETS.map(([x, y], index) => <Body key={index} text={text} numberOfLines={numberOfLines} style={[base, { textAlign, position: "absolute", left: x, right: -x, top: y, textShadowRadius: 0 }]} />)}
+      <Body text={text} numberOfLines={numberOfLines} style={[base, { textAlign, color: "rgba(10,6,24,0.92)", textShadowRadius: 0 }]} />
     </View>;
   }
-  return <Text numberOfLines={numberOfLines} style={[base, { textAlign }]}>{text}</Text>;
+  return <Body text={text} numberOfLines={numberOfLines} style={[base, { textAlign }]} />;
+}
+
+function PlainText({ text, style, numberOfLines }: { text: string; style: StyleProp<TextStyle>; numberOfLines?: number }) {
+  return <Text style={style} numberOfLines={numberOfLines}>{text}</Text>;
 }
 
 function useRepeat(duration: number, enabled: boolean, reverse = true) {
@@ -96,56 +102,84 @@ function MarqueeCaption({ text, style, playing }: { text: string; style: TextSty
 }
 
 /**
- * A caption that moves: fade, slide, typewriter, wave, glow pulse or marquee. Smooth sine
- * easing throughout (no springs or bounce). Arabic waves word by word so letters stay joined.
+ * Text with links and @mentions picked out: links underlined, mentions bold. Taps are handled
+ * by the viewer's link chips, so this stays a plain Text that never steals the tap-to-advance.
  */
-export function GlowCaption({ text, animation, color, position, font = "classic", playing = true }: { text: string; animation: GlowCaptionAnimation; color: string; position: GlowPosition; font?: GlowFont; playing?: boolean }) {
+export function RichText({ text, style, numberOfLines }: { text: string; style: StyleProp<TextStyle>; numberOfLines?: number }) {
+  const segments = useMemo(() => richSegments(text), [text]);
+  if (segments.length === 1 && segments[0]!.kind === "text") return <Text style={style} numberOfLines={numberOfLines}>{text}</Text>;
+  return <Text style={style} numberOfLines={numberOfLines}>
+    {segments.map((segment, index) => segment.kind === "text" ? segment.text : <Text key={index} style={segment.kind === "link" ? styles.link : styles.mention}>{segment.text}</Text>)}
+  </Text>;
+}
+
+/**
+ * Text that can move: fade, slide, typewriter, wave, glow pulse or marquee ("none" stays still).
+ * Smooth sine easing throughout (no springs or bounce). Arabic waves word by word so letters stay
+ * joined. Used for the main text of a text Glow and for captions (with a soft pill behind).
+ */
+export function GlowAnimatedText({ text, animation, color, font, size, align = "center", playing = true, pill = false, maxWidth }: {
+  text: string; animation: GlowCaptionAnimation; color: string; font: GlowFont; size: number; align?: "start" | "center" | "end"; playing?: boolean; pill?: boolean; maxWidth: number;
+}) {
   const enter = useSharedValue(0);
   const loop = useRepeat(animation === "wave" ? 2200 : 2600, playing && (animation === "wave" || animation === "pulse" || animation === "fade"), animation !== "wave");
   useEffect(() => {
     enter.value = 0;
     enter.value = withDelay(120, withTiming(1, { duration: 650, easing: Easing.out(Easing.cubic) }));
   }, [animation, enter, text]);
-  const style = { ...fontStyle(font, color, 20), textAlign: "center" as const };
+  const textAlign = align === "start" ? (isRTL() ? "right" : "left") : align === "end" ? (isRTL() ? "left" : "right") : "center";
+  const style: TextStyle = { ...fontStyle(font, color, size), textAlign };
   const container = useAnimatedStyle(() => {
     if (animation === "slide") return { opacity: enter.value, transform: [{ translateY: (1 - enter.value) * 26 }] };
     if (animation === "fade") return { opacity: enter.value * (0.72 + loop.value * 0.28) };
     if (animation === "pulse") return { opacity: enter.value, transform: [{ scale: 1 + loop.value * 0.035 }] };
-    return { opacity: enter.value };
+    return { opacity: animation === "none" ? 1 : enter.value };
   });
   const pulseGlow = useAnimatedStyle(() => ({ opacity: animation === "pulse" ? 0.25 + loop.value * 0.55 : 0 }));
   if (!text.trim()) return null;
-  const place = position === "top" ? styles.top : position === "center" ? styles.center : styles.bottom;
+  const inner = maxWidth - (pill ? 28 : 0);
   let body: React.ReactNode;
   if (animation === "typewriter") body = <TypewriterCaption text={text} style={style} playing={playing} />;
-  else if (animation === "marquee") body = <MarqueeCaption text={text} style={style} playing={playing} />;
+  else if (animation === "marquee") body = <View style={{ width: inner }}><MarqueeCaption text={text} style={style} playing={playing} /></View>;
   else if (animation === "wave") {
     const units = ARABIC.test(text) ? text.split(/(\s+)/) : captionChars(text);
-    body = <View style={styles.waveRow}>{units.map((unit, index) => <WaveUnit key={index} unit={unit} index={index} clock={loop} style={style} />)}</View>;
-  } else body = <Text style={style}>{text}</Text>;
-  return <Animated.View pointerEvents="none" style={[styles.captionWrap, place, container]}>
+    body = <View style={[styles.waveRow, { maxWidth: inner }]}>{units.map((unit, index) => <WaveUnit key={index} unit={unit} index={index} clock={loop} style={style} />)}</View>;
+  } else body = <GlowStyledText text={text} font={font} color={color} size={size} align={align} rich />;
+  return <Animated.View pointerEvents="none" style={[styles.animatedWrap, container]}>
     {animation === "pulse" ? <Animated.View style={[styles.pulseHalo, { borderColor: color, shadowColor: color }, pulseGlow]} /> : null}
-    <View style={styles.captionPill}>{body}</View>
+    <View style={[pill ? styles.captionPill : null, { maxWidth }]}>{body}</View>
   </Animated.View>;
 }
 
-/** Stickers placed on the Glow (positions are fractions of the canvas). */
+/**
+ * Places a layer by its free transform: centred on (x, y) as fractions of the canvas, then
+ * scaled and rotated about its own centre. The zero-height row keeps the box shrink-wrapped to
+ * the text (up to maxWidth) and centred on the point, identically in the composer and viewer.
+ */
+export function GlowLayer({ transform, canvas, children, pointerEvents = "none" }: { transform: GlowTransform; canvas: { width: number; height: number }; children: React.ReactNode; pointerEvents?: "none" | "box-none" | "auto" }) {
+  return <View pointerEvents={pointerEvents === "auto" ? "box-none" : pointerEvents} style={[styles.layerRow, { width: canvas.width, top: transform.y * canvas.height, transform: [{ translateX: (transform.x - 0.5) * canvas.width }] }]}>
+    <View pointerEvents={pointerEvents} style={{ transform: [{ scale: transform.scale }, { rotate: transform.rotate + "deg" }] }}>{children}</View>
+  </View>;
+}
+
+/** Stickers placed on the Glow (centre as fractions of the canvas, scale and rotation). */
 export function GlowStickerLayer({ stickers, size }: { stickers: GlowSticker[]; size: { width: number; height: number } }) {
   return <View pointerEvents="none" style={StyleSheet.absoluteFill}>
-    {stickers.map((sticker, index) => <Text key={index} style={[styles.sticker, { left: sticker.x * size.width - 24, top: sticker.y * size.height - 24, transform: [{ scale: sticker.scale }, { rotate: sticker.rotate + "deg" }] }]}>{sticker.emoji}</Text>)}
+    {stickers.map((sticker, index) => <GlowLayer key={index} canvas={size} transform={{ x: sticker.x, y: sticker.y, scale: sticker.scale, rotate: sticker.rotate }}>
+      <Text style={styles.sticker}>{sticker.emoji}</Text>
+    </GlowLayer>)}
   </View>;
 }
 
 const styles = StyleSheet.create({
-  captionWrap: { position: "absolute", left: 18, right: 18, alignItems: "center" },
-  top: { top: "14%" },
-  center: { top: "46%" },
-  bottom: { bottom: "16%" },
-  captionPill: { paddingHorizontal: 14, paddingVertical: 8, borderRadius: 16, backgroundColor: "rgba(8,6,20,0.32)", maxWidth: "100%", overflow: "hidden" },
+  animatedWrap: { alignItems: "center" },
+  layerRow: { position: "absolute", left: 0, height: 0, alignItems: "center", justifyContent: "center", overflow: "visible" },
+  captionPill: { paddingHorizontal: 14, paddingVertical: 8, borderRadius: 16, backgroundColor: "rgba(8,6,20,0.32)", overflow: "hidden" },
   pulseHalo: { position: "absolute", top: -4, bottom: -4, left: -4, right: -4, borderRadius: 20, borderWidth: 1.5, shadowOpacity: 0.9, shadowRadius: 16, shadowOffset: { width: 0, height: 0 } },
   waveRow: { flexDirection: "row", flexWrap: "wrap", justifyContent: "center" },
   marquee: { width: "100%", overflow: "hidden", height: 30, justifyContent: "center" },
   marqueeRow: { flexDirection: "row", position: "absolute", left: 0 },
-  sticker: { position: "absolute", fontSize: 44, width: 48, height: 56, textAlign: "center" },
+  sticker: { fontSize: 44, lineHeight: 54, textAlign: "center" },
+  link: { textDecorationLine: "underline", fontWeight: "700" },
+  mention: { fontWeight: "800", backgroundColor: "rgba(255,255,255,0.16)" },
 });
-

@@ -19,6 +19,11 @@ export type GlowAudience = "contacts" | "close" | "custom";
 export type GlowPosition = "top" | "center" | "bottom";
 
 export type GlowSticker = { emoji: string; x: number; y: number; scale: number; rotate: number };
+/** A free transform: x/y are the centre as fractions of the canvas, scale multiplies the base size, rotate is degrees. */
+export type GlowTransform = { x: number; y: number; scale: number; rotate: number };
+/** A drawn stroke: colour, width in thousandths of the canvas width, flattened x,y pairs on a 0..1000 grid. */
+export type GlowStroke = { color: string; width: number; points: number[] };
+export type GlowMention = { userId: string; username: string };
 
 export type GlowDesign = {
   text: string;
@@ -32,8 +37,20 @@ export type GlowDesign = {
   background: GlowBackgroundId;
   palette: string[];
   stickers: GlowSticker[];
+  /** Legacy single mention (older Glows); new Glows mention people inline with @username. */
   mentionUserId: string | null;
+  /** Legacy link chip (older Glows); new Glows detect links inside the text and caption. */
   link: string | null;
+  /** Where the main text sits: normalized centre, pinch scale and rotation. null = legacy centre. */
+  textTransform: GlowTransform | null;
+  /** Where the caption sits. null = legacy captionPosition (top / middle / bottom). */
+  captionTransform: GlowTransform | null;
+  /** Motion for the main text of a text Glow (captions use captionAnimation). */
+  textAnimation: GlowCaptionAnimation;
+  /** Drawing over the Glow, as vector strokes in a 1000×1000 grid. */
+  strokes: GlowStroke[];
+  /** People mentioned inline with @username (filtered to contacts by the server). */
+  mentions: GlowMention[];
 };
 
 export const DEFAULT_GLOW_DESIGN: GlowDesign = {
@@ -50,7 +67,39 @@ export const DEFAULT_GLOW_DESIGN: GlowDesign = {
   stickers: [],
   mentionUserId: null,
   link: null,
+  textTransform: null,
+  captionTransform: null,
+  textAnimation: "none",
+  strokes: [],
+  mentions: [],
 };
+
+/**
+ * Fills fields older Glows (and older app builds) don't carry, so every renderer can rely on
+ * the full design shape. Unknown values fall back to the defaults.
+ */
+export function withDesignDefaults(design: Partial<GlowDesign> | null | undefined): GlowDesign {
+  const value = design ?? {};
+  return {
+    ...DEFAULT_GLOW_DESIGN,
+    ...value,
+    palette: Array.isArray(value.palette) ? value.palette : [],
+    stickers: Array.isArray(value.stickers) ? value.stickers : [],
+    strokes: Array.isArray(value.strokes) ? value.strokes : [],
+    mentions: Array.isArray(value.mentions) ? value.mentions : [],
+    textTransform: value.textTransform ?? null,
+    captionTransform: value.captionTransform ?? null,
+    textAnimation: value.textAnimation ?? "none",
+    mentionUserId: value.mentionUserId ?? null,
+    link: value.link ?? null,
+  };
+}
+
+/** Normalizes every Glow in a feed (old payloads, missing arrays). */
+export function normalizeFeed(feed: GlowFeed): GlowFeed {
+  const fix = (glow: GlowItem): GlowItem => ({ ...glow, design: withDesignDefaults(glow.design) });
+  return { mine: (feed.mine ?? []).map(fix), people: (feed.people ?? []).map((row) => ({ ...row, glows: row.glows.map(fix) })) };
+}
 
 export type GlowPerson = { id: string; username: string; displayName: string | null; avatarUrl: string | null };
 export type GlowMedia = { mime: string; durationSec: number | null; width: number | null; height: number | null; bytes: number | null };
