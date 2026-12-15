@@ -235,10 +235,10 @@ describe("glow routes", () => {
     assert.equal(t.mem.glows.size, 0);
   });
 
-  it("uploads a long video in resumable parts and streams it only to allowed viewers", async () => {
+  it("uploads a 60 second video in resumable parts and streams it only to allowed viewers", async () => {
     const t = await build();
     const size = 40 * 1024 * 1024;
-    const res = await t.app.inject({ method: "POST", url: "/glows", payload: { kind: "video", design: { caption: "Road trip", palette: ["#FF2D95", "#22D3EE"] }, media: { mime: "video/mp4", byteSize: size, durationSec: 2400 } } });
+    const res = await t.app.inject({ method: "POST", url: "/glows", payload: { kind: "video", design: { caption: "Road trip", palette: ["#FF2D95", "#22D3EE"] }, media: { mime: "video/mp4", byteSize: size, durationSec: 58 } } });
     assert.equal(res.statusCode, 201);
     const { glow, upload } = res.json();
     assert.equal(glow.status, "uploading");
