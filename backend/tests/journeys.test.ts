@@ -4,7 +4,7 @@ import Fastify from "fastify";
 import {
   JOURNEY_AI_DAILY_LIMIT, acceptCaption, acceptItinerary, acceptNextStop, acceptRecap, buildMembers, canSeeLive, consumeJourneyAi,
   createJourneySchema, createStopSchema, currentStopIndex, isValidCover, itineraryPrompt, itineraryTime, journeyRole, journeyStatus,
-  locationVisible, nextStopPrompt, recapPrompt, refundJourneyAi, roundLocation, showInFriendsList, startLiveSchema, stopLocationFields,
+  localDate, locationVisible, memoriesReel, nextStopPrompt, onThisDay, recapPrompt, refundJourneyAi, roundLocation, showInFriendsList, startLiveSchema, stopLocationFields,
   type JourneyAiBudget, type StopRecord,
 } from "../src/journeys.ts";
 import { memoryJourneyStore } from "../src/journey-store.ts";
@@ -366,5 +366,69 @@ describe("journeys: routes", () => {
     assert.equal(capped.status, 429);
     assert.equal(capped.body.code, "journey_ai_daily_limit");
     assert.equal(store.stops.size, 1);
+  });
+});
+
+describe("journeys: past journeys and memories", () => {
+  it("keeps a pinned memory location only when the author chooses keep", () => {
+    assert.equal(createStopSchema.safeParse({ place: "x", location: { lat: 1, lng: 1, precision: "precise", keepDays: 0 } }).success, true);
+    const kept = stopLocationFields({ lat: 30.3, lng: 35.4, precision: "coarse", keepDays: 0 }, T0);
+    assert.ok(kept.locationExpiresAt!.getTime() > T0.getTime() + 50 * 365 * DAY);
+    assert.equal(locationVisible(stop({ locationExpiresAt: kept.locationExpiresAt }), new Date(T0.getTime() + 5 * 365 * DAY)), true);
+  });
+
+  it("finds moments from this day in earlier years, in the viewer's time zone", () => {
+    const journey = { id: u(600), ownerId: OWNER, title: "Petra 2024", cover: null, startsAt: new Date("2024-12-14T06:00:00Z"), endsAt: new Date("2024-12-17T06:00:00Z"), audienceKind: "contacts" as const, groupId: null, recap: null, createdAt: T0, updatedAt: T0, members: [] };
+    const late = stop({ id: u(501), at: new Date("2024-12-14T22:30:00Z"), photoIds: [u(70)] }); // 15 Dec 01:30 in Amman
+    const planned = stop({ id: u(502), at: new Date("2024-12-15T09:00:00Z"), planned: true });
+    assert.equal(localDate(late.at, 180), "2024-12-15");
+    const items = onThisDay({ journeys: [journey], stops: [late, planned], today: "2026-12-15", tzMinutes: 180, now: T0 });
+    assert.equal(items.length, 1);
+    assert.equal(items[0]!.yearsAgo, 2);
+    assert.equal(items[0]!.stop?.id, u(501));
+    assert.equal(onThisDay({ journeys: [journey], stops: [late], today: "2026-12-15", tzMinutes: 0, now: T0 }).length, 0, "in UTC it was still the 14th");
+    assert.equal(onThisDay({ journeys: [{ ...journey, startsAt: new Date("2026-12-15T06:00:00Z") }], stops: [], today: "2026-12-15", tzMinutes: 0, now: T0 }).length, 0, "this year is not a memory");
+  });
+
+  it("builds the reel from ended journeys, newest first", () => {
+    const base = { ownerId: OWNER, cover: null, audienceKind: "contacts" as const, groupId: null, recap: null, createdAt: T0, updatedAt: T0, members: [] };
+    const old = { ...base, id: u(601), title: "Old", startsAt: new Date("2023-05-01T00:00:00Z"), endsAt: new Date("2023-05-03T00:00:00Z") };
+    const newer = { ...base, id: u(602), title: "Newer", startsAt: new Date("2025-05-01T00:00:00Z"), endsAt: new Date("2025-05-03T00:00:00Z") };
+    const open = { ...base, id: u(603), title: "Still going", startsAt: new Date("2026-12-01T00:00:00Z"), endsAt: null };
+    const reel = memoriesReel({ journeys: [old, newer, open], stops: [stop({ journeyId: u(602), photoIds: [u(80), u(81)] }), stop({ id: u(503), journeyId: u(602), planned: true, place: "Never went" })], roles: new Map(), now: T0 });
+    assert.deepEqual(reel.map((entry) => entry.title), ["Newer", "Old"]);
+    assert.deepEqual(reel[0]!.photoIds, [u(80), u(81)]);
+    assert.deepEqual(reel[0]!.places, ["Petra Treasury"], "planned stops are not memories");
+  });
+
+  it("creates a past journey, adds moments to it afterwards and resurfaces it", async () => {
+    const { call, clock } = await makeApp();
+    const past = await call(OWNER, "POST", "/journeys", { title: "Wadi Rum 2025", startsAt: "2025-12-14T07:00:00.000Z", endsAt: "2025-12-16T18:00:00.000Z", audience: { kind: "contacts", userIds: [] } });
+    assert.equal(past.status, 201, JSON.stringify(past.body));
+    assert.equal(past.body.journey.status, "ended");
+    const added = await call(OWNER, "POST", "/journeys/" + past.body.journey.id + "/stops", { place: "Sunset dunes", at: "2025-12-15T14:00:00.000Z", location: { lat: 29.5731, lng: 35.4201, precision: "precise", keepDays: 0 } });
+    assert.equal(added.status, 201);
+    assert.equal(added.body.stop.at, "2025-12-15T14:00:00.000Z");
+    clock.now = new Date(T0.getTime() + 400 * DAY);
+    assert.ok((await call(OWNER, "GET", "/journeys/" + past.body.journey.id)).body.journey.stops[0].location, "kept pins outlive the 30-day limit");
+    clock.now = T0;
+    assert.equal((await call(FRIEND, "GET", "/journeys/" + past.body.journey.id)).status, 404, "a just-me journey is private");
+    const memories = await call(OWNER, "GET", "/journeys/memories?date=2026-12-15&tz=180");
+    assert.equal(memories.status, 200);
+    assert.equal(memories.body.onThisDay[0].journeyId, past.body.journey.id);
+    assert.equal(memories.body.onThisDay[0].stop.place, "Sunset dunes");
+    assert.equal(memories.body.reel[0].title, "Wadi Rum 2025");
+    assert.equal((await call(FRIEND, "GET", "/journeys/memories?date=2026-12-15")).body.reel.length, 0);
+    assert.equal((await call(OWNER, "GET", "/journeys/memories?date=yesterday")).status, 400);
+    assert.equal((await call(null, "GET", "/journeys/memories?date=2026-12-15")).status, 401);
+  });
+
+  it("memories leave out journeys that were only shared with you", async () => {
+    const { call } = await makeApp();
+    const trip = await call(OWNER, "POST", "/journeys", { title: "Shared", startsAt: "2025-12-15T07:00:00.000Z", endsAt: "2025-12-16T07:00:00.000Z", audience: { kind: "contacts", userIds: [FRIEND] } });
+    assert.equal(trip.status, 201);
+    const friend = await call(FRIEND, "GET", "/journeys/memories?date=2026-12-15&tz=0");
+    assert.equal(friend.body.onThisDay.length, 0);
+    assert.equal(friend.body.reel.length, 0);
   });
 });

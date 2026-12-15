@@ -8,7 +8,9 @@
  * - A journey is visible only to its owner, its participants, the contacts it was shared with,
  *   or the members of the one group it was shared with. There is no public view.
  * - Locations are optional and opt-in per stop. Each stop location expires (1, 7 or 30 days) and is
- *   then wiped; the place name stays. Coarse locations are rounded on the server (~1 km).
+ *   then wiped; the place name stays. Coarse locations are rounded on the server (~1 km). The author
+ *   may instead choose "keep" (keepDays 0) for a memory pinned on the map; it stays until removed and
+ *   is still visible only to the journey's audience.
  * - Live whereabouts are opt-in per journey, have an auto-stop time (at most 12 hours), can be
  *   limited to some of the audience, and are deleted when stopped or expired.
  * - Coordinates are never sent to the AI; Sophia only sees place names, times, notes and moods.
@@ -30,6 +32,11 @@ export const JOURNEY_AI_DAILY_LIMIT = 25;
 export const LIVE_MIN_MINUTES = 15;
 export const LIVE_MAX_MINUTES = 12 * 60;
 export const LOCATION_KEEP_DAYS = [1, 7, 30] as const;
+/** keepDays 0 = keep the pin with the memory until it is removed (about 100 years). */
+export const LOCATION_KEEP_FOREVER_MS = 100 * 365 * 86_400_000;
+/** "On this day" looks back at most this many years; the memories reel lists at most this many journeys. */
+export const MEMORIES_MAX_YEARS = 30;
+export const MEMORIES_REEL_MAX = 60;
 /** Friends' journeys stay in the Journeys list this long after they end. */
 export const FRIEND_ENDED_GRACE_MS = 3 * 86_400_000;
 
@@ -114,7 +121,7 @@ const locationInput = z.object({
   lat: z.number().finite().min(-90).max(90),
   lng: z.number().finite().min(-180).max(180),
   precision: z.enum(PRECISIONS),
-  keepDays: z.union([z.literal(1), z.literal(7), z.literal(30)]).optional(),
+  keepDays: z.union([z.literal(0), z.literal(1), z.literal(7), z.literal(30)]).optional(),
 }).strict();
 
 const plannedStop = z.object({
@@ -266,7 +273,8 @@ export function stopLocationFields(location: z.infer<typeof locationInput> | nul
   if (!location) return { lat: null, lng: null, precision: null, locationExpiresAt: null };
   const rounded = roundLocation(location.lat, location.lng, location.precision);
   const days = location.keepDays ?? 7;
-  return { ...rounded, precision: location.precision, locationExpiresAt: new Date(now.getTime() + days * 86_400_000) };
+  const keepMs = days === 0 ? LOCATION_KEEP_FOREVER_MS : days * 86_400_000;
+  return { ...rounded, precision: location.precision, locationExpiresAt: new Date(now.getTime() + keepMs) };
 }
 
 export function locationVisible(stop: Pick<StopRecord, "lat" | "lng" | "locationExpiresAt">, now: Date) {
@@ -364,6 +372,84 @@ export function journeyDetail(input: { journey: JourneyRecord; role: JourneyRole
 function lastReachedPlace(stops: StopRecord[], now: Date) {
   const index = currentStopIndex(stops, now);
   return index >= 0 ? stops[index]!.place : null;
+}
+
+// ---------- Memories ----------
+
+export const memoriesQuerySchema = z.object({
+  /** The viewer's local calendar date. */
+  date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  /** The viewer's UTC offset in minutes (east positive, e.g. 180 for Amman). */
+  tz: z.coerce.number().int().min(-14 * 60).max(14 * 60).optional(),
+}).strict();
+
+/** The local calendar date (YYYY-MM-DD) of an instant at a UTC offset. */
+export function localDate(at: Date, tzMinutes: number) {
+  return new Date(at.getTime() + tzMinutes * 60_000).toISOString().slice(0, 10);
+}
+
+/** Feb 29 memories surface on Feb 28 in years without one. */
+function sameDayOfYear(memory: string, today: string) {
+  const md = memory.slice(5);
+  const todayMd = today.slice(5);
+  if (md === todayMd) return true;
+  const year = Number(today.slice(0, 4));
+  const leap = (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
+  return md === "02-29" && todayMd === "02-28" && !leap;
+}
+
+export type OnThisDayItem = {
+  journeyId: string; title: string; cover: string | null; yearsAgo: number; date: string;
+  stop: ReturnType<typeof stopView> | null;
+};
+
+/**
+ * "On this day": reached moments (and journeys that started) on today's month and day in earlier years.
+ * One item per journey and year, preferring a moment with photos. Planned stops never count.
+ */
+export function onThisDay(input: { journeys: JourneyRecord[]; stops: StopRecord[]; today: string; tzMinutes: number; now: Date }): OnThisDayItem[] {
+  const { today, tzMinutes, now } = input;
+  const thisYear = Number(today.slice(0, 4));
+  const best = new Map<string, OnThisDayItem & { score: number }>();
+  const consider = (journey: JourneyRecord, date: string, stop: StopRecord | null) => {
+    const years = thisYear - Number(date.slice(0, 4));
+    if (years < 1 || years > MEMORIES_MAX_YEARS || !sameDayOfYear(date, today)) return;
+    const key = journey.id + ":" + years;
+    const score = stop ? 1 + Math.min(stop.photoIds.length, 6) + (stop.caption || stop.note ? 1 : 0) : 0;
+    const existing = best.get(key);
+    if (existing && existing.score >= score) return;
+    best.set(key, { journeyId: journey.id, title: journey.title, cover: journey.cover, yearsAgo: years, date, stop: stop ? stopView(stop, now) : null, score });
+  };
+  const byId = new Map(input.journeys.map((journey) => [journey.id, journey]));
+  for (const journey of input.journeys) consider(journey, localDate(journey.startsAt, tzMinutes), null);
+  for (const stop of input.stops) {
+    const journey = byId.get(stop.journeyId);
+    if (!journey || stop.planned) continue;
+    consider(journey, localDate(stop.at, tzMinutes), stop);
+  }
+  return [...best.values()]
+    .sort((a, b) => a.yearsAgo - b.yearsAgo || b.score - a.score)
+    .slice(0, 12)
+    .map(({ score: _score, ...item }) => item);
+}
+
+/** Past journeys as a reel: newest first, with a few photos and places from each. */
+export function memoriesReel(input: { journeys: JourneyRecord[]; stops: StopRecord[]; roles: Map<string, JourneyRole>; now: Date }) {
+  const ended = input.journeys.filter((journey) => journeyStatus(journey, input.now) === "ended");
+  return ended
+    .sort((a, b) => b.startsAt.getTime() - a.startsAt.getTime())
+    .slice(0, MEMORIES_REEL_MAX)
+    .map((journey) => {
+      const reached = sortStops(input.stops.filter((stop) => stop.journeyId === journey.id && !stop.planned));
+      const photos = reached.flatMap((stop) => stop.photoIds).slice(0, 6);
+      const places = [...new Set(reached.map((stop) => stop.place))].slice(0, 3);
+      return {
+        id: journey.id, ownerId: journey.ownerId, title: journey.title, cover: journey.cover,
+        startsAt: journey.startsAt.toISOString(), endsAt: journey.endsAt?.toISOString() ?? null,
+        role: input.roles.get(journey.id) ?? "viewer", stopCount: reached.length, photoIds: photos, places,
+        recapTitle: journey.recap?.title ?? null,
+      };
+    });
 }
 
 // ---------- Daily AI budget ----------

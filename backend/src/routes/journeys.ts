@@ -4,6 +4,7 @@
  *
  *   GET    /journeys                         your journeys and friends' journeys you can see
  *   POST   /journeys                         create (optionally from a Sophia itinerary)
+ *   GET    /journeys/memories?date=&tz=      your past journeys: "On this day" and the memories reel
  *   GET    /journeys/:id                     the timeline (audience only)
  *   PATCH  /journeys/:id                     owner: title, cover, dates, audience, end now
  *   DELETE /journeys/:id                     owner: delete everything (stops, photos, locations)
@@ -34,7 +35,7 @@ import {
   JOURNEY_AI_DAILY_LIMIT, JOURNEY_PHOTO_MAX_BYTES, JOURNEY_STOPS_MAX,
   acceptCaption, acceptItinerary, acceptNextStop, acceptRecap, aiLanguageSchema, buildMembers, canAddStops, canEditStop,
   captionPrompt, captionRequestSchema, coarseAccuracy, consumeJourneyAi, createJourneySchema, createStopSchema, itineraryPrompt,
-  itineraryRequestSchema, journeyDetail, journeyRole, journeyStatus, journeySummary, nextStopPrompt, positionSchema, recapPrompt,
+  itineraryRequestSchema, journeyDetail, journeyRole, journeyStatus, journeySummary, memoriesQuerySchema, memoriesReel, nextStopPrompt, onThisDay, positionSchema, recapPrompt,
   refundJourneyAi, roundLocation, showInFriendsList, sortStops, currentStopIndex, startLiveSchema, stopLocationFields, stopView,
   updateJourneySchema, updateStopSchema, uploadPhotoSchema, liveActive, canSeeLive,
   type JourneyAiBudget, type JourneyLanguage, type JourneyRecord, type JourneyRole,
@@ -163,6 +164,30 @@ export async function journeyRoutes(app: FastifyInstance, opts: JourneyRouteOpti
     friends.sort(order);
     const people = await peopleFor([...mine, ...friends].map((j) => j.ownerId));
     return { mine, friends, people };
+  });
+
+  // Memories: only journeys you started or travelled on (not ones merely shared with you).
+  app.get("/journeys/memories", { config: { rateLimit: AUTH_LIMIT } }, async (request, reply) => {
+    const session = await authenticate(request, reply);
+    if (!session) return;
+    const parsed = memoriesQuerySchema.safeParse(request.query ?? {});
+    if (!parsed.success) return invalid(reply, parsed.error);
+    reply.header("Cache-Control", "no-store");
+    await sweep();
+    const at = now();
+    const groupIds = await store().groupIdsFor(session.sub);
+    const roles = new Map<string, JourneyRole>();
+    const journeys = (await store().listJourneysFor(session.sub, groupIds)).filter((journey) => {
+      const role = journeyRole(journey, session.sub, journey.groupId ? groupIds.includes(journey.groupId) : false);
+      if (role !== "owner" && role !== "participant") return false;
+      roles.set(journey.id, role);
+      return true;
+    });
+    const stops = await store().listStops(journeys.map((journey) => journey.id));
+    const today = onThisDay({ journeys, stops, today: parsed.data.date, tzMinutes: parsed.data.tz ?? 0, now: at });
+    const reel = memoriesReel({ journeys, stops, roles, now: at });
+    const people = await peopleFor(reel.map((journey) => journey.ownerId));
+    return { onThisDay: today, reel, people };
   });
 
   app.post("/journeys", { bodyLimit: 64 * 1024, config: { rateLimit: { max: 10, timeWindow: "1 minute" } } }, async (request, reply) => {
