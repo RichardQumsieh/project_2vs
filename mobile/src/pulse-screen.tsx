@@ -31,7 +31,7 @@ import Animated, {
 } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Svg, { Circle, Defs, LinearGradient, RadialGradient, Rect, Stop } from "react-native-svg";
-import { ApiError, request, type Conversation } from "./api";
+import { API_URL, ApiError, request, type Conversation } from "./api";
 import { appLocale, dirIcon, isRTL, t, type CopyKey } from "./i18n";
 import { PressableScale, useReduceMotion } from "./motion";
 import { pulseApi } from "./pulse-api";
@@ -43,11 +43,14 @@ import {
   goalProgress,
   leadStory,
   localDay,
+  cardLayout,
   monogram,
   nextTurns,
+  photoIndexes,
   readingMinutes,
   shareMessage,
   storiesFor,
+  storyImageUrl,
   timeAgo,
   toggleSaved,
   type DiscussTurn,
@@ -112,6 +115,52 @@ function CoverGradient({ section, glow = true }: { section: PulseSectionId; glow
       {glow && <Circle cx={rtl ? "90" : "10"} cy="96" r="26" fill={"url(#" + id + "r)"} opacity={0.6} />}
     </Svg>
   );
+}
+
+/**
+ * A story photo over the section gradient. The gradient stays underneath as the placeholder
+ * and as the fallback when there is no photo or it fails to load.
+ */
+function StoryPhoto({ story, scrim = "none" }: { story: PulseStory; scrim?: "none" | "bottom" | "full" }) {
+  const uri = storyImageUrl(story.imageUrl, API_URL);
+  const [failed, setFailed] = useState(false);
+  const reduceMotion = useReduceMotion();
+  useEffect(() => { setFailed(false); }, [uri]);
+  const id = useMemo(() => "ps" + (gradientSeq += 1), []);
+  return (
+    <View style={StyleSheet.absoluteFill} pointerEvents="none">
+      <CoverGradient section={story.section} />
+      {uri && !failed ? (
+        <Image
+          source={{ uri }}
+          style={StyleSheet.absoluteFill}
+          contentFit="cover"
+          transition={reduceMotion ? 0 : 380}
+          cachePolicy="disk"
+          recyclingKey={story.id}
+          onError={() => setFailed(true)}
+          accessibilityLabel={story.imageAlt ?? undefined}
+        />
+      ) : null}
+      {scrim !== "none" && uri && !failed ? (
+        <Svg style={StyleSheet.absoluteFill} preserveAspectRatio="none" viewBox="0 0 100 100">
+          <Defs>
+            <LinearGradient id={id} x1="0" y1="0" x2="0" y2="1">
+              <Stop offset="0" stopColor="#000" stopOpacity={scrim === "full" ? 0.35 : 0.05} />
+              <Stop offset={scrim === "full" ? 0.45 : 0.4} stopColor="#000" stopOpacity={scrim === "full" ? 0.45 : 0.25} />
+              <Stop offset="1" stopColor="#000" stopOpacity={0.88} />
+            </LinearGradient>
+          </Defs>
+          <Rect x="0" y="0" width="100" height="100" fill={"url(#" + id + ")"} />
+        </Svg>
+      ) : null}
+    </View>
+  );
+}
+
+function photoCredit(story: Pick<PulseStory, "imageCredit" | "sourceName" | "imageUrl">): string | null {
+  if (!story.imageUrl) return null;
+  return story.imageCredit ? t("pulse.photoCredit", { credit: story.imageCredit }) : t("pulse.photoFrom", { source: story.sourceName.replace(/^Hacker News · /, "") });
 }
 
 function SourceBadge({ domain, name, size = 18 }: { domain: string; name: string; size?: number }) {
@@ -190,7 +239,7 @@ function Hero({ story, onOpen }: { story: PulseStory; onOpen: () => void }) {
   return (
     <Animated.View entering={FadeInDown.duration(420).easing(EASE)}>
       <PressableScale pressedScale={0.985} onPress={onOpen} style={styles.hero} accessibilityRole="button" accessibilityLabel={t("pulse.openStory", { title: story.headline })}>
-        <CoverGradient section={story.section} />
+        <StoryPhoto story={story} scrim="bottom" />
         <View style={styles.heroTop}>
           <View style={styles.heroChip}>
             <Ionicons name={SECTION_STYLE[story.section].icon as keyof typeof Ionicons.glyphMap} size={12} color="#fff" />
@@ -229,12 +278,48 @@ function Chips({ chips, active, onChange, colors }: { chips: PulseFilter[]; acti
   );
 }
 
-function StoryCard({ story, index, saved, onOpen, onToggleSave, colors }: { story: PulseStory; index: number; saved: boolean; onOpen: () => void; onToggleSave: () => void; colors: Palette }) {
+function StoryCard({ story, index, layout, saved, onOpen, onToggleSave, colors }: { story: PulseStory; index: number; layout: "feature" | "row"; saved: boolean; onOpen: () => void; onToggleSave: () => void; colors: Palette }) {
   const accent = SECTION_STYLE[story.section];
+  const photo = storyImageUrl(story.imageUrl, API_URL);
+  const saveButton = (
+    <Pressable hitSlop={12} onPress={onToggleSave} accessibilityRole="button" accessibilityLabel={saved ? t("pulse.saved") : t("pulse.save")} accessibilityState={{ selected: saved }}>
+      <Ionicons name={saved ? "bookmark" : "bookmark-outline"} size={19} color={saved ? colors.purple : colors.faint} />
+    </Pressable>
+  );
+  if (layout === "feature" && photo) {
+    return (
+      <Animated.View entering={FadeInDown.duration(320).delay(Math.min(index, 6) * 45).easing(EASE)}>
+        <PressableScale pressedScale={0.985} onPress={onOpen} style={[styles.featureCard, { backgroundColor: colors.paper, borderColor: colors.line }]} accessibilityRole="button" accessibilityLabel={t("pulse.openStory", { title: story.headline })}>
+          <View style={styles.featureImage}>
+            <StoryPhoto story={story} scrim="bottom" />
+            <View style={[styles.heroChip, styles.featureChip]}>
+              <Ionicons name={accent.icon as keyof typeof Ionicons.glyphMap} size={12} color="#fff" />
+              <Text style={styles.heroChipText}>{sectionLabel(story.section)}</Text>
+            </View>
+            <View style={styles.featureCaption}>
+              <Text style={[styles.featureHeadline, dirFor(story.copyLanguage)]} numberOfLines={3}>{story.headline}</Text>
+            </View>
+          </View>
+          <View style={styles.featureBody}>
+            {(story.summary ?? story.excerpt) ? <Text style={[styles.cardSummary, { color: colors.muted }, dirFor(story.copyLanguage)]} numberOfLines={2}>{story.summary ?? story.excerpt}</Text> : null}
+            <View style={styles.metaRow}>
+              <SourceBadge domain={story.domain} name={story.sourceName} />
+              <Text style={[styles.cardMeta, { color: colors.muted, flex: 1 }]} numberOfLines={1}>{story.sourceName}{story.publishedAt ? " · " + agoLabel(story.publishedAt) : ""} · {t("pulse.minRead", { count: readingMinutes(story) })}</Text>
+              {saveButton}
+            </View>
+          </View>
+        </PressableScale>
+      </Animated.View>
+    );
+  }
   return (
     <Animated.View entering={FadeInDown.duration(320).delay(Math.min(index, 6) * 45).easing(EASE)}>
       <PressableScale pressedScale={0.98} onPress={onOpen} style={[styles.card, { backgroundColor: colors.paper, borderColor: colors.line }]} accessibilityRole="button" accessibilityLabel={t("pulse.openStory", { title: story.headline })}>
-        <View style={[styles.cardStripe, { backgroundColor: accent.colors[0] }]} />
+        {photo ? (
+          <View style={styles.thumb}>
+            <StoryPhoto story={story} />
+          </View>
+        ) : <View style={[styles.cardStripe, { backgroundColor: accent.colors[0] }]} />}
         <View style={{ flex: 1, gap: 6 }}>
           <View style={styles.metaRow}>
             <SourceBadge domain={story.domain} name={story.sourceName} />
@@ -242,12 +327,10 @@ function StoryCard({ story, index, saved, onOpen, onToggleSave, colors }: { stor
             <Text style={[styles.cardSection, { color: accent.colors[0] }]}>{sectionLabel(story.section)}</Text>
           </View>
           <Text style={[styles.cardHeadline, { color: colors.ink }, dirFor(story.copyLanguage)]} numberOfLines={3}>{story.headline}</Text>
-          {(story.summary ?? story.excerpt) ? <Text style={[styles.cardSummary, { color: colors.muted }, dirFor(story.copyLanguage)]} numberOfLines={3}>{story.summary ?? story.excerpt}</Text> : null}
+          {!photo && (story.summary ?? story.excerpt) ? <Text style={[styles.cardSummary, { color: colors.muted }, dirFor(story.copyLanguage)]} numberOfLines={3}>{story.summary ?? story.excerpt}</Text> : null}
           <View style={[styles.metaRow, { justifyContent: "space-between" }]}>
             <Text style={[styles.cardMeta, { color: colors.faint }]}>{t("pulse.minRead", { count: readingMinutes(story) })}</Text>
-            <Pressable hitSlop={12} onPress={onToggleSave} accessibilityRole="button" accessibilityLabel={saved ? t("pulse.saved") : t("pulse.save")} accessibilityState={{ selected: saved }}>
-              <Ionicons name={saved ? "bookmark" : "bookmark-outline"} size={19} color={saved ? colors.purple : colors.faint} />
-            </Pressable>
+            {saveButton}
           </View>
         </View>
       </PressableScale>
@@ -498,7 +581,7 @@ function Reader({ story, editionDate, saved, onToggleSave, onClose, colors }: { 
       <View style={{ flex: 1, backgroundColor: colors.bg }}>
         <ScrollView contentContainerStyle={{ paddingBottom: insets.bottom + 40 }}>
           <View style={[styles.readerCover, { paddingTop: insets.top + 12 }]}>
-            <CoverGradient section={shown.section} />
+            <StoryPhoto story={shown} scrim="full" />
             <View style={[styles.metaRow, { justifyContent: "space-between" }]}>
               <Pressable hitSlop={12} onPress={onClose} style={styles.roundGlass} accessibilityRole="button" accessibilityLabel={t("pulse.close")}>
                 <Ionicons name="close" size={22} color="#fff" />
@@ -519,6 +602,7 @@ function Reader({ story, editionDate, saved, onToggleSave, onClose, colors }: { 
           </View>
 
           <View style={styles.readerBody}>
+            {photoCredit(shown) ? <Text style={[styles.photoCredit, { color: colors.faint }]} numberOfLines={1}>{photoCredit(shown)}</Text> : null}
             {shown.copyLanguage === null && <Text style={[styles.notice, { color: colors.muted, backgroundColor: colors.lilac }]}>{t("pulse.sourcesOnly")}</Text>}
             {shown.copyLanguage === "en" && lang === "ar" && <Text style={[styles.notice, { color: colors.muted, backgroundColor: colors.lilac }]}>{t("pulse.englishOnly")}</Text>}
             {shown.summary ? <Text style={[styles.readerSummary, { color: colors.ink }, direction]}>{shown.summary}</Text> : null}
@@ -696,6 +780,7 @@ export function PulseScreen({ topInset = 0 }: { topInset?: number } = {}) {
   }
 
   const savedMode = filter === "saved";
+  const photos = photoIndexes(stories);
   return (
     <View style={[styles.root, { backgroundColor: colors.bg }]}>
       {savedMode ? (
@@ -729,7 +814,7 @@ export function PulseScreen({ topInset = 0 }: { topInset?: number } = {}) {
           refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void load("refresh")} tintColor={colors.purple} colors={[colors.purple]} />}
           renderItem={({ item, index }) => (
             <View style={styles.inset}>
-              <StoryCard story={item} index={index} saved={savedIds.includes(item.id)} colors={colors} onOpen={() => open(item)} onToggleSave={() => void toggleSave(item, edition.date)} />
+              <StoryCard story={item} index={index} layout={cardLayout(item, photos.get(item.id) ?? 0)} saved={savedIds.includes(item.id)} colors={colors} onOpen={() => open(item)} onToggleSave={() => void toggleSave(item, edition.date)} />
             </View>
           )}
           ListEmptyComponent={<Text style={[styles.emptyDetail, { color: colors.muted, marginTop: 30 }]}>{t("pulse.empty")}</Text>}
@@ -780,6 +865,14 @@ const styles = StyleSheet.create({
   chipText: { fontSize: 13.5, fontWeight: "700" },
   card: { flexDirection: "row", gap: 12, borderWidth: 1, borderRadius: 20, padding: 14, marginBottom: 12, overflow: "hidden" },
   cardStripe: { width: 4, borderRadius: 2 },
+  thumb: { width: 96, alignSelf: "stretch", minHeight: 96, borderRadius: 14, overflow: "hidden" },
+  featureCard: { borderWidth: 1, borderRadius: 22, marginBottom: 12, overflow: "hidden" },
+  featureImage: { height: 220, justifyContent: "flex-end" },
+  featureChip: { position: "absolute", top: 12, start: 12 },
+  featureCaption: { padding: 14, paddingTop: 40 },
+  featureHeadline: { color: "#fff", fontSize: 21, lineHeight: 27, fontWeight: "800", letterSpacing: -0.3 },
+  featureBody: { padding: 14, gap: 10 },
+  photoCredit: { fontSize: 11.5, lineHeight: 15, marginBottom: -8 },
   cardMeta: { fontSize: 12, fontWeight: "600", flexShrink: 1 },
   cardSection: { fontSize: 11.5, fontWeight: "800", marginStart: "auto" },
   cardHeadline: { fontSize: 17.5, lineHeight: 23, fontWeight: "800", letterSpacing: -0.2 },
