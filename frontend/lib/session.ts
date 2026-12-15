@@ -78,6 +78,7 @@ import {
 } from "./idb";
 
 import { api, type EncryptedBackupRecord } from "./api";
+import { createRoutingCache } from "./conversation-routing";
 import { appLockEnabled, setAppLockEnabled } from "./app-lock-policy";
 
 let identity:
@@ -91,6 +92,31 @@ let identityUserId:
 
 let vaultKey: CryptoKey | null = null;
 let accountArchiveKey: AccountArchiveMaterial | null = null;
+
+type ConversationRouting = {
+  archiveKeys: { userId: string; publicKey: string }[];
+  devices: { deviceId: string; username: string }[];
+};
+
+// Recipient devices + archive public keys per conversation. Fetched in parallel, cached briefly;
+// the server still re-validates both on every send, so staleness only costs a retry.
+const routingCache = createRoutingCache<ConversationRouting>(async (key) => {
+  const [senderDeviceId, conversationId] = key.split("|") as [string, string];
+  const [archive, recipients] = await Promise.all([
+    api.archivePublicKeys(conversationId),
+    api.recipientDevices(conversationId, senderDeviceId),
+  ]);
+  return { archiveKeys: archive.keys, devices: recipients.devices };
+});
+
+function routingKey(conversationId: string) {
+  return `${deviceId ?? ""}|${conversationId}`;
+}
+
+/** Forget the cached recipient devices / archive keys, e.g. after the server says they changed. */
+export function invalidateConversationRouting(conversationId: string) {
+  routingCache.invalidate(routingKey(conversationId));
+}
 let pendingArchiveRecoveryCodeToDisplay: string | null = null;
 
 function dispatchSessionEvent(name: string) {
@@ -1018,6 +1044,7 @@ export async function lockDevice() {
       pendingIncoming.clear();
       pendingIncomingCount = 0;
       deletedMessageIdsByConversation.clear();
+      routingCache.clear();
     },
   );
 }
@@ -1345,20 +1372,32 @@ export async function applyAppLockSetting(enabled: boolean) {
   }
 }
 
+export type EncryptOutgoingOptions = {
+  /** Reuse an id the UI already shows (optimistic bubble, or a re-encrypt of a queued message). */
+  logicalMessageId?: string;
+  /** Skip the routing cache (after the server rejected a stale device list). */
+  freshRouting?: boolean;
+};
+
 export async function encryptOutgoing(
   conversationId: string,
   plaintext: string,
+  options: EncryptOutgoingOptions = {},
 ) {
   const result = await withSessionLock(
-    () => encryptOutgoingLocked(conversationId, plaintext),
+    () => encryptOutgoingLocked(conversationId, plaintext, options),
   );
-  await flushRecoveryRecords();
+  // The ratchet state is already saved locally; the encrypted recovery backup uploads in the
+  // background instead of costing the sender a round trip. Records stay queued on failure and
+  // unlock re-uploads any local message the server copy is missing.
+  void flushRecoveryRecords();
   return result;
 }
 
 async function encryptOutgoingLocked(
   conversationId: string,
   plaintext: string,
+  options: EncryptOutgoingOptions,
 ) {
   if (
     !identity ||
@@ -1369,11 +1408,16 @@ async function encryptOutgoingLocked(
     throw new Error("Unlock this device and its account history key before sending messages.");
   }
 
-  const logicalMessageId = crypto.randomUUID();
-  const { keys: archiveKeys } = await api.archivePublicKeys(conversationId);
-  if (!archiveKeys.some((key) =>
+  const logicalMessageId = options.logicalMessageId ?? crypto.randomUUID();
+  const ownArchiveKeyListed = (value: ConversationRouting) => value.archiveKeys.some((key) =>
     key.userId === identityUserId && key.publicKey === accountArchiveKey!.publicKey,
-  )) {
+  );
+  let routing = await routingCache.get(routingKey(conversationId), { fresh: options.freshRouting });
+  if (!options.freshRouting && (!ownArchiveKeyListed(routing) || routing.devices.length === 0)) {
+    routing = await routingCache.get(routingKey(conversationId), { fresh: true });
+  }
+  const archiveKeys = routing.archiveKeys;
+  if (!ownArchiveKeyListed(routing)) {
     throw new Error("Your account archive key changed. Sign in again before sending messages.");
   }
   const archiveEnvelopes = await Promise.all(
@@ -1387,10 +1431,7 @@ async function encryptOutgoingLocked(
       ),
     ),
   );
-  const { devices } = await api.recipientDevices(
-    conversationId,
-    deviceId,
-  );
+  const devices = routing.devices;
   if (devices.length === 0) {
     throw new Error("No active recipient devices are available for this conversation.");
   }
@@ -1398,7 +1439,9 @@ async function encryptOutgoingLocked(
   const envelopes: EncryptedDeviceEnvelope[] = [];
   const updatedSessions: StoredSession[] = [];
 
-  for (const recipient of devices) {
+  // Load every stored session, then fetch the prekey bundles that are missing in parallel
+  // (a new contact with several devices used to pay one round trip per device, in series).
+  const stored = await Promise.all(devices.map(async (recipient) => {
     let session = await loadSession(
       conversationId,
       recipient.deviceId,
@@ -1409,10 +1452,15 @@ async function encryptOutgoingLocked(
       await deleteSession(conversationId, recipient.deviceId, "outgoing");
       session = undefined;
     }
+    return session;
+  }));
+  const bundles = await Promise.all(devices.map((recipient, index) =>
+    stored[index] ? undefined : api.prekeyBundle(recipient.username, recipient.deviceId),
+  ));
 
-    const bundle = session
-      ? undefined
-      : await api.prekeyBundle(recipient.username, recipient.deviceId);
+  for (const [index, recipient] of devices.entries()) {
+    const session = stored[index];
+    const bundle = bundles[index];
     const encrypted = await encryptForDevice(
       identity,
       conversationId,
@@ -1817,7 +1865,8 @@ export async function storeSentMessage(
     conversationId: local.conversationId,
     createdAt: local.createdAt,
   });
-  await flushRecoveryRecords();
+  // Background upload: the message is already delivered and saved in this device's encrypted store.
+  void flushRecoveryRecords();
 
   return local;
 }

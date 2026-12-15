@@ -859,6 +859,7 @@ export const en = {
   "miniChatWindow.resizeTheChatWindow": "Resize the chat window",
   "nativeThread.messageNotLoaded": "Message not loaded",
   "nativeThread.thatMessageIsOlder": "That message is older than what is loaded in this chat.",
+  "nativeThread.unlockBeforeSending": "Unlock this chat before sending.",
   "nativeThread.loadEarlier": "Load earlier",
   "nativeThread.finishSettingUpSecure": "Finish setting up secure messages",
   "nativeThread.oneTimeSetupFor": "One-time setup for this device: enter your Sophia password to create or restore your encryption keys. After this you will not be asked again until you sign out.",
