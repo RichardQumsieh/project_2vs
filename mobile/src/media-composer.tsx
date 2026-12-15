@@ -43,6 +43,7 @@ import { withExternalActivity } from "./app-lock";
 import { t } from "./i18n";
 import { readUriBytes } from "./media-io";
 import { DocViewerModal } from "./doc-viewer";
+import { PollComposerSheet } from "./chat-extras-sheets";
 import { docText } from "../../frontend/lib/docs/strings";
 import { appLocale } from "./i18n";
 import { NativePhotoEditor } from "./photo-editor";
@@ -112,6 +113,7 @@ export function NativeMediaComposer({
   const [sending, setSending] = useState(false);
   const [error, setError] = useState("");
   const [menuOpen, setMenuOpen] = useState(false);
+  const [pollOpen, setPollOpen] = useState(false);
   const [appPickerOpen, setAppPickerOpen] = useState(false);
   const [studioPickerOpen, setStudioPickerOpen] = useState(false);
   const [sketchOpen, setSketchOpen] = useState(false);
@@ -633,9 +635,11 @@ export function NativeMediaComposer({
           { icon: "git-compare", label: t("mediaComposer.agentDeal"), color: "#155E75", onPress: () => { setMenuOpen(false); setDealOpen(true); } },
           { icon: "search", label: t("mediaComposer.dealRoom"), color: "#0F766E", onPress: () => { setMenuOpen(false); setRoomOpen(true); } },
           { icon: "people", label: t("mediaComposer.groupPlan"), color: "#6D28D9", onPress: () => { setMenuOpen(false); setPlanOpen(true); } },
+          { icon: "stats-chart", label: t("chatExtras.poll"), color: "#B45309", onPress: () => { setMenuOpen(false); setPollOpen(true); } },
         ]}
       />
 
+      <PollComposerSheet open={pollOpen} onClose={() => setPollOpen(false)} onSend={onSendPlaintext} />
       <NewRoomSheet open={roomOpen} conversationId={conversationId} onClose={() => setRoomOpen(false)} />
       <NewGroupPlanSheet open={planOpen} conversationId={conversationId} onClose={() => setPlanOpen(false)} />
       <NewDealSheet open={dealOpen} conversationId={conversationId} onClose={() => setDealOpen(false)} />

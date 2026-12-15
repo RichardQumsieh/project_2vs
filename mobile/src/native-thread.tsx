@@ -59,6 +59,13 @@ import { api, openSignalingSocket, setApiCookie, type Conversation } from "./api
 import { registerCallLogSender, takeQueuedCallLogs } from "./call-log-bridge";
 import { consumeQuickReply } from "../../frontend/lib/notifications/reply-store";
 import { appLocale, t } from "./i18n";
+import { canEdit, encodeEdit, encodeReaction, encodeVote, foldThread, isExtrasPlaintext, isPollPlaintext, messageKey, nextReaction, type PollTally, type ReactionSummary } from "../../frontend/lib/chat-extras";
+import { assistantVisibleText } from "../../frontend/lib/chat-payload";
+import { catchUpLines, catchUpMessages, catchUpMinimum } from "./chat-extras-model";
+import { chatAssistApi, hasCloudConsent, isConsentRequired, noteCloudConsentGranted, translateCached } from "./chat-assist-api";
+import { AssistConsentSheet, CatchUpPill, CatchUpSheet, EditMessageSheet, type CatchUpState } from "./chat-extras-sheets";
+import { QuickReactionBar, type TranslationState } from "./chat-extras-ui";
+import { toggleStarred, useStarred } from "./chat-star-store";
 import { sweepDecryptedCache, wipeDecryptedCache } from "./media-cache";
 import { ChatInfoScreen, type InfoTab } from "./chat-info";
 import { onChatInfoRequest } from "./chat-info-bridge";
@@ -129,6 +136,16 @@ async function loadGroupBlobs(conversationId: string, deviceId: string, after?: 
     cursor = next;
   }
   return blobs;
+}
+
+/** Keep the previous object when a message's reactions or poll tally didn't change, so memoized rows stay put. */
+function reuseEqual<T>(previous: Record<string, T>, next: Record<string, T>): Record<string, T> {
+  const out: Record<string, T> = {};
+  for (const [key, value] of Object.entries(next)) {
+    const old = previous[key];
+    out[key] = old !== undefined && JSON.stringify(old) === JSON.stringify(value) ? old : value;
+  }
+  return out;
 }
 
 function mergeMessages(current: LocalMessage[], next: LocalMessage[]) {
@@ -228,7 +245,7 @@ export function NativeThread({ conversation, cookie, embedded = false }: Props) 
   }, [conversation.id]);
 
   const myUserId = currentUserId();
-  const displayMessages = useMemo(() => {
+  const rawMessages = useMemo(() => {
     const hidden = new Set(hiddenIds);
     const pending = pendingSends.map((send): LocalMessage => ({
       id: send.id,
@@ -261,6 +278,17 @@ export function NativeThread({ conversation, cookie, embedded = false }: Props) 
       createdAt: conversation.createdAt,
     }, ...visible];
   }, [conversation, hiddenIds, messages, myUserId, outgoing, pendingSends]);
+
+  // Reactions, edits and votes are encrypted messages too; fold them onto the message they change.
+  const foldCache = useRef<{ reactions: Record<string, ReactionSummary[]>; polls: Record<string, PollTally> }>({ reactions: {}, polls: {} });
+  const folded = useMemo(() => {
+    const next = foldThread(rawMessages);
+    const reactions = reuseEqual(foldCache.current.reactions, next.reactions);
+    const polls = reuseEqual(foldCache.current.polls, next.polls);
+    foldCache.current = { reactions, polls };
+    return { ...next, reactions, polls };
+  }, [rawMessages]);
+  const displayMessages = folded.visible;
 
   const pendingIds = useMemo(
     () => new Set([...pendingSends.map((send) => send.id), ...outgoing.map((send) => send.id)]),
@@ -691,7 +719,7 @@ export function NativeThread({ conversation, cookie, embedded = false }: Props) 
    * usable, and encryption + delivery run in order on a serial queue behind it. Resolves with the
    * delivery status (the Studio bridge awaits it); the composer doesn't wait for it.
    */
-  function sendPlaintext(plaintext: string): Promise<ThreadSendStatus | undefined> {
+  function sendPlaintext(plaintext: string, options: { quiet?: boolean } = {}): Promise<ThreadSendStatus | undefined> {
     const text = plaintext.trim();
     if (!text || locked || !isUnlocked()) return Promise.resolve(undefined);
     const item: OptimisticSend = {
@@ -703,10 +731,12 @@ export function NativeThread({ conversation, cookie, embedded = false }: Props) 
     setOutgoing((current) => [...current, item]);
     setSendError("");
     setSendQueued(false);
-    setReplyIds([]);
-    setSelectingReplies(false);
-    autoScroll.current = true;
-    listRef.current?.scrollToOffset({ offset: 0, animated: true });
+    if (!options.quiet) {
+      setReplyIds([]);
+      setSelectingReplies(false);
+      autoScroll.current = true;
+      listRef.current?.scrollToOffset({ offset: 0, animated: true });
+    }
     return sendQueue.run(() => deliver(item));
   }
 
@@ -749,7 +779,7 @@ export function NativeThread({ conversation, cookie, embedded = false }: Props) 
       setSendError(friendlyError(error));
       setSendQueued(false);
       // Give typed text back so nothing is lost (attachments keep their own retry in the composer).
-      if (parseChatPayload(item.plaintext).type === "text") setReplySeed(item.plaintext);
+      if (parseChatPayload(item.plaintext).type === "text" && !isExtrasPlaintext(item.plaintext)) setReplySeed(item.plaintext);
       throw error;
     }
   }
@@ -931,6 +961,116 @@ export function NativeThread({ conversation, cookie, embedded = false }: Props) 
   const sendFromComposer = useCallback(async (plaintext: string) => {
     void sendRefForComposer.current(plaintext).catch(() => undefined);
   }, []);
+
+  // ---- Reactions, edits, polls, stars, translate and catch-up ----
+  const starred = useStarred(conversation.id);
+  const [editTarget, setEditTarget] = useState<LocalMessage | null>(null);
+  const [translations, setTranslations] = useState<Record<string, TranslationState>>({});
+  const [pendingConsent, setPendingConsent] = useState<null | (() => void)>(null);
+  const [catchUp, setCatchUp] = useState<CatchUpState | null>(null);
+  const [catchUpDismissed, setCatchUpDismissed] = useState(false);
+  useEffect(() => {
+    setCatchUpDismissed(false);
+    setCatchUp(null);
+    setTranslations({});
+    setEditTarget(null);
+  }, [conversation.id]);
+  const extrasRef = useRef({ folded, send: sendPlaintext });
+  extrasRef.current = { folded, send: sendPlaintext };
+  const quietSend = useCallback((plaintext: string) => {
+    void extrasRef.current.send(plaintext, { quiet: true }).catch(() => undefined);
+  }, []);
+  const reactTo = useCallback((message: LocalMessage, emoji: string) => {
+    const key = messageKey(message);
+    quietSend(encodeReaction({ target: key, emoji: nextReaction(extrasRef.current.folded.myReaction[key], emoji) }));
+  }, [quietSend]);
+  const voteOn = useCallback((message: LocalMessage, choices: number[]) => {
+    quietSend(encodeVote({ poll: messageKey(message), choices }));
+  }, [quietSend]);
+  const nameOfMessage = useCallback((message: { fromMe: boolean; senderUserId?: string }) => {
+    if (message.fromMe) return "Me";
+    if (conversation.type === "DIRECT") return conversation.peer?.displayName || conversation.peer?.username || "Them";
+    return memberLabel(conversation.members?.find((member) => member.userId === message.senderUserId));
+  }, [conversation]);
+
+  async function runTranslate(message: LocalMessage) {
+    const key = messageKey(message);
+    const text = assistantVisibleText(message.plaintext).trim();
+    if (!text) return;
+    try {
+      if (!await hasCloudConsent(cookie)) {
+        setPendingConsent(() => () => { void runTranslate(message); });
+        return;
+      }
+    } catch (error) {
+      setSendError(friendlyError(error));
+      return;
+    }
+    setTranslations((current) => ({ ...current, [key]: { status: "loading", showing: true } }));
+    try {
+      const answer = await translateCached(key, appLocale(), text);
+      setTranslations((current) => ({ ...current, [key]: { status: "ready", text: answer.text, showing: true } }));
+    } catch (error) {
+      if (isConsentRequired(error)) {
+        setTranslations((current) => { const next = { ...current }; delete next[key]; return next; });
+        setPendingConsent(() => () => { void runTranslate(message); });
+        return;
+      }
+      setTranslations((current) => ({ ...current, [key]: { status: "error", showing: true, error: friendlyError(error) } }));
+    }
+  }
+  const translateRef = useRef(runTranslate);
+  translateRef.current = runTranslate;
+  const toggleTranslation = useCallback((message: LocalMessage) => {
+    const key = messageKey(message);
+    setTranslations((current) => current[key] ? { ...current, [key]: { ...current[key]!, showing: !current[key]!.showing } } : current);
+  }, []);
+  const retryTranslation = useCallback((message: LocalMessage) => { void translateRef.current(message); }, []);
+
+  async function allowCloud() {
+    const next = pendingConsent;
+    try {
+      await chatAssistApi.allowCloud(cookie);
+      noteCloudConsentGranted();
+      setPendingConsent(null);
+      next?.();
+    } catch (error) {
+      setPendingConsent(null);
+      setSendError(friendlyError(error));
+    }
+  }
+
+  const catchUpList = useMemo(() => catchUpMessages(displayMessages, conversation.unreadCount ?? 0), [displayMessages, conversation.unreadCount]);
+  const showCatchUp = !locked && !catchUpDismissed && !catchUp && catchUpList.length >= catchUpMinimum;
+
+  async function runCatchUp(skipConsentCheck = false) {
+    const lines = catchUpLines(catchUpList, nameOfMessage);
+    if (!lines.length) return;
+    try {
+      if (!skipConsentCheck && !await hasCloudConsent(cookie)) {
+        setCatchUp({ status: "consent", count: lines.length });
+        return;
+      }
+      setCatchUp({ status: "loading", count: lines.length });
+      const chat = conversation.type === "GROUP" ? conversation.title?.trim() || "a group chat" : "a chat with " + (conversation.peer?.displayName || conversation.peer?.username || "a friend");
+      const answer = await chatAssistApi.catchUp({ language: appLocale(), chat, lines });
+      setCatchUp({ status: "ready", count: lines.length, answer: { summary: answer.summary, replies: answer.replies, urgent: answer.urgent } });
+    } catch (error) {
+      if (isConsentRequired(error)) setCatchUp({ status: "consent", count: lines.length });
+      else setCatchUp({ status: "error", count: lines.length, error: friendlyError(error) });
+    }
+  }
+
+  function saveEdit(body: string) {
+    const target = editTarget;
+    setEditTarget(null);
+    if (!target) return;
+    if (!canEdit(target, new Date(), pendingIds.has(target.id))) {
+      setSendError(t("chatExtras.editExpired"));
+      return;
+    }
+    quietSend(encodeEdit({ target: messageKey(target), body }));
+  }
 
   const rows = useMemo(
     () => [...buildThreadRows(displayMessages, new Date(), appLocale())].reverse(),
@@ -1125,10 +1265,21 @@ if (locked && !hasSession.current) return unlockView;
             onOpenMenu={setMenuMessage}
             onDelete={setDeleteTarget}
             onRetry={isWaitingPlaintext(item.message.plaintext) ? retrySync : undefined}
+            reactions={folded.reactions[messageKey(item.message)]}
+            edited={Boolean(folded.edited[messageKey(item.message)])}
+            poll={folded.polls[messageKey(item.message)]}
+            translation={translations[messageKey(item.message)]}
+            onReact={reactTo}
+            onVote={voteOn}
+            onToggleTranslation={toggleTranslation}
+            onRetryTranslation={retryTranslation}
           />
           </MessageHighlight>
         )}
       />
+      {showCatchUp ? (
+        <CatchUpPill count={catchUpList.length} onPress={() => { void runCatchUp(); }} onDismiss={() => setCatchUpDismissed(true)} />
+      ) : null}
       {awayFromLatest ? (
         <Pressable accessibilityRole="button" accessibilityLabel={t("scrollToLatest")} onPress={() => {
           setUnreadBelow(0);
@@ -1173,6 +1324,18 @@ if (locked && !hasSession.current) return unlockView;
       />
       </KeyboardStickyView>
     )}
+    <EditMessageSheet open={Boolean(editTarget)} initial={editTarget ? assistantVisibleText(editTarget.plaintext) : ""} onSave={saveEdit} onClose={() => setEditTarget(null)} />
+    <AssistConsentSheet open={Boolean(pendingConsent)} onAllow={() => { void allowCloud(); }} onClose={() => setPendingConsent(null)} />
+    <CatchUpSheet
+      state={catchUp}
+      onClose={() => { setCatchUp(null); setCatchUpDismissed(true); }}
+      onAllow={() => {
+        void chatAssistApi.allowCloud(cookie).then(() => { noteCloudConsentGranted(); return runCatchUp(true); })
+          .catch((error) => setCatchUp((current) => ({ status: "error", count: current?.count ?? 0, error: friendlyError(error) })));
+      }}
+      onRetry={() => { void runCatchUp(); }}
+      onUseReply={(text) => { setCatchUp(null); setCatchUpDismissed(true); setReplySeed(text); }}
+    />
     <ChatInfoScreen
       conversation={conversation}
       messages={displayMessages}
@@ -1211,6 +1374,7 @@ if (locked && !hasSession.current) return unlockView;
       <Pressable style={[styles.scrim, { backgroundColor: colors.scrim }]} onPress={() => setMenuMessage(null)} />
       <View style={[styles.sheet, { backgroundColor: colors.paper }]}>
         <View style={[styles.sheetHandle, { backgroundColor: colors.line }]} />
+        {menuMessage ? <QuickReactionBar current={folded.myReaction[messageKey(menuMessage)]} onPick={(emoji) => { const target = menuMessage; setMenuMessage(null); reactTo(target, emoji); }} /> : null}
         <Pressable accessibilityRole="button" accessibilityLabel={t("reply")} onPress={() => {
           if (!menuMessage) return;
           setReplyIds((current) => addReplyTarget(current, menuMessage.id));
@@ -1222,6 +1386,28 @@ if (locked && !hasSession.current) return unlockView;
           setMenuMessage(null);
           void copyMessage(target);
         }} style={styles.sheetButton}><Text style={[styles.sheetLabel, { color: colors.ink }]}>{t("copy")}</Text></Pressable>
+        {menuMessage && canEdit(menuMessage, new Date(), pendingIds.has(menuMessage.id)) && !isPollPlaintext(menuMessage.plaintext) ? (
+          <Pressable accessibilityRole="button" accessibilityLabel={t("chatExtras.edit")} onPress={() => {
+            const target = menuMessage;
+            setMenuMessage(null);
+            setEditTarget(target);
+          }} style={styles.sheetButton}><Text style={[styles.sheetLabel, { color: colors.ink }]}>{t("chatExtras.edit")}</Text></Pressable>
+        ) : null}
+        {menuMessage && !menuMessage.fromMe && assistantVisibleText(menuMessage.plaintext).trim() && !isPollPlaintext(menuMessage.plaintext) ? (
+          <Pressable accessibilityRole="button" accessibilityLabel={t("chatExtras.translate")} onPress={() => {
+            const target = menuMessage;
+            setMenuMessage(null);
+            void runTranslate(target);
+          }} style={styles.sheetButton}><Text style={[styles.sheetLabel, { color: colors.ink }]}>{t("chatExtras.translate")}</Text></Pressable>
+        ) : null}
+        {menuMessage ? (
+          <Pressable accessibilityRole="button" accessibilityLabel={starred.includes(messageKey(menuMessage)) ? t("chatExtras.unstar") : t("chatExtras.star")} onPress={() => {
+            const key = messageKey(menuMessage);
+            setMenuMessage(null);
+            void toggleStarred(conversation.id, key);
+            void Haptics.selectionAsync().catch(() => undefined);
+          }} style={styles.sheetButton}><Text style={[styles.sheetLabel, { color: colors.ink }]}>{starred.includes(messageKey(menuMessage)) ? t("chatExtras.unstar") : t("chatExtras.star")}</Text></Pressable>
+        ) : null}
         <Pressable accessibilityRole="button" accessibilityLabel={t("select")} onPress={() => {
           if (!menuMessage) return;
           setSelectingReplies(true);

@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { chatPreviewPromise, parsePromisePayload } from "./agents/promises";
 import { chatPreviewSealed, parseSealedPayload } from "./agents/sealed-bid";
+import { extrasAssistantText, extrasPreviewText } from "./chat-extras";
 
 export const imagePayloadPrefix = "PM1IMG:";
 export const videoPayloadPrefix = "PM1VID:";
@@ -467,6 +468,8 @@ function livingPreview(plaintext: string): string | null {
 }
 
 export function messagePreviewText(plaintext: string) {
+  const extra = extrasPreviewText(plaintext);
+  if (extra !== null) return extra;
   const living = livingPreview(plaintext);
   if (living) return living;
   const payload = parseChatPayload(plaintext);
@@ -500,6 +503,8 @@ export function messagePreviewText(plaintext: string) {
 }
 
 export function assistantVisibleText(plaintext: string) {
+  const extra = extrasAssistantText(plaintext);
+  if (extra !== null) return extra;
   const living = livingPreview(plaintext);
   if (living) return living;
   const payload = parseChatPayload(plaintext);

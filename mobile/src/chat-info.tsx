@@ -17,13 +17,15 @@ import { PersonBadge } from "./person-badge";
 import { PersonProfileSheet } from "./profile-screen";
 import { StatusLine, StatusPill } from "./status-line";
 import { useColors } from "./theme";
+import { ChatFindPanel } from "./chat-find";
 
 const NEON = "#67E8F9";
-export type InfoTab = "board" | "members" | "media";
+export type InfoTab = "board" | "members" | "media" | "find";
 const TABS: { id: InfoTab; label: string; icon: keyof typeof Ionicons.glyphMap }[] = [
   { id: "board", label: t("chatInfo.board"), icon: "grid" },
   { id: "members", label: t("app.members"), icon: "people" },
   { id: "media", label: t("chatInfo.media"), icon: "images" },
+  { id: "find", label: t("chatExtras.find"), icon: "search" },
 ];
 const PAGE = 60;
 
@@ -192,6 +194,7 @@ export function ChatInfoScreen({
         </View>
 
         <KeyboardAwareScrollView bottomOffset={24} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+          {tab === "find" ? <ChatFindPanel conversationId={conversation.id} messages={messages} nameOf={(message) => nameOf(message.senderUserId, Boolean(message.fromMe))} onShowInChat={onShowInChat} /> : null}
           {tab === "board" ? <>
             <View style={styles.hero}>
               {group
