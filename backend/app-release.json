@@ -1,17 +1,21 @@
 {
   "android": {
     "version": "1.0.0",
-    "build": 53,
+    "build": 54,
     "notes": [
-      "Pulse story photos",
-      "Glows: delete, video playback, drag/pinch/rotate captions",
-      "Full emoji picker, smart links and @mentions",
-      "Journeys: maps, photos, past journeys, memories and birthdays",
-      "Email verification fixes"
+      "Glow captions stay where you put them (no more jumping to the top)",
+      "Glow videos stream and play reliably",
+      "New \"Glow your day\" card and a cleaner Synthwave template (no grid lines)",
+      "Glows row shows story-style preview cards",
+      "Journey photos: swipe between photos full screen",
+      "Journey maps: satellite view with Arabic labels",
+      "Memory sheet opens above the map",
+      "Emoji picker: tabs fit and a few emoji are blocked",
+      "Groups: delete for everyone works"
     ],
-    "downloadUrl": "https://github.com/RichardQumsieh/project_2vs/releases/download/build-49/Sophia-build-49.apk",
+    "downloadUrl": "https://github.com/RichardQumsieh/project_2vs/releases/download/build-50/Sophia-build-50.apk",
     "minSupportedBuild": 0,
-    "publishedAt": "2026-12-15T14:29:23.034Z"
+    "publishedAt": "2026-12-15T18:35:14.279Z"
   },
   "ios": {
     "version": "1.0.0",
