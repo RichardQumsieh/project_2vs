@@ -82,34 +82,74 @@ function kindLabel(glow: GlowItem) {
   return glow.kind === "photo" ? t("glows.photoLabel") : glow.kind === "video" ? t("glows.videoLabel") : glow.kind === "sketch" ? t("glows.sketchLabel") : t("moments.textLabel");
 }
 
-/** One person's latest Glow as a card in the Moments grid: their Glow's own colours, name, what and when. */
+/**
+ * One person's latest Glow as a story card in the Moments reel: their Glow's own colours, a soft
+ * glow, a bar per Glow, the face, a preview and a scrim under the name. The art is drawn at the
+ * card's exact pixel size (a percentage-sized Svg resolved narrower than the card on Android,
+ * which is what made the old cards look cut on the right), and the shadow lives on an outer
+ * view so the rounded clip never crops it.
+ */
 function GlowCard({ row, onPress, width, mine = false }: { row: GlowPersonRow; onPress: () => void; width: number; mine?: boolean }) {
   const latest = row.glows[row.glows.length - 1]!;
   const name = mine ? t("glows.yourGlow") : row.person.displayName || row.person.username;
   const palette = bubbleColors(latest.design, 3);
+  const height = glowCardHeight(width);
   const id = "gc" + row.person.id.replace(/[^a-zA-Z0-9]/g, "").slice(0, 12);
   const preview = (latest.design.text || latest.design.caption || "").trim();
-  return <PressableScale accessibilityRole="button" accessibilityLabel={t("moments.glowBy", { name }) + ", " + kindLabel(latest) + ", " + ageLabel(latest.createdAt)} pressedScale={0.97} haptic onPress={onPress} style={[styles.card, { width }, row.allSeen && { opacity: 0.78 }]}>
-    <Svg width="100%" height="100%" style={StyleSheet.absoluteFill}>
-      <Defs><LinearGradient id={id} x1="0" y1="0" x2="1" y2="1">
-        <Stop offset="0" stopColor={palette[0] ?? "#A855F7"} />
-        <Stop offset="0.55" stopColor={palette[1] ?? "#22D3EE"} />
-        <Stop offset="1" stopColor={palette[2] ?? "#FF2D95"} />
-      </LinearGradient></Defs>
-      <Rect x={0} y={0} width="100%" height="100%" fill={"url(#" + id + ")"} />
-    </Svg>
-    <View style={styles.cardShade} />
-    <View style={styles.cardTop}>
-      <View style={styles.cardFace}><Portrait name={name} avatarUrl={row.person.avatarUrl} tile={30} /></View>
-      {!row.allSeen ? <View style={styles.cardNew} /> : null}
-    </View>
-    {preview ? <Text numberOfLines={3} style={styles.cardText} maxFontSizeMultiplier={1.3}>{preview}</Text> : <Ionicons name={latest.kind === "video" ? "play-circle" : latest.kind === "sketch" ? "brush" : "image"} size={30} color="rgba(255,255,255,0.9)" style={{ alignSelf: "center" }} />}
-    <View>
-      <Text numberOfLines={1} style={styles.cardName} maxFontSizeMultiplier={1.3}>{name}</Text>
-      <Text numberOfLines={1} style={styles.cardMeta} maxFontSizeMultiplier={1.3}>{kindLabel(latest)} · {ageLabel(latest.createdAt)}{row.glows.length > 1 ? " · " + row.glows.length : ""}</Text>
+  const bars = Math.min(row.glows.length, 6);
+  return <PressableScale accessibilityRole="button" accessibilityLabel={t("moments.glowBy", { name }) + ", " + kindLabel(latest) + ", " + ageLabel(latest.createdAt)} pressedScale={0.97} haptic onPress={onPress}
+    style={[styles.cardShadow, { width, height, shadowColor: palette[0] ?? "#A855F7" }]}>
+    <View style={[styles.card, { width, height }, row.allSeen && { opacity: 0.8 }]}>
+      <Svg width={width} height={height} style={StyleSheet.absoluteFill}>
+        <Defs>
+          <LinearGradient id={id} x1="0" y1="0" x2="0.8" y2="1">
+            <Stop offset="0" stopColor={palette[0] ?? "#A855F7"} />
+            <Stop offset="0.55" stopColor={palette[1] ?? "#22D3EE"} />
+            <Stop offset="1" stopColor={palette[2] ?? "#FF2D95"} />
+          </LinearGradient>
+          <RadialGradient id={id + "g"} cx="50%" cy="50%" r="50%">
+            <Stop offset="0" stopColor="#FFFFFF" stopOpacity={0.32} />
+            <Stop offset="1" stopColor="#FFFFFF" stopOpacity={0} />
+          </RadialGradient>
+          <LinearGradient id={id + "s"} x1="0" y1="0" x2="0" y2="1">
+            <Stop offset="0" stopColor="#0A0819" stopOpacity={0} />
+            <Stop offset="1" stopColor="#0A0819" stopOpacity={0.62} />
+          </LinearGradient>
+        </Defs>
+        <Rect x={0} y={0} width={width} height={height} fill={"url(#" + id + ")"} />
+        <Circle cx={width * 0.78} cy={height * 0.22} r={width * 0.7} fill={"url(#" + id + "g)"} />
+        <Rect x={0} y={height * 0.55} width={width} height={height * 0.45} fill={"url(#" + id + "s)"} />
+      </Svg>
+      <View style={styles.cardBars}>
+        {Array.from({ length: bars }, (_, index) => <View key={index} style={[styles.cardBar, { opacity: row.allSeen ? 0.5 : 0.95 }]} />)}
+      </View>
+      <View style={styles.cardTop}>
+        <View style={[styles.cardFace, !row.allSeen && styles.cardFaceNew]}><Portrait name={name} avatarUrl={row.person.avatarUrl} tile={30} /></View>
+        {!row.allSeen ? <View style={styles.cardNew} /> : null}
+      </View>
+      <View style={styles.cardMiddle}>
+        {preview ? <Text numberOfLines={4} style={styles.cardText} maxFontSizeMultiplier={1.2}>{preview}</Text>
+          : <View style={styles.cardKind}><Ionicons name={latest.kind === "video" ? "play" : latest.kind === "sketch" ? "brush" : "image"} size={20} color="#FFFFFF" /></View>}
+      </View>
+      <View>
+        <Text numberOfLines={1} style={styles.cardName} maxFontSizeMultiplier={1.2}>{name}</Text>
+        <Text numberOfLines={1} style={styles.cardMeta} maxFontSizeMultiplier={1.2}>{kindLabel(latest)} · {ageLabel(latest.createdAt)}</Text>
+      </View>
     </View>
   </PressableScale>;
 }
+
+/** Story-card proportions for the Moments reel. */
+export function glowCardHeight(width: number) {
+  return Math.round(width * 1.6);
+}
+
+/** Card width: about two and a half cards across, so the next one peeks and invites a swipe. */
+export function glowCardWidth(available: number) {
+  return Math.round(Math.max(112, Math.min(150, (available - 2 * GRID_GAP) / 2.45)));
+}
+
+const GRID_GAP = 10;
 
 /**
  * Glows: your Glow first, then contacts with unseen ones leading.
@@ -172,7 +212,7 @@ export function GlowsRow({ cookie, profile, refreshKey, variant = "strip", grid 
   }
 
   const itemWidth = tile + 22;
-  const cardWidth = gridWidth ? Math.floor((gridWidth - 12) / 2) : 160;
+  const cardWidth = glowCardWidth(gridWidth ?? 340);
 
   return <View style={[styles.wrap, variant === "compact" && { marginBottom: 10 }]}>
     <View style={styles.titleRow}>
@@ -215,14 +255,15 @@ export function GlowsRow({ cookie, profile, refreshKey, variant = "strip", grid 
       })}
     </ScrollView>
     {grid ? <View style={styles.gridWrap}>
-      {!loaded ? <SkeletonGroup style={styles.grid}>{[0, 1, 2, 3].map((index) => <Skeleton key={index} width={cardWidth} height={190} radius={22} />)}</SkeletonGroup>
+      {!loaded ? <SkeletonGroup style={[styles.grid, styles.reel]}>{[0, 1, 2].map((index) => <Skeleton key={index} width={cardWidth} height={glowCardHeight(cardWidth)} radius={20} />)}</SkeletonGroup>
         : gridRows.length ? <>
           <Text accessibilityRole="header" style={[styles.gridTitle, { color: colors.ink }]}>{t("moments.freshGlows")}</Text>
-          <View style={styles.grid}>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.reelScroll} contentContainerStyle={[styles.grid, styles.reel]}
+            snapToInterval={cardWidth + GRID_GAP} snapToAlignment="start" decelerationRate="fast">
             {gridRows.map((row, index) => <Animated.View key={row.person.id} entering={reduce ? undefined : FadeIn.duration(280).delay(Math.min(index, 8) * 45)}>
               <GlowCard row={row} mine={row.person.id === profile.id} width={cardWidth} onPress={() => setViewing({ rows: gridRows, start: index })} />
             </Animated.View>)}
-          </View>
+          </ScrollView>
         </>
         : <View style={[styles.emptyCard, { borderColor: colors.line, backgroundColor: colors.paper }]}>
           <View style={styles.emptyGlow}><Ionicons name="sparkles" size={22} color="#A855F7" /></View>
@@ -260,13 +301,21 @@ const styles = StyleSheet.create({
   cancel: { fontSize: 11, color: "#EF4444", fontWeight: "700" },
   gridWrap: { paddingHorizontal: 4, marginTop: 12 },
   gridTitle: { fontSize: 15, fontWeight: "800", marginBottom: 10, marginHorizontal: 4, textAlign: "left" },
-  grid: { flexDirection: "row", flexWrap: "wrap", gap: 12 },
-  card: { height: 200, borderRadius: 22, overflow: "hidden", padding: 12, justifyContent: "space-between" },
-  cardShade: { position: "absolute", top: 0, left: 0, right: 0, bottom: 0, backgroundColor: "rgba(10,8,25,0.22)" },
+  grid: { flexDirection: "row", gap: GRID_GAP },
+  // The reel bleeds to the screen edges (the page has 20 px padding) and leaves room for shadows.
+  reelScroll: { marginHorizontal: -20 },
+  reel: { paddingHorizontal: 20, paddingTop: 2, paddingBottom: 14 },
+  cardShadow: { borderRadius: 20, backgroundColor: "#1B1530", shadowOpacity: 0.35, shadowRadius: 12, shadowOffset: { width: 0, height: 6 }, elevation: 6 },
+  card: { borderRadius: 20, overflow: "hidden", paddingHorizontal: 11, paddingTop: 9, paddingBottom: 11, justifyContent: "space-between" },
+  cardBars: { flexDirection: "row", gap: 3, marginBottom: 8 },
+  cardBar: { flex: 1, height: 2.5, borderRadius: 2, backgroundColor: "#FFFFFF" },
   cardTop: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
-  cardFace: { borderRadius: 12, overflow: "hidden" },
+  cardFace: { borderRadius: 12, overflow: "hidden", borderWidth: 1.5, borderColor: "rgba(255,255,255,0.55)" },
+  cardFaceNew: { borderColor: "#FFFFFF" },
+  cardMiddle: { flex: 1, justifyContent: "center", paddingVertical: 8 },
+  cardKind: { alignSelf: "center", width: 44, height: 44, borderRadius: 22, backgroundColor: "rgba(255,255,255,0.22)", borderWidth: 1, borderColor: "rgba(255,255,255,0.45)", alignItems: "center", justifyContent: "center" },
   cardNew: { width: 10, height: 10, borderRadius: 5, backgroundColor: "#FFFFFF", shadowColor: "#FFFFFF", shadowOpacity: 0.9, shadowRadius: 6, elevation: 3 },
-  cardText: { color: "#FFFFFF", fontSize: 15, fontWeight: "700", lineHeight: 20, textAlign: "left", textShadowColor: "rgba(0,0,0,0.25)", textShadowRadius: 6 },
+  cardText: { color: "#FFFFFF", fontSize: 14, fontWeight: "700", lineHeight: 19, textAlign: "left", textShadowColor: "rgba(0,0,0,0.3)", textShadowRadius: 6 },
   cardName: { color: "#FFFFFF", fontSize: 13, fontWeight: "800", textAlign: "left" },
   cardMeta: { color: "rgba(255,255,255,0.85)", fontSize: 11, marginTop: 2, textAlign: "left" },
   emptyCard: { borderWidth: 1, borderRadius: 22, padding: 22, alignItems: "center", gap: 8 },

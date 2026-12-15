@@ -12,7 +12,7 @@ import * as Sharing from "expo-sharing";
 import React, { useEffect, useLayoutEffect, useMemo, useState } from "react";
 import { StyleSheet, Text, View, useWindowDimensions } from "react-native";
 import { Gesture, GestureDetector, GestureHandlerRootView } from "react-native-gesture-handler";
-import Animated, { Easing, interpolate, useAnimatedStyle, useSharedValue, withTiming, Extrapolation } from "react-native-reanimated";
+import Animated, { Easing, interpolate, useAnimatedStyle, useSharedValue, withTiming, Extrapolation, type SharedValue } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { scheduleOnRN } from "react-native-worklets";
 import { API_URL, authHeaders } from "./api";
@@ -44,6 +44,27 @@ export function JourneyPhotoViewer({ open, journeyId, photos, startIndex, people
       <Gallery key={startIndex + ":" + photos.length} journeyId={journeyId} photos={photos} startIndex={startIndex} people={people} cookie={cookie} onClose={onClose} />
     </GestureHandlerRootView>
   </Animated.View>;
+}
+
+/**
+ * One page of the pager: a plain (never animated) full-height slot placed one screen width per
+ * step, which clips its own photo, and inside it the zoomable photo. Only the active page reads
+ * the zoom values; the others stay at identity. The old pager put the zoom transform on whichever
+ * Animated.View was current and re-keyed views as you swiped, so a page could keep a stale
+ * transform and nothing clipped a zoomed photo, which made neighbours show through and pile up.
+ */
+function PhotoPage({ uri, headers, label, left, width, active, tx, ty, scale }: {
+  uri: string; headers: Record<string, string>; label: string; left: number; width: number; active: boolean;
+  tx: SharedValue<number>; ty: SharedValue<number>; scale: SharedValue<number>;
+}) {
+  const zoom = useAnimatedStyle(() => (active
+    ? { transform: [{ translateX: tx.value }, { translateY: ty.value }, { scale: scale.value }] }
+    : { transform: [{ translateX: 0 }, { translateY: 0 }, { scale: 1 }] }), [active]);
+  return <View style={[styles.page, { width, transform: [{ translateX: left }] }]} collapsable={false}>
+    <Animated.View style={[StyleSheet.absoluteFill, zoom]}>
+      <Image source={{ uri, headers }} recyclingKey={uri} style={StyleSheet.absoluteFill} contentFit="contain" transition={0} accessibilityLabel={label} />
+    </Animated.View>
+  </View>;
 }
 
 function Gallery({ journeyId, photos, startIndex, people, cookie, onClose }: { journeyId: string; photos: ViewerPhoto[]; startIndex: number; people: Record<string, JourneyPerson>; cookie: string; onClose: () => void }) {
@@ -148,7 +169,6 @@ function Gallery({ journeyId, photos, startIndex, people, cookie, onClose }: { j
 
   const backdrop = useAnimatedStyle(() => ({ opacity: interpolate(dismissY.value, [0, 300], [1, 0.25], Extrapolation.CLAMP) }));
   const stage = useAnimatedStyle(() => ({ transform: [{ translateY: dismissY.value }, { scale: interpolate(dismissY.value, [0, 400], [1, 0.86], Extrapolation.CLAMP) }] }));
-  const zoomed = useAnimatedStyle(() => ({ transform: [{ translateX: tx.value }, { translateY: ty.value }, { scale: scale.value }] }));
   const pager = useAnimatedStyle(() => ({ transform: [{ translateX: pageX.value }] }));
   const chromeStyle = useAnimatedStyle(() => ({ opacity: chromeShown.value * interpolate(dismissY.value, [0, 120], [1, 0], Extrapolation.CLAMP) }));
 
@@ -190,9 +210,8 @@ function Gallery({ journeyId, photos, startIndex, people, cookie, onClose }: { j
           {[-1, 0, 1].map((offset) => {
             const photo = photos[index + offset];
             if (!photo) return null;
-            return <Animated.View key={photo.photoId + ":" + (index + offset)} style={[StyleSheet.absoluteFill, { transform: [{ translateX: offset * width * dir }] }, offset === 0 ? zoomed : null]}>
-              <Image source={{ uri: uriFor(photo), headers }} style={StyleSheet.absoluteFill} contentFit="contain" transition={200} accessibilityLabel={photo.stop.place} />
-            </Animated.View>;
+            return <PhotoPage key={photo.photoId + ":" + (index + offset)} uri={uriFor(photo)} headers={headers} label={photo.stop.place}
+              left={offset * width * dir} width={width} active={offset === 0} tx={tx} ty={ty} scale={scale} />;
           })}
         </Animated.View>
       </Animated.View>
@@ -222,6 +241,7 @@ function Gallery({ journeyId, photos, startIndex, people, cookie, onClose }: { j
 }
 
 const styles = StyleSheet.create({
+  page: { position: "absolute", top: 0, bottom: 0, left: 0, overflow: "hidden" },
   top: { position: "absolute", top: 0, start: 0, end: 0, flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 8, backgroundColor: "rgba(0,0,0,0.25)" },
   icon: { width: 46, height: 46, alignItems: "center", justifyContent: "center" },
   counter: { color: "#fff", fontWeight: "700", fontSize: 14 },

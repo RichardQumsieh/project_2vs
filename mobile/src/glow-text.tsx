@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { Platform, StyleSheet, Text, View, type StyleProp, type TextStyle } from "react-native";
 import Animated, { Easing, cancelAnimation, useAnimatedStyle, useSharedValue, withDelay, withRepeat, withTiming, type SharedValue } from "react-native-reanimated";
-import { richSegments } from "./glow-layout";
+import { layerBand, richSegments } from "./glow-layout";
 import { GLOW_FONT_PRESETS, captionChars, type GlowCaptionAnimation, type GlowFont, type GlowSticker, type GlowTransform } from "./glows-model";
 import { isRTL } from "./i18n";
 
@@ -157,7 +157,7 @@ export function GlowAnimatedText({ text, animation, color, font, size, align = "
  * the text (up to maxWidth) and centred on the point, identically in the composer and viewer.
  */
 export function GlowLayer({ transform, canvas, children, pointerEvents = "none" }: { transform: GlowTransform; canvas: { width: number; height: number }; children: React.ReactNode; pointerEvents?: "none" | "box-none" | "auto" }) {
-  return <View pointerEvents={pointerEvents === "auto" ? "box-none" : pointerEvents} style={[styles.layerRow, { width: canvas.width, top: transform.y * canvas.height, transform: [{ translateX: (transform.x - 0.5) * canvas.width }] }]}>
+  return <View pointerEvents={pointerEvents === "auto" ? "box-none" : pointerEvents} style={[styles.layerRow, { width: canvas.width, ...layerBand(transform.y, canvas), transform: [{ translateX: (transform.x - 0.5) * canvas.width }] }]}>
     <View pointerEvents={pointerEvents} style={{ transform: [{ scale: transform.scale }, { rotate: transform.rotate + "deg" }] }}>{children}</View>
   </View>;
 }
@@ -173,8 +173,8 @@ export function GlowStickerLayer({ stickers, size }: { stickers: GlowSticker[]; 
 
 const styles = StyleSheet.create({
   animatedWrap: { alignItems: "center" },
-  layerRow: { position: "absolute", left: 0, height: 0, alignItems: "center", justifyContent: "center", overflow: "visible" },
-  captionPill: { paddingHorizontal: 14, paddingVertical: 8, borderRadius: 16, backgroundColor: "rgba(8,6,20,0.32)", overflow: "hidden" },
+  layerRow: { position: "absolute", left: 0, alignItems: "center", justifyContent: "center", overflow: "visible" },
+  captionPill: { paddingHorizontal: 14, paddingVertical: 8, borderRadius: 16, backgroundColor: "rgba(8,6,20,0.32)" },
   pulseHalo: { position: "absolute", top: -4, bottom: -4, left: -4, right: -4, borderRadius: 20, borderWidth: 1.5, shadowOpacity: 0.9, shadowRadius: 16, shadowOffset: { width: 0, height: 0 } },
   waveRow: { flexDirection: "row", flexWrap: "wrap", justifyContent: "center" },
   marquee: { width: "100%", overflow: "hidden", height: 30, justifyContent: "center" },

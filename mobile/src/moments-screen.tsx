@@ -1,7 +1,7 @@
 import { Ionicons } from "@expo/vector-icons";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { RefreshControl, ScrollView, StyleSheet, Text, View, useWindowDimensions } from "react-native";
-import Svg, { Defs, Line, LinearGradient, Rect, Stop } from "react-native-svg";
+import Svg, { Circle, Defs, LinearGradient, RadialGradient, Rect, Stop } from "react-native-svg";
 import type { SessionUser } from "./api";
 import { GlowsRow, requestGlowComposer } from "./glows-row";
 import { dirIcon, t } from "./i18n";
@@ -17,22 +17,43 @@ import { EmptyState, Heading, Skeleton, SkeletonGroup } from "./ui";
 
 const PAD = 20;
 
-/** A neon card that invites a Glow: a sunset gradient with a soft perspective grid (the Vice City look). */
+/**
+ * A card that invites a Glow: a deep sunset gradient with a warm sun glow on the far side and a
+ * cool cyan haze behind the button. Only gradients (no strokes), drawn at the card's real pixel
+ * size without a stretched viewBox, so there are no hairlines or squashed glows on any phone.
+ */
 function GlowHero() {
   // The art is drawn at the card's measured size. A percentage-sized Svg resolved narrower than
   // the card on Android, so the gradient stopped short of the right edge with square corners.
   const [box, setBox] = useState({ width: 0, height: 0 });
   return <PressableScale accessibilityRole="button" accessibilityLabel={t("moments.glowYourDay")} accessibilityHint={t("moments.glowYourDayCopy")} haptic pressedScale={0.98} onPress={requestGlowComposer} style={styles.hero}
     onLayout={(event) => { const { width, height } = event.nativeEvent.layout; if (Math.abs(width - box.width) > 0.5 || Math.abs(height - box.height) > 0.5) setBox({ width, height }); }}>
-    {box.width ? <Svg width={box.width} height={box.height} style={StyleSheet.absoluteFill} preserveAspectRatio="none" viewBox="0 0 320 120">
-      <Defs><LinearGradient id="momentsHero" x1="0" y1="0" x2="1" y2="1">
-        <Stop offset="0" stopColor="#2A0B4F" />
-        <Stop offset="0.5" stopColor="#B4206F" />
-        <Stop offset="1" stopColor="#FF8A3D" />
-      </LinearGradient></Defs>
-      <Rect x={0} y={0} width={320} height={120} fill="url(#momentsHero)" />
-      {[0, 1, 2, 3, 4].map((i) => <Line key={"h" + i} x1={0} x2={320} y1={78 + i * i * 2.4} y2={78 + i * i * 2.4} stroke="#22D3EE" strokeOpacity={0.28} strokeWidth={1} />)}
-      {[-3, -2, -1, 0, 1, 2, 3].map((i) => <Line key={"v" + i} x1={160 + i * 22} y1={76} x2={160 + i * 90} y2={120} stroke="#22D3EE" strokeOpacity={0.24} strokeWidth={1} />)}
+    {box.width ? <Svg width={box.width} height={box.height} style={StyleSheet.absoluteFill}>
+      <Defs>
+        <LinearGradient id="momentsHero" x1="0" y1="0" x2="1" y2="0.6">
+          <Stop offset="0" stopColor="#24104F" />
+          <Stop offset="0.45" stopColor="#8E1F78" />
+          <Stop offset="0.8" stopColor="#E0436F" />
+          <Stop offset="1" stopColor="#FF9A4D" />
+        </LinearGradient>
+        <RadialGradient id="momentsSun" cx="50%" cy="50%" r="50%">
+          <Stop offset="0" stopColor="#FFE29A" stopOpacity={0.9} />
+          <Stop offset="0.35" stopColor="#FFB067" stopOpacity={0.55} />
+          <Stop offset="1" stopColor="#FF6F91" stopOpacity={0} />
+        </RadialGradient>
+        <RadialGradient id="momentsHaze" cx="50%" cy="50%" r="50%">
+          <Stop offset="0" stopColor="#67E8F9" stopOpacity={0.35} />
+          <Stop offset="1" stopColor="#67E8F9" stopOpacity={0} />
+        </RadialGradient>
+        <LinearGradient id="momentsShade" x1="0" y1="0" x2="0" y2="1">
+          <Stop offset="0" stopColor="#000000" stopOpacity={0} />
+          <Stop offset="1" stopColor="#0B0620" stopOpacity={0.28} />
+        </LinearGradient>
+      </Defs>
+      <Rect x={0} y={0} width={box.width} height={box.height} fill="url(#momentsHero)" />
+      <Circle cx={box.width * 0.9} cy={box.height * 0.25} r={box.height * 0.95} fill="url(#momentsSun)" />
+      <Circle cx={box.width * 0.1} cy={box.height * 0.85} r={box.height * 0.9} fill="url(#momentsHaze)" />
+      <Rect x={0} y={0} width={box.width} height={box.height} fill="url(#momentsShade)" />
     </Svg> : null}
     <View style={styles.heroIcon}><Ionicons name="add" size={22} color="#FFFFFF" /></View>
     <View style={{ flex: 1 }}>
