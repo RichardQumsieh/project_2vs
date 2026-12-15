@@ -95,6 +95,7 @@ import { headerActions, menuItems, type MenuItem } from "./src/chat-header-model
 import { AgentPersonaScreen, NegotiationsScreen } from "./src/agent-screens";
 import { KnowledgeScreen } from "./src/knowledge-screen";
 import { DailyBriefCard } from "./src/daily-brief-card";
+import { GlowsRow } from "./src/glows-row";
 import { SUBPAGE_TITLES, isSubpage as isSubpageOf, isTab, pageForNavTarget, subpageParent as parentOf, type Page, type Tab } from "./src/app-pages";
 import { PUSH_MS, EASE_OUT_CURVE, type PushDirection } from "./src/page-transition";
 import { directionCode, pageEntering, pageExiting } from "./src/page-transition-anim";
@@ -674,6 +675,7 @@ function Inbox({ cookie, profile, onOpen, onQuest, onQuests }: { cookie: string;
   }, [rows]);
   return <View style={[styles.fill, { backgroundColor: colors.bg }]}>
     <ScrollPage refreshing={refreshing} onRefresh={() => { setRefreshing(true); setBriefRefresh((value) => value + 1); void load(); }} contentStyle={styles.inboxPage}>
+      <GlowsRow cookie={cookie} profile={profile} refreshKey={briefRefresh} />
       <DailyBriefCard cookie={cookie} refreshKey={briefRefresh} />
       <QuestCard onGo={onQuest} onOpenAll={onQuests} />
       <JourneysEntryCard />

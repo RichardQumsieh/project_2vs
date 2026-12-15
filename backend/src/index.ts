@@ -60,6 +60,7 @@ import { appReleaseRoutes } from "./routes/app-release.js";
 import { sophiaInterviewRoutes } from "./routes/sophia-interview.js";
 import { notificationRoutes } from "./routes/notifications.js";
 import { accountMailRoutes } from "./routes/account-mail.js";
+import { glowRoutes, startGlowCleanup } from "./routes/glows.js";
 import { startEngagementScheduler } from "./engagement-runtime.js";
 
 const app = Fastify({
@@ -261,6 +262,8 @@ await app.register(dealRoomRoutes);
 await app.register(groupPlanRoutes);
 await app.register(notificationRoutes);
 await app.register(accountMailRoutes);
+await app.register(glowRoutes);
+startGlowCleanup((fields) => app.log.info(fields, "glow cleanup"));
 startDailyBriefScheduler((fields) => {
   app.log.info(fields, "daily brief scheduler");
 });
