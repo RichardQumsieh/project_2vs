@@ -5,7 +5,10 @@
 import { glowsEn } from "./i18n-glows";
 import { momentsEn } from "./i18n-moments";
 
+import { chatExtrasEn } from "./i18n-chat-extras";
+
 export const en = {
+  ...chatExtrasEn,
   ...glowsEn,
   ...momentsEn,
   // Journeys

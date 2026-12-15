@@ -11,6 +11,8 @@ import type { Conversation } from "./api";
 import { t } from "./i18n";
 import { clusterSpacing, type MessageCluster } from "./thread-rows";
 import { NativeMessageBody } from "./message-body";
+import { isPollPlaintext, type PollTally, type ReactionSummary } from "../../frontend/lib/chat-extras";
+import { PollCard, ReactionChips, TranslationBlock, type TranslationState } from "./chat-extras-ui";
 import { bubbleContentWidth, estimatedRowWidth } from "./bubble-fit";
 import { useBubbleStyle } from "./theme-provider";
 import { swipeIntent } from "./message-actions";
@@ -41,6 +43,14 @@ type Props = {
   onDelete: (message: LocalMessage) => void;
   readLabel?: string | null;
   onRetry?: () => void;
+  reactions?: ReactionSummary[];
+  edited?: boolean;
+  poll?: PollTally;
+  translation?: TranslationState;
+  onReact?: (message: LocalMessage, emoji: string) => void;
+  onVote?: (message: LocalMessage, choices: number[]) => void;
+  onToggleTranslation?: (message: LocalMessage) => void;
+  onRetryTranslation?: (message: LocalMessage) => void;
 };
 
 function senderName(message: LocalMessage, conversation: Conversation) {
@@ -67,6 +77,14 @@ function SwipeableMessageRow({
   onDelete,
   readLabel,
   onRetry,
+  reactions,
+  edited,
+  poll,
+  translation,
+  onReact,
+  onVote,
+  onToggleTranslation,
+  onRetryTranslation,
 }: Props) {
   const colors = useColors();
   const bubble = useBubbleStyle(message.fromMe);
@@ -211,8 +229,12 @@ function SwipeableMessageRow({
               ]}
             >
               {showSender && group ? <Text style={[styles.sender, { color }]}>{name}</Text> : null}
-              <NativeMessageBody conversationId={conversation.id} plaintext={message.plaintext} fromMe={mine} onRetry={onRetry} color={bubble?.color} mediaWidth={mediaWidth} cardMaxWidth={cardMaxWidth} messageId={message.id} />
+              {isPollPlaintext(message.plaintext)
+                ? <PollCard plaintext={message.plaintext} tally={poll} fromMe={mine} ink={bubble?.color} onVote={(choices) => onVote?.(message, choices)} />
+                : <NativeMessageBody conversationId={conversation.id} plaintext={message.plaintext} fromMe={mine} onRetry={onRetry} color={bubble?.color} mediaWidth={mediaWidth} cardMaxWidth={cardMaxWidth} messageId={message.id} />}
+              {translation ? <TranslationBlock state={translation} ink={bubble?.color ?? (mine ? colors.mineInk : colors.ink)} onToggle={() => onToggleTranslation?.(message)} onRetry={() => onRetryTranslation?.(message)} /> : null}
               <View style={styles.meta}>
+                {edited ? <Text style={[styles.time, { color: bubble?.color ?? (mine ? colors.mineInk : colors.faint), fontStyle: "italic" }]}>{t("chatExtras.edited")}</Text> : null}
                 <Text style={[styles.time, { color: bubble?.color ?? (mine ? colors.mineInk : colors.faint) }]}>{pending ? "…" : time}</Text>
                 {mine && !pending && !group ? <Ionicons name="checkmark-done" size={13} color={bubble?.color ?? colors.mineInk} /> : null}
                 {mine && !pending && group ? <Ionicons name="checkmark" size={13} color={bubble?.color ?? colors.mineInk} accessibilityLabel={t("sent")} /> : null}
@@ -222,6 +244,7 @@ function SwipeableMessageRow({
           </Pressable>
         </Animated.View>
       </GestureDetector>
+      {reactions?.length ? <ReactionChips reactions={reactions} mine={mine} onToggle={(emoji) => onReact?.(message, emoji)} /> : null}
     </View>
   );
 }
