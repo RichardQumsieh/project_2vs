@@ -3,9 +3,12 @@
  *
  * The Plan tab was removed; the Daily brief it held now lives at the top of Inbox.
  * "Ask Sophia" and "Connected tools" were removed from You (Connected apps covers them).
+ *
+ * The bar is Inbox · Moments · Pulse · You. Moments is the home of Glows and Journeys; Pulse is the
+ * daily innovation magazine Sophia curates. You stays last, where people expect their own page.
  */
 
-export type Tab = "inbox" | "you";
+export type Tab = "inbox" | "moments" | "pulse" | "you";
 export type Page =
   | Tab
   | "chat"
@@ -22,7 +25,11 @@ export type Page =
   | "quests"
   | "usage";
 
-export const TABS: readonly Tab[] = ["inbox", "you"];
+export const TABS: readonly Tab[] = ["inbox", "moments", "pulse", "you"];
+
+export function tabIndex(tab: Tab): number {
+  return TABS.indexOf(tab);
+}
 
 export function isTab(page: string): page is Tab {
   return (TABS as readonly string[]).includes(page);
@@ -65,6 +72,8 @@ export const SUBPAGE_TITLES: Partial<Record<Page, string>> = {
 export function pageForNavTarget(to: string): Page | "avatar" {
   if (to === "avatar") return "avatar";
   if (to === "today" || to === "plan" || to === "inbox") return "inbox";
+  if (to === "moments" || to === "glows" || to === "journeys") return "moments";
+  if (to === "pulse" || to === "magazine") return "pulse";
   if (to === "you" || to === "themes" || to === "notifications" || to === "agent" || to === "negotiations") return to;
   // "library" and anything unknown opened the Living canvas before; keep that.
   return "living";

@@ -1,9 +1,11 @@
 import { Ionicons } from "@expo/vector-icons";
 import { BlurView } from "expo-blur";
 import React, { useEffect, useRef } from "react";
-import { ActivityIndicator, Animated, Pressable, StyleSheet, Text, TextInput, View, type TextInputProps, type ViewStyle } from "react-native";
+import { ActivityIndicator, Animated, Pressable, StyleSheet, Text, TextInput, View, type DimensionValue, type TextInputProps, type ViewStyle } from "react-native";
 import { useColors } from "./theme";
-import { PressableScale } from "./motion";
+import Svg, { Circle, Defs, RadialGradient, Stop } from "react-native-svg";
+import { PressableScale, useReduceMotion } from "./motion";
+import { t } from "./i18n";
 
 function useFloatingChrome() {
   const colors = useColors();
@@ -91,14 +93,58 @@ export function Notice({ text, tone = "error" }: { text: string; tone?: "error" 
   </View>;
 }
 
-export function LoadingLine({ label = "Loading your space" }: { label?: string }) {
-  return <View style={styles.loading}><ActivityIndicator size="small" color={C.purple} /><Text style={styles.loadingText}>{label}</Text></View>;
+/**
+ * A soft placeholder block that breathes while content loads (instead of a spinner). It holds still
+ * when the OS asks to reduce motion. Screen readers hear one "Loading" for the group, not every block.
+ */
+export function Skeleton({ width = "100%", height = 12, radius = 8, style }: { width?: DimensionValue; height?: number; radius?: number; style?: ViewStyle }) {
+  const colors = useColors();
+  const reduce = useReduceMotion();
+  const pulse = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    if (reduce) { pulse.setValue(0.5); return; }
+    const loop = Animated.loop(Animated.sequence([
+      Animated.timing(pulse, { toValue: 1, duration: 750, useNativeDriver: true }),
+      Animated.timing(pulse, { toValue: 0, duration: 750, useNativeDriver: true }),
+    ]));
+    loop.start();
+    return () => loop.stop();
+  }, [pulse, reduce]);
+  const opacity = pulse.interpolate({ inputRange: [0, 1], outputRange: [0.55, 1] });
+  return <Animated.View importantForAccessibility="no" accessibilityElementsHidden style={[{ width, height, borderRadius: radius, backgroundColor: colors.lilac, opacity }, style]} />;
+}
+
+/** Wraps skeleton blocks so assistive tech announces a single "Loading". */
+export function SkeletonGroup({ children, style }: { children: React.ReactNode; style?: ViewStyle }) {
+  return <View accessible accessibilityRole="progressbar" accessibilityLabel={t("ui.loading")} accessibilityState={{ busy: true }} style={style}>{children}</View>;
+}
+
+export function LoadingLine({ label = t("ui.loading") }: { label?: string }) {
+  return <SkeletonGroup style={styles.loadingSkeleton}>
+    <Skeleton width="62%" height={14} />
+    <Skeleton width="88%" height={10} />
+    <Skeleton width="40%" height={10} />
+    <Text style={styles.loadingText} maxFontSizeMultiplier={1.6}>{label}</Text>
+  </SkeletonGroup>;
 }
 
 export function EmptyState({ icon, title, detail, action }: { icon: keyof typeof Ionicons.glyphMap; title: string; detail: string; action?: React.ReactNode }) {
   const { colors, floating } = useFloatingChrome();
   return <View style={styles.empty}>
-    <View style={styles.emptyIcon}><Ionicons name={icon} size={22} color={floating ? colors.purple : C.purple} /></View>
+    <View style={styles.emptyArt} importantForAccessibility="no" accessibilityElementsHidden>
+      <Svg width={96} height={96} style={StyleSheet.absoluteFill}>
+        <Defs><RadialGradient id="emptyHalo" cx="50%" cy="50%" r="50%">
+          <Stop offset="0" stopColor={colors.purple} stopOpacity={0.22} />
+          <Stop offset="0.6" stopColor={colors.purple} stopOpacity={0.07} />
+          <Stop offset="1" stopColor={colors.purple} stopOpacity={0} />
+        </RadialGradient></Defs>
+        <Circle cx={48} cy={48} r={48} fill="url(#emptyHalo)" />
+        <Circle cx={20} cy={26} r={3} fill={colors.purple} opacity={0.35} />
+        <Circle cx={78} cy={20} r={2} fill={colors.purple} opacity={0.3} />
+        <Circle cx={82} cy={70} r={3.5} fill={colors.purple} opacity={0.22} />
+      </Svg>
+      <View style={[styles.emptyIcon, { marginBottom: 0 }]}><Ionicons name={icon} size={22} color={floating ? colors.purple : C.purple} /></View>
+    </View>
     <Text style={[styles.emptyTitle, floating && { color: colors.ink }]}>{title}</Text>
     <Text style={[styles.emptyDetail, floating && { color: colors.muted }]}>{detail}</Text>{action}
   </View>;
@@ -112,6 +158,8 @@ export function Avatar({ title, size = 50, group = false }: { title: string; siz
 }
 
 const styles = StyleSheet.create({
+  loadingSkeleton: { gap: 9, paddingVertical: 14 },
+  emptyArt: { width: 96, height: 96, alignItems: "center", justifyContent: "center", marginBottom: -6 },
   eyebrow: { fontSize: 10, lineHeight: 14, letterSpacing: 1.2, fontWeight: "700" },
   heading: { flexDirection: "row", alignItems: "center", gap: 16, marginBottom: 22 },
   title: { color: C.ink, fontFamily: "Georgia", fontSize: 29, lineHeight: 35, letterSpacing: -0.6 },

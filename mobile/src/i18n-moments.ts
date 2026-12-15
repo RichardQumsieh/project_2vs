@@ -1,0 +1,51 @@
+/**
+ * Copy for the tab bar, Moments (Glows and Journeys together), the Pulse tab and shared UI bits
+ * (skeletons, empty states). English and Modern Standard Arabic, keys match one to one.
+ */
+export const momentsEn = {
+  "tabs.moments": "Moments",
+  "tabs.pulse": "Pulse",
+  "tabs.a11yUnread": "{label}, {count} unread",
+  "tabs.a11yNew": "{label}, new",
+  "tabs.a11yHint": "Tap again to go back to the top",
+  "moments.subtitle": "Glows and journeys from your people",
+  "moments.glowYourDay": "Glow your day",
+  "moments.glowYourDayCopy": "Text, a photo, a sketch or a video up to 60 seconds. It fades after 24 hours.",
+  "moments.freshGlows": "Fresh Glows",
+  "moments.seenGlows": "Seen",
+  "moments.noGlowsTitle": "No Glows yet",
+  "moments.noGlowsCopy": "When your people share a Glow, it lights up here. Be the first today.",
+  "moments.journeysCopy": "Trips and days out as a living timeline",
+  "moments.planWithSophia": "Plan a journey with Sophia",
+  "moments.planWithSophiaCopy": "Say where you're heading and she sketches the route stop by stop.",
+  "moments.seeAll": "See all",
+  "moments.openMoments": "Open Moments",
+  "moments.loadFailed": "Couldn't load Moments. Pull down to try again.",
+  "moments.textLabel": "Text",
+  "moments.glowBy": "Glow from {name}",
+  "ui.loading": "Loading",
+};
+
+export const momentsAr: Record<keyof typeof momentsEn, string> = {
+  "tabs.moments": "لحظات",
+  "tabs.pulse": "نبض",
+  "tabs.a11yUnread": "{label}، {count} غير مقروءة",
+  "tabs.a11yNew": "{label}، جديد",
+  "tabs.a11yHint": "اضغط مرة أخرى للعودة إلى الأعلى",
+  "moments.subtitle": "ومضات ورحلات من أشخاصك",
+  "moments.glowYourDay": "أضئ يومك بومضة",
+  "moments.glowYourDayCopy": "نص أو صورة أو رسم أو فيديو حتى 60 ثانية. تختفي بعد 24 ساعة.",
+  "moments.freshGlows": "ومضات جديدة",
+  "moments.seenGlows": "تمت مشاهدتها",
+  "moments.noGlowsTitle": "لا توجد ومضات بعد",
+  "moments.noGlowsCopy": "عندما يشارك أشخاصك ومضة، ستضيء هنا. كن أول من يشارك اليوم.",
+  "moments.journeysCopy": "رحلات ونزهات على خط زمني حيّ",
+  "moments.planWithSophia": "خطّط لرحلة مع صوفيا",
+  "moments.planWithSophiaCopy": "أخبرها إلى أين تتجه وسترسم المسار محطةً بعد محطة.",
+  "moments.seeAll": "عرض الكل",
+  "moments.openMoments": "افتح اللحظات",
+  "moments.loadFailed": "تعذّر تحميل اللحظات. اسحب للأسفل لإعادة المحاولة.",
+  "moments.textLabel": "نص",
+  "moments.glowBy": "ومضة من {name}",
+  "ui.loading": "جارٍ التحميل",
+};

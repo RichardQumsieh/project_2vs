@@ -124,8 +124,13 @@ export const GLOW_BACKGROUNDS: Record<GlowBackgroundId, GlowBackgroundTemplate> 
   citrus: { id: "citrus", colors: ["#FF9A00", "#FFC300", "#C6FF00", "#00E5A8"], bubbles: ["#FFFFFF", "#FFF176", "#69F0AE", "#FFAB40"], scene: "none" },
 };
 
-export const MAX_GLOW_VIDEO_SECONDS = 50 * 60;
-export const MAX_GLOW_VIDEO_BYTES = 1_600_000_000;
+/**
+ * Glow videos are short clips: 60 seconds, the length people actually watch in a daily status
+ * (the camera stops there, iOS offers a trimmer, longer picks are refused with a clear message).
+ */
+export const MAX_GLOW_VIDEO_SECONDS = 60;
+/** After 720p compression a minute is about 19 MB; 60 MB leaves room for phones that skip compression. */
+export const MAX_GLOW_VIDEO_BYTES = 60_000_000;
 export const MAX_GLOW_PHOTO_BYTES = 15_000_000;
 export const GLOW_PHOTO_MS = 6000;
 export const GLOW_LIFETIME_MS = 24 * 60 * 60 * 1000;

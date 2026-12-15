@@ -22,7 +22,7 @@ export function localFileSize(uri: string) {
 
 /**
  * Sends one part from disk: read just that byte range, stage it as a temp file and PUT it
- * straight to the signed bucket URL. Only one 16 MiB slice is ever in memory, so a 50 minute
+ * straight to the signed bucket URL. Only one 16 MiB slice is ever in memory, so a
  * video uploads without loading the whole file.
  */
 async function sendPart(sourceUri: string, part: GlowPart, url: string): Promise<string> {

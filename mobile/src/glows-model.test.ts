@@ -97,7 +97,12 @@ describe("glows model", () => {
 
   it("checks video limits and picker units", () => {
     expect(videoProblem(MAX_GLOW_VIDEO_SECONDS, 1000)).toBeNull();
+    expect(MAX_GLOW_VIDEO_SECONDS).toBe(60);
+    expect(videoProblem(60.5, 1000)).toBeNull();
     expect(videoProblem(MAX_GLOW_VIDEO_SECONDS + 60, 1000)).toBe("videoTooLong");
+    expect(videoProblem(50 * 60, 1000)).toBe("videoTooLong");
+    expect(videoProblem(45, 19_000_000)).toBeNull();
+    expect(videoProblem(45, 70_000_000)).toBe("videoTooLarge");
     expect(videoProblem(10, 2_000_000_000)).toBe("videoTooLarge");
     expect(videoProblem(0, 10)).toBe("videoUnknownLength");
     expect(pickerSeconds(90_000)).toBe(90);

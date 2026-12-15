@@ -1,7 +1,7 @@
 import { Video } from "react-native-compressor";
 import { localFileSize } from "./glows-upload";
 
-/** Target for Glow videos: 720p H.264 at ~2.5 Mbps, about 19 MB a minute, so 50 minutes is under 1 GB. */
+/** Target for Glow videos: 720p H.264 at ~2.5 Mbps, about 19 MB for a full 60 second Glow. */
 export const GLOW_VIDEO_MAX_EDGE = 1280;
 export const GLOW_VIDEO_BITRATE = 2_500_000;
 
