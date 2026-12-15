@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { isSingleEmoji, maxEmojiLength } from "./emoji-grapheme.js";
 
 /**
  * Glows: a daily status that lasts 24 hours. Pure rules shared by the routes and tests:
@@ -177,5 +178,6 @@ export const glowCompleteSchema = z.object({
   parts: z.array(z.object({ partNumber: z.number().int().min(1).max(MAX_GLOW_PARTS), etag: z.string().min(1).max(200) })).min(1).max(MAX_GLOW_PARTS),
 });
 export const glowInlineSchema = z.object({ base64: z.string().min(4).max(Math.ceil(MAX_GLOW_INLINE_BYTES / 3) * 4 + 8) });
-export const glowReactionSchema = z.object({ emoji: z.enum(GLOW_REACTIONS).nullable() });
+/** Any single emoji (flags, keycaps, skin tones and ZWJ families included); null removes the reaction. GLOW_REACTIONS is the quick row. */
+export const glowReactionSchema = z.object({ emoji: z.string().max(maxEmojiLength).refine(isSingleEmoji, "Not a single emoji").nullable() });
 export const glowCloseFriendsSchema = z.object({ userIds: z.array(uuid).max(MAX_CLOSE_FRIENDS) });

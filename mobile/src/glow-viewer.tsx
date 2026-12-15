@@ -6,6 +6,7 @@ import { Gesture, GestureDetector, GestureHandlerRootView } from "react-native-g
 import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 import Animated, { Easing, FadeIn, FadeOut, cancelAnimation, runOnJS, useAnimatedStyle, useSharedValue, withTiming, type SharedValue } from "react-native-reanimated";
 import { GlowCanvas } from "./glow-canvas";
+import { EmojiPickerSheet } from "./emoji-picker";
 import { glowsApi } from "./glows-api";
 import { GLOW_REACTIONS, firstUnseen, glowAge, glowDurationMs, hoursLeft, type GlowItem, type GlowPersonRow } from "./glows-model";
 import { notifyGlowsChanged, sendGlowReply } from "./glows-store";
@@ -82,6 +83,7 @@ export function GlowViewer({ rows: initialRows, startPerson, cookie, myUserId, o
   const [reply, setReply] = useState("");
   const [toast, setToast] = useState("");
   const [burst, setBurst] = useState<{ emoji: string; key: number } | null>(null);
+  const [pickerOpen, setPickerOpen] = useState(false);
   const progress = useSharedValue(0);
   const pageX = useSharedValue(-startPerson * width * dir);
   const dragY = useSharedValue(0);
@@ -286,7 +288,10 @@ export function GlowViewer({ rows: initialRows, startPerson, cookie, myUserId, o
               <Ionicons name="eye-outline" size={18} color="#FFFFFF" />
               <Text style={styles.seenText}>{t("glows.seenBy", { count: glow.viewCount ?? 0 })}</Text>
             </Pressable> : <>
-              <View style={styles.reactions}>{GLOW_REACTIONS.map((emoji) => <Pressable key={emoji} accessibilityRole="button" accessibilityLabel={t("glows.react") + " " + emoji} onPress={() => void react(emoji)} style={[styles.reaction, glow.myReaction === emoji && styles.reactionOn]}><Text style={styles.reactionText}>{emoji}</Text></Pressable>)}</View>
+              <View style={styles.reactions}>{GLOW_REACTIONS.map((emoji) => <Pressable key={emoji} accessibilityRole="button" accessibilityLabel={t("glows.react") + " " + emoji} onPress={() => void react(emoji)} style={[styles.reaction, { width: 34 }, glow.myReaction === emoji && styles.reactionOn]}><Text style={styles.reactionText}>{emoji}</Text></Pressable>)}
+                {/* Any emoji: "+" opens the full picker; a custom reaction shows in its place. */}
+                {(() => { const custom = glow.myReaction && !(GLOW_REACTIONS as readonly string[]).includes(glow.myReaction) ? glow.myReaction : null; return <Pressable accessibilityRole="button" accessibilityLabel={custom ? t("glows.react") + " " + custom : t("emoji.moreReactions")} onPress={() => { setPickerOpen(true); setTyping(true); }} style={[styles.reaction, { width: 34 }, custom ? styles.reactionOn : null]}>{custom ? <Text style={styles.reactionText}>{custom}</Text> : <Ionicons name="add" size={24} color="#FFFFFF" />}</Pressable>; })()}</View>
+              <EmojiPickerSheet open={pickerOpen} title={t("emoji.moreReactions")} onClose={() => { setPickerOpen(false); setTyping(false); }} onPick={(emoji) => void react(emoji)} />
               <View style={styles.replyRow}>
                 <TextInput value={reply} onChangeText={setReply} onFocus={() => setTyping(true)} onBlur={() => setTyping(false)} placeholder={t("glows.reply", { name })} placeholderTextColor="rgba(255,255,255,0.6)" style={styles.replyInput} maxLength={1000} onSubmitEditing={() => void sendReply()} returnKeyType="send" />
                 {reply.trim() ? <Pressable accessibilityRole="button" accessibilityLabel={t("reply")} onPress={() => void sendReply()} style={styles.send}><Ionicons name="arrow-up" size={18} color="#0B0820" /></Pressable> : null}
