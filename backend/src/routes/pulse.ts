@@ -6,6 +6,8 @@ import { isSophiaModelConfigured, type ModelClientConfig } from "../model-provid
 import { callSophiaModel } from "../sophia-model.js";
 import type { PulseLanguage, PulseModel } from "../pulse-editor.js";
 import { PULSE_SOURCES, type FetchLike } from "../pulse-sources.js";
+import { decodeProxiedUrl, loadProxiedImage, verifyImageSignature } from "../pulse-image-fetch.js";
+import type { LookupLike, NetFetch } from "../pulse-image-net.js";
 import {
   DEFAULT_PULSE_LIMITS,
   discussStory,
@@ -64,6 +66,8 @@ function defaultModelConfig(): ModelClientConfig {
   };
 }
 
+type PulseRouteImageLookup = NonNullable<PulseDeps["imageLookup"]>;
+
 export type PulseRouteOptions = {
   repo?: PulseRepository;
   model?: PulseModel | null;
@@ -71,6 +75,10 @@ export type PulseRouteOptions = {
   limits?: PulseLimits;
   enabled?: boolean;
   now?: () => Date;
+  /** Network for the photo proxy (tests). */
+  imageNet?: { fetchImpl?: NetFetch; lookupImpl?: LookupLike };
+  imageSecret?: string;
+  imageLookup?: PulseRouteImageLookup | null;
   authenticate?: (request: Parameters<typeof requireUser>[0], reply: FastifyReply) => Promise<{ sub: string } | null>;
 };
 
@@ -106,6 +114,8 @@ export function startPulseScheduler(log: (fields: object) => void, options: Puls
         model: options.model !== undefined ? options.model : pulseModelFrom(defaultModelConfig()),
         fetchImpl: options.fetchImpl,
         limits: options.limits ?? pulseLimitsFromEnv(),
+        imageSecret: options.imageSecret ?? env.JWT_SECRET,
+        imageLookup: options.imageLookup,
         log,
       };
       await ensureEdition(deps, new Date(), { retryFallback: true });
@@ -127,7 +137,7 @@ export async function pulseRoutes(app: FastifyInstance, options: PulseRouteOptio
 
   async function deps(log: (fields: Record<string, unknown>) => void): Promise<PulseDeps> {
     repo ??= await lazyRepo();
-    return { repo, model, fetchImpl: options.fetchImpl, limits, log };
+    return { repo, model, fetchImpl: options.fetchImpl, limits, imageSecret: options.imageSecret ?? env.JWT_SECRET, imageLookup: options.imageLookup, log };
   }
 
   async function gate(request: Parameters<typeof requireUser>[0], reply: FastifyReply) {
@@ -141,6 +151,30 @@ export async function pulseRoutes(app: FastifyInstance, options: PulseRouteOptio
   app.get("/pulse/sources", async (_request, reply) => {
     reply.header("Cache-Control", "public, max-age=3600");
     return { sources: PULSE_SOURCES.map((s) => ({ id: s.id, name: s.name, domain: s.domain, url: s.url })) };
+  });
+
+  /**
+   * Story photo proxy. Public like the photos themselves (image tags can't send the session),
+   * but only URLs Sophia signed into an edition are served, and only from public https hosts.
+   */
+  app.get("/pulse/image", { config: { rateLimit: { max: 240, timeWindow: "1 minute" } } }, async (request, reply) => {
+    if (!enabled) return reply.code(404).send({ error: "Pulse is turned off on this server.", code: "pulse_disabled" });
+    const query = request.query as { u?: string; s?: string };
+    const url = typeof query.u === "string" ? decodeProxiedUrl(query.u) : null;
+    if (!url || typeof query.s !== "string" || !verifyImageSignature(url, query.s, options.imageSecret ?? env.JWT_SECRET)) {
+      return reply.code(404).send({ error: "No such photo." });
+    }
+    const image = await loadProxiedImage(url, options.imageNet ?? {});
+    if (!image) {
+      reply.header("Cache-Control", "public, max-age=600");
+      return reply.code(404).send({ error: "This photo isn't available." });
+    }
+    reply.header("Content-Type", image.type);
+    reply.header("Cache-Control", "public, max-age=86400, immutable");
+    reply.header("X-Content-Type-Options", "nosniff");
+    reply.header("Content-Security-Policy", "default-src 'none'; sandbox");
+    reply.header("Cross-Origin-Resource-Policy", "cross-origin");
+    return reply.send(image.body);
   });
 
   app.get("/pulse/today", { config: { rateLimit: { max: 60, timeWindow: "1 minute" } } }, async (request, reply) => {

@@ -33,6 +33,7 @@ import {
   TRASH_OFFSET,
   TRASH_RADIUS,
 } from "./glow-layout";
+import { EmojiPickerSheet } from "./emoji-picker";
 import { paletteFromImage, paletteFromVideo, preparePhoto } from "./glow-palette";
 import { GlowAnimatedText, fontStyle } from "./glow-text";
 import { glowsApi } from "./glows-api";
@@ -41,7 +42,6 @@ import {
   GLOW_BACKGROUND_IDS,
   GLOW_CAPTION_ANIMATIONS,
   GLOW_FONTS,
-  GLOW_STICKERS,
   GLOW_TEXT_COLORS,
   MAX_GLOW_PHOTO_BYTES,
   MAX_GLOW_VIDEO_SECONDS,
@@ -60,7 +60,7 @@ import { useViewerChrome } from "./viewer-chrome";
 import { t, type CopyKey } from "./i18n";
 
 type Media = { uri: string; width: number; height: number; mime: string; durationSec?: number; size: number };
-type Panel = null | "stickers" | "background";
+type Panel = null | "background";
 type Sheet = null | "audience" | "close" | "custom" | "mention";
 type Size = { width: number; height: number };
 type EditTarget = "text" | "caption";
@@ -233,6 +233,7 @@ export function GlowComposer({ visible, cookie: _cookie, onClose }: { visible: b
   const [drawing, setDrawing] = useState(false);
   const [ink, setInk] = useState(INKS[1]!);
   const [brush, setBrush] = useState(BRUSHES[1]!);
+  const [emojiSheetOpen, setEmojiSheetOpen] = useState(false);
   const [audience, setAudience] = useState<GlowAudience>("contacts");
   const [customIds, setCustomIds] = useState<string[]>([]);
   const [closeIds, setCloseIds] = useState<string[]>([]);
@@ -577,14 +578,11 @@ export function GlowComposer({ visible, cookie: _cookie, onClose }: { visible: b
                 <Text style={styles.tileLabel} numberOfLines={1}>{t(("glows.bg." + id) as CopyKey)}</Text>
               </Pressable>)}
             </ScrollView> : null}
-            {panel === "stickers" ? <View style={styles.stickerGrid}>
-              {GLOW_STICKERS.map((emoji) => <Pressable key={emoji} accessibilityRole="button" accessibilityLabel={emoji} onPress={() => addSticker(emoji)} style={styles.stickerCell}><Text style={styles.stickerEmoji}>{emoji}</Text></Pressable>)}
-            </View> : null}
           </Animated.View> : null}
 
           {tools ? <View style={styles.toolRow}>
             <Tool icon="text" label={t("glows.addText")} onPress={() => startEditing(kind === "text" ? "text" : "caption")} />
-            <Tool icon="happy-outline" label={t("glows.emoji")} active={panel === "stickers"} onPress={() => setPanel(panel === "stickers" ? null : "stickers")} />
+            <Tool icon="happy-outline" label={t("glows.emoji")} active={emojiSheetOpen} onPress={() => { setPanel(null); setEmojiSheetOpen(true); }} />
             <Tool icon="brush-outline" label={t("glows.draw")} active={design.strokes.length > 0} onPress={() => { setPanel(null); setDrawing(true); }} />
             {kind === "text" ? <Tool icon="color-palette-outline" label={t("glows.background")} active={panel === "background"} onPress={() => setPanel(panel === "background" ? null : "background")} /> : null}
             <Pressable accessibilityRole="button" accessibilityLabel={t("glows.share")} disabled={!canShare} onPress={() => void share()} style={[styles.shareButton, !canShare && { opacity: 0.45 }]}>
@@ -611,6 +609,7 @@ export function GlowComposer({ visible, cookie: _cookie, onClose }: { visible: b
         }}
         onClose={() => setSheet(null)}
       />
+      <EmojiPickerSheet open={emojiSheetOpen} onClose={() => setEmojiSheetOpen(false)} onPick={(emoji) => { setEmojiSheetOpen(false); addSticker(emoji); }} />
     </GestureHandlerRootView>
   </Modal>;
 }
@@ -716,9 +715,6 @@ const styles = StyleSheet.create({
   colorDotOn: { borderColor: "#FFFFFF", transform: [{ scale: 1.15 }] },
   brush: { width: 38, height: 38, borderRadius: 19, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(255,255,255,0.08)" },
   brushOn: { backgroundColor: "rgba(255,255,255,0.24)" },
-  stickerGrid: { flexDirection: "row", flexWrap: "wrap", paddingHorizontal: 8, justifyContent: "center" },
-  stickerCell: { width: 48, height: 46, alignItems: "center", justifyContent: "center" },
-  stickerEmoji: { fontSize: 28 },
   mentionChip: { flexDirection: "row", alignItems: "center", gap: 8, paddingStart: 6, paddingEnd: 12, paddingVertical: 6, borderRadius: 999, backgroundColor: "rgba(255,255,255,0.12)", maxWidth: 200 },
   mentionDot: { width: 28, height: 28, borderRadius: 10, alignItems: "center", justifyContent: "center", backgroundColor: "#EDE9FE" },
   mentionInitial: { color: "#6D28D9", fontWeight: "800" },

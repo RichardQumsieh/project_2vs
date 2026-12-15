@@ -6,9 +6,11 @@ import { glowsEn } from "./i18n-glows";
 import { momentsEn } from "./i18n-moments";
 
 import { chatExtrasEn } from "./i18n-chat-extras";
+import { emojiEn } from "./i18n-emoji";
 
 export const en = {
   ...chatExtrasEn,
+  ...emojiEn,
   ...glowsEn,
   ...momentsEn,
   // Journeys
@@ -341,6 +343,9 @@ export const en = {
   "accountRecovery.verified": "Verified",
   "accountRecovery.notVerified": "Not verified",
   "accountRecovery.emailIsnTSet": "Email isn’t set up on this server yet, so codes can’t be sent.",
+  "accountRecovery.mailOff": "Email isn’t set up on this server yet. Use your recovery codes for now.",
+  "accountRecovery.mailMisconfigured": "Email on this server is set up incorrectly: the mail provider rejected Sophia’s sign-in. The server owner needs to check the SMTP settings.",
+  "accountRecovery.mailTemporary": "We couldn’t reach the mail server just now. Try again in a few minutes.",
   "accountRecovery.newEmail": "NEW EMAIL",
   "accountRecovery.sendCode": "Send code",
   "accountRecovery.6DigitCode": "6-DIGIT CODE",
@@ -1372,6 +1377,8 @@ export const en = {
   "pulse.sparkRemaining": "{count} sparks left today",
   "pulse.sparkThinking": "Sophia is turning this story into an idea for you…",
   "pulse.aiFailed": "Sophia couldn't do that right now. Try again in a moment.",
+  "pulse.photoCredit": "Photo: {credit}",
+  "pulse.photoFrom": "Photo: {source}",
   "pulse.sourceCredit": "Summaries are written by Sophia from each source's headline and excerpt. Full stories belong to their publishers.",
   "pulse.storyCount": "{count} stories",
   "pulse.openStory": "Open story: {title}",

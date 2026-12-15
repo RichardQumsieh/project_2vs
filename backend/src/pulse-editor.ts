@@ -32,6 +32,14 @@ export type PulseStory = {
   section: PulseSectionId;
   en: PulseCopy | null;
   ar: PulseCopy | null;
+  /**
+   * Story photo. Absent on editions made before photos existed (not looked up yet),
+   * null when no usable image was found.
+   */
+  imageUrl?: string | null;
+  imageAlt?: string | null;
+  /** Photo credit named by the source, when known. */
+  imageCredit?: string | null;
 };
 
 export type PulseEditionDocument = {
@@ -198,6 +206,7 @@ function story(candidate: PulseCandidate, section: PulseSectionId, en: PulseCopy
     section,
     en,
     ar,
+    ...(candidate.image ? { imageUrl: candidate.image.url, imageAlt: candidate.image.alt, imageCredit: candidate.image.credit } : {}),
   };
 }
 
@@ -306,6 +315,10 @@ export type LocalStory = {
   think: string | null;
   /** Language the copy is in; differs from the requested one when Arabic was missing. */
   copyLanguage: PulseLanguage | null;
+  /** https URL of the story photo as delivered to apps (proxied), or null. */
+  imageUrl?: string | null;
+  imageAlt?: string | null;
+  imageCredit?: string | null;
 };
 
 export type LocalEdition = {
@@ -319,7 +332,7 @@ export type LocalEdition = {
 };
 
 /** The edition in one language, as the app receives it. */
-export function localizeEdition(doc: PulseEditionDocument, language: PulseLanguage): LocalEdition {
+export function localizeEdition(doc: PulseEditionDocument, language: PulseLanguage, imagePath: (url: string | null | undefined) => string | null = (url) => url ?? null): LocalEdition {
   const stories = doc.stories.map((s): LocalStory => {
     const copy = language === "ar" ? (s.ar ?? s.en) : s.en;
     const copyLanguage: PulseLanguage | null = !copy ? null : language === "ar" && s.ar ? "ar" : "en";
@@ -337,6 +350,9 @@ export function localizeEdition(doc: PulseEditionDocument, language: PulseLangua
       why: copy?.why ?? null,
       think: copy?.think ?? null,
       copyLanguage,
+      imageUrl: imagePath(s.imageUrl),
+      imageAlt: s.imageUrl ? s.imageAlt ?? null : null,
+      imageCredit: s.imageUrl ? s.imageCredit ?? null : null,
     };
   });
   const sections = PULSE_SECTIONS.filter((id) => stories.some((s) => s.section === id));
