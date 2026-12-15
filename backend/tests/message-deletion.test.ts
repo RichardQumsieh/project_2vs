@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   canDeleteMessages,
+  deletableGroupBlob,
   messageDeletionRecordIds,
 } from "../src/message-deletion.js";
 
@@ -33,4 +34,14 @@ test("deletion record IDs include the logical ID and all device envelopes", () =
     ]),
     ["logical-1", "envelope-1", "envelope-2"],
   );
+});
+
+test("an end-to-end encrypted group message (an MLS application blob) can be deleted by its sender", () => {
+  const blob = { id: "blob-1", kind: "application", senderDevice: { userId: "alice" } };
+  assert.deepEqual(deletableGroupBlob(blob), [{ id: "blob-1", logicalMessageId: "blob-1", senderUserId: "alice" }]);
+  assert.equal(canDeleteMessages(deletableGroupBlob(blob), "alice"), true);
+  assert.equal(canDeleteMessages(deletableGroupBlob(blob), "bob"), false);
+  assert.deepEqual(deletableGroupBlob({ ...blob, kind: "commit" }), []);
+  assert.deepEqual(deletableGroupBlob(null), []);
+  assert.deepEqual(messageDeletionRecordIds("blob-1", deletableGroupBlob(blob)), ["blob-1"]);
 });

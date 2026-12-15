@@ -7,7 +7,7 @@
  * drawing them as bubbles.
  */
 
-import { isSingleEmoji } from "./emoji-grapheme";
+import { isBlockedEmoji, isSingleEmoji } from "./emoji-grapheme";
 
 export const reactionPayloadPrefix = "PM1RXN:";
 export const editPayloadPrefix = "PM1EDT:";
@@ -65,7 +65,7 @@ export function cleanEmoji(value: unknown): string | null {
   if (typeof value !== "string") return null;
   const trimmed = value.trim();
   if (!trimmed) return "";
-  return isSingleEmoji(trimmed) ? trimmed : null;
+  return isSingleEmoji(trimmed) && !isBlockedEmoji(trimmed) ? trimmed : null;
 }
 
 export function encodeReaction(payload: ReactionPayload): string {

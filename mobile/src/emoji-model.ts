@@ -2,7 +2,10 @@
  * Pure emoji picker model: the generated Unicode data, sections, search (English + Arabic), skin tones,
  * recents and which emoji this device's system font can draw. No React Native imports, so it is unit tested.
  */
+import { isBlockedEmoji } from "../../frontend/lib/emoji-grapheme";
 import { EMOJI_DATA, EMOJI_DATA_VERSION } from "./emoji-data.generated";
+
+export { isBlockedEmoji };
 
 export const EMOJI_SECTIONS = ["smileys", "people", "animals", "food", "travel", "activities", "objects", "symbols", "flags"] as const;
 export type EmojiSection = (typeof EMOJI_SECTIONS)[number];
@@ -38,7 +41,8 @@ function parse() {
     const rows: EmojiEntry[] = [];
     for (const line of EMOJI_DATA[section].split("\n")) {
       const [emoji, version, en, ar, tones] = line.split("|");
-      if (!emoji) continue;
+      // Crude and offensive emoji never reach the picker, search or skin-tone lookups.
+      if (!emoji || isBlockedEmoji(emoji)) continue;
       const entry: EmojiEntry = { emoji, section, version: Number(version) || 0, en: en ?? "", ar: ar ?? "", ...(tones ? { tones: tones.split(",") } : {}) };
       rows.push(entry);
       all.push(entry);
@@ -166,6 +170,7 @@ export const MAX_RECENTS = 32;
 
 /** Most recent first, no duplicates (a new skin tone replaces the old form of the same emoji). */
 export function pushRecent(recents: readonly string[], emoji: string, max = MAX_RECENTS): string[] {
+  if (isBlockedEmoji(emoji)) return recents.filter((value) => !isBlockedEmoji(value)).slice(0, max);
   const entry = findEmoji(emoji);
   const same = (value: string) => value === emoji || (entry !== undefined && findEmoji(value) === entry);
   return [emoji, ...recents.filter((value) => !same(value))].slice(0, max);
@@ -179,7 +184,7 @@ export function parseEmojiPrefs(raw: string | null | undefined): EmojiPrefs {
   try {
     const value = JSON.parse(raw) as { recents?: unknown; tone?: unknown };
     const recents = Array.isArray(value.recents)
-      ? value.recents.filter((item): item is string => typeof item === "string" && item.length > 0 && item.length <= 32).slice(0, MAX_RECENTS)
+      ? value.recents.filter((item): item is string => typeof item === "string" && item.length > 0 && item.length <= 32 && !isBlockedEmoji(item)).slice(0, MAX_RECENTS)
       : [];
     const tone = typeof value.tone === "number" && Number.isInteger(value.tone) && value.tone >= 0 && value.tone <= 5 ? (value.tone as SkinTone) : 0;
     return { recents, tone };

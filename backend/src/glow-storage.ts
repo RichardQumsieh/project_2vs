@@ -27,6 +27,8 @@ export type GlowStorage = {
   size(objectKey: string): Promise<number | null>;
   remove(objectKey: string): Promise<void>;
   downloadUrl(objectKey: string, expiresSeconds: number, mime: string): Promise<string>;
+  /** Reads the object (or one inclusive byte range of it) as a stream, for the video route. */
+  read(objectKey: string, range?: { start: number; end: number }): Promise<NodeJS.ReadableStream | Uint8Array>;
 };
 
 const PART_URL_SECONDS = 30 * 60;
@@ -45,6 +47,11 @@ function s3() {
     region: env.B2_REGION,
     credentials: { accessKeyId: env.B2_KEY_ID!, secretAccessKey: env.B2_APPLICATION_KEY! },
     forcePathStyle: true,
+    // AWS SDK 3.729+ adds CRC32 checksums by default: presigned part URLs then carry the CRC of an
+    // empty body and GETs ask for x-amz-checksum-mode. Backblaze B2 (and other S3-compatible
+    // stores) don't implement those, so only send checksums when an operation requires them.
+    requestChecksumCalculation: "WHEN_REQUIRED",
+    responseChecksumValidation: "WHEN_REQUIRED",
   });
   return client;
 }
@@ -101,5 +108,10 @@ export const bucketGlowStorage: GlowStorage = {
     // Serve with the Glow's real type so players never have to sniff a generic octet-stream.
     const contentType = /^(image|video)\/[a-z0-9.+-]+$/i.test(mime) ? mime : undefined;
     return getSignedUrl(s3(), new GetObjectCommand({ Bucket: bucket(), Key: objectKey, ResponseContentType: contentType }), { expiresIn: expiresSeconds });
+  },
+  async read(objectKey, range) {
+    const result = await s3().send(new GetObjectCommand({ Bucket: bucket(), Key: objectKey, Range: range ? "bytes=" + range.start + "-" + range.end : undefined }));
+    if (!result.Body) throw new Error("The bucket returned no body");
+    return result.Body as NodeJS.ReadableStream;
   },
 };

@@ -1,3 +1,4 @@
+import { BLOCKED_EMOJI } from "../../frontend/lib/emoji-grapheme";
 import { describe, expect, it } from "vitest";
 import { isSingleEmoji } from "../../frontend/lib/emoji-grapheme";
 import { EMOJI_DATA_COUNTS } from "./emoji-data.generated";
@@ -9,7 +10,8 @@ import {
 describe("emoji data", () => {
   it("has every fully-qualified Unicode emoji grouped into the standard sections", () => {
     expect(EMOJI_DATA_VERSION).toBe("16.0");
-    expect(allEmoji().length).toBe(EMOJI_DATA_COUNTS.base);
+    // Every base emoji except the crude ones the picker leaves out.
+    expect(allEmoji().length).toBe(EMOJI_DATA_COUNTS.base - BLOCKED_EMOJI.length);
     expect(allEmoji().length).toBeGreaterThan(1850);
     for (const section of EMOJI_SECTIONS) expect(sectionEmoji(section).length, section).toBeGreaterThan(80);
     expect(sectionEmoji("smileys")[0]!.emoji).toBe("😀");
@@ -108,5 +110,17 @@ describe("grid rows", () => {
     const rows = buildGridRows([{ tab: "recents", cells: [] }, { tab: "smileys", cells: cells(10) }, { tab: "flags", cells: cells(3) }], 4);
     expect(rows.map((row) => row.kind === "header" ? "H" : row.cells.length)).toEqual(["H", 4, 4, 2, "H", 3]);
     expect(rowOffsets(rows, 30, 44)).toEqual([0, 30, 74, 118, 162, 192, 236]);
+  });
+});
+
+describe("crude emoji", () => {
+  it("never appear in the picker sections, search, recents or skin-tone lookups", async () => {
+    const { isBlockedEmoji, allEmoji, parseEmojiPrefs } = await import("./emoji-model");
+    for (const emoji of ["💩", "🖕", "🖕🏿", "🍆", "🍑", "🤬", "🔞"]) expect(isBlockedEmoji(emoji), emoji).toBe(true);
+    expect(isBlockedEmoji("😀")).toBe(false);
+    expect(allEmoji().some((entry) => isBlockedEmoji(entry.emoji))).toBe(false);
+    for (const query of ["poo", "middle finger", "eggplant", "cursing"]) expect(searchEmoji(query).some((entry) => isBlockedEmoji(entry.emoji)), query).toBe(false);
+    expect(parseEmojiPrefs(JSON.stringify({ recents: ["💩", "😀"], tone: 0 })).recents).toEqual(["😀"]);
+    expect(pushRecent(["😀"], "🖕")).toEqual(["😀"]);
   });
 });

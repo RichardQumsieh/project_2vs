@@ -89,6 +89,7 @@ function fakeStorage(configured = true) {
   const uploads = new Map<string, { key: string; parts: Map<number, number> }>();
   const removed: string[] = [];
   const aborted: string[] = [];
+  const reads: { key: string; start: number; end: number }[] = [];
   let nextUpload = 1;
   let forceSize: number | null = null;
   const storage: GlowStorage = {
@@ -106,9 +107,16 @@ function fakeStorage(configured = true) {
     async size(key) { return objects.get(key) ?? null; },
     async remove(key) { removed.push(key); objects.delete(key); },
     async downloadUrl(key, seconds) { return "https://bucket.example/" + key + "?signed=" + seconds; },
+    async read(key, range) {
+      const size = objects.get(key) ?? 0;
+      const start = range?.start ?? 0;
+      const end = range?.end ?? size - 1;
+      reads.push({ key, start, end });
+      return new Uint8Array(end - start + 1).fill(7);
+    },
   };
   return {
-    storage, objects, removed, aborted,
+    storage, objects, removed, aborted, reads,
     putPart(uploadId: string, part: number, size: number) { uploads.get(uploadId)!.parts.set(part, size); },
     forceSize(size: number | null) { forceSize = size; },
   };
@@ -125,6 +133,7 @@ async function build(opts: { contacts?: Array<[string, string]>; configured?: bo
     storage: bucket.storage,
     now: () => clock,
     authenticate: async () => ({ sub: user }),
+    streamSecret: "test-stream-secret-0123456789abcdef",
   });
   return {
     app, mem, bucket,
@@ -260,7 +269,7 @@ describe("glow routes", () => {
     t.as(BOB);
     assert.equal((await t.app.inject({ method: "POST", url: "/glows/" + id + "/view" })).statusCode, 200);
     assert.equal((await t.app.inject({ method: "POST", url: "/glows/" + id + "/react", payload: { emoji: "🔥" } })).statusCode, 200);
-    for (const emoji of ["💩", "🇯🇴", "1️⃣", "👍🏽", "👨‍👩‍👧‍👦"]) {
+    for (const emoji of ["🎉", "🇯🇴", "1️⃣", "👍🏽", "👨‍👩‍👧‍👦"]) {
       assert.equal((await t.app.inject({ method: "POST", url: "/glows/" + id + "/react", payload: { emoji } })).statusCode, 200, emoji);
     }
     for (const emoji of ["🔥🔥", "lol", "", "1", "👍 ok", "<b>"]) {
@@ -280,6 +289,28 @@ describe("glow routes", () => {
     assert.equal((await t.app.inject({ method: "GET", url: "/glows" })).json().mine[0].viewCount, 1);
     assert.equal((await t.app.inject({ method: "DELETE", url: "/glows/" + id })).statusCode, 200);
     assert.equal(t.mem.glows.size, 0);
+  });
+
+  it("rejects crude emoji as Glow reactions", async () => {
+    const { glowReactionSchema } = await import("../src/glows.js");
+    assert.equal(glowReactionSchema.safeParse({ emoji: "🔥" }).success, true);
+    for (const emoji of ["💩", "🖕", "🖕🏽", "🍆", "🤬"]) assert.equal(glowReactionSchema.safeParse({ emoji }).success, false, emoji);
+  });
+
+  it("parses byte ranges for video streaming", async () => {
+    const { parseByteRange, verifyGlowStream, signGlowStream } = await import("../src/glows.js");
+    assert.equal(parseByteRange(undefined, 100), null);
+    assert.deepEqual(parseByteRange("bytes=0-", 100), { start: 0, end: 99 });
+    assert.deepEqual(parseByteRange("bytes=10-19", 100), { start: 10, end: 19 });
+    assert.deepEqual(parseByteRange("bytes=90-500", 100), { start: 90, end: 99 });
+    assert.deepEqual(parseByteRange("bytes=-10", 100), { start: 90, end: 99 });
+    assert.equal(parseByteRange("bytes=100-", 100), "invalid");
+    assert.equal(parseByteRange("bytes=5-2", 100), "invalid");
+    assert.equal(parseByteRange("bytes=0-1,5-6", 100), null);
+    const sig = signGlowStream("g", 2000, "k");
+    assert.equal(verifyGlowStream("g", 2000, sig, "k", 1_000_000), true);
+    assert.equal(verifyGlowStream("g", 2000, sig, "k", 2_000_000), false);
+    assert.equal(verifyGlowStream("h", 2000, sig, "k", 1_000_000), false);
   });
 
   it("uploads a 60 second video in resumable parts and streams it only to allowed viewers", async () => {
@@ -315,7 +346,25 @@ describe("glow routes", () => {
     t.as(BOB);
     const media = await t.app.inject({ method: "POST", url: "/glows/" + glow.id + "/media" });
     assert.equal(media.statusCode, 200);
-    assert.match(media.json().url, /^https:\/\/bucket\.example\/glows\//);
+    // Videos play from the API's own range-capable stream route, not a raw bucket link.
+    const link = media.json().url as string;
+    assert.match(link, new RegExp("^/glows/" + glow.id + "/stream\\?e=\\d+&s=[\\w-]+$"));
+    const head = await t.app.inject({ method: "GET", url: link });
+    assert.equal(head.statusCode, 200);
+    assert.equal(head.headers["content-type"], "video/mp4");
+    assert.equal(head.headers["accept-ranges"], "bytes");
+    assert.equal(head.headers["content-length"], String(40 * 1024 * 1024));
+    const tail = await t.app.inject({ method: "GET", url: link, headers: { range: "bytes=41943000-" } });
+    assert.equal(tail.statusCode, 206);
+    assert.equal(tail.headers["content-range"], "bytes 41943000-41943039/41943040");
+    assert.equal(tail.rawPayload.length, 40);
+    assert.deepEqual(t.bucket.reads.at(-1), { key: record.objectKey, start: 41943000, end: 41943039 });
+    assert.equal((await t.app.inject({ method: "GET", url: link, headers: { range: "bytes=99999999-" } })).statusCode, 416);
+    // A tampered or expired link is refused.
+    assert.equal((await t.app.inject({ method: "GET", url: link.replace(/s=[\w-]+/, "s=forged") })).statusCode, 403);
+    t.advance(2 * 60 * 60 * 1000);
+    assert.equal((await t.app.inject({ method: "GET", url: link })).statusCode, 403);
+    t.advance(-2 * 60 * 60 * 1000);
     t.as(DAN);
     assert.equal((await t.app.inject({ method: "POST", url: "/glows/" + glow.id + "/media" })).statusCode, 404);
   });

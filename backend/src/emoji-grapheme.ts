@@ -76,3 +76,16 @@ export function isSingleEmoji(value: string): boolean {
   }
   return elements > 0;
 }
+
+/**
+ * Crude or offensive emoji kept out of the picker, search and reactions (chat and Glows): pile of
+ * poo, the middle finger, cursing, vomiting and the common sexual innuendo ones. Skin-tone and
+ * presentation variants are matched too.
+ */
+export const BLOCKED_EMOJI: readonly string[] = ["💩", "🖕", "🍆", "🍑", "🤬", "🤮", "🔞", "💦", "👅", "🫦"];
+const BLOCKED_SET = new Set(BLOCKED_EMOJI);
+
+export function isBlockedEmoji(value: string): boolean {
+  const base = value.replace(/[\u{1F3FB}-\u{1F3FF}\uFE0F]/gu, "");
+  return BLOCKED_SET.has(base);
+}

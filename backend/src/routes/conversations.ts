@@ -20,7 +20,9 @@ import { redis } from "../redis.js";
 import { canListConversation } from "../conversation-visibility.js";
 import {
   canDeleteMessages,
+  deletableGroupBlob,
   messageDeletionRecordIds,
+  type DeletableMessage,
 } from "../message-deletion.js";
 
 export async function conversationRoutes(app: FastifyInstance) {
@@ -315,7 +317,7 @@ export async function conversationRoutes(app: FastifyInstance) {
         senderDevice: { select: { userId: true } },
       },
     });
-    const deletableMessages = messages.map((message: {
+    let deletableMessages: DeletableMessage[] = messages.map((message: {
       id: string;
       logicalMessageId: string | null;
       senderDevice: { userId: string };
@@ -324,6 +326,16 @@ export async function conversationRoutes(app: FastifyInstance) {
       logicalMessageId: message.logicalMessageId,
       senderUserId: message.senderDevice.userId,
     }));
+    // Group chats send end-to-end encrypted messages as MLS blobs, so a group message has no
+    // Message rows: look it up by its blob id (this was the "Message not found" in groups).
+    let groupBlob = false;
+    if (!deletableMessages.length) {
+      deletableMessages = deletableGroupBlob(await prisma.groupMlsBlob.findFirst({
+        where: { conversationId: id, OR: [{ id: parsed.data.logicalMessageId }, { clientId: parsed.data.logicalMessageId }] },
+        select: { id: true, kind: true, senderDevice: { select: { userId: true } } },
+      }));
+      groupBlob = deletableMessages.length > 0;
+    }
     if (!canDeleteMessages(deletableMessages, session.sub)) {
       return reply.code(404).send({ error: "Message not found." });
     }
@@ -352,9 +364,11 @@ export async function conversationRoutes(app: FastifyInstance) {
         },
         update: {},
       });
-      await tx.message.deleteMany({
-        where: { conversationId: id, id: { in: deletableMessages.map((message) => message.id) } },
-      });
+      if (!groupBlob) {
+        await tx.message.deleteMany({
+          where: { conversationId: id, id: { in: deletableMessages.map((message) => message.id) } },
+        });
+      }
       await tx.accountArchiveMessage.deleteMany({
         where: {
           conversationId: id,

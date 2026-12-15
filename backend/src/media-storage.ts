@@ -48,6 +48,9 @@ function s3() {
       secretAccessKey: config.applicationKey,
     },
     forcePathStyle: true,
+    // See glow-storage.ts: B2 doesn't implement the SDK's default flexible checksums.
+    requestChecksumCalculation: "WHEN_REQUIRED",
+    responseChecksumValidation: "WHEN_REQUIRED",
   });
   return client;
 }

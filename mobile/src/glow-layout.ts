@@ -101,6 +101,19 @@ export function textBaseSize(text: string, canvasWidth: number) {
   return Math.round(base * Math.min(1.25, Math.max(0.8, canvasWidth / 400)));
 }
 
+/**
+ * The box a placed layer (text, caption, sticker) is centred in: a full-width band twice the
+ * canvas height whose middle sits on the layer's y. It used to be a zero-height row, but Yoga
+ * measures a column child of a fixed-height parent "at most" that height, so on Android release
+ * builds the caption's Text was laid out 0 px tall and its rounded pill clipped it away; only
+ * the "wave" motion (a row of letters, measured unconstrained) showed. A tall band keeps the
+ * text measured at its natural size and still centred on the point.
+ */
+export function layerBand(y: number, canvas: Size) {
+  "worklet";
+  return { top: y * canvas.height - canvas.height, height: canvas.height * 2 };
+}
+
 export function captionBaseSize(canvasWidth: number) {
   return Math.round(20 * Math.min(1.25, Math.max(0.8, canvasWidth / 400)));
 }

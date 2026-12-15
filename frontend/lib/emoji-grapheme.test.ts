@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { cleanEmoji, encodeReaction, parseReaction } from "./chat-extras";
-import { isSingleEmoji } from "./emoji-grapheme";
+import { isBlockedEmoji, isSingleEmoji } from "./emoji-grapheme";
 
 describe("isSingleEmoji", () => {
   it("accepts every kind of single emoji", () => {
@@ -28,5 +28,16 @@ describe("reactions accept any single emoji", () => {
     expect(cleanEmoji("👍 ok")).toBeNull();
     expect(() => encodeReaction({ target: "m1", emoji: "🔥🔥" })).toThrow();
     expect(parseReaction('PM1RXN:{"target":"m1","emoji":"😀😀"}')).toBeNull();
+  });
+});
+
+describe("crude emoji reactions", () => {
+  it("are refused when encoding and dropped when decoding a chat reaction", () => {
+    for (const emoji of ["💩", "🖕", "🖕🏽", "🍆", "🤬"]) {
+      expect(isBlockedEmoji(emoji), emoji).toBe(true);
+      expect(cleanEmoji(emoji), emoji).toBeNull();
+      expect(() => encodeReaction({ target: "m1", emoji })).toThrow();
+    }
+    expect(cleanEmoji("❤️")).toBe("❤️");
   });
 });

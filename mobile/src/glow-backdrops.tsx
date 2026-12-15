@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo } from "react";
 import { StyleSheet, View } from "react-native";
-import Animated, { Easing, cancelAnimation, useAnimatedProps, useAnimatedStyle, useSharedValue, withRepeat, withTiming, type SharedValue } from "react-native-reanimated";
-import Svg, { Circle, ClipPath, Defs, Ellipse, Line, LinearGradient, Path, RadialGradient, Rect, Stop } from "react-native-svg";
+import Animated, { Easing, cancelAnimation, useAnimatedStyle, useSharedValue, withRepeat, withTiming, type SharedValue } from "react-native-reanimated";
+import Svg, { Circle, Defs, Ellipse, LinearGradient, Path, RadialGradient, Rect, Stop } from "react-native-svg";
 import { GLOW_BACKGROUNDS, bubbleColors, type GlowBackgroundId, type GlowDesign } from "./glows-model";
 
 /**
@@ -25,7 +25,7 @@ function useLoop(period: number, calm: boolean, delay = 0) {
   return value;
 }
 
-/** A linear 0→1 loop that restarts (for grids and waves that scroll forever). */
+/** A linear 0→1 loop that restarts (for waves that scroll forever). */
 function useScroll(period: number, calm: boolean) {
   const value = useSharedValue(0);
   useEffect(() => {
@@ -93,96 +93,96 @@ function Gradient({ id, colors, size }: { id: string; colors: string[]; size: Si
   </Svg>;
 }
 
-const AnimatedLine = Animated.createAnimatedComponent(Line);
-const GRID_ROWS = 14;
+/** A fixed skyline (fractions of width and of the skyline height) so every phone draws the same city. */
+const SKYLINE: [number, number][] = [
+  [0, 0.34], [0.05, 0.52], [0.09, 0.4], [0.13, 0.72], [0.17, 0.48], [0.22, 0.6], [0.26, 0.38], [0.3, 0.86], [0.34, 0.54],
+  [0.38, 0.44], [0.62, 0.46], [0.66, 0.66], [0.7, 0.42], [0.74, 1], [0.78, 0.58], [0.82, 0.7], [0.86, 0.44], [0.9, 0.62], [0.95, 0.4],
+];
 
-/** One horizontal grid line, gliding from the horizon toward the viewer with true perspective. */
-function GridRow({ index, scroll, horizon, ground, width }: { index: number; scroll: SharedValue<number>; horizon: number; ground: number; width: number }) {
-  const props = useAnimatedProps(() => {
-    // Depth runs GRID_ROWS..1 then wraps; screen y = horizon + ground * (near / depth).
-    const depth = GRID_ROWS - ((index + scroll.value) % GRID_ROWS) + 0.35;
-    const y = horizon + ground * (0.9 / depth);
-    return { y1: y, y2: y, strokeOpacity: Math.min(0.85, 0.12 + (0.9 / depth) * 1.4) };
+function skylinePath(width: number, horizon: number, tall: number) {
+  let d = "M0 " + horizon;
+  SKYLINE.forEach(([x, h], index) => {
+    const next = index + 1 < SKYLINE.length ? SKYLINE[index + 1]![0] : 1;
+    const top = horizon - h * tall;
+    d += " L" + (x * width).toFixed(1) + " " + top.toFixed(1) + " L" + (next * width).toFixed(1) + " " + top.toFixed(1);
   });
-  return <AnimatedLine animatedProps={props} x1={0} x2={width} stroke="#22D3EE" strokeWidth={1.6} />;
+  return d + " L" + width + " " + horizon + " Z";
 }
 
 /**
- * Vice City: a striped neon sun resting on the horizon, a soft glow behind it, and a perspective
- * grid that starts exactly at the horizon and rolls toward you. The stripes are real gaps (the
- * sky shows through), the ground fills everything below the horizon, so there is no empty band.
+ * Vice City, redrawn: a dusk sky, a large soft sun sinking behind a dark skyline, a warm haze on
+ * the horizon and the sun's reflection shimmering on still water. Gradients and filled shapes
+ * only: no strokes or grid lines, so nothing renders as hairlines on any screen density.
+ * The halo breathes and the reflection shimmers with slow sine easing (no springs or bounce).
  */
 function Synthwave({ size, calm }: { size: Size; calm: boolean }) {
-  const scroll = useScroll(2600, calm);
-  const sunGlow = useLoop(5200, calm);
+  const breathe = useLoop(6200, calm);
+  const shimmer = useLoop(3800, calm, 400);
   const { width, height } = size;
-  const horizon = Math.round(height * 0.6);
+  const horizon = Math.round(height * 0.64);
   const ground = height - horizon;
-  const radius = Math.min(width * 0.33, height * 0.19);
+  const radius = Math.min(width * 0.34, height * 0.2);
   const cx = width / 2;
-  const cy = horizon - radius * 0.62;
-  const glowStyle = useAnimatedStyle(() => ({ opacity: 0.6 + sunGlow.value * 0.4, transform: [{ scale: 0.97 + sunGlow.value * 0.06 }] }));
-  // Stripes: gaps that thicken toward the horizon across the lower part of the sun.
-  const bands = useMemo(() => {
-    const out: { y: number; h: number }[] = [];
-    const top = cy - radius;
-    const stripeStart = cy + radius * 0.05;
-    out.push({ y: top - 2, h: stripeStart - top + 2 });
-    let y = stripeStart;
-    for (let i = 0; i < 6 && y < horizon; i += 1) {
-      const gap = 2 + i * 1.6;
-      const solid = Math.max(3, radius * 0.13 - i * 1.4);
-      y += gap;
-      out.push({ y, h: Math.min(solid, horizon - y) });
-      y += solid;
-    }
-    return out;
-  }, [cy, horizon, radius]);
-  const spread = width * 1.6;
-  const verticals = 15;
+  const cy = horizon - radius * 0.35;
+  const halo = radius * 2.6;
+  const skyline = useMemo(() => skylinePath(width, horizon + 1, height * 0.085), [height, horizon, width]);
+  const haloStyle = useAnimatedStyle(() => ({ opacity: 0.7 + breathe.value * 0.3, transform: [{ scale: 0.96 + breathe.value * 0.08 }] }));
+  const reflectionStyle = useAnimatedStyle(() => ({ opacity: 0.55 + shimmer.value * 0.35, transform: [{ scaleX: 0.92 + shimmer.value * 0.14 }] }));
+  const reflectW = radius * 2.2;
+  const reflectH = ground * 0.9;
   return <View pointerEvents="none" style={StyleSheet.absoluteFill}>
-    <Animated.View style={[styles.abs, { left: cx - radius * 1.9, top: cy - radius * 1.9, width: radius * 3.8, height: radius * 3.8 }, glowStyle]}>
-      <Svg width={radius * 3.8} height={radius * 3.8}>
+    <Animated.View style={[styles.abs, { left: cx - halo, top: cy - halo, width: halo * 2, height: halo * 2 }, haloStyle]}>
+      <Svg width={halo * 2} height={halo * 2}>
         <Defs>
-          <RadialGradient id="sunHalo" cx="50%" cy="50%" r="50%">
-            <Stop offset="0.25" stopColor="#FF6FB5" stopOpacity={0.55} />
-            <Stop offset="0.6" stopColor="#FF2D95" stopOpacity={0.18} />
+          <RadialGradient id="vcHalo" cx="50%" cy="50%" r="50%">
+            <Stop offset="0.2" stopColor="#FF8FB8" stopOpacity={0.55} />
+            <Stop offset="0.55" stopColor="#FF4F9A" stopOpacity={0.2} />
             <Stop offset="1" stopColor="#FF2D95" stopOpacity={0} />
           </RadialGradient>
         </Defs>
-        <Circle cx={radius * 1.9} cy={radius * 1.9} r={radius * 1.9} fill="url(#sunHalo)" />
+        <Circle cx={halo} cy={halo} r={halo} fill="url(#vcHalo)" />
       </Svg>
     </Animated.View>
     <Svg width={width} height={height} style={StyleSheet.absoluteFill}>
       <Defs>
-        <LinearGradient id="sunFill" x1="0" y1="0" x2="0" y2="1">
-          <Stop offset="0" stopColor="#FFF07A" />
-          <Stop offset="0.45" stopColor="#FFB347" />
-          <Stop offset="0.8" stopColor="#FF5E7E" />
-          <Stop offset="1" stopColor="#FF2D95" />
+        <LinearGradient id="vcSun" x1="0" y1="0" x2="0" y2="1">
+          <Stop offset="0" stopColor="#FFF3B0" />
+          <Stop offset="0.4" stopColor="#FFC15E" />
+          <Stop offset="0.75" stopColor="#FF6F7D" />
+          <Stop offset="1" stopColor="#F2338F" />
         </LinearGradient>
-        <ClipPath id="sunBands">{bands.map((band, index) => <Rect key={index} x={cx - radius - 2} y={band.y} width={radius * 2 + 4} height={band.h} />)}</ClipPath>
-        <LinearGradient id="groundFill" x1="0" y1="0" x2="0" y2="1">
-          <Stop offset="0" stopColor="#2A0650" />
-          <Stop offset="0.35" stopColor="#170332" />
-          <Stop offset="1" stopColor="#08001A" />
+        <LinearGradient id="vcHaze" x1="0" y1="0" x2="0" y2="1">
+          <Stop offset="0" stopColor="#FF9AC8" stopOpacity={0} />
+          <Stop offset="0.7" stopColor="#FF9AC8" stopOpacity={0.4} />
+          <Stop offset="1" stopColor="#FFB3A1" stopOpacity={0.55} />
         </LinearGradient>
-        <LinearGradient id="horizonGlow" x1="0" y1="0" x2="0" y2="1">
-          <Stop offset="0" stopColor="#FF7AD9" stopOpacity={0} />
-          <Stop offset="1" stopColor="#FF7AD9" stopOpacity={0.45} />
+        <LinearGradient id="vcCity" x1="0" y1="0" x2="0" y2="1">
+          <Stop offset="0" stopColor="#3A0E5E" />
+          <Stop offset="1" stopColor="#15042C" />
+        </LinearGradient>
+        <LinearGradient id="vcWater" x1="0" y1="0" x2="0" y2="1">
+          <Stop offset="0" stopColor="#3B0C5C" />
+          <Stop offset="0.3" stopColor="#1C0638" />
+          <Stop offset="1" stopColor="#07011A" />
         </LinearGradient>
       </Defs>
-      <Circle cx={cx} cy={cy} r={radius} fill="url(#sunFill)" clipPath="url(#sunBands)" />
-      <Rect x={0} y={horizon - 26} width={width} height={26} fill="url(#horizonGlow)" />
-      <Rect x={0} y={horizon} width={width} height={ground} fill="url(#groundFill)" />
-      {Array.from({ length: verticals }, (_, i) => {
-        const t = i / (verticals - 1);
-        const bottomX = cx - spread + t * spread * 2;
-        return <Line key={"v" + i} x1={cx + (bottomX - cx) * 0.02} y1={horizon} x2={bottomX} y2={height} stroke="#FF2D95" strokeOpacity={0.65} strokeWidth={1.6} />;
-      })}
-      {Array.from({ length: GRID_ROWS }, (_, i) => <GridRow key={"h" + i} index={i} scroll={scroll} horizon={horizon} ground={ground} width={width} />)}
-      <Line x1={0} x2={width} y1={horizon} y2={horizon} stroke="#FF9BE6" strokeWidth={2} strokeOpacity={0.95} />
+      <Circle cx={cx} cy={cy} r={radius} fill="url(#vcSun)" />
+      <Rect x={0} y={horizon - height * 0.12} width={width} height={height * 0.12} fill="url(#vcHaze)" />
+      <Path d={skyline} fill="url(#vcCity)" />
+      <Rect x={0} y={horizon} width={width} height={ground} fill="url(#vcWater)" />
     </Svg>
+    <Animated.View style={[styles.abs, { left: cx - reflectW / 2, top: horizon, width: reflectW, height: reflectH }, reflectionStyle]}>
+      <Svg width={reflectW} height={reflectH}>
+        <Defs>
+          <RadialGradient id="vcReflect" cx="50%" cy="0%" rx="50%" ry="100%">
+            <Stop offset="0" stopColor="#FFC27A" stopOpacity={0.75} />
+            <Stop offset="0.35" stopColor="#FF6F9C" stopOpacity={0.35} />
+            <Stop offset="1" stopColor="#FF2D95" stopOpacity={0} />
+          </RadialGradient>
+        </Defs>
+        <Ellipse cx={reflectW / 2} cy={0} rx={reflectW / 2} ry={reflectH} fill="url(#vcReflect)" />
+      </Svg>
+    </Animated.View>
   </View>;
 }
 
@@ -285,9 +285,8 @@ export function TemplateSwatch({ id, size }: { id: GlowBackgroundId; size: numbe
     </Defs>
     <Rect x="0" y="0" width={size} height={size * 1.4} rx={12} fill={"url(#sw-" + id + ")"} />
     {template.scene === "synthwave" ? <>
-      <Circle cx={size / 2} cy={size * 0.74} r={size * 0.22} fill="#FF8E3C" />
-      <Rect x="0" y={size * 0.86} width={size} height={size * 0.54} fill="#170332" />
-      {[0, 1, 2, 3].map((i) => <Line key={i} x1="0" x2={size} y1={size * (0.9 + i * i * 0.05)} y2={size * (0.9 + i * i * 0.05)} stroke="#22D3EE" strokeWidth={1} />)}
+      <Circle cx={size / 2} cy={size * 0.82} r={size * 0.24} fill="#FFB35C" />
+      <Rect x="0" y={size * 0.9} width={size} height={size * 0.5} fill="#1C0638" />
     </> : null}
     {template.bubbles.slice(0, 2).map((color, index) => <Circle key={index} cx={size * (0.3 + index * 0.4)} cy={size * (0.35 + index * 0.2)} r={size * 0.18} fill={color} fillOpacity={0.35} />)}
   </Svg>;

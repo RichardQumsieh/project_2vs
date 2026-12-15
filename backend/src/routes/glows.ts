@@ -2,6 +2,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { randomUUID } from "node:crypto";
 import { requireUser } from "../auth.js";
 import { prisma } from "../db.js";
+import { env } from "../env.js";
 import { bucketGlowStorage, type GlowStorage } from "../glow-storage.js";
 import {
   GLOW_LIFETIME_MS,
@@ -19,8 +20,11 @@ import {
   glowPartCount,
   glowPartsSchema,
   glowReactionSchema,
+  glowStreamPath,
   glowUploadSizeOk,
   isGlowExpired,
+  parseByteRange,
+  verifyGlowStream,
   type GlowKind,
 } from "../glows.js";
 
@@ -194,6 +198,8 @@ export type GlowRouteOptions = {
   storage?: GlowStorage;
   authenticate?: (request: FastifyRequest, reply: FastifyReply) => Promise<{ sub: string } | null>;
   now?: () => Date;
+  /** HMAC secret for signed video stream links (defaults to JWT_SECRET). */
+  streamSecret?: string;
 };
 
 function mediaSummary(glow: GlowRecord) {
@@ -257,6 +263,7 @@ export async function glowRoutes(app: FastifyInstance, options: GlowRouteOptions
   const storage = options.storage ?? bucketGlowStorage;
   const authenticate = options.authenticate ?? requireUser;
   const now = options.now ?? (() => new Date());
+  const streamSecret = () => options.streamSecret ?? env.JWT_SECRET;
 
   /** Loads a Glow the session may see, or replies 404 (never revealing that it exists). */
   async function visibleGlow(id: string, viewerId: string, reply: FastifyReply) {
@@ -501,12 +508,55 @@ export async function glowRoutes(app: FastifyInstance, options: GlowRouteOptions
     if (!glow.mediaMime || glow.status !== "live") return reply.code(404).send({ error: "This Glow has no media" });
     const seconds = Math.min(glowMediaUrlSeconds(glow.mediaMime, glow.mediaDurationSec), Math.max(60, Math.floor((glow.expiresAt.getTime() - now().getTime()) / 1000)));
     const expiresAt = new Date(now().getTime() + seconds * 1000).toISOString();
+    if (glow.objectKey && glow.mediaMime.startsWith("video/")) {
+      // A path on this API; the app resolves it against its API base URL.
+      const expiresAtSec = Math.floor(new Date(expiresAt).getTime() / 1000);
+      return { url: glowStreamPath(glow.id, expiresAtSec, streamSecret()), mime: glow.mediaMime, expiresAt };
+    }
     if (glow.objectKey) {
       return { url: await storage.downloadUrl(glow.objectKey, seconds, glow.mediaMime), mime: glow.mediaMime, expiresAt };
     }
     const bytes = await store.getInline(glow.id);
     if (!bytes) return reply.code(404).send({ error: "This Glow has no media" });
     return { url: "data:" + glow.mediaMime + ";base64," + Buffer.from(bytes).toString("base64"), mime: glow.mediaMime, expiresAt };
+  });
+
+  /**
+   * Video playback for a signed link from POST /glows/:id/media: the real Content-Type, byte
+   * ranges (206 with Content-Range) and Accept-Ranges, streamed from the bucket.
+   */
+  app.get("/glows/:id/stream", { config: { rateLimit: { max: 600, timeWindow: "1 minute" } } }, async (request, reply) => {
+    const id = parseId(request, reply);
+    if (!id) return;
+    const query = request.query as { e?: string; s?: string };
+    const expiresAtSec = Number(query.e);
+    if (typeof query.s !== "string" || !verifyGlowStream(id, expiresAtSec, query.s, streamSecret(), now().getTime())) {
+      return reply.code(403).send({ error: "This link has expired" });
+    }
+    const glow = await store.find(id);
+    if (!glow || glow.status !== "live" || !glow.objectKey || !glow.mediaMime?.startsWith("video/") || isGlowExpired(glow.expiresAt, now())) {
+      return reply.code(404).send({ error: "This Glow has no video" });
+    }
+    const size = glow.mediaBytes && glow.mediaBytes > 0 ? glow.mediaBytes : await storage.size(glow.objectKey);
+    if (!size) return reply.code(404).send({ error: "This Glow has no video" });
+    const range = parseByteRange(request.headers.range, size);
+    reply.header("Content-Type", glow.mediaMime);
+    reply.header("Accept-Ranges", "bytes");
+    reply.header("Cache-Control", "private, max-age=3600");
+    reply.header("X-Content-Type-Options", "nosniff");
+    if (range === "invalid") {
+      reply.header("Content-Range", "bytes */" + size);
+      return reply.code(416).send();
+    }
+    const start = range?.start ?? 0;
+    const end = range?.end ?? size - 1;
+    reply.header("Content-Length", String(end - start + 1));
+    if (range) {
+      reply.code(206);
+      reply.header("Content-Range", "bytes " + start + "-" + end + "/" + size);
+    }
+    if (request.method === "HEAD") return reply.send();
+    return reply.send(await storage.read(glow.objectKey, range ?? undefined));
   });
 
   app.post("/glows/:id/view", { config: { rateLimit: { max: 240, timeWindow: "1 minute" } } }, async (request, reply) => {

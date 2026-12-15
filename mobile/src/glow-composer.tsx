@@ -19,6 +19,7 @@ import {
   defaultTextTransform,
   inTrashZone,
   insertMention,
+  layerBand,
   limitStrokes,
   mentionMatches,
   mentionsFromText,
@@ -163,7 +164,7 @@ function EditableLayer({ value, canvas, ui, onCommit, onDelete, onTap, children 
   const tap = Gesture.Tap().maxDuration(250).onEnd((_event, success) => { if (success && onTap) runOnJS(onTap)(); });
   const gesture = Gesture.Exclusive(Gesture.Simultaneous(pan, pinch, rotation), tap);
 
-  const rowStyle = useAnimatedStyle(() => ({ top: y.value * canvas.height, transform: [{ translateX: (x.value - 0.5) * canvas.width }] }));
+  const rowStyle = useAnimatedStyle(() => ({ ...layerBand(y.value, canvas), transform: [{ translateX: (x.value - 0.5) * canvas.width }] }));
   const innerStyle = useAnimatedStyle(() => ({ transform: [{ scale: s.value }, { rotate: r.value + "deg" }], opacity: withTiming(over.value ? 0.45 : 1, EASE) }));
   return <Animated.View pointerEvents="box-none" style={[styles.layerRow, { width: canvas.width }, rowStyle]}>
     <GestureDetector gesture={gesture}>
@@ -670,7 +671,7 @@ const glass = "rgba(12,8,30,0.55)";
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: "#05060F" },
   ltr: { direction: "ltr" },
-  layerRow: { position: "absolute", left: 0, height: 0, alignItems: "center", justifyContent: "center", overflow: "visible" },
+  layerRow: { position: "absolute", left: 0, alignItems: "center", justifyContent: "center", overflow: "visible" },
   placeholder: { position: "absolute", left: 24, right: 24, alignItems: "center", paddingVertical: 8 },
   guideV: { position: "absolute", top: 0, bottom: 0, width: 1, backgroundColor: "#F0ABFC" },
   guideH: { position: "absolute", left: 0, right: 0, height: 1, backgroundColor: "#F0ABFC" },

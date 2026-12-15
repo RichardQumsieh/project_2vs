@@ -1,5 +1,6 @@
+import { createHmac, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
-import { isSingleEmoji, maxEmojiLength } from "./emoji-grapheme.js";
+import { isBlockedEmoji, isSingleEmoji, maxEmojiLength } from "./emoji-grapheme.js";
 
 /**
  * Glows: a daily status that lasts 24 hours. Pure rules shared by the routes and tests:
@@ -196,6 +197,53 @@ export function glowMediaUrlSeconds(mime: string | null | undefined, durationSec
   return 10 * 60;
 }
 
+/**
+ * Video Glows stream through the API (GET /glows/:id/stream) instead of a raw bucket link, so
+ * the server controls Content-Type, Accept-Ranges and 206 range replies that Android's
+ * ExoPlayer relies on (it seeks to the moov atom at the end of phone-encoded MP4s). The link
+ * is signed (HMAC over id and expiry) because a video player can't send the session cookie.
+ */
+export function signGlowStream(id: string, expiresAtSec: number, secret: string) {
+  return createHmac("sha256", secret).update("glow-stream:" + id + ":" + expiresAtSec).digest("base64url").slice(0, 32);
+}
+
+export function verifyGlowStream(id: string, expiresAtSec: number, signature: string, secret: string, nowMs = Date.now()) {
+  if (!Number.isFinite(expiresAtSec) || expiresAtSec * 1000 <= nowMs) return false;
+  const expected = Buffer.from(signGlowStream(id, expiresAtSec, secret));
+  const given = Buffer.from(signature);
+  return expected.length === given.length && timingSafeEqual(expected, given);
+}
+
+export function glowStreamPath(id: string, expiresAtSec: number, secret: string) {
+  return "/glows/" + id + "/stream?e=" + expiresAtSec + "&s=" + signGlowStream(id, expiresAtSec, secret);
+}
+
+/**
+ * One byte range from a Range header ("bytes=a-b", "bytes=a-" or "bytes=-n") against a file of
+ * `size` bytes. null means no (or an ignorable multi-range) header: send the whole file.
+ * "invalid" means unsatisfiable (416).
+ */
+export function parseByteRange(header: string | undefined, size: number): { start: number; end: number } | null | "invalid" {
+  if (!header) return null;
+  const match = /^bytes=(\d*)-(\d*)$/.exec(header.trim());
+  if (!match) return null;
+  const [, a, b] = match;
+  if (!a && !b) return "invalid";
+  let start: number;
+  let end: number;
+  if (!a) {
+    const suffix = Number(b);
+    if (!suffix) return "invalid";
+    start = Math.max(0, size - suffix);
+    end = size - 1;
+  } else {
+    start = Number(a);
+    end = b ? Math.min(Number(b), size - 1) : size - 1;
+  }
+  if (start >= size || start > end) return "invalid";
+  return { start, end };
+}
+
 /** Media sizes the server accepts after the upload: within the declared size and the hard limit. */
 export function glowUploadSizeOk(kind: GlowKind, declared: number, actual: number) {
   if (actual <= 0) return false;
@@ -210,5 +258,5 @@ export const glowCompleteSchema = z.object({
 });
 export const glowInlineSchema = z.object({ base64: z.string().min(4).max(Math.ceil(MAX_GLOW_INLINE_BYTES / 3) * 4 + 8) });
 /** Any single emoji (flags, keycaps, skin tones and ZWJ families included); null removes the reaction. GLOW_REACTIONS is the quick row. */
-export const glowReactionSchema = z.object({ emoji: z.string().max(maxEmojiLength).refine(isSingleEmoji, "Not a single emoji").nullable() });
+export const glowReactionSchema = z.object({ emoji: z.string().max(maxEmojiLength).refine(isSingleEmoji, "Not a single emoji").refine((value) => !isBlockedEmoji(value), "That emoji isn't allowed").nullable() });
 export const glowCloseFriendsSchema = z.object({ userIds: z.array(uuid).max(MAX_CLOSE_FRIENDS) });
