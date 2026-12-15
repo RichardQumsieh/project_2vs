@@ -1,3 +1,4 @@
+import { imageFromFeedBlock } from "./pulse-images.js";
 /**
  * Pulse: the daily innovation magazine. This file knows the sources and turns their
  * RSS / Atom / RDF feeds and the Hacker News API into small candidate items.
@@ -59,7 +60,11 @@ export type PulseCandidate = {
   hint: PulseSectionId;
   publishedAt: string | null;
   excerpt: string;
+  /** Image carried by the feed item itself, when it has one (see pulse-images.ts). */
+  image?: PulseCandidateImage | null;
 };
+
+export type PulseCandidateImage = { url: string; alt: string | null; credit: string | null; via: "media" | "thumbnail" | "enclosure" | "content" | "og" };
 
 const ENTITIES: Record<string, string> = {
   amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " ", rsquo: "\u2019", lsquo: "\u2018",
@@ -173,6 +178,7 @@ export function parseFeed(xml: string, source: PulseSource): PulseCandidate[] {
       hint: source.hint,
       publishedAt,
       excerpt,
+      image: imageFromFeedBlock(block, link),
     });
   }
   return out;

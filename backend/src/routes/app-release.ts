@@ -56,11 +56,20 @@ export async function appReleaseRoutes(app: FastifyInstance, opts: AppReleaseRou
   const authenticate = opts.requireUser ?? requireUser;
   const admins = opts.adminIds ?? parseAdminIds(env.SOPHIA_ADMIN_USER_IDS);
   const store = opts.store ?? prismaStore;
-  const fileSet = opts.fileSet ?? loadReleaseFile(process.env.SOPHIA_APP_RELEASE_FILE || undefined).set;
+  let fileSet = opts.fileSet;
+  let filePath: string | null = null;
+  if (!fileSet) {
+    const loaded = loadReleaseFile(process.env.SOPHIA_APP_RELEASE_FILE || undefined);
+    fileSet = loaded.set;
+    filePath = loaded.path;
+    if (!loaded.path) app.log.warn({ searched: loaded.searched }, "[app-release] app-release.json not found: /app/latest will report build 0");
+    else if (loaded.error) app.log.warn({ path: loaded.path }, "[app-release] " + loaded.error);
+    else app.log.info({ path: loaded.path, androidBuild: loaded.set.android?.build ?? null }, "[app-release] loaded release file");
+  }
   const envSet = envReleaseOverrides(opts.envVars ?? process.env);
 
   async function current(): Promise<{ releases: AppReleaseSet; source: "file" | "admin" }> {
-    const base = applySet(applySet(emptySet(), fileSet), envSet);
+    const base = applySet(applySet(emptySet(), fileSet ?? {}), envSet);
     const override = await store.load();
     return override ? { releases: applySet(base, override), source: "admin" } : { releases: base, source: "file" };
   }
@@ -87,7 +96,7 @@ export async function appReleaseRoutes(app: FastifyInstance, opts: AppReleaseRou
   app.get("/admin/app-release", async (request, reply) => {
     if (!(await admin(request, reply))) return;
     const { releases, source } = await current();
-    return { source, releases, override: await store.load() };
+    return { source, releases, override: await store.load(), file: opts.fileSet ? "injected" : filePath, envOverride: envSet };
   });
 
   /**

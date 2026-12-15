@@ -236,7 +236,7 @@ describe("pulse edition caching and budget", () => {
   it("generates once per day for everyone, even when requests race", async () => {
     const { repo } = memoryRepo();
     const calls: string[] = [];
-    const deps = { repo, model: fakeModel({ calls }), fetchImpl: makeFetch() };
+    const deps = { repo, model: fakeModel({ calls }), fetchImpl: makeFetch(), imageLookup: null };
     const [a, b, c] = await Promise.all([ensureEdition(deps, NOW), ensureEdition(deps, NOW), ensureEdition(deps, NOW)]);
     assert.ok(a && b && c);
     assert.deepEqual(calls, ["pulse-editor", "pulse-translate"]);
@@ -247,7 +247,7 @@ describe("pulse edition caching and budget", () => {
   it("retries a source-only edition later but never beyond the daily model budget", async () => {
     const { repo, editions } = memoryRepo();
     const calls: string[] = [];
-    const failing = { repo, model: fakeModel({ failEnglish: true, calls }), fetchImpl: makeFetch(), limits: { aiCallsPerDay: 2, sparksPerUserPerDay: 3, discussTurnsPerUserPerDay: 20, savedMax: 300 } };
+    const failing = { repo, model: fakeModel({ failEnglish: true, calls }), fetchImpl: makeFetch(), limits: { aiCallsPerDay: 2, sparksPerUserPerDay: 3, discussTurnsPerUserPerDay: 20, savedMax: 300 }, imageLookup: null };
     await ensureEdition(failing, NOW);
     assert.equal(editions.get("2026-12-15")!.mode, "sources");
     await ensureEdition(failing, new Date(NOW.getTime() + 2 * 3_600_000), { retryFallback: true });
@@ -286,6 +286,7 @@ describe("pulse routes", () => {
       repo: memory.repo,
       model: options.model === undefined ? fakeModel() : options.model,
       fetchImpl: makeFetch(),
+      imageLookup: null,
       enabled: options.enabled ?? true,
       now: () => NOW,
       limits: { aiCallsPerDay: 4, sparksPerUserPerDay: options.sparks ?? 2, discussTurnsPerUserPerDay: 2, savedMax: 300 },

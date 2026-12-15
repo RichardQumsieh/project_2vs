@@ -143,7 +143,7 @@ async function throttled(deps: AccountMailDeps, userId: string, purpose: Challen
 
 export type VerifyRequestResult =
   | { ok: true; sentTo: string; changing: boolean }
-  | { ok: false; error: "mail_off" | "rate_limited" | "already_verified" | "email_taken" | "invalid_email" | "send_failed" | "no_user" };
+  | { ok: false; error: "mail_off" | "mail_misconfigured" | "rate_limited" | "already_verified" | "email_taken" | "invalid_email" | "send_failed" | "no_user" };
 
 export async function requestEmailVerification(deps: AccountMailDeps, userId: string, requestedEmail?: string): Promise<VerifyRequestResult> {
   if (!deps.mailEnabled()) return { ok: false, error: "mail_off" };
@@ -163,6 +163,9 @@ export async function requestEmailVerification(deps: AccountMailDeps, userId: st
   if (!sent.ok) {
     await deps.repo.deleteChallenge(challenge.id);
     if (changing) await deps.repo.setPendingEmail(user.id, null);
+    // "config" failures (bad login, sender refused, TLS mismatch) will not fix themselves: say so.
+    if (sent.reason === "not_configured") return { ok: false, error: "mail_off" };
+    if (sent.reason === "send_failed" && sent.kind === "config") return { ok: false, error: "mail_misconfigured" };
     return { ok: false, error: "send_failed" };
   }
   return { ok: true, sentTo: maskEmail(target), changing };

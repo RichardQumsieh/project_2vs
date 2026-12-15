@@ -20,6 +20,9 @@ RUN npm ci
 COPY --from=build /app/node_modules/.prisma ./node_modules/.prisma
 COPY --from=build /app/node_modules/@prisma ./node_modules/@prisma
 COPY --from=build /app/dist ./dist
+# Update notice defaults for GET /app/latest. Without this the runtime image has no
+# app-release.json and the API reports build 0 (the build stage also copies it into dist/).
+COPY --from=build /app/app-release.json ./app-release.json
 COPY --from=build /app/prisma ./prisma
 COPY --from=build /app/prisma.config.ts ./prisma.config.ts
 

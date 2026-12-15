@@ -20,6 +20,10 @@ export type PulseStory = {
   why: string | null;
   think: string | null;
   copyLanguage: PulseLanguage | null;
+  /** Photo path on the Sophia API ("/pulse/image?..."), or null/absent when there is none. */
+  imageUrl?: string | null;
+  imageAlt?: string | null;
+  imageCredit?: string | null;
 };
 
 export type PulseEdition = {
@@ -160,6 +164,38 @@ export function editionDateLabel(date: string, locale: string): string {
   } catch {
     return date;
   }
+}
+
+/**
+ * Absolute URL for a story photo. The server sends a path on its own API (the photo proxy);
+ * absolute https URLs are accepted too. Anything else (http, data:, junk) gives null, and the
+ * screen shows its gradient instead.
+ */
+export function storyImageUrl(imageUrl: string | null | undefined, apiBase: string): string | null {
+  if (!imageUrl || typeof imageUrl !== "string") return null;
+  const value = imageUrl.trim();
+  if (value.startsWith("/pulse/image?")) return apiBase.replace(/\/$/, "") + value;
+  if (/^https:\/\/[^\s/]+\//i.test(value)) return value;
+  return null;
+}
+
+export type CardLayout = "feature" | "row";
+
+/**
+ * Magazine rhythm for the story list: photo stories alternate a large banner card and a
+ * compact row with a thumbnail; stories without a photo are always compact rows.
+ */
+export function cardLayout(story: Pick<PulseStory, "imageUrl">, photoIndex: number): CardLayout {
+  if (!story.imageUrl) return "row";
+  return photoIndex % 2 === 0 ? "feature" : "row";
+}
+
+/** Position of each story among the stories that have a photo (for cardLayout). */
+export function photoIndexes(stories: readonly Pick<PulseStory, "id" | "imageUrl">[]): Map<string, number> {
+  const out = new Map<string, number>();
+  let n = 0;
+  for (const s of stories) if (s.imageUrl) out.set(s.id, n++);
+  return out;
 }
 
 export type DiscussTurn = { role: "user" | "assistant"; content: string };
