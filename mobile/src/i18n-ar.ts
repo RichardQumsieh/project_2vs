@@ -725,6 +725,7 @@ export const ar: Record<CopyKey, string> = {
   "miniChatWindow.resizeTheChatWindow": "تغيير حجم نافذة المحادثة",
   "nativeThread.messageNotLoaded": "الرسالة غير محمّلة",
   "nativeThread.thatMessageIsOlder": "هذه الرسالة أقدم ممّا حُمِّل في هذه المحادثة.",
+  "nativeThread.unlockBeforeSending": "افتح قفل هذه المحادثة قبل الإرسال.",
   "nativeThread.loadEarlier": "تحميل الأقدم",
   "nativeThread.finishSettingUpSecure": "أكمل إعداد الرسائل الآمنة",
   "nativeThread.oneTimeSetupFor": "إعداد لمرة واحدة على هذا الجهاز: أدخل كلمة مرور صوفيا لإنشاء مفاتيح التشفير أو استعادتها. بعد ذلك لن يُطلب منك ذلك مجددًا حتى تسجّل الخروج.",

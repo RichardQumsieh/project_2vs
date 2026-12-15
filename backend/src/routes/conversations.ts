@@ -118,36 +118,41 @@ export async function conversationRoutes(app: FastifyInstance) {
     const parsed = listMessagesQuery.safeParse(request.query);
     if (!parsed.success) return reply.code(400).send({ error: "Invalid query" });
 
-    const member = await prisma.conversationMember.findUnique({
-      where: { conversationId_userId: { conversationId: id, userId: session.sub } },
-    });
+    // Independent lookups run together (this endpoint is hit on every chat sync).
+    const [member, listed, device, after] = await Promise.all([
+      prisma.conversationMember.findUnique({
+        where: { conversationId_userId: { conversationId: id, userId: session.sub } },
+      }),
+      prisma.conversation.findUnique({
+        where: { id },
+        select: { type: true },
+      }),
+      parsed.data.deviceId
+        ? prisma.device.findFirst({
+            where: {
+              id: parsed.data.deviceId,
+              userId: session.sub,
+              revokedAt: null,
+            },
+            select: { id: true },
+          })
+        : Promise.resolve(null),
+      parsed.data.after
+        ? prisma.message.findUnique({ where: { id: parsed.data.after } })
+        : Promise.resolve(null),
+    ]);
     if (!member) return reply.code(404).send({ error: "Conversation not found" });
 
-    const listed = await prisma.conversation.findUnique({
-      where: { id },
-      select: { type: true },
-    });
     if (listed?.type === "GROUP") {
       return reply.code(409).send({
         error: "Group conversations accept MLS blobs, not pairwise envelopes.",
       });
     }
 
-    if (parsed.data.deviceId) {
-      const device = await prisma.device.findFirst({
-        where: {
-          id: parsed.data.deviceId,
-          userId: session.sub,
-          revokedAt: null,
-        },
-        select: { id: true },
-      });
-      if (!device) return reply.code(403).send({ error: "Unknown recipient device" });
+    if (parsed.data.deviceId && !device) {
+      return reply.code(403).send({ error: "Unknown recipient device" });
     }
 
-    const after = parsed.data.after
-      ? await prisma.message.findUnique({ where: { id: parsed.data.after } })
-      : null;
     if (after && after.conversationId !== id) {
       return reply.code(400).send({ error: "Invalid message cursor" });
     }

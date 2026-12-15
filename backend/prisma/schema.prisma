@@ -512,6 +512,8 @@ model Message {
   recipientDevice Device?      @relation("MessageRecipientDevice", fields: [recipientDeviceId], references: [id], onDelete: SetNull)
 
   @@index([conversationId, createdAt])
+  /// Chat sync reads one device's envelopes in a conversation, in time order.
+  @@index([conversationId, recipientDeviceId, createdAt, id])
   @@index([recipientDeviceId, createdAt])
   @@index([logicalMessageId])
 }
