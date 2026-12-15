@@ -15,7 +15,7 @@ import { NewDealSheet } from "./negotiation-bubble";
 import { NewRoomSheet } from "./room-ui";
 import { NewGroupPlanSheet } from "./group-plan-ui";
 import * as VideoThumbnails from "expo-video-thumbnails";
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Image,
@@ -53,21 +53,16 @@ import {
   type NativeMediaAsset,
 } from "./prepare-chat-media";
 import { assertOutgoingLinksSafe } from "./url-safety";
-import { applyMention, memberLabel, mentionQuery, mentionSuggestions, type MentionMember } from "../../frontend/lib/group-presentation";
+import { memberLabel, type MentionMember } from "../../frontend/lib/group-presentation";
+import { EmojiPickerPanel } from "./emoji-picker";
+import { activeMention, deleteBeforeCaret, insertAtSelection, insertMention, mentionCandidates } from "./smart-text";
+import { MentionSuggestions } from "./smart-text-view";
 import { sendGroupTyping } from "../../frontend/lib/group-typing-client";
 import { encodeMultiQuote } from "./reply-selection";
 import { readGeneratedTheme } from "./generated-theme-store";
 import { isDarkColor, withAlpha } from "./color";
 import { useChromeTheme, useColors, useThemedStyles, type Palette } from "./theme";
 import { NativeVoiceRecorder, VoiceRecordingBar, type RecordedVoiceNote } from "./voice-recorder";
-
-const COMPOSER_EMOJIS = [
-  "😀", "😃", "😄", "😁", "😅", "😂", "🙂", "😉",
-  "😊", "😍", "🥰", "😘", "😎", "🤔", "🥺", "😭",
-  "😢", "😴", "🙌", "👏", "🙏", "👍", "👎", "🤝",
-  "❤️", "💛", "💚", "💙", "💜", "🔥", "🎉", "✨",
-  "💯", "🌹", "☕", "🌙", "✅", "🤍", "💪", "🫶",
-];
 
 type Props = {
   conversationId: string;
@@ -83,6 +78,8 @@ type Props = {
   onSendPlaintext: (plaintext: string) => Promise<unknown>;
   seed?: string | null;
   members?: readonly (MentionMember & { userId: string })[];
+  /** Left out of the @mention list. */
+  selfUserId?: string | null;
   conversationType?: "DIRECT" | "GROUP";
 };
 
@@ -100,13 +97,21 @@ export function NativeMediaComposer({
   onSendPlaintext,
   seed,
   members = [],
+  selfUserId,
   conversationType = "DIRECT",
 }: Props) {
   const colors = useColors();
   const styles = useThemedStyles(makeStyles);
   const sendInk = isDarkColor(colors.purple) ? "#FFFFFF" : "#071018";
   const [draft, setDraft] = useState("");
-  const [caret, setCaret] = useState(0);
+  // Where the cursor is, so emoji and @mentions go in at the cursor; forcedSelection moves it after an insert.
+  const [selection, setSelection] = useState({ start: 0, end: 0 });
+  const [forcedSelection, setForcedSelection] = useState<{ start: number; end: number } | null>(null);
+  const inputRef = useRef<React.ComponentRef<typeof TextInput>>(null);
+  const draftRef = useRef("");
+  const selectionRef = useRef({ start: 0, end: 0 });
+  draftRef.current = draft;
+  selectionRef.current = selection;
   useEffect(() => {
     if (seed) setDraft(seed);
   }, [seed]);
@@ -158,9 +163,25 @@ export function NativeMediaComposer({
     setEditorOpen(false);
   }
 
-  function insertEmoji(emoji: string) {
-    setDraft((current) => `${current}${emoji}`);
+  function applyEdit(next: { text: string; caret: number }) {
+    draftRef.current = next.text;
+    selectionRef.current = { start: next.caret, end: next.caret };
+    setDraft(next.text);
+    setSelection({ start: next.caret, end: next.caret });
+    setForcedSelection({ start: next.caret, end: next.caret });
   }
+
+  function insertEmoji(emoji: string) {
+    if (draftRef.current.length + emoji.length > 8000) return;
+    applyEdit(insertAtSelection(draftRef.current, selectionRef.current, emoji));
+  }
+
+  function deleteBackward() {
+    applyEdit(deleteBeforeCaret(draftRef.current, selectionRef.current));
+  }
+
+  const mention = activeMention(draft, selection.start);
+  const mentionMatches = mention && !emojiOpen ? mentionCandidates(members, mention.query, { selfUserId }) : [];
 
   async function pickPhotos() {
     setMenuOpen(false);
@@ -603,21 +624,7 @@ export function NativeMediaComposer({
         />
       ) : null}
 
-      {emojiOpen ? (
-        <View style={styles.emojiPanel} accessibilityLabel={t("mediaComposer.chooseAnEmoji")}>
-          {COMPOSER_EMOJIS.map((emoji) => (
-            <Pressable
-              key={emoji}
-              accessibilityRole="button"
-              accessibilityLabel={`Insert ${emoji}`}
-              onPress={() => insertEmoji(emoji)}
-              style={styles.emojiBtn}
-            >
-              <Text style={styles.emoji}>{emoji}</Text>
-            </Pressable>
-          ))}
-        </View>
-      ) : null}
+      <EmojiPickerPanel open={emojiOpen} onPick={insertEmoji} onBackspace={deleteBackward} />
 
       <AttachmentSheet
         open={menuOpen}
@@ -647,6 +654,9 @@ export function NativeMediaComposer({
       <SketchComposer open={sketchOpen} conversationId={conversationId} onClose={() => setSketchOpen(false)} onSend={onSendPlaintext} />
       <MiniAppPicker open={appPickerOpen} onClose={() => setAppPickerOpen(false)} onPick={(app) => { void nativeMiniAppPlaintext(conversationId, app).then(onSendPlaintext).catch((cause: unknown) => setError(cause instanceof Error ? cause.message : t("mediaComposer.couldNotSendThe3"))); }} />
 
+      <MentionSuggestions members={mentionMatches} onPick={(member) => {
+        if (mention) applyEdit(insertMention(draftRef.current, mention, selectionRef.current.start, member.username));
+      }} />
       {recordingPreview ? <VoiceRecordingBar preview={recordingPreview} /> : null}
       <View style={styles.composer}>
         <Pressable
@@ -679,43 +689,32 @@ export function NativeMediaComposer({
           disabled={!joined || sending}
           onPress={() => {
             setMenuOpen(false);
-            setEmojiOpen((open) => !open);
+            if (emojiOpen) {
+              setEmojiOpen(false);
+              inputRef.current?.focus();
+            } else {
+              setEmojiOpen(true);
+            }
           }}
           style={[styles.iconBtn, (!joined || sending) && styles.disabled]}
         >
-          <Ionicons name="happy-outline" size={20} color={colors.muted} />
+          <Ionicons name={emojiOpen ? "keypad-outline" : "happy-outline"} size={20} color={emojiOpen ? colors.purple : colors.muted} />
         </Pressable>
-        {conversationType === "GROUP" && (() => {
-          const query = mentionQuery(draft, caret || draft.length);
-          const matches = query ? mentionSuggestions(members, query.query) : [];
-          if (!query || matches.length === 0) return null;
-          return (
-            <View style={styles.mentions}>
-              {matches.map((member) => (
-                <Pressable
-                  key={member.username}
-                  accessibilityRole="button"
-                  accessibilityLabel={`Mention @${member.username}`}
-                  onPress={() => {
-                    const next = applyMention(draft, query.start, caret || draft.length, member.username);
-                    setDraft(next.text);
-                    setCaret(next.caret);
-                  }}
-                  style={styles.mentionRow}
-                >
-                  <Text style={styles.mentionName}>{member.displayName?.trim() || member.username}</Text>
-                  <Text style={styles.mentionUser}>@{member.username}</Text>
-                </Pressable>
-              ))}
-            </View>
-          );
-        })()}
         <TextInput
+          ref={inputRef}
           value={draft}
-          onSelectionChange={(event) => setCaret(event.nativeEvent.selection.start)}
+          selection={forcedSelection ?? undefined}
+          onFocus={() => setEmojiOpen(false)}
+          onSelectionChange={(event) => {
+            const next = event.nativeEvent.selection;
+            selectionRef.current = next;
+            setSelection(next);
+            if (forcedSelection) setForcedSelection(null);
+          }}
           onChangeText={(value) => {
+            draftRef.current = value;
             setDraft(value);
-            setCaret(value.length);
+            if (forcedSelection) setForcedSelection(null);
             if (conversationType === "GROUP" && value.trim()) sendGroupTyping(conversationId);
           }}
           placeholder={
@@ -877,18 +876,6 @@ function makeStyles(C: Palette) {
   editBtn: { paddingHorizontal: 10, paddingVertical: 8, borderRadius: 10, backgroundColor: C.paper, borderWidth: 1, borderColor: C.line },
   editText: { color: C.ink, fontSize: 12, fontWeight: "600" },
   removeBtn: { width: 32, height: 32, alignItems: "center", justifyContent: "center" },
-  emojiPanel: {
-    maxHeight: 180,
-    borderRadius: 16,
-    borderWidth: 1,
-    borderColor: C.line,
-    backgroundColor: C.bg,
-    padding: 8,
-    flexDirection: "row",
-    flexWrap: "wrap",
-  },
-  emojiBtn: { width: "12.5%", aspectRatio: 1, alignItems: "center", justifyContent: "center" },
-  emoji: { fontSize: 22 },
   menu: {
     borderRadius: 16,
     borderWidth: 1,
@@ -941,10 +928,6 @@ function makeStyles(C: Palette) {
   charCount: { color: C.faint, fontSize: 10, marginStart: "auto" },
   status: { color: C.muted, fontSize: 11, textAlign: "center" },
   error: { color: C.red, fontSize: 12, textAlign: "center" },
-  mentions: { maxHeight: 160, borderRadius: 14, borderWidth: 1, borderColor: C.line, backgroundColor: C.paper, overflow: "hidden" },
-  mentionRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 12, paddingVertical: 10, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: C.line },
-  mentionName: { color: C.ink, fontSize: 14, fontWeight: "600" },
-  mentionUser: { color: C.muted, fontSize: 12 },
 });
 }
 

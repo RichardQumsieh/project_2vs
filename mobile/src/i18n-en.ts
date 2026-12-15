@@ -7,9 +7,11 @@ import { momentsEn } from "./i18n-moments";
 import { journeysExtraEn } from "./i18n-journeys-extra";
 
 import { chatExtrasEn } from "./i18n-chat-extras";
+import { emojiEn } from "./i18n-emoji";
 
 export const en = {
   ...chatExtrasEn,
+  ...emojiEn,
   ...glowsEn,
   ...momentsEn,
   ...journeysExtraEn,
@@ -1377,6 +1379,8 @@ export const en = {
   "pulse.sparkRemaining": "{count} sparks left today",
   "pulse.sparkThinking": "Sophia is turning this story into an idea for you…",
   "pulse.aiFailed": "Sophia couldn't do that right now. Try again in a moment.",
+  "pulse.photoCredit": "Photo: {credit}",
+  "pulse.photoFrom": "Photo: {source}",
   "pulse.sourceCredit": "Summaries are written by Sophia from each source's headline and excerpt. Full stories belong to their publishers.",
   "pulse.storyCount": "{count} stories",
   "pulse.openStory": "Open story: {title}",

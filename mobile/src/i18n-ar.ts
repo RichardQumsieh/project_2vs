@@ -5,9 +5,11 @@ import { journeysExtraAr } from "./i18n-journeys-extra";
 
 /** Arabic (Modern Standard Arabic) copy for the mobile app. Keys mirror i18n-en.ts. */
 import { chatExtrasAr } from "./i18n-chat-extras";
+import { emojiAr } from "./i18n-emoji";
 
 export const ar: Record<CopyKey, string> = {
   ...chatExtrasAr,
+  ...emojiAr,
   ...glowsAr,
   ...momentsAr,
   ...journeysExtraAr,
@@ -1375,6 +1377,8 @@ export const ar: Record<CopyKey, string> = {
   "pulse.sparkRemaining": "تبقّى {count} شرارات اليوم",
   "pulse.sparkThinking": "صوفيا تحوّل هذه القصة إلى فكرة لك…",
   "pulse.aiFailed": "تعذّر على صوفيا فعل ذلك الآن. حاول بعد قليل.",
+  "pulse.photoCredit": "الصورة: {credit}",
+  "pulse.photoFrom": "الصورة: {source}",
   "pulse.sourceCredit": "تكتب صوفيا الملخصات من عنوان كل مصدر ومقتطفه. القصص الكاملة ملك لناشريها.",
   "pulse.storyCount": "{count} قصص",
   "pulse.openStory": "افتح القصة: {title}",

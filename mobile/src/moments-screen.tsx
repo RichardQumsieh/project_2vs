@@ -19,8 +19,12 @@ const PAD = 20;
 
 /** A neon card that invites a Glow: a sunset gradient with a soft perspective grid (the Vice City look). */
 function GlowHero() {
-  return <PressableScale accessibilityRole="button" accessibilityLabel={t("moments.glowYourDay")} accessibilityHint={t("moments.glowYourDayCopy")} haptic pressedScale={0.98} onPress={requestGlowComposer} style={styles.hero}>
-    <Svg width="100%" height="100%" style={StyleSheet.absoluteFill} preserveAspectRatio="none" viewBox="0 0 320 120">
+  // The art is drawn at the card's measured size. A percentage-sized Svg resolved narrower than
+  // the card on Android, so the gradient stopped short of the right edge with square corners.
+  const [box, setBox] = useState({ width: 0, height: 0 });
+  return <PressableScale accessibilityRole="button" accessibilityLabel={t("moments.glowYourDay")} accessibilityHint={t("moments.glowYourDayCopy")} haptic pressedScale={0.98} onPress={requestGlowComposer} style={styles.hero}
+    onLayout={(event) => { const { width, height } = event.nativeEvent.layout; if (Math.abs(width - box.width) > 0.5 || Math.abs(height - box.height) > 0.5) setBox({ width, height }); }}>
+    {box.width ? <Svg width={box.width} height={box.height} style={StyleSheet.absoluteFill} preserveAspectRatio="none" viewBox="0 0 320 120">
       <Defs><LinearGradient id="momentsHero" x1="0" y1="0" x2="1" y2="1">
         <Stop offset="0" stopColor="#2A0B4F" />
         <Stop offset="0.5" stopColor="#B4206F" />
@@ -29,7 +33,7 @@ function GlowHero() {
       <Rect x={0} y={0} width={320} height={120} fill="url(#momentsHero)" />
       {[0, 1, 2, 3, 4].map((i) => <Line key={"h" + i} x1={0} x2={320} y1={78 + i * i * 2.4} y2={78 + i * i * 2.4} stroke="#22D3EE" strokeOpacity={0.28} strokeWidth={1} />)}
       {[-3, -2, -1, 0, 1, 2, 3].map((i) => <Line key={"v" + i} x1={160 + i * 22} y1={76} x2={160 + i * 90} y2={120} stroke="#22D3EE" strokeOpacity={0.24} strokeWidth={1} />)}
-    </Svg>
+    </Svg> : null}
     <View style={styles.heroIcon}><Ionicons name="add" size={22} color="#FFFFFF" /></View>
     <View style={{ flex: 1 }}>
       <Text style={styles.heroTitle} maxFontSizeMultiplier={1.4}>{t("moments.glowYourDay")}</Text>
@@ -118,7 +122,7 @@ export function MomentsScreen({ cookie, profile }: { cookie: string; profile: Se
 
 const styles = StyleSheet.create({
   page: { padding: PAD, paddingTop: 26, paddingBottom: 48, gap: 12 },
-  hero: { height: 112, borderRadius: 24, overflow: "hidden", flexDirection: "row", alignItems: "center", gap: 14, paddingHorizontal: 18, marginBottom: 6 },
+  hero: { alignSelf: "stretch", minHeight: 112, borderRadius: 24, overflow: "hidden", backgroundColor: "#B4206F", flexDirection: "row", alignItems: "center", gap: 14, paddingHorizontal: 18, marginBottom: 6 },
   heroIcon: { width: 44, height: 44, borderRadius: 16, backgroundColor: "rgba(255,255,255,0.22)", borderWidth: 1, borderColor: "rgba(255,255,255,0.5)", alignItems: "center", justifyContent: "center" },
   heroTitle: { color: "#FFFFFF", fontSize: 18, fontWeight: "800", textAlign: "left" },
   heroCopy: { color: "rgba(255,255,255,0.88)", fontSize: 12.5, lineHeight: 17, marginTop: 3, textAlign: "left" },

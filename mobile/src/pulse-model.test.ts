@@ -88,3 +88,27 @@ describe("pulse model", () => {
     }
   });
 });
+
+import { cardLayout, photoIndexes, storyImageUrl } from "./pulse-model";
+
+describe("pulse photos", () => {
+  it("resolves proxy paths against the API and rejects unsafe URLs", () => {
+    expect(storyImageUrl("/pulse/image?u=abc&s=def", "https://api.sophia-build.com/")).toBe("https://api.sophia-build.com/pulse/image?u=abc&s=def");
+    expect(storyImageUrl("https://cdn.example.org/a.jpg", "https://api.sophia-build.com")).toBe("https://cdn.example.org/a.jpg");
+    expect(storyImageUrl("http://cdn.example.org/a.jpg", "https://api.sophia-build.com")).toBeNull();
+    expect(storyImageUrl("javascript:alert(1)", "https://api.sophia-build.com")).toBeNull();
+    expect(storyImageUrl(null, "https://api.sophia-build.com")).toBeNull();
+    expect(storyImageUrl(undefined, "https://api.sophia-build.com")).toBeNull();
+  });
+
+  it("alternates large and small cards among photo stories only", () => {
+    const stories = [
+      { id: "a", imageUrl: "/pulse/image?u=1" },
+      { id: "b", imageUrl: null },
+      { id: "c", imageUrl: "/pulse/image?u=2" },
+      { id: "d", imageUrl: "/pulse/image?u=3" },
+    ];
+    const idx = photoIndexes(stories);
+    expect(stories.map((s) => cardLayout(s, idx.get(s.id) ?? 0))).toEqual(["feature", "row", "row", "feature"]);
+  });
+});

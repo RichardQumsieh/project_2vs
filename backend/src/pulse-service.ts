@@ -15,6 +15,7 @@ import {
   type PulseStory,
 } from "./pulse-editor.js";
 import { clip } from "./pulse-sources.js";
+import { enrichStoryImages, proxiedImagePath } from "./pulse-image-fetch.js";
 import { consumeRateLimit, pruneRateLimits, type RateBucket } from "./rate-limit.js";
 
 export type StoredEdition = {
@@ -117,6 +118,10 @@ export type PulseDeps = {
   fetchImpl?: FetchLike;
   limits?: PulseLimits;
   log?: (fields: Record<string, unknown>) => void;
+  /** Article-page photo lookup; tests pass a fake. null turns lookups off. */
+  imageLookup?: ((link: string) => Promise<{ url: string; alt: string | null; credit: string | null } | null>) | null;
+  /** Secret for signing photo proxy links. */
+  imageSecret?: string;
 };
 
 const inflight = new Map<string, Promise<StoredEdition | null>>();
@@ -124,6 +129,7 @@ const inflight = new Map<string, Promise<StoredEdition | null>>();
 /** Clears the single-flight map (tests). */
 export function resetPulseForTests() {
   inflight.clear();
+  imageBackfill.clear();
   discussBuckets.clear();
 }
 
@@ -142,6 +148,13 @@ async function generate(deps: PulseDeps, date: string, now: Date, previous: Stor
     model: deps.model,
     callsLeft: Math.max(0, limits.aiCallsPerDay - used),
   });
+  if (deps.imageLookup !== null) {
+    const images = await enrichStoryImages(result.document.stories, deps.imageLookup ? { lookup: async (link) => {
+      const found = await deps.imageLookup!(link);
+      return found ? { ...found, via: "og" as const } : null;
+    } } : {});
+    deps.log?.({ pulse: true, outcome: "images", ...images, withImage: result.document.stories.filter((s) => s.imageUrl).length });
+  }
   const edition: StoredEdition = {
     date,
     mode: result.document.mode,
@@ -196,17 +209,51 @@ export type TodayResponse = {
   me: ReturnType<typeof computeStreak> & { savedIds: string[] };
 };
 
+const imageBackfill = new Map<string, Promise<void>>();
+
+/**
+ * Editions stored before photos existed have stories with no imageUrl field. Look their photos
+ * up in the background (once per edition at a time) and save them for the next load.
+ */
+export function backfillImages(deps: PulseDeps, edition: StoredEdition) {
+  if (deps.imageLookup === null || imageBackfill.has(edition.date)) return;
+  if (!edition.document.stories.some((s) => s.imageUrl === undefined)) return;
+  const job = (async () => {
+    const stories = edition.document.stories.map((s) => ({ ...s }));
+    const result = await enrichStoryImages(stories, deps.imageLookup ? { lookup: async (link) => {
+      const found = await deps.imageLookup!(link);
+      return found ? { ...found, via: "og" as const } : null;
+    } } : {});
+    if (result.changed === 0) return;
+    const current = await deps.repo.findEdition(edition.date);
+    if (!current || current.generatedAt.getTime() !== edition.generatedAt.getTime()) return;
+    const byId = new Map(stories.map((s) => [s.id, s]));
+    const merged = current.document.stories.map((s) => {
+      const found = byId.get(s.id);
+      return found && s.imageUrl === undefined && found.imageUrl !== undefined
+        ? { ...s, imageUrl: found.imageUrl, imageAlt: found.imageAlt ?? null, imageCredit: found.imageCredit ?? null }
+        : s;
+    });
+    await deps.repo.saveEdition({ ...current, document: { ...current.document, stories: merged } });
+    deps.log?.({ pulse: true, outcome: "images_backfill", date: edition.date, ...result });
+  })()
+    .catch(() => undefined)
+    .finally(() => imageBackfill.delete(edition.date));
+  imageBackfill.set(edition.date, job);
+}
+
 export async function todayFor(deps: PulseDeps, input: { userId: string; language: PulseLanguage; now: Date; localDay?: unknown }): Promise<TodayResponse | null> {
   const fresh = await ensureEdition(deps, input.now);
   const edition = fresh ?? await deps.repo.latestEditionBefore(utcDay(input.now));
   if (!edition) return null;
+  backfillImages(deps, edition);
   const today = acceptLocalDay(input.localDay, input.now);
   const [days, saved] = await Promise.all([
     deps.repo.readDays(input.userId, shiftDay(today, -60)),
     deps.repo.listSaved(input.userId),
   ]);
   return {
-    edition: localizeEdition(edition.document, input.language),
+    edition: localizeEdition(edition.document, input.language, (url) => proxiedImagePath(url, deps.imageSecret)),
     stale: edition.date !== utcDay(input.now),
     me: { ...computeStreak(days, today), savedIds: saved.map((s) => s.itemId) },
   };

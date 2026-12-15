@@ -1,6 +1,6 @@
 import { Ionicons } from "@expo/vector-icons";
 import { Image } from "expo-image";
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { AppState, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import Animated, { Easing, FadeIn, LinearTransition, cancelAnimation, useAnimatedStyle, useSharedValue, withRepeat, withTiming } from "react-native-reanimated";
 import Svg, { Circle, Defs, LinearGradient, RadialGradient, Rect, Stop } from "react-native-svg";
@@ -8,7 +8,8 @@ import type { SessionUser } from "./api";
 import { GlowComposer } from "./glow-composer";
 import { GlowViewer } from "./glow-viewer";
 import { glowsApi } from "./glows-api";
-import { bubbleColors, glowAge, type GlowFeed, type GlowItem, type GlowPersonRow } from "./glows-model";
+import { momentsGlowRows } from "./glow-layout";
+import { bubbleColors, glowAge, normalizeFeed, type GlowFeed, type GlowItem, type GlowPersonRow } from "./glows-model";
 import { cancelGlowUpload, pendingGlow, retryGlowUpload, subscribeGlowsChanged, subscribePendingGlow, type PendingGlow } from "./glows-store";
 import { PressableScale, useReduceMotion } from "./motion";
 import { setTabBadge } from "./tab-events";
@@ -82,9 +83,9 @@ function kindLabel(glow: GlowItem) {
 }
 
 /** One person's latest Glow as a card in the Moments grid: their Glow's own colours, name, what and when. */
-function GlowCard({ row, onPress, width }: { row: GlowPersonRow; onPress: () => void; width: number }) {
+function GlowCard({ row, onPress, width, mine = false }: { row: GlowPersonRow; onPress: () => void; width: number; mine?: boolean }) {
   const latest = row.glows[row.glows.length - 1]!;
-  const name = row.person.displayName || row.person.username;
+  const name = mine ? t("glows.yourGlow") : row.person.displayName || row.person.username;
   const palette = bubbleColors(latest.design, 3);
   const id = "gc" + row.person.id.replace(/[^a-zA-Z0-9]/g, "").slice(0, 12);
   const preview = (latest.design.text || latest.design.caption || "").trim();
@@ -128,15 +129,21 @@ export function GlowsRow({ cookie, profile, refreshKey, variant = "strip", grid 
   const [viewing, setViewing] = useState<{ rows: GlowPersonRow[]; start: number } | null>(null);
   const [pending, setPending] = useState(pendingGlow());
 
+  const lastLoad = useRef(0);
   const load = useCallback(async () => {
+    lastLoad.current = Date.now();
     try {
-      const next = await glowsApi.feed();
+      const next = normalizeFeed(await glowsApi.feed());
       setFeed(next);
       setTabBadge("moments", next.people.some((row) => !row.allSeen) ? "dot" : null);
     } catch { /* the strip stays quiet if Glows are unavailable */ }
     finally { setLoaded(true); }
   }, []);
   useEffect(() => { void load(); }, [load, refreshKey]);
+  // Opening the tab shows fresh Glows (not only every two minutes or on pull to refresh).
+  useEffect(() => {
+    if (focused && Date.now() - lastLoad.current > 8_000) void load();
+  }, [focused, load]);
   useEffect(() => subscribeGlowsChanged(() => { void load(); }), [load]);
   useEffect(() => subscribePendingGlow(() => setPending(pendingGlow())), []);
   useEffect(() => {
@@ -153,6 +160,10 @@ export function GlowsRow({ cookie, profile, refreshKey, variant = "strip", grid 
   const me = profile.displayName || profile.username;
   const mineRow: GlowPersonRow | null = feed?.mine.length ? { person: { id: profile.id, username: profile.username, displayName: profile.displayName, avatarUrl: profile.avatarUrl }, glows: feed.mine, allSeen: true, latestAt: null } : null;
   const people = feed?.people ?? [];
+  const meRow = { id: profile.id, username: profile.username, displayName: profile.displayName, avatarUrl: profile.avatarUrl };
+  // The Moments grid shows your own Glow first, then your contacts'. It used to list contacts
+  // only, so with just your own Glow live it said "No Glows yet".
+  const gridRows = momentsGlowRows(feed, meRow);
 
   function openMine() {
     if (pending?.error) { retryGlowUpload(); return; }
@@ -205,11 +216,11 @@ export function GlowsRow({ cookie, profile, refreshKey, variant = "strip", grid 
     </ScrollView>
     {grid ? <View style={styles.gridWrap}>
       {!loaded ? <SkeletonGroup style={styles.grid}>{[0, 1, 2, 3].map((index) => <Skeleton key={index} width={cardWidth} height={190} radius={22} />)}</SkeletonGroup>
-        : people.length ? <>
+        : gridRows.length ? <>
           <Text accessibilityRole="header" style={[styles.gridTitle, { color: colors.ink }]}>{t("moments.freshGlows")}</Text>
           <View style={styles.grid}>
-            {people.map((row, index) => <Animated.View key={row.person.id} entering={reduce ? undefined : FadeIn.duration(280).delay(Math.min(index, 8) * 45)}>
-              <GlowCard row={row} width={cardWidth} onPress={() => setViewing({ rows: people, start: index })} />
+            {gridRows.map((row, index) => <Animated.View key={row.person.id} entering={reduce ? undefined : FadeIn.duration(280).delay(Math.min(index, 8) * 45)}>
+              <GlowCard row={row} mine={row.person.id === profile.id} width={cardWidth} onPress={() => setViewing({ rows: gridRows, start: index })} />
             </Animated.View>)}
           </View>
         </>
