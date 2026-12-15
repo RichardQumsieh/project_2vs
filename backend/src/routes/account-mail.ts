@@ -13,7 +13,7 @@ import {
 } from "../auth-security.js";
 import { passwordPolicyFailure } from "../password-policy.js";
 import { parseAdminIds } from "../usage-summary.js";
-import { currentMailConfig, mailEnabled, sendMail } from "../mailer.js";
+import { checkSmtp, currentMailConfig, mailEnabled, sendMail, type SmtpCheckResult } from "../mailer.js";
 import { prismaAccountMailRepo } from "../account-mail-store.js";
 import {
   CODE_MINUTES,
@@ -52,6 +52,8 @@ export type AccountMailRouteOptions = {
   /** Tests replace argon2 password checks and prisma-backed lookups. */
   verifyPassword?: (userId: string, password: string) => Promise<boolean>;
   verifyUserTotp?: (userId: string, code: string) => Promise<boolean>;
+  /** Tests replace the live SMTP login check. */
+  smtpCheck?: (options: { sendTo?: string }) => Promise<SmtpCheckResult>;
   setPrefs?: (userId: string, patch: { emailPrefs?: string; timezone?: string }) => Promise<void>;
   loadPrefs?: (userId: string) => Promise<{ emailPrefs: string; timezone: string | null; email: string; emailVerifiedAt: Date | null; pendingEmail: string | null }>;
   generateCodes?: () => string[];
@@ -212,16 +214,20 @@ export async function accountMailRoutes(app: FastifyInstance, opts: AccountMailR
     const result = await requestEmailVerification(deps, session.sub, parsed.data.email || undefined);
     if (result.ok) return { ok: true, sentTo: result.sentTo, changing: result.changing, expiresInMinutes: CODE_MINUTES };
     const map = {
-      mail_off: [503, "Email isn't set up on this server yet."],
+      mail_off: [503, "Email isn't set up on this server yet. Use your recovery codes for now."],
+      mail_misconfigured: [503, "Email on this server is set up incorrectly: the mail provider rejected Sophia's sign-in. The server owner needs to check the SMTP settings (run the smtp-check script)."],
       rate_limited: [429, "Please wait a minute before asking for another code."],
       already_verified: [409, "This email is already verified."],
       email_taken: [409, "That email is already used by another account."],
       invalid_email: [400, "Enter a valid email address."],
-      send_failed: [502, "We couldn't send the email. Try again shortly."],
+      send_failed: [502, "We couldn't reach the mail server just now. Try again in a few minutes."],
       no_user: [401, "Unauthorized"],
     } as const;
     const [status, error] = map[result.error];
-    return reply.code(status).send({ error });
+    if (result.error === "send_failed" || result.error === "mail_misconfigured") {
+      request.log.warn({ smtp: result.error }, "[smtp] email verification could not be sent (details in the [smtp] line above)");
+    }
+    return reply.code(status).send({ error, code: result.error });
   });
 
   app.post("/me/email/verify", { config: { rateLimit: { max: 15, timeWindow: "15 minutes" } } }, async (request, reply) => {
@@ -340,6 +346,24 @@ export async function accountMailRoutes(app: FastifyInstance, opts: AccountMailR
     const result = await deps.send({ to: user.email, ...rendered, subject: "[Test] " + rendered.subject });
     if (!result.ok) return reply.code(502).send({ error: "Send failed", reason: result.reason });
     return { ok: true, sentTo: "your verified address" };
+  });
+
+  // Logs in to the SMTP server and reports why it fails (no secrets). { send: true } also mails the admin's own address.
+  app.post("/admin/email/smtp-check", { config: { rateLimit: { max: 10, timeWindow: "10 minutes" } } }, async (request, reply) => {
+    reply.header("Cache-Control", "no-store");
+    const session = await adminGate(request, reply);
+    if (!session) return;
+    const parsed = z.object({ send: z.boolean().optional() }).safeParse(request.body ?? {});
+    if (!parsed.success) return reply.code(400).send({ error: "Body is { send?: boolean }" });
+    let sendTo: string | undefined;
+    if (parsed.data.send) {
+      const user = await deps.repo.findUserById(session.sub);
+      sendTo = user?.email || undefined;
+    }
+    const check = opts.smtpCheck ?? ((options: { sendTo?: string }) => checkSmtp(options));
+    const result = await check(sendTo ? { sendTo } : {});
+    if (!result.ok) request.log.warn({ smtp: result.failure?.code ?? "not_configured" }, "[smtp] admin smtp-check failed: " + (result.failure?.hint ?? result.problems.join("; ")));
+    return result;
   });
 
   app.post("/admin/email/announce", { config: { rateLimit: { max: 5, timeWindow: "10 minutes" } } }, async (request, reply) => {
