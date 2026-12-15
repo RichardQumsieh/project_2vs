@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, it } from "node:test";
 import Fastify from "fastify";
 import {
-  applySet, compareVersions, emptySet, envReleaseOverrides, loadReleaseFile, parseReleaseSet,
+  applySet, compareVersions, emptySet, envReleaseOverrides, loadReleaseFile, parseReleaseSet, releaseFileCandidates,
   type ReleasePatch, type ReleasePlatform,
 } from "../src/app-release.js";
 
@@ -84,6 +85,49 @@ describe("release parsing", () => {
     const bad = join(dir, "bad.json");
     writeFileSync(bad, "{nope");
     assert.ok(loadReleaseFile(bad).error);
+  });
+});
+
+describe("app-release.json reaches the production image", () => {
+  const backendDir = join(dirname(fileURLToPath(import.meta.url)), "..");
+
+  it("Dockerfile.prod copies app-release.json into the runtime stage, not only the build stage", () => {
+    const dockerfile = readFileSync(join(backendDir, "Dockerfile.prod"), "utf8");
+    const stages = dockerfile.split(/^FROM\s/m);
+    const runtime = stages.at(-1)!;
+    assert.match(runtime, /^COPY\s+(--from=\S+\s+)?\S*app-release\.json\s+\S+/m, "the final stage must COPY app-release.json (otherwise /app/latest reports build 0)");
+  });
+
+  it("npm run build also places app-release.json inside dist/", () => {
+    const pkg = JSON.parse(readFileSync(join(backendDir, "package.json"), "utf8")) as { scripts: { build: string } };
+    assert.match(pkg.scripts.build, /app-release\.json/);
+    assert.match(pkg.scripts.build, /dist\/app-release\.json/);
+  });
+
+  it("finds the file inside dist/ or next to it when the working dir has none", () => {
+    const root = mkdtempSync(join(tmpdir(), "rel-image-"));
+    const dist = join(root, "app", "dist");
+    mkdirSync(dist, { recursive: true });
+    const elsewhere = join(root, "cwd");
+    mkdirSync(elsewhere);
+    writeFileSync(join(dist, "app-release.json"), JSON.stringify({ android: { build: 52 } }));
+    const inDist = loadReleaseFile(undefined, releaseFileCandidates(dist, elsewhere));
+    assert.equal(inDist.path, join(dist, "app-release.json"));
+    assert.equal(inDist.set.android?.build, 52);
+
+    const dist2 = join(root, "app2", "dist");
+    mkdirSync(dist2, { recursive: true });
+    writeFileSync(join(root, "app2", "app-release.json"), JSON.stringify({ android: { build: 53 } }));
+    assert.equal(loadReleaseFile(undefined, releaseFileCandidates(dist2, elsewhere)).set.android?.build, 53);
+
+    const none = loadReleaseFile(undefined, releaseFileCandidates(join(root, "empty", "dist"), elsewhere));
+    assert.equal(none.path, null);
+    assert.ok(none.searched.length >= 3);
+  });
+
+  it("the committed file announces a real build", () => {
+    const committed = JSON.parse(readFileSync(join(backendDir, "app-release.json"), "utf8")) as { android: { build: number } };
+    assert.ok(committed.android.build > 0);
   });
 });
 

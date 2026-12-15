@@ -22,13 +22,13 @@ function setup() {
   repo.clock = () => clock.now;
   const sent: SentMail[] = [];
   const resets: string[] = [];
-  const flags = { mailEnabled: true, failSend: false };
+  const flags: { mailEnabled: boolean; failSend: boolean; failKind?: "config" | "temporary" } = { mailEnabled: true, failSend: false };
   const deps: AccountMailDeps = {
     repo,
     now: () => clock.now,
     secret: () => SECRET,
     send: async (message) => {
-      if (flags.failSend) return { ok: false, reason: "send_failed" };
+      if (flags.failSend) return flags.failKind ? { ok: false, reason: "send_failed", kind: flags.failKind } : { ok: false, reason: "send_failed" };
       sent.push(message);
       return { ok: true };
     },
@@ -126,6 +126,10 @@ describe("email verification", () => {
     flags.failSend = true;
     assert.deepEqual(await requestEmailVerification(deps, "u1"), { ok: false, error: "send_failed" });
     assert.equal(repo.challenges.length, 0, "a failed send leaves no live code behind");
+    flags.failKind = "config";
+    assert.deepEqual(await requestEmailVerification(deps, "u1"), { ok: false, error: "mail_misconfigured" }, "a rejected login is not a 'try again' error");
+    flags.failKind = "temporary";
+    assert.deepEqual(await requestEmailVerification(deps, "u1"), { ok: false, error: "send_failed" });
   });
 });
 

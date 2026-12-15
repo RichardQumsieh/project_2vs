@@ -131,3 +131,28 @@ The 10 *account* recovery codes (this feature) and the *history* recovery code a
 - Mobile "last active" is recorded when the signed-in app talks to the server (at most every 30 minutes), so someone who keeps the app open counts as active. Push/badge housekeeping does not.
 - A person can be locked out of one reset attempt by someone who knows their username and burns the 5 tries; they can request a new code a minute later.
 - Free providers cap daily volume (Gmail about 500, Brevo 300). Security mail is not counted by `SOPHIA_EMAIL_DAILY_LIMIT`, so keep some headroom.
+
+## Troubleshooting: "We couldn't send the email"
+
+Since this fix the backend accepts the common variable spellings (`SMTP_PASSWORD`, `MAIL_HOST`, `MAIL_USER`, `EMAIL_FROM`, `GMAIL_APP_PASSWORD`, ...). It also removes the spaces Google shows in app passwords, defaults to `smtp.gmail.com:465` with TLS, sends as the Gmail login address, and corrects a 465/587 TLS mismatch. Every failed send is logged with a `[smtp]` line: the SMTP code, the response code, a one-line fix, and the server reply with the password and addresses removed.
+
+```
+cd /opt/sophia && C="docker compose -f docker-compose.yml -f docker-compose.prod.yml -f docker-compose.server.yml"
+# 1. Which SMTP variables does the container actually see? (prints names only, never values)
+$C exec backend sh -c 'env | grep -E "^(SMTP|MAIL|EMAIL|GMAIL)_" | cut -d= -f1'
+# 2. Log in to the mail server and print the reason if it fails (add your address to also send a test mail)
+$C exec backend node dist/scripts/smtp-check.js
+$C exec backend node dist/scripts/smtp-check.js you@gmail.com
+# 3. Read the real error from the last attempts
+$C logs backend --since 30m | grep -i smtp
+```
+
+| smtp-check says | Fix |
+| --- | --- |
+| `NOT CONFIGURED` | The variables are not in the container. Put them in `/opt/sophia/.env` (or `backend/.env`), then run the `up -d --force-recreate backend` command. A plain `restart` does not reload env files. |
+| `code=EAUTH response=535` | Gmail rejected the login. `SMTP_USER` must be the full Gmail address, and `SMTP_PASS` a 16-letter app password from https://myaccount.google.com/apppasswords with 2-Step Verification on. A normal Gmail password never works. |
+| `ETIMEDOUT` / `ESOCKET` / `ECONNREFUSED` | Outbound SMTP is blocked. Google Cloud always blocks port 25 but allows 465 and 587. Check the VPC firewall egress rules. |
+| `wrong version number` | TLS mismatch: use 465 with `SMTP_SECURE=true`, or 587 with `SMTP_SECURE=false`. |
+| `response=421/454` | Gmail is rate limiting this account (about 500 mails a day). Wait and try again. |
+
+Signed-in admins (`SOPHIA_ADMIN_USER_IDS`) can run the same check over HTTP with `POST /admin/email/smtp-check` and the body `{}`, or `{ "send": true }` to also mail their own address.

@@ -8,6 +8,15 @@ import { useColors } from "./theme";
 import { ActionButton, C, Card, Input, Notice } from "./ui";
 import { t, dirIcon } from "./i18n";
 
+/** Email-send failures from the server, by code: "not set up" vs "set up wrong" vs "try again later". */
+export function mailErrorText(caught: unknown): string | null {
+  const code = caught instanceof ApiError ? caught.code : undefined;
+  if (code === "mail_off") return t("accountRecovery.mailOff");
+  if (code === "mail_misconfigured") return t("accountRecovery.mailMisconfigured");
+  if (code === "send_failed") return t("accountRecovery.mailTemporary");
+  return null;
+}
+
 function errorText(error: unknown, fallback: string) {
   return error instanceof ApiError || error instanceof Error ? error.message : fallback;
 }
@@ -126,7 +135,7 @@ function EmailSecurityScreen({ cookie, onClose }: { cookie: string; onClose: () 
 
   async function run(action: () => Promise<void>) {
     setBusy(true); setError(""); setNotice("");
-    try { await action(); } catch (caught) { setError(errorText(caught, "That didn\u2019t work. Try again.")); } finally { setBusy(false); }
+    try { await action(); } catch (caught) { setError(mailErrorText(caught) ?? errorText(caught, "That didn\u2019t work. Try again.")); } finally { setBusy(false); }
   }
 
   const verified = Boolean(info?.emailVerified && !info?.pendingEmail);

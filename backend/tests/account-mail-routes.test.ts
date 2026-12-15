@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import type { MailResult, SmtpCheckResult } from "../src/mailer.js";
 import { before, describe, it } from "node:test";
 import Fastify from "fastify";
 import rateLimit from "@fastify/rate-limit";
@@ -21,7 +22,7 @@ before(async () => {
   ({ accountMailRoutes } = await import("../src/routes/account-mail.js"));
 });
 
-async function build(opts: { mailEnabled?: boolean; engagementEnabled?: boolean; user?: string | null; admins?: string[]; limit?: boolean } = {}) {
+async function build(opts: { mailEnabled?: boolean; engagementEnabled?: boolean; user?: string | null; admins?: string[]; limit?: boolean; sendResult?: MailResult; smtpCheck?: (o: { sendTo?: string }) => Promise<SmtpCheckResult> } = {}) {
   const repo = new MemoryMail();
   repo.clock = () => NOON;
   const sent: SentMail[] = [];
@@ -30,7 +31,7 @@ async function build(opts: { mailEnabled?: boolean; engagementEnabled?: boolean;
     repo,
     now: () => NOON,
     secret: () => SECRET,
-    send: async (message) => { sent.push(message); return { ok: true }; },
+    send: async (message) => { if (opts.sendResult && !opts.sendResult.ok) return opts.sendResult; sent.push(message); return { ok: true }; },
     mailEnabled: () => mailOn.value,
     appUrl: () => "https://app.example.com",
     hashPassword: async (password) => "hash:" + password,
@@ -65,6 +66,7 @@ async function build(opts: { mailEnabled?: boolean; engagementEnabled?: boolean;
     setPrefs: async (id, patch) => { Object.assign(repo.users.get(id)!, patch); },
     loadPrefs: async (id) => repo.users.get(id)!,
     audit: async (input) => { audits.push(input.summary); },
+    ...(opts.smtpCheck ? { smtpCheck: opts.smtpCheck } : {}),
   });
   return { app, repo, sent, mailOn, audits };
 }
@@ -227,6 +229,50 @@ describe("unsubscribe", () => {
     assert.equal(forged.statusCode, 400);
     assert.equal(repo.users.get("u1")!.emailPrefs, "all");
     assert.equal((await app.inject({ method: "GET", url: "/email/unsubscribe" })).statusCode, 400);
+  });
+});
+
+describe("verification email failures say what is wrong", () => {
+  it("separates 'not set up', 'set up wrong' and 'try again later', with a code for the app", async () => {
+    const off = await build({ mailEnabled: false });
+    off.repo.addUser({ id: "u1", username: "alex", email: "alex@example.com" });
+    const offRes = await off.app.inject({ method: "POST", url: "/me/email/verification", payload: {} });
+    assert.equal(offRes.statusCode, 503);
+    assert.equal(json(offRes).code, "mail_off");
+
+    const wrong = await build({ sendResult: { ok: false, reason: "send_failed", error: "EAUTH", kind: "config" } });
+    wrong.repo.addUser({ id: "u1", username: "alex", email: "alex@example.com" });
+    const wrongRes = await wrong.app.inject({ method: "POST", url: "/me/email/verification", payload: {} });
+    assert.equal(wrongRes.statusCode, 503);
+    assert.equal(json(wrongRes).code, "mail_misconfigured");
+    assert.match(json(wrongRes).error, /SMTP/);
+
+    const later = await build({ sendResult: { ok: false, reason: "send_failed", error: "ETIMEDOUT", kind: "temporary" } });
+    later.repo.addUser({ id: "u1", username: "alex", email: "alex@example.com" });
+    const laterRes = await later.app.inject({ method: "POST", url: "/me/email/verification", payload: {} });
+    assert.equal(laterRes.statusCode, 502);
+    assert.equal(json(laterRes).code, "send_failed");
+    assert.match(json(laterRes).error, /few minutes/);
+  });
+});
+
+describe("admin smtp-check", () => {
+  const okResult: SmtpCheckResult = { ok: true, configured: true, summary: { host: "smtp.gmail.com", port: 465, secure: true, user: "me***@gmail.com", from: "Sophia <me***@gmail.com>", passLength: 16, sources: {} }, problems: [], warnings: [] };
+
+  it("is hidden from non-admins", async () => {
+    const { app } = await build({ admins: ["someone-else"], smtpCheck: async () => okResult });
+    assert.equal((await app.inject({ method: "POST", url: "/admin/email/smtp-check", payload: {} })).statusCode, 404);
+  });
+
+  it("returns the check result and only mails the admin's own address", async () => {
+    const calls: { sendTo?: string }[] = [];
+    const { app, repo } = await build({ admins: ["u1"], smtpCheck: async (o) => { calls.push(o); return okResult; } });
+    repo.addUser({ id: "u1", username: "alex", email: "alex@example.com" });
+    const res = await app.inject({ method: "POST", url: "/admin/email/smtp-check", payload: {} });
+    assert.equal(res.statusCode, 200);
+    assert.equal(json(res).ok, true);
+    await app.inject({ method: "POST", url: "/admin/email/smtp-check", payload: { send: true } });
+    assert.deepEqual(calls, [{}, { sendTo: "alex@example.com" }]);
   });
 });
 
