@@ -200,6 +200,47 @@ describe("glow routes", () => {
     assert.equal((await t.app.inject({ method: "POST", url: "/glows/" + glow.id + "/view" })).statusCode, 404);
   });
 
+  it("keeps a free caption placement, drawing and inline @mentions (only of contacts)", async () => {
+    const t = await build();
+    const design = {
+      ...textDesign,
+      text: "Ride with @bob and @dan · sophia.app",
+      textTransform: { x: 0.31, y: 0.22, scale: 1.8, rotate: -12.5 },
+      captionTransform: { x: 0.5, y: 0.8, scale: 1, rotate: 0 },
+      textAnimation: "wave",
+      strokes: [{ color: "#FF2D95", width: 22, points: [0, 0, 500, 500, 1000, 1000] }],
+      mentions: [{ userId: BOB, username: "bob" }, { userId: DAN, username: "dan" }, { userId: BOB, username: "bob" }],
+    };
+    const created = await t.app.inject({ method: "POST", url: "/glows", payload: { kind: "text", design } });
+    assert.equal(created.statusCode, 201);
+    t.as(BOB);
+    const seen = (await t.app.inject({ method: "GET", url: "/glows" })).json().people[0].glows[0].design;
+    assert.deepEqual(seen.textTransform, design.textTransform);
+    assert.equal(seen.textAnimation, "wave");
+    assert.deepEqual(seen.strokes, design.strokes);
+    assert.deepEqual(seen.mentions, [{ userId: BOB, username: "bob" }]);
+  });
+
+  it("validates placements and drawings, and fills defaults for older app builds and drops unknown fields", () => {
+    const base = { kind: "text", design: { text: "hi" } };
+    const legacy = createGlowSchema.parse(base);
+    assert.equal(legacy.design.textTransform, null);
+    assert.equal(legacy.design.captionTransform, null);
+    assert.equal(legacy.design.textAnimation, "none");
+    assert.deepEqual(legacy.design.strokes, []);
+    assert.deepEqual(legacy.design.mentions, []);
+    const bad = (design: object) => createGlowSchema.safeParse({ ...base, design: { text: "hi", ...design } }).success;
+    assert.equal(bad({ textTransform: { x: 1.2, y: 0.5, scale: 1, rotate: 0 } }), false);
+    assert.equal(bad({ captionTransform: { x: 0.5, y: 0.5, scale: 9, rotate: 0 } }), false);
+    assert.equal(bad({ strokes: [{ color: "red", width: 10, points: [1, 2] }] }), false);
+    assert.equal(bad({ strokes: [{ color: "#FFFFFF", width: 10, points: [1, 2000] }] }), false);
+    assert.equal(bad({ strokes: Array.from({ length: 20 }, () => ({ color: "#FFFFFF", width: 10, points: Array.from({ length: 500 }, () => 1) })) }), false);
+    const future = createGlowSchema.parse({ ...base, design: { text: "hi", unknownField: true, textTransform: { x: 0.5, y: 0.5, scale: 1, rotate: 0, skew: 3 } } });
+    assert.equal("unknownField" in future.design, false);
+    assert.deepEqual(future.design.textTransform, { x: 0.5, y: 0.5, scale: 1, rotate: 0 });
+    assert.equal(bad({ textTransform: { x: 0.5, y: 0.5, scale: 1, rotate: 30 }, strokes: [{ color: "#FFFFFF", width: 10, points: [1, 2] }] }), true);
+  });
+
   it("respects close friends and custom audiences", async () => {
     const t = await build();
     assert.deepEqual((await t.app.inject({ method: "PUT", url: "/glows/close-friends", payload: { userIds: [CARA, DAN] } })).json().closeFriendIds, [CARA]);

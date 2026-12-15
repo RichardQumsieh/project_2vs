@@ -1,13 +1,14 @@
 import { Ionicons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, Alert, Linking, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from "react-native";
+import { ActivityIndicator, Linking, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from "react-native";
 import { Gesture, GestureDetector, GestureHandlerRootView } from "react-native-gesture-handler";
 import { KeyboardAvoidingView } from "react-native-keyboard-controller";
-import Animated, { Easing, FadeIn, FadeOut, cancelAnimation, runOnJS, useAnimatedStyle, useSharedValue, withTiming, type SharedValue } from "react-native-reanimated";
+import Animated, { Easing, FadeIn, FadeOut, SlideInDown, SlideOutDown, cancelAnimation, runOnJS, useAnimatedStyle, useSharedValue, withTiming, type SharedValue } from "react-native-reanimated";
 import { GlowCanvas } from "./glow-canvas";
 import { EmojiPickerSheet } from "./emoji-picker";
 import { glowsApi } from "./glows-api";
+import { afterGlowRemoved, linkLabel, linksIn } from "./glow-layout";
 import { GLOW_REACTIONS, firstUnseen, glowAge, glowDurationMs, hoursLeft, type GlowItem, type GlowPersonRow } from "./glows-model";
 import { notifyGlowsChanged, sendGlowReply } from "./glows-store";
 import { useReduceMotion } from "./motion";
@@ -16,48 +17,84 @@ import { isRTL, t } from "./i18n";
 
 const mediaCache = new Map<string, { url: string; expires: number }>();
 
+/**
+ * The signed media link for a Glow, cached until shortly before it expires. retry() drops the
+ * cached link and asks again (an expired or rejected link is the usual reason playback fails).
+ */
 function useGlowMedia(glow: GlowItem | undefined, enabled: boolean) {
-  const [url, setUrl] = useState<string | null>(() => (glow ? mediaCache.get(glow.id)?.url ?? null : null));
+  const id = glow?.id;
+  const hasMedia = !!glow?.media;
+  const [url, setUrl] = useState<string | null>(() => (id ? mediaCache.get(id)?.url ?? null : null));
   const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     setFailed(false);
-    if (!glow || !glow.media) { setUrl(null); return; }
-    const cached = mediaCache.get(glow.id);
+    if (!id || !hasMedia) { setUrl(null); return; }
+    const cached = mediaCache.get(id);
     if (cached && cached.expires > Date.now() + 60_000) { setUrl(cached.url); return; }
     setUrl(null);
     if (!enabled) return;
     let alive = true;
-    void glowsApi.media(glow.id).then((result) => {
-      mediaCache.set(glow.id, { url: result.url, expires: new Date(result.expiresAt).getTime() });
+    void glowsApi.media(id).then((result) => {
+      mediaCache.set(id, { url: result.url, expires: new Date(result.expiresAt).getTime() });
       if (alive) setUrl(result.url);
     }).catch(() => { if (alive) setFailed(true); });
     return () => { alive = false; };
-  }, [enabled, glow]);
-  return { url, failed };
+  }, [attempt, enabled, hasMedia, id]);
+  const retry = useCallback(() => {
+    if (id) mediaCache.delete(id);
+    setAttempt((value) => value + 1);
+  }, [id]);
+  const fail = useCallback(() => setFailed(true), []);
+  return { url, failed, retry, fail };
 }
+
+/** How long a Glow may take to load before the viewer offers a retry instead of a spinner. */
+const LOAD_TIMEOUT_MS = 15_000;
 
 function ProgressSegment({ index, current, progress }: { index: number; current: number; progress: SharedValue<number> }) {
   const fill = useAnimatedStyle(() => ({ width: (index < current ? 100 : index > current ? 0 : Math.min(1, Math.max(0, progress.value)) * 100) + "%" }));
   return <View style={styles.segment}><Animated.View style={[styles.segmentFill, fill]} /></View>;
 }
 
-function GlowPage({ row, glowIndex, active, paused, size, calm, onVideoTime, onVideoEnd, onReady }: {
-  row: GlowPersonRow; glowIndex: number; active: boolean; paused: boolean; size: { width: number; height: number }; calm: boolean;
+function GlowPage({ row, glowIndex, active, paused, muted, size, calm, onVideoTime, onVideoEnd, onReady }: {
+  row: GlowPersonRow; glowIndex: number; active: boolean; paused: boolean; muted: boolean; size: { width: number; height: number }; calm: boolean;
   onVideoTime?: (current: number, duration: number) => void; onVideoEnd?: () => void; onReady?: () => void;
 }) {
   const glow = row.glows[glowIndex];
-  const { url, failed } = useGlowMedia(glow, true);
+  const { url, failed, retry, fail } = useGlowMedia(glow, true);
+  const [loaded, setLoaded] = useState(false);
+  const retried = useRef(false);
+  useEffect(() => { setLoaded(false); retried.current = false; }, [glow?.id]);
   useEffect(() => {
     if (active && glow && !glow.media) onReady?.();
   }, [active, glow, onReady]);
   useEffect(() => {
     if (active && failed) onReady?.();
   }, [active, failed, onReady]);
+  // Never spin forever: after a while the page shows a retry and the bar runs again.
+  useEffect(() => {
+    if (!active || !glow?.media || loaded || failed) return;
+    const timer = setTimeout(fail, LOAD_TIMEOUT_MS);
+    return () => clearTimeout(timer);
+  }, [active, fail, failed, glow?.media, loaded, url]);
+  const ready = useCallback(() => { setLoaded(true); if (active) onReady?.(); }, [active, onReady]);
+  const mediaError = useCallback(() => {
+    // One silent retry with a fresh signed link, then a visible retry button.
+    if (!retried.current) { retried.current = true; retry(); return; }
+    fail();
+  }, [fail, retry]);
   if (!glow) return null;
-  return <GlowCanvas design={glow.design} kind={glow.kind} mediaUri={url} size={size} playing={active && !paused} calm={calm || !active}
-    onVideoTime={active ? onVideoTime : undefined} onVideoEnd={active ? onVideoEnd : undefined} onMediaReady={active ? onReady : undefined}>
-    {glow.media && !url && !failed ? <View style={styles.loading}><ActivityIndicator color="#FFFFFF" /></View> : null}
-    {failed ? <View style={styles.loading}><Text style={styles.failed}>{t("glows.mediaFailed")}</Text></View> : null}
+  return <GlowCanvas design={glow.design} kind={glow.kind} mediaUri={failed ? null : url} size={size} playing={active && !paused} calm={calm || !active} muted={muted}
+    onVideoTime={active ? onVideoTime : undefined} onVideoEnd={active ? onVideoEnd : undefined} onMediaReady={ready} onMediaError={mediaError}>
+    {glow.media && !failed && (!url || !loaded) ? <View pointerEvents="none" style={styles.loading}><ActivityIndicator color="#FFFFFF" /></View> : null}
+    {failed ? <View pointerEvents="box-none" style={styles.loading}>
+      <Text style={styles.failed}>{t("glows.mediaFailed")}</Text>
+      <Pressable accessibilityRole="button" onPress={() => { retried.current = false; setLoaded(false); retry(); }} style={styles.retry}>
+        <Ionicons name="refresh" size={16} color="#0B0820" />
+        <Text style={styles.retryText}>{t("glows.retry")}</Text>
+      </Pressable>
+    </View> : null}
   </GlowCanvas>;
 }
 
@@ -82,6 +119,9 @@ export function GlowViewer({ rows: initialRows, startPerson, cookie, myUserId, o
   const [showViewers, setShowViewers] = useState(false);
   const [reply, setReply] = useState("");
   const [toast, setToast] = useState("");
+  const [muted, setMuted] = useState(false);
+  const [confirming, setConfirming] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const [burst, setBurst] = useState<{ emoji: string; key: number } | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
   const progress = useSharedValue(0);
@@ -92,7 +132,7 @@ export function GlowViewer({ rows: initialRows, startPerson, cookie, myUserId, o
   const row = rows[person];
   const glow = row?.glows[glowIndex];
   const isOwner = row?.person.id === myUserId;
-  const paused = hold || typing || showViewers || !ready;
+  const paused = hold || typing || showViewers || confirming || !ready;
   const duration = glow ? glowDurationMs(glow) : 5000;
 
   const close = useCallback(() => onClose(), [onClose]);
@@ -149,9 +189,12 @@ export function GlowViewer({ rows: initialRows, startPerson, cookie, myUserId, o
     return () => clearTimeout(timer);
   }, [toast]);
 
+  // The bar follows the video's own clock, eased between the player's time updates.
+  const mediaSeconds = glow?.media?.durationSec ?? 0;
   const onVideoTime = useCallback((current: number, total: number) => {
-    if (total > 0) progress.value = current / total;
-  }, [progress]);
+    const length = total > 0 ? total : mediaSeconds;
+    if (length > 0) progress.value = withTiming(Math.min(1, current / length), { duration: 120, easing: Easing.linear });
+  }, [mediaSeconds, progress]);
   const onReady = useCallback(() => setReady(true), []);
 
   function tapAt(x: number) {
@@ -226,39 +269,61 @@ export function GlowViewer({ rows: initialRows, startPerson, cookie, myUserId, o
     try { setViewers((await glowsApi.viewers(glow.id)).viewers); } catch { setViewers([]); }
   }
 
-  function confirmDelete() {
+  // The confirmation is drawn inside the viewer's own Modal. The app's Alert override renders
+  // its card in the main window, which sits underneath this Modal, so it could never be seen.
+  function askDelete() {
     if (!glow) return;
+    void Haptics.selectionAsync().catch(() => undefined);
+    setConfirming(true);
+  }
+
+  async function deleteGlow() {
+    if (!glow || deleting) return;
+    const id = glow.id;
+    setDeleting(true);
+    try {
+      await glowsApi.remove(id);
+    } catch {
+      setDeleting(false);
+      setConfirming(false);
+      setToast(t("glows.deleteFailed"));
+      return;
+    }
+    void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => undefined);
+    mediaCache.delete(id);
+    notifyGlowsChanged();
+    setDeleting(false);
+    setConfirming(false);
+    const after = afterGlowRemoved(rows, person, id, glowIndex);
+    if (after.close) { close(); return; }
+    setRows(after.rows);
+    progress.value = 0;
+    setReady(false);
+    setGlowIndex(after.glowIndex);
+    setToast(t("glows.deleted"));
+  }
+
+  function openLink(href: string) {
     setHold(true);
-    Alert.alert(t("glows.deleteConfirm"), t("glows.deleteDetail"), [
-      { text: t("cancel"), style: "cancel", onPress: () => setHold(false) },
-      { text: t("glows.deleteGlow"), style: "destructive", onPress: () => {
-        const id = glow.id;
-        void glowsApi.remove(id).then(() => notifyGlowsChanged()).catch(() => undefined);
-        const remaining = row!.glows.filter((g) => g.id !== id);
-        setHold(false);
-        if (!remaining.length) { close(); return; }
-        setRows((current) => current.map((r, i) => (i === person ? { ...r, glows: remaining } : r)));
-        setGlowIndex(Math.min(glowIndex, remaining.length - 1));
-        progress.value = 0;
-        setToast(t("glows.deleted"));
-      } },
-    ]);
+    void Linking.openURL(href).catch(() => setToast(t("glows.linkFailed"))).finally(() => setHold(false));
   }
 
   if (!row || !glow) return null;
+  // Links typed in the text or caption, plus the link chip older Glows carried.
+  const links = linksIn(glow.design.text, glow.design.caption, glow.design.link ?? "");
   const name = isOwner ? t("glows.you") : row.person.displayName || row.person.username;
   const age = glowAge(glow.createdAt);
   const ageText = age.unit === "now" ? t("glows.justNow") : age.unit === "m" ? t("glows.minutesAgo", { n: age.n }) : t("glows.hoursAgo", { n: age.n });
   const pages = [person - 1, person, person + 1].filter((i) => i >= 0 && i < rows.length);
 
-  return <Modal visible transparent animationType="fade" statusBarTranslucent onRequestClose={close}>
+  return <Modal visible transparent animationType="fade" statusBarTranslucent onRequestClose={() => { if (confirming) { if (!deleting) setConfirming(false); } else close(); }}>
     <GestureHandlerRootView style={styles.root}>
       <Animated.View style={[styles.sheet, sheetStyle]}>
         <GestureDetector gesture={gesture}>
           <Animated.View style={[StyleSheet.absoluteFill, styles.ltr, pagesStyle]}>
             {pages.map((index) => <View key={rows[index]!.person.id} style={[styles.page, { left: index * width * dir, width, height }]}>
               <GlowPage row={rows[index]!} glowIndex={index === person ? glowIndex : (rows[index]!.person.id === myUserId ? 0 : firstUnseen(rows[index]!))} active={index === person}
-                paused={paused} size={size} calm={calm} onVideoTime={onVideoTime} onVideoEnd={next} onReady={onReady} />
+                paused={paused} muted={muted} size={size} calm={calm} onVideoTime={onVideoTime} onVideoEnd={next} onReady={onReady} />
             </View>)}
           </Animated.View>
         </GestureDetector>
@@ -271,7 +336,8 @@ export function GlowViewer({ rows: initialRows, startPerson, cookie, myUserId, o
               <Text style={styles.name} numberOfLines={1}>{name}</Text>
               <Text style={styles.meta}>{ageText} · {t("glows.hoursLeft", { hours: hoursLeft(glow.expiresAt) })}</Text>
             </View>
-            {isOwner ? <Pressable accessibilityRole="button" accessibilityLabel={t("glows.deleteGlow")} onPress={confirmDelete} style={styles.round}><Ionicons name="trash-outline" size={19} color="#FFFFFF" /></Pressable> : null}
+            {glow.kind === "video" ? <Pressable accessibilityRole="button" accessibilityLabel={t(muted ? "glows.unmute" : "glows.mute")} onPress={() => setMuted((value) => !value)} style={styles.round}><Ionicons name={muted ? "volume-mute" : "volume-high"} size={19} color="#FFFFFF" /></Pressable> : null}
+            {isOwner ? <Pressable accessibilityRole="button" accessibilityLabel={t("glows.deleteGlow")} onPress={askDelete} style={styles.round}><Ionicons name="trash-outline" size={19} color="#FFFFFF" /></Pressable> : null}
             <Pressable accessibilityRole="button" accessibilityLabel={t("glows.close")} onPress={close} style={styles.round}><Ionicons name="close" size={22} color="#FFFFFF" /></Pressable>
           </View>
         </Animated.View>
@@ -281,9 +347,11 @@ export function GlowViewer({ rows: initialRows, startPerson, cookie, myUserId, o
 
         <KeyboardAvoidingView behavior="padding" style={styles.footerWrap} pointerEvents="box-none">
           <Animated.View style={[styles.footer, { paddingBottom: chrome.paddingBottom + 12 }, chromeStyle]}>
-            {glow.design.link ? <Pressable accessibilityRole="link" onPress={() => { setHold(true); void Linking.openURL(glow.design.link!).finally(() => setHold(false)); }} style={styles.linkButton}>
-              <Ionicons name="link" size={15} color="#0B0820" /><Text style={styles.linkText}>{t("glows.openLink")}</Text>
-            </Pressable> : null}
+            {links.length ? <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.links}>
+              {links.map((link) => <Pressable key={link.href} accessibilityRole="link" accessibilityLabel={t("glows.openLink") + " " + linkLabel(link.href)} onPress={() => openLink(link.href)} style={styles.linkButton}>
+                <Ionicons name="link" size={15} color="#0B0820" /><Text style={styles.linkText} numberOfLines={1}>{linkLabel(link.href)}</Text>
+              </Pressable>)}
+            </ScrollView> : null}
             {isOwner ? <Pressable accessibilityRole="button" onPress={() => void openViewers()} style={styles.seenBy}>
               <Ionicons name="eye-outline" size={18} color="#FFFFFF" />
               <Text style={styles.seenText}>{t("glows.seenBy", { count: glow.viewCount ?? 0 })}</Text>
@@ -300,6 +368,23 @@ export function GlowViewer({ rows: initialRows, startPerson, cookie, myUserId, o
           </Animated.View>
         </KeyboardAvoidingView>
       </Animated.View>
+
+      {confirming ? <View style={StyleSheet.absoluteFill}>
+        <Animated.View entering={FadeIn.duration(200)} exiting={FadeOut.duration(160)} style={StyleSheet.absoluteFill}>
+          <Pressable accessibilityRole="button" accessibilityLabel={t("cancel")} style={styles.confirmScrim} onPress={() => { if (!deleting) setConfirming(false); }} />
+        </Animated.View>
+        <Animated.View entering={SlideInDown.duration(260).easing(Easing.out(Easing.cubic))} exiting={SlideOutDown.duration(200).easing(Easing.in(Easing.cubic))} style={[styles.confirmSheet, { paddingBottom: chrome.paddingBottom + 16 }]} accessibilityViewIsModal>
+          <View style={styles.confirmIcon}><Ionicons name="trash-outline" size={22} color="#F43F5E" /></View>
+          <Text style={styles.confirmTitle}>{t("glows.deleteConfirm")}</Text>
+          <Text style={styles.confirmDetail}>{t("glows.deleteDetail")}</Text>
+          <Pressable accessibilityRole="button" disabled={deleting} onPress={() => void deleteGlow()} style={({ pressed }) => [styles.confirmDelete, pressed && { opacity: 0.85 }]}>
+            {deleting ? <ActivityIndicator color="#FFFFFF" /> : <Text style={styles.confirmDeleteText}>{t("glows.deleteGlow")}</Text>}
+          </Pressable>
+          <Pressable accessibilityRole="button" disabled={deleting} onPress={() => setConfirming(false)} style={({ pressed }) => [styles.confirmCancel, pressed && { opacity: 0.7 }]}>
+            <Text style={styles.confirmCancelText}>{t("cancel")}</Text>
+          </Pressable>
+        </Animated.View>
+      </View> : null}
 
       <Modal visible={showViewers} transparent animationType="slide" statusBarTranslucent onRequestClose={() => setShowViewers(false)}>
         <Pressable style={styles.scrim} onPress={() => setShowViewers(false)} />
@@ -325,7 +410,7 @@ const styles = StyleSheet.create({
   page: { position: "absolute", top: 0 },
   ltr: { direction: "ltr" },
   loading: { ...StyleSheet.absoluteFill, alignItems: "center", justifyContent: "center" },
-  failed: { color: "#FFFFFF", backgroundColor: "rgba(0,0,0,0.4)", paddingHorizontal: 14, paddingVertical: 8, borderRadius: 14, overflow: "hidden" },
+  failed: { textAlign: "center", color: "#FFFFFF", backgroundColor: "rgba(0,0,0,0.4)", paddingHorizontal: 14, paddingVertical: 8, borderRadius: 14, overflow: "hidden" },
   header: { position: "absolute", left: 0, right: 0, top: 0, paddingHorizontal: 10 },
   bars: { flexDirection: "row", gap: 4, marginBottom: 10 },
   segment: { flex: 1, height: 3, borderRadius: 2, backgroundColor: "rgba(255,255,255,0.3)", overflow: "hidden" },
@@ -340,8 +425,20 @@ const styles = StyleSheet.create({
   toast: { position: "absolute", alignSelf: "center", color: "#FFFFFF", backgroundColor: "rgba(10,8,26,0.75)", paddingHorizontal: 16, paddingVertical: 9, borderRadius: 999, overflow: "hidden", fontWeight: "600" },
   footerWrap: { position: "absolute", left: 0, right: 0, bottom: 0 },
   footer: { paddingHorizontal: 12, gap: 10 },
-  linkButton: { alignSelf: "center", flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 14, paddingVertical: 8, borderRadius: 999, backgroundColor: "#FFFFFF" },
-  linkText: { color: "#0B0820", fontWeight: "700" },
+  links: { flexGrow: 1, justifyContent: "center", gap: 8, paddingHorizontal: 4 },
+  linkButton: { flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 14, paddingVertical: 8, borderRadius: 999, backgroundColor: "#FFFFFF", maxWidth: 260 },
+  linkText: { color: "#0B0820", fontWeight: "700", flexShrink: 1 },
+  retry: { marginTop: 12, flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 16, paddingVertical: 9, borderRadius: 999, backgroundColor: "#FFFFFF" },
+  retryText: { color: "#0B0820", fontWeight: "700" },
+  confirmScrim: { flex: 1, backgroundColor: "rgba(3,2,12,0.55)" },
+  confirmSheet: { position: "absolute", left: 0, right: 0, bottom: 0, backgroundColor: "#14112A", borderTopLeftRadius: 28, borderTopRightRadius: 28, paddingHorizontal: 22, paddingTop: 22, alignItems: "center", borderTopWidth: StyleSheet.hairlineWidth, borderColor: "rgba(255,255,255,0.18)" },
+  confirmIcon: { width: 48, height: 48, borderRadius: 18, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(244,63,94,0.14)", marginBottom: 12 },
+  confirmTitle: { color: "#FFFFFF", fontSize: 18, fontWeight: "800", textAlign: "center" },
+  confirmDetail: { color: "rgba(255,255,255,0.72)", fontSize: 14, lineHeight: 20, textAlign: "center", marginTop: 6, marginBottom: 18 },
+  confirmDelete: { alignSelf: "stretch", height: 50, borderRadius: 25, backgroundColor: "#F43F5E", alignItems: "center", justifyContent: "center" },
+  confirmDeleteText: { color: "#FFFFFF", fontWeight: "800", fontSize: 15 },
+  confirmCancel: { alignSelf: "stretch", height: 48, borderRadius: 24, alignItems: "center", justifyContent: "center", marginTop: 8 },
+  confirmCancelText: { color: "#FFFFFF", fontWeight: "700", fontSize: 15 },
   seenBy: { alignSelf: "center", flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 16, paddingVertical: 10, borderRadius: 999, backgroundColor: "rgba(10,8,26,0.55)" },
   seenText: { color: "#FFFFFF", fontWeight: "700" },
   reactions: { flexDirection: "row", justifyContent: "space-between", paddingHorizontal: 4 },
