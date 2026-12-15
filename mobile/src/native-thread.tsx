@@ -7,7 +7,6 @@ import {
   Alert,
   AppState,
   FlatList,
-  Keyboard,
   Modal,
   Platform,
   Pressable,
@@ -26,6 +25,7 @@ import { memberColor, memberInitials, memberLabel, readByLabel, readersOfMessage
 import { ackGroupDeliveries, mlsHistoryCursor, queueGroupMessage, queueMemberRemoval, queueSelfRemoval, syncGroup, type GroupWireBlob } from "../../frontend/lib/group-runtime";
 import { attachTypingSocket, noteGroupTyping, subscribeGroupTyping } from "../../frontend/lib/group-typing-client";
 import {
+  applyRemoteMessageDeletion,
   archiveGroupMessages,
   acknowledgeArchiveRecoveryCode,
   bootstrapDevice,
@@ -36,6 +36,7 @@ import {
   currentVaultKey,
   encryptOutgoing,
   ingestWireMessages,
+  invalidateConversationRouting,
   isUnlocked,
   lockDevice,
   storeSentMessage,
@@ -69,7 +70,21 @@ import { screenColors } from "./theme-surface";
 import { useMobileTheme } from "./theme-provider";
 import { ThemeWallpaper } from "./theme-wallpaper";
 import { deleteScopes, type DeleteScope } from "./message-actions";
-import { encodeSystemPayload, encodeWaitingPayload, isSystemPlaintext, isWaitingPlaintext, messagePreviewText } from "../../frontend/lib/chat-payload";
+import { encodeSystemPayload, encodeWaitingPayload, isSystemPlaintext, isWaitingPlaintext, messagePreviewText, parseChatPayload } from "../../frontend/lib/chat-payload";
+import { isStaleRoutingError } from "../../frontend/lib/conversation-routing";
+import type { WireMessage } from "../../frontend/lib/crypto/types";
+import {
+  POLL_TICK_MS,
+  cachedThread,
+  createSerialQueue,
+  isWireForDevice,
+  optimisticMessage,
+  reconnectDelay,
+  rememberThread,
+  sameMessageList,
+  shouldPoll,
+  type OptimisticSend,
+} from "./thread-cache";
 import { addReplyTarget, removeReplyTarget, toggleReplyTarget } from "./reply-selection";
 import { SwipeableMessage } from "./swipeable-message";
 import { registerThread, type ThreadSendStatus } from "./thread-bridge";
@@ -143,9 +158,17 @@ export function NativeThread({ conversation, cookie, embedded = false }: Props) 
   const [historyError, setHistoryError] = useState("");
   const [historyBusy, setHistoryBusy] = useState(false);
   const [recoveryCode, setRecoveryCode] = useState("");
-  const [messages, setMessages] = useState<LocalMessage[]>([]);
+  // Paint the last messages we showed for this chat right away; SQLCipher + the server sync follow.
+  const [messages, setMessages] = useState<LocalMessage[]>(() => cachedThread(conversation.id, isUnlocked()));
   const [pendingSends, setPendingSends] = useState<PendingDirectSend[]>([]);
-  const [sending, setSending] = useState(false);
+  // Messages on screen before they're even encrypted (optimistic send).
+  const [outgoing, setOutgoing] = useState<OptimisticSend[]>([]);
+  const sendQueue = useRef(createSerialQueue()).current;
+  const inflightSends = useRef(new Set<string>());
+  const pendingCount = useRef(0);
+  pendingCount.current = pendingSends.length;
+  const socketOpen = useRef(false);
+  const lastSyncAt = useRef(0);
   const [sendError, setSendError] = useState("");
   const [sendQueued, setSendQueued] = useState(false);
   const [syncError, setSyncError] = useState("");
@@ -195,8 +218,9 @@ export function NativeThread({ conversation, cookie, embedded = false }: Props) 
     setInfoOpen(false);
     setTypingNames([]);
     setLeftNotice("");
-    setMessages([]);
+    setMessages(cachedThread(conversation.id, isUnlocked()));
     setPendingSends([]);
+    setOutgoing([]);
     setAwayFromLatest(false);
     setUnreadBelow(0);
     seenNewest.current = null;
@@ -216,7 +240,11 @@ export function NativeThread({ conversation, cookie, embedded = false }: Props) 
       plaintext: send.plaintext,
       createdAt: send.createdAt,
     }));
-    const visible = mergeMessages(messages, pending).filter((message) => !hidden.has(message.id));
+    const known = new Set([...messages.map((message) => message.id), ...pending.map((message) => message.id)]);
+    const optimistic = outgoing
+      .filter((send) => send.conversationId === conversation.id && !known.has(send.id))
+      .map((send) => optimisticMessage(send, myUserId ?? undefined));
+    const visible = mergeMessages(messages, [...pending, ...optimistic]).filter((message) => !hidden.has(message.id));
     if (conversation.type !== "GROUP" || !conversation.createdAt) return visible;
     if (visible.some((message) => isSystemPlaintext(message.plaintext) && message.plaintext.includes("\"created\""))) return visible;
     const admin = conversation.members?.find((member) => member.role === "ADMIN");
@@ -232,15 +260,31 @@ export function NativeThread({ conversation, cookie, embedded = false }: Props) 
       }),
       createdAt: conversation.createdAt,
     }, ...visible];
-  }, [conversation, hiddenIds, messages, myUserId, pendingSends]);
+  }, [conversation, hiddenIds, messages, myUserId, outgoing, pendingSends]);
+
+  const pendingIds = useMemo(
+    () => new Set([...pendingSends.map((send) => send.id), ...outgoing.map((send) => send.id)]),
+    [outgoing, pendingSends],
+  );
 
   const refreshLocal = useCallback(async () => {
     const [recent, pending] = await Promise.all([
       conversationPlaintext(conversation.id, 100),
       listPendingDirectSends(conversation.id),
     ]);
-    setMessages(recent);
-    setPendingSends(pending);
+    // Keep pages the user already loaded above the newest 100, and skip the state update (and a
+    // full list re-render) when nothing changed, which is most polls.
+    setMessages((current) => {
+      const oldest = recent[0];
+      const earlier = recent.length >= 100 && oldest
+        ? current.filter((message) => message.createdAt < oldest.createdAt || (message.createdAt === oldest.createdAt && message.id < oldest.id))
+        : [];
+      const next = earlier.length ? mergeMessages(earlier, recent) : recent;
+      if (sameMessageList(current, next)) return current;
+      rememberThread(conversation.id, next);
+      return next;
+    });
+    setPendingSends((current) => current.length === pending.length && current.every((item, index) => item.id === pending[index]?.id) ? current : pending);
     setHasEarlier(recent.length >= 100);
   }, [conversation.id]);
 
@@ -334,7 +378,32 @@ export function NativeThread({ conversation, cookie, embedded = false }: Props) 
     return result;
   }, [conversation, refreshLocal]);
 
-  const refreshConversation = useCallback(async () => {
+  // One sync at a time; a request that arrives mid-sync (a pushed frame, a group send) queues
+  // exactly one follow-up instead of being dropped, so it never waits for the next poll.
+  const doRefreshRef = useRef<() => Promise<void>>(async () => undefined);
+  const refreshRun = useRef<Promise<void> | null>(null);
+  const refreshQueued = useRef<Promise<void> | null>(null);
+  const refreshRef = useRef<() => Promise<void>>(async () => undefined);
+  const refreshConversation = useCallback((): Promise<void> => {
+    if (!isUnlocked()) return Promise.resolve();
+    if (refreshQueued.current) return refreshQueued.current;
+    if (refreshRun.current) {
+      const queued = refreshRun.current.then(() => {
+        refreshQueued.current = null;
+        return refreshRef.current();
+      });
+      refreshQueued.current = queued;
+      return queued;
+    }
+    const run = doRefreshRef.current().finally(() => {
+      if (refreshRun.current === run) refreshRun.current = null;
+    });
+    refreshRun.current = run;
+    return run;
+  }, []);
+  refreshRef.current = refreshConversation;
+
+  doRefreshRef.current = async () => {
     if (refreshInFlight.current || !isUnlocked()) return;
     refreshInFlight.current = true;
     try {
@@ -360,6 +429,7 @@ export function NativeThread({ conversation, cookie, embedded = false }: Props) 
         }
       }
       await refreshLocal();
+      lastSyncAt.current = Date.now();
       setSyncError("");
     } catch (error) {
       setSyncError(friendlyError(error));
@@ -368,27 +438,90 @@ export function NativeThread({ conversation, cookie, embedded = false }: Props) 
     } finally {
       refreshInFlight.current = false;
     }
-  }, [conversation.id, conversation.type, refreshLocal, syncGroupConversation]);
+  };
+
+  // Live updates over the WebSocket the server already pushes to (it used to be opened for group
+  // typing only, so direct chats waited for the 5 s poll). A pushed envelope for this device is
+  // decrypted and shown at once; polling drops to a slow safety net while the socket is up.
+  const onFrameRef = useRef<(raw: string) => void>(() => undefined);
+  onFrameRef.current = (raw) => {
+    let payload: {
+      type?: string;
+      conversationId?: string;
+      userId?: string;
+      message?: WireMessage;
+      logicalMessageId?: string;
+      messageRecordIds?: string[];
+    };
+    try {
+      payload = JSON.parse(raw);
+    } catch {
+      return;
+    }
+    if (payload.type === "group_typing") {
+      if (payload.conversationId && payload.userId) noteGroupTyping({ conversationId: payload.conversationId, userId: payload.userId });
+      return;
+    }
+    if (payload.conversationId !== conversation.id || !isUnlocked()) return;
+    if (payload.type === "message" && conversation.type === "DIRECT" && payload.message) {
+      let deviceId: string;
+      try {
+        deviceId = currentDeviceId();
+      } catch {
+        return;
+      }
+      if (!isWireForDevice(payload.message, deviceId)) return;
+      void ingestWireMessages([payload.message])
+        .then((decrypted) => (decrypted.length ? refreshLocal() : undefined))
+        .catch(() => refreshConversation());
+    } else if (payload.type === "message_deleted" && payload.logicalMessageId) {
+      void applyRemoteMessageDeletion(payload.conversationId, payload.logicalMessageId, payload.messageRecordIds ?? [])
+        .then(() => refreshLocal())
+        .catch(() => undefined);
+    } else if (payload.type === "group_mls") {
+      void refreshConversation();
+    }
+  };
 
   useEffect(() => {
-    if (conversation.type !== "GROUP" || locked) return;
-    const socket = openSignalingSocket();
-    attachTypingSocket(socket);
-    socket.onmessage = (event) => {
-      try {
-        const payload = JSON.parse(String(event.data)) as { type?: string; conversationId?: string; userId?: string };
-        if (payload.type === "group_typing" && payload.conversationId && payload.userId) {
-          noteGroupTyping({ conversationId: payload.conversationId, userId: payload.userId });
-        }
-      } catch {
-        // Presence frames are optional.
-      }
+    if (locked) return;
+    let stopped = false;
+    let socket: WebSocket | null = null;
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    let attempt = 0;
+    let connectedBefore = false;
+    const group = conversation.type === "GROUP";
+    const connect = () => {
+      if (stopped || !isUnlocked()) return;
+      const ws = openSignalingSocket(cookie);
+      socket = ws;
+      if (group) attachTypingSocket(ws);
+      ws.onopen = () => {
+        attempt = 0;
+        socketOpen.current = true;
+        // Catch up on anything sent while the socket was down.
+        if (connectedBefore) void refreshConversation();
+        connectedBefore = true;
+      };
+      ws.onmessage = (event) => onFrameRef.current(String(event.data));
+      ws.onerror = () => undefined;
+      ws.onclose = () => {
+        if (socket !== ws) return;
+        socketOpen.current = false;
+        if (!stopped) retry = setTimeout(connect, reconnectDelay(attempt++));
+      };
     };
+    connect();
     return () => {
-      attachTypingSocket(null);
-      socket.close();
+      stopped = true;
+      if (retry) clearTimeout(retry);
+      socketOpen.current = false;
+      if (group) attachTypingSocket(null);
+      const open = socket;
+      socket = null;
+      open?.close();
     };
-  }, [conversation.id, conversation.type, locked]);
+  }, [conversation.id, conversation.type, cookie, locked, refreshConversation]);
 
   useEffect(() => {
     const timers = new Map<string, ReturnType<typeof setTimeout>>();
@@ -461,8 +594,26 @@ export function NativeThread({ conversation, cookie, embedded = false }: Props) 
   }, [historyRecoveryInput, refreshConversation, refreshLocal, vaultPassword]);
 
   const sendPending = useCallback(async (send: PendingDirectSend) => {
+    // The 5 s retry loop and a fresh send can reach the same queued message; post it once.
+    if (inflightSends.current.has(send.id)) return true;
+    inflightSends.current.add(send.id);
     try {
-      const result = await api.sendMessage(send.conversationId, send.payload);
+      let result: { logicalMessageId: string; createdAt: string };
+      try {
+        result = await api.sendMessage(send.conversationId, send.payload);
+      } catch (error) {
+        if (!isStaleRoutingError(error)) throw error;
+        // A device or archive key changed since the routing was cached: re-encrypt for the
+        // current list (same message id) and post once more.
+        invalidateConversationRouting(send.conversationId);
+        const payload = await encryptOutgoing(send.conversationId, send.plaintext, {
+          logicalMessageId: send.id,
+          freshRouting: true,
+        });
+        const refreshed: PendingDirectSend = { ...send, payload };
+        await savePendingDirectSend(refreshed);
+        result = await api.sendMessage(send.conversationId, payload);
+      }
       await storeSentMessage({
         id: result.logicalMessageId,
         conversationId: send.conversationId,
@@ -478,6 +629,8 @@ export function NativeThread({ conversation, cookie, embedded = false }: Props) 
       setSendError(friendlyError(error));
       setSendQueued(true);
       return false;
+    } finally {
+      inflightSends.current.delete(send.id);
     }
   }, []);
 
@@ -501,8 +654,13 @@ export function NativeThread({ conversation, cookie, embedded = false }: Props) 
     void refreshLocal();
     void run();
     const timer = setInterval(() => {
-      if (AppState.currentState === "active") void run();
-    }, 5000);
+      if (AppState.currentState !== "active") return;
+      if (shouldPoll(socketOpen.current, lastSyncAt.current, Date.now())) {
+        void run();
+      } else if (pendingCount.current > 0) {
+        void flushPending();
+      }
+    }, POLL_TICK_MS);
     return () => {
       active = false;
       clearInterval(timer);
@@ -528,26 +686,46 @@ export function NativeThread({ conversation, cookie, embedded = false }: Props) 
     };
   }, [flushPending, locked, refreshConversation]);
 
-  async function sendPlaintext(plaintext: string): Promise<ThreadSendStatus | undefined> {
+  /**
+   * Optimistic send: the bubble appears on the next frame with a pending "…", the composer stays
+   * usable, and encryption + delivery run in order on a serial queue behind it. Resolves with the
+   * delivery status (the Studio bridge awaits it); the composer doesn't wait for it.
+   */
+  function sendPlaintext(plaintext: string): Promise<ThreadSendStatus | undefined> {
     const text = plaintext.trim();
-    if (!text || sending || locked || !isUnlocked()) return undefined;
-    let status: ThreadSendStatus = "sent";
-    setSending(true);
+    if (!text || locked || !isUnlocked()) return Promise.resolve(undefined);
+    const item: OptimisticSend = {
+      id: crypto.randomUUID(),
+      conversationId: conversation.id,
+      plaintext: text,
+      createdAt: new Date().toISOString(),
+    };
+    setOutgoing((current) => [...current, item]);
     setSendError("");
     setSendQueued(false);
-    Keyboard.dismiss();
+    setReplyIds([]);
+    setSelectingReplies(false);
+    autoScroll.current = true;
+    listRef.current?.scrollToOffset({ offset: 0, animated: true });
+    return sendQueue.run(() => deliver(item));
+  }
+
+  async function deliver(item: OptimisticSend): Promise<ThreadSendStatus> {
+    let status: ThreadSendStatus = "sent";
     try {
       if (conversation.type === "DIRECT") {
-        const payload = await encryptOutgoing(conversation.id, text);
+        const payload = await encryptOutgoing(conversation.id, item.plaintext, { logicalMessageId: item.id });
         const queued: PendingDirectSend = {
           id: payload.logicalMessageId,
           conversationId: conversation.id,
-          plaintext: text,
-          createdAt: new Date().toISOString(),
+          plaintext: item.plaintext,
+          createdAt: item.createdAt,
           payload,
         };
         await savePendingDirectSend(queued);
-        setPendingSends((current) => [...current.filter((item) => item.id !== queued.id), queued]);
+        // Same id, so the optimistic bubble hands over to the queued one without a remount.
+        setPendingSends((current) => [...current.filter((pending) => pending.id !== queued.id), queued]);
+        setOutgoing((current) => current.filter((pending) => pending.id !== item.id));
         if (!await sendPending(queued)) status = "queued";
         await refreshLocal();
       } else {
@@ -558,23 +736,21 @@ export function NativeThread({ conversation, cookie, embedded = false }: Props) 
         if (!sealed) throw new Error("This device is waiting for an existing group member to add it.");
         const record = await openGroupRecord(vaultKey, userId, conversation.id, sealed);
         if (!record.session) throw new Error("This device is waiting for an existing group member to add it.");
-        const queued = await queueGroupMessage(record, text);
+        const queued = await queueGroupMessage(record, item.plaintext);
         await saveSealedGroup(userId, conversation.id, await sealGroupRecord(vaultKey, userId, conversation.id, queued));
         await refreshConversation();
+        setOutgoing((current) => current.filter((pending) => pending.id !== item.id));
       }
-      autoScroll.current = true;
-      listRef.current?.scrollToOffset({ offset: 0, animated: true });
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => undefined);
       markQuest("message");
-      setReplyIds([]);
-      setSelectingReplies(false);
       return status;
     } catch (error) {
+      setOutgoing((current) => current.filter((pending) => pending.id !== item.id));
       setSendError(friendlyError(error));
       setSendQueued(false);
+      // Give typed text back so nothing is lost (attachments keep their own retry in the composer).
+      if (parseChatPayload(item.plaintext).type === "text") setReplySeed(item.plaintext);
       throw error;
-    } finally {
-      setSending(false);
     }
   }
 
@@ -586,7 +762,7 @@ export function NativeThread({ conversation, cookie, embedded = false }: Props) 
     isLocked: () => !isUnlocked(),
     send: async (plaintext) => {
       const status = await sendRef.current(plaintext);
-      if (!status) throw new Error("The chat is busy sending another message. Try again in a moment.");
+      if (!status) throw new Error(t("nativeThread.unlockBeforeSending"));
       return status;
     },
     setDraft: (text) => setReplySeed(text),
@@ -745,6 +921,17 @@ export function NativeThread({ conversation, cookie, embedded = false }: Props) 
     }
   }
 
+  // Stable handlers so memoized bubbles skip re-rendering when unrelated state changes.
+  const onReplyTo = useCallback((message: LocalMessage) => setReplyIds((current) => addReplyTarget(current, message.id)), []);
+  const onToggleReply = useCallback((message: LocalMessage) => setReplyIds((current) => toggleReplyTarget(current, message.id)), []);
+  const retrySync = useCallback(() => { void refreshConversation(); }, [refreshConversation]);
+  const sendRefForComposer = useRef(sendPlaintext);
+  sendRefForComposer.current = sendPlaintext;
+  // The composer clears as soon as the bubble is on screen; delivery errors surface in the thread.
+  const sendFromComposer = useCallback(async (plaintext: string) => {
+    void sendRefForComposer.current(plaintext).catch(() => undefined);
+  }, []);
+
   const rows = useMemo(
     () => [...buildThreadRows(displayMessages, new Date(), appLocale())].reverse(),
     [displayMessages],
@@ -898,6 +1085,10 @@ if (locked && !hasSession.current) return unlockView;
         onScroll={onScroll}
         scrollEventThrottle={16}
         removeClippedSubviews={false}
+        initialNumToRender={14}
+        maxToRenderPerBatch={8}
+        updateCellsBatchingPeriod={40}
+        windowSize={11}
         viewabilityConfig={viewabilityConfig}
         onViewableItemsChanged={onViewableItemsChanged}
         onEndReachedThreshold={0.2}
@@ -923,17 +1114,17 @@ if (locked && !hasSession.current) return unlockView;
           <SwipeableMessage
             message={item.message}
             conversation={conversation}
-            pending={pendingSends.some((send) => send.id === item.message.id)}
+            pending={pendingIds.has(item.message.id)}
             selecting={selectingReplies}
             selected={replyIds.includes(item.message.id)}
             cluster={item.cluster}
             showSender={item.showSender}
             readLabel={conversation.type === "GROUP" && item.message.fromMe ? readByLabel(readersOfMessage(item.message, conversation.members ?? [], myUserId)) : null}
-            onReply={(message) => setReplyIds((current) => addReplyTarget(current, message.id))}
-            onToggleSelect={(message) => setReplyIds((current) => toggleReplyTarget(current, message.id))}
+            onReply={onReplyTo}
+            onToggleSelect={onToggleReply}
             onOpenMenu={setMenuMessage}
             onDelete={setDeleteTarget}
-            onRetry={isWaitingPlaintext(item.message.plaintext) ? () => { void refreshConversation(); } : undefined}
+            onRetry={isWaitingPlaintext(item.message.plaintext) ? retrySync : undefined}
           />
           </MessageHighlight>
         )}
@@ -968,14 +1159,14 @@ if (locked && !hasSession.current) return unlockView;
         conversationId={conversation.id}
         joined={conversation.type !== "GROUP" || Boolean(groupStatus?.joined)}
         messages={displayMessages}
-        disabled={sending || locked}
+        disabled={locked}
         placeholder={conversation.type === "GROUP" ? t("nativeThread.messageYourGroup") : t("nativeThread.writeAMessage")}
         replyIds={replyIds}
         selectingReplies={selectingReplies}
         onRemoveReply={(messageId) => setReplyIds((current) => removeReplyTarget(current, messageId))}
         onToggleReply={(messageId) => setReplyIds((current) => toggleReplyTarget(current, messageId))}
         onSelectingChange={setSelectingReplies}
-        onSendPlaintext={sendPlaintext}
+        onSendPlaintext={sendFromComposer}
         seed={replySeed}
         members={conversation.members}
         conversationType={conversation.type}

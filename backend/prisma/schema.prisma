@@ -155,6 +155,10 @@ model User {
   profileImages        ProfileImage[]
   usageDaily           UsageDaily[]
   memberships          ConversationMember[]
+  journeysOwned        Journey[]          @relation("JourneyOwner")
+  journeyMemberships   JourneyMember[]
+  journeyStops         JourneyStop[]
+  journeyLiveShares    JourneyLiveShare[]
   authSessions         AuthSession[]
   authIdentities       AuthIdentity[]
   trustedBrowsers      TrustedBrowser[]
@@ -512,6 +516,8 @@ model Message {
   recipientDevice Device?      @relation("MessageRecipientDevice", fields: [recipientDeviceId], references: [id], onDelete: SetNull)
 
   @@index([conversationId, createdAt])
+  /// Chat sync reads one device's envelopes in a conversation, in time order.
+  @@index([conversationId, recipientDeviceId, createdAt, id])
   @@index([recipientDeviceId, createdAt])
   @@index([logicalMessageId])
 }
@@ -1296,3 +1302,106 @@ model GlowCloseFriend {
   @@index([friendUserId])
 }
 
+// Journeys: trips and outings shared as a timeline with chosen people (never public).
+// Stop locations are optional and expire (then lat/lng are wiped); live whereabouts are opt-in,
+// auto-stop and are deleted when stopped or expired. Photos are readable only by the audience.
+model Journey {
+  id           String    @id @default(uuid())
+  ownerId      String
+  title        String    @db.VarChar(80)
+  /// "gradient:<name>" or "photo:<JourneyPhoto id>".
+  cover        String?   @db.VarChar(64)
+  startsAt     DateTime
+  endsAt       DateTime?
+  /// "contacts" (members listed below) or "group" (members of groupId can view).
+  audienceKind String    @db.VarChar(16)
+  groupId      String?
+  recap        Json?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  owner   User               @relation("JourneyOwner", fields: [ownerId], references: [id], onDelete: Cascade)
+  members JourneyMember[]
+  stops   JourneyStop[]
+  live    JourneyLiveShare[]
+  photos  JourneyPhoto[]
+
+  @@index([ownerId])
+  @@index([groupId])
+}
+
+model JourneyMember {
+  journeyId String
+  userId    String
+  /// "participant" (adds stops, shares live) or "viewer".
+  role      String   @db.VarChar(16)
+  createdAt DateTime @default(now())
+
+  journey Journey @relation(fields: [journeyId], references: [id], onDelete: Cascade)
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([journeyId, userId])
+  @@index([userId])
+}
+
+model JourneyStop {
+  id                String    @id @default(uuid())
+  journeyId         String
+  authorId          String
+  place             String    @db.VarChar(80)
+  note              String?
+  mood              String?   @db.VarChar(16)
+  at                DateTime
+  planned           Boolean   @default(false)
+  lat               Float?
+  lng               Float?
+  precision         String?   @db.VarChar(8)
+  locationExpiresAt DateTime?
+  photoIds          String[]  @default([])
+  caption           String?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  journey Journey @relation(fields: [journeyId], references: [id], onDelete: Cascade)
+  author  User    @relation(fields: [authorId], references: [id], onDelete: Cascade)
+
+  @@index([journeyId, at])
+  @@index([locationExpiresAt])
+}
+
+model JourneyLiveShare {
+  journeyId String
+  userId    String
+  precision String    @db.VarChar(8)
+  /// Empty = everyone who can see the journey.
+  viewerIds String[]  @default([])
+  startedAt DateTime
+  expiresAt DateTime
+  lat       Float?
+  lng       Float?
+  accuracy  Float?
+  updatedAt DateTime?
+
+  journey Journey @relation(fields: [journeyId], references: [id], onDelete: Cascade)
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([journeyId, userId])
+  @@index([expiresAt])
+}
+
+model JourneyPhoto {
+  id         String   @id @default(uuid())
+  journeyId  String
+  uploaderId String
+  mime       String   @db.VarChar(32)
+  byteSize   Int
+  width      Int
+  height     Int
+  bytes      Bytes?
+  objectKey  String?
+  createdAt  DateTime @default(now())
+
+  journey Journey @relation(fields: [journeyId], references: [id], onDelete: Cascade)
+
+  @@index([journeyId])
+}
