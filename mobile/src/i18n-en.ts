@@ -1372,6 +1372,8 @@ export const en = {
   "pulse.sparkRemaining": "{count} sparks left today",
   "pulse.sparkThinking": "Sophia is turning this story into an idea for you…",
   "pulse.aiFailed": "Sophia couldn't do that right now. Try again in a moment.",
+  "pulse.photoCredit": "Photo: {credit}",
+  "pulse.photoFrom": "Photo: {source}",
   "pulse.sourceCredit": "Summaries are written by Sophia from each source's headline and excerpt. Full stories belong to their publishers.",
   "pulse.storyCount": "{count} stories",
   "pulse.openStory": "Open story: {title}",
