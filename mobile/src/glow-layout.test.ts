@@ -8,6 +8,7 @@ import {
   clampTransform,
   defaultTextTransform,
   inTrashZone,
+  layerBand,
   insertMention,
   legacyCaptionTransform,
   limitStrokes,
@@ -200,5 +201,14 @@ describe("deleting a Glow in the viewer", () => {
     expect(after.glowIndex).toBe(1);
     expect(afterGlowRemoved([friend("me", [glow("a", "me")])], 0, "a", 0).close).toBe(true);
     expect(afterGlowRemoved(rows, 5, "a", 0).close).toBe(true);
+  });
+});
+
+describe("layer band", () => {
+  it("centres a placed layer on its y in a box tall enough that captions are never measured 0 px tall", () => {
+    const canvas = { width: 400, height: 800 };
+    const band = layerBand(0.25, canvas);
+    expect(band.height).toBe(1600);
+    expect(band.top + band.height / 2).toBe(200);
   });
 });

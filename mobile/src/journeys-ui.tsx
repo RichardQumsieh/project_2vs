@@ -190,6 +190,9 @@ function SectionLabel({ children, colors }: { children: string; colors: Palette 
 }
 
 /** A bottom sheet inside the host Modal: fades the scrim, eases the panel up (timing only). */
+/** Above every Journeys overlay (see Sheet). Exported for the stacking test. */
+export const SHEET_Z = 90;
+
 function Sheet({ open, onClose, title, children }: { open: boolean; onClose: () => void; title: string; children: React.ReactNode }) {
   const colors = useColors();
   const insets = useSafeAreaInsets();
@@ -208,7 +211,9 @@ function Sheet({ open, onClose, title, children }: { open: boolean; onClose: () 
   const scrim = useAnimatedStyle(() => ({ opacity: shown.value }));
   const panel = useAnimatedStyle(() => ({ transform: [{ translateY: interpolate(shown.value, [0, 1], [reduce ? 24 : 560, 0]) }], opacity: reduce ? shown.value : 1 }));
   if (!mounted) return null;
-  return <View style={StyleSheet.absoluteFill} pointerEvents={open ? "auto" : "none"}>
+  // Sheets stack above the full-screen overlays drawn in the same host (Memories 40, map 50/60,
+  // photos 70). Without a zIndex the "Add memory" sheet rendered behind the Memories page.
+  return <View style={[StyleSheet.absoluteFill, { zIndex: SHEET_Z }]} pointerEvents={open ? "auto" : "none"}>
     <Animated.View style={[StyleSheet.absoluteFill, { backgroundColor: colors.scrim }, scrim]}>
       <Pressable accessibilityRole="button" accessibilityLabel={t("app.close")} style={StyleSheet.absoluteFill} onPress={onClose} />
     </Animated.View>

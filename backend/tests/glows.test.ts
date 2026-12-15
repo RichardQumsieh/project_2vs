@@ -269,7 +269,7 @@ describe("glow routes", () => {
     t.as(BOB);
     assert.equal((await t.app.inject({ method: "POST", url: "/glows/" + id + "/view" })).statusCode, 200);
     assert.equal((await t.app.inject({ method: "POST", url: "/glows/" + id + "/react", payload: { emoji: "🔥" } })).statusCode, 200);
-    for (const emoji of ["💩", "🇯🇴", "1️⃣", "👍🏽", "👨‍👩‍👧‍👦"]) {
+    for (const emoji of ["🎉", "🇯🇴", "1️⃣", "👍🏽", "👨‍👩‍👧‍👦"]) {
       assert.equal((await t.app.inject({ method: "POST", url: "/glows/" + id + "/react", payload: { emoji } })).statusCode, 200, emoji);
     }
     for (const emoji of ["🔥🔥", "lol", "", "1", "👍 ok", "<b>"]) {
@@ -289,6 +289,12 @@ describe("glow routes", () => {
     assert.equal((await t.app.inject({ method: "GET", url: "/glows" })).json().mine[0].viewCount, 1);
     assert.equal((await t.app.inject({ method: "DELETE", url: "/glows/" + id })).statusCode, 200);
     assert.equal(t.mem.glows.size, 0);
+  });
+
+  it("rejects crude emoji as Glow reactions", async () => {
+    const { glowReactionSchema } = await import("../src/glows.js");
+    assert.equal(glowReactionSchema.safeParse({ emoji: "🔥" }).success, true);
+    for (const emoji of ["💩", "🖕", "🖕🏽", "🍆", "🤬"]) assert.equal(glowReactionSchema.safeParse({ emoji }).success, false, emoji);
   });
 
   it("parses byte ranges for video streaming", async () => {

@@ -1,5 +1,5 @@
 import { API_URL, request } from "./api";
-import type { GlowAudience, GlowDesign, GlowFeed, GlowItem, GlowKind, GlowPerson } from "./glows-model";
+import { resolveGlowMediaUrl, type GlowAudience, type GlowDesign, type GlowFeed, type GlowItem, type GlowKind, type GlowPerson } from "./glows-model";
 
 export type GlowUploadPlan = { mode: "multipart"; partBytes: number; partCount: number } | { mode: "inline" } | null;
 export type GlowMediaInfo = { mime: string; byteSize: number; durationSec?: number; width?: number; height?: number };
@@ -7,10 +7,6 @@ export type GlowMediaInfo = { mime: string; byteSize: number; durationSec?: numb
 const json = (method: string, body?: unknown): RequestInit => ({ method, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
 const path = (id: string, rest = "") => "/glows/" + encodeURIComponent(id) + rest;
 
-/** Video links are paths on the API (its range-capable stream route); photos are absolute bucket or data: links. */
-export function resolveGlowMediaUrl(url: string, base = API_URL) {
-  return url.startsWith("/") ? base.replace(/\/$/, "") + url : url;
-}
 
 /** Glows API. Kept out of api.ts so the feature stays self-contained. */
 export const glowsApi = {
@@ -25,7 +21,7 @@ export const glowsApi = {
   uploadInline: (id: string, base64: string) => request<{ glow: GlowItem }>(path(id, "/upload/inline"), json("PUT", { base64 })),
   media: async (id: string) => {
     const result = await request<{ url: string; mime: string; expiresAt: string }>(path(id, "/media"), json("POST", {}));
-    return { ...result, url: resolveGlowMediaUrl(result.url) };
+    return { ...result, url: resolveGlowMediaUrl(result.url, API_URL) };
   },
   view: (id: string) => request<{ ok: true }>(path(id, "/view"), json("POST", {})),
   react: (id: string, emoji: string | null) => request<{ ok: true; reaction: string | null }>(path(id, "/react"), json("POST", { emoji })),

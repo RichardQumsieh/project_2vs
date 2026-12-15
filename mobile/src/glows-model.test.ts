@@ -121,3 +121,12 @@ describe("glows model", () => {
     expect(ar["glows.title"]).toMatch(/\p{Script=Arabic}/u);
   });
 });
+
+describe("glow media links", () => {
+  it("resolves the API stream path for videos and leaves photo links alone", async () => {
+    const { resolveGlowMediaUrl } = await import("./glows-model");
+    expect(resolveGlowMediaUrl("/glows/g1/stream?e=1&s=x", "https://api.example.com/")).toBe("https://api.example.com/glows/g1/stream?e=1&s=x");
+    expect(resolveGlowMediaUrl("https://bucket.example/a.jpg", "https://api.example.com")).toBe("https://bucket.example/a.jpg");
+    expect(resolveGlowMediaUrl("data:image/png;base64,AA", "https://api.example.com")).toBe("data:image/png;base64,AA");
+  });
+});

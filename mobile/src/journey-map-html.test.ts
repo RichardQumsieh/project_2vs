@@ -1,19 +1,37 @@
 import { describe, expect, it } from "vitest";
 import {
   ATTRIBUTION, appendTrail, boundsOf, buildMapHtml, isMapNavigationAllowed, mapCommandScript, mapUpdateScript, parseMapEvent, safeAvatarUrl,
-  scriptJson, snapshotKey, styleUrl, zoomFor,
+  scriptJson, snapshotKey, styleUrl, zoomFor, satelliteStyle, SATELLITE_TILES,
 } from "./journey-map-html";
-import { MAPLIBRE_CSS, MAPLIBRE_JS, MAPLIBRE_VERSION } from "./map-libs.generated";
+import { MAPLIBRE_CSS, MAPLIBRE_JS, MAPLIBRE_VERSION, MAP_RTL_PLUGIN_JS } from "./map-libs.generated";
 
 describe("journey map page", () => {
-  it("inlines MapLibre and uses keyless OpenFreeMap styles that match the theme", () => {
+  it("inlines MapLibre and draws the real earth: keyless satellite imagery with OpenFreeMap labels", () => {
     const html = buildMapHtml({ js: "/*lib*/", css: ".x{}" }, { theme: "dark", mode: "view", interactive: true, accent: "#A855F7" });
     expect(html).toContain("/*lib*/");
-    expect(html).toContain("https://tiles.openfreemap.org/styles/dark");
+    expect(html).toContain("World_Imagery");
+    expect(html).toContain("https://tiles.openfreemap.org/planet");
+    expect(html).not.toContain("tiles.openfreemap.org/styles/dark");
     expect(styleUrl("light")).toBe("https://tiles.openfreemap.org/styles/positron");
     expect(html).not.toMatch(/api[_-]?key|access_token|tile\.openstreetmap\.org/i);
-    expect(html).toContain("connect-src https://tiles.openfreemap.org");
+    expect(html).toContain("connect-src https://tiles.openfreemap.org https://server.arcgisonline.com");
     expect(ATTRIBUTION).toContain("OpenStreetMap");
+    expect(ATTRIBUTION).toContain("Esri");
+    const style = satelliteStyle("en");
+    expect(style.layers.map((layer) => layer.id)).toEqual(expect.arrayContaining(["satellite", "places", "roads"]));
+    expect(style.sources.satellite.tiles[0]).toBe(SATELLITE_TILES);
+  });
+
+  it("labels in the reader's language and shapes Arabic with the bundled RTL plugin", () => {
+    expect(JSON.stringify(satelliteStyle("ar"))).toContain("name:ar");
+    expect(MAP_RTL_PLUGIN_JS.length).toBeGreaterThan(50_000);
+    const html = buildMapHtml({ js: "", css: "", rtl: "/*rtl-plugin*/" }, { theme: "dark", mode: "view", interactive: true, accent: "#A855F7", lang: "ar" });
+    expect(html).toContain("window.__RTL_SRC__=");
+    expect(html).toContain("rtl-plugin");
+    expect(html).toContain("setRTLTextPlugin");
+    // The plugin is WebAssembly: the page allows compiling wasm but still no eval.
+    expect(html).toContain("'wasm-unsafe-eval'");
+    expect(html).not.toContain("'unsafe-eval'");
   });
 
   it("ships the pinned MapLibre build without script-breaking sequences", () => {
@@ -61,6 +79,6 @@ describe("journey map page", () => {
     const long = Array.from({ length: 300 }, (_, i) => ({ lat: i * 0.001, lng: 0 })).reduce((acc, p) => appendTrail(acc, p, 50), [] as { lat: number; lng: number }[]);
     expect(long).toHaveLength(50);
     expect(zoomFor("precise")).toBeGreaterThan(zoomFor("coarse"));
-    expect(snapshotKey({ lat: 31.123456, lng: 35.1, zoom: 14 }, "dark")).toBe("dark:31.12346,35.10000@14");
+    expect(snapshotKey({ lat: 31.123456, lng: 35.1, zoom: 14 }, "dark")).toBe("sat1:dark:31.12346,35.10000@14");
   });
 });

@@ -48,6 +48,8 @@ export type MapOptions = {
   accent: string;
   center?: LatLng | null;
   zoom?: number;
+  /** Label language (Arabic labels are shaped by the RTL text plugin). */
+  lang?: "ar" | "en";
   /** Fit all markers when the first state arrives. */
   fitOnFirst?: boolean;
 };
@@ -71,8 +73,59 @@ export const OPENFREEMAP_STYLES: Record<MapTheme, string> = {
   light: "https://tiles.openfreemap.org/styles/positron",
 };
 export const MAP_ORIGIN = "https://map.sophia.local";
-export const MAP_HOSTS = ["tiles.openfreemap.org"];
-export const ATTRIBUTION = "© OpenStreetMap contributors · OpenMapTiles · OpenFreeMap";
+/** Esri World Imagery: free satellite and aerial tiles, no key or sign-up, attribution shown. */
+export const SATELLITE_TILES = "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}";
+export const MAP_HOSTS = ["tiles.openfreemap.org", "server.arcgisonline.com"];
+export const ATTRIBUTION = "Imagery © Esri, Maxar, Earthstar Geographics · © OpenStreetMap contributors · OpenFreeMap";
+/** Shown under the map while tiles load (deep ocean blue, never a black void). */
+export const MAP_LOADING_BG = "#0B2233";
+
+type MapLang = "ar" | "en";
+
+/** A place name in the reader's language, falling back to the local name. */
+function nameField(lang: MapLang) {
+  return lang === "ar"
+    ? ["coalesce", ["get", "name:ar"], ["get", "name"], ["get", "name:latin"]]
+    : ["coalesce", ["get", "name:en"], ["get", "name:latin"], ["get", "name"]];
+}
+
+/**
+ * The Journeys map style: the real earth (satellite imagery) with major roads, borders and place
+ * names from OpenFreeMap's vector tiles on top. The old style was OpenFreeMap "dark", a near-black
+ * vector theme, which on the app's dark background read as a black map.
+ */
+export function satelliteStyle(lang: MapLang = "en") {
+  const label = { "text-color": "#FFFFFF", "text-halo-color": "rgba(0,0,0,0.82)", "text-halo-width": 1.5, "text-halo-blur": 0.4 };
+  return {
+    version: 8,
+    glyphs: "https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf",
+    sources: {
+      satellite: { type: "raster", tiles: [SATELLITE_TILES], tileSize: 256, maxzoom: 19, attribution: "Esri, Maxar, Earthstar Geographics" },
+      openmaptiles: { type: "vector", url: "https://tiles.openfreemap.org/planet" },
+    },
+    layers: [
+      { id: "background", type: "background", paint: { "background-color": MAP_LOADING_BG } },
+      { id: "satellite", type: "raster", source: "satellite", paint: { "raster-fade-duration": 250, "raster-saturation": 0.05, "raster-contrast": 0.05 } },
+      { id: "boundary", type: "line", source: "openmaptiles", "source-layer": "boundary", filter: ["all", ["<=", ["get", "admin_level"], 2], ["!=", ["get", "maritime"], 1]],
+        paint: { "line-color": "rgba(255,255,255,0.55)", "line-width": ["interpolate", ["linear"], ["zoom"], 3, 0.6, 10, 1.4], "line-dasharray": [3, 2] } },
+      { id: "roads", type: "line", source: "openmaptiles", "source-layer": "transportation", minzoom: 8,
+        filter: ["match", ["get", "class"], ["motorway", "trunk", "primary", "secondary"], true, false],
+        layout: { "line-cap": "round", "line-join": "round" },
+        paint: { "line-color": "rgba(255,236,190,0.55)", "line-width": ["interpolate", ["linear"], ["zoom"], 8, 0.5, 12, 1.3, 16, 3.5] } },
+      { id: "road-names", type: "symbol", source: "openmaptiles", "source-layer": "transportation_name", minzoom: 13,
+        layout: { "symbol-placement": "line", "text-field": nameField(lang), "text-font": ["Noto Sans Regular"], "text-size": 11, "text-max-angle": 30 }, paint: label },
+      { id: "places", type: "symbol", source: "openmaptiles", "source-layer": "place",
+        filter: ["match", ["get", "class"], ["city", "town", "village", "suburb", "neighbourhood", "quarter", "hamlet"], true, false],
+        layout: {
+          "text-field": nameField(lang), "text-font": ["match", ["get", "class"], ["city"], ["literal", ["Noto Sans Bold"]], ["literal", ["Noto Sans Regular"]]],
+          "text-size": ["match", ["get", "class"], "city", 16, "town", 14, "village", 12.5, 11.5], "text-max-width": 8,
+          "symbol-sort-key": ["get", "rank"],
+        }, paint: label },
+      { id: "countries", type: "symbol", source: "openmaptiles", "source-layer": "place", maxzoom: 7, filter: ["==", ["get", "class"], "country"],
+        layout: { "text-field": nameField(lang), "text-font": ["Noto Sans Bold"], "text-size": 14, "text-transform": "uppercase", "text-letter-spacing": 0.08 }, paint: label },
+    ],
+  };
+}
 
 export function styleUrl(theme: MapTheme) {
   return OPENFREEMAP_STYLES[theme];
@@ -126,7 +179,7 @@ export function zoomFor(precision: "coarse" | "precise" | null | undefined) {
 }
 
 export function snapshotKey(job: { lat: number; lng: number; zoom: number }, theme: MapTheme) {
-  return theme + ":" + job.lat.toFixed(5) + "," + job.lng.toFixed(5) + "@" + job.zoom;
+  return "sat1:" + theme + ":" + job.lat.toFixed(5) + "," + job.lng.toFixed(5) + "@" + job.zoom;
 }
 
 export function mapUpdateScript(state: MapState) {
@@ -184,6 +237,15 @@ const PAGE_SCRIPT = String.raw`
   var O = window.__OPTIONS__;
   var post = function(m){ try { window.ReactNativeWebView.postMessage(JSON.stringify(m)); } catch(e){} };
   var map;
+  // Arabic and Hebrew labels: the bundled RTL plugin joins letters and orders them right to left.
+  // Without it MapLibre drew Arabic place names reversed and disconnected.
+  try {
+    if (window.__RTL_SRC__ && maplibregl.getRTLTextPluginStatus && maplibregl.getRTLTextPluginStatus() === "unavailable") {
+      var rtlUrl = URL.createObjectURL(new Blob([window.__RTL_SRC__], { type: "text/javascript" }));
+      var loading = maplibregl.setRTLTextPlugin(rtlUrl, false);
+      if (loading && loading.catch) loading.catch(function(e){ post({ type: "error", message: "rtl: " + String(e && e.message || e) }); });
+    }
+  } catch (e) {}
   try {
     map = new maplibregl.Map({
       container: "map", style: O.style, center: O.center ? [O.center.lng, O.center.lat] : [35.93, 31.95], zoom: O.zoom || 11,
@@ -328,12 +390,12 @@ function crossSvg(accent: string) {
 }
 
 /** The full page. libs = MapLibre's JS and CSS (inlined; the runtime never loads code from the network). */
-export function buildMapHtml(libs: { js: string; css: string }, options: MapOptions) {
+export function buildMapHtml(libs: { js: string; css: string; rtl?: string }, options: MapOptions) {
   const accent = /^#[0-9a-f]{3,8}$/i.test(options.accent) ? options.accent : "#A855F7";
-  const bg = options.theme === "dark" ? "#0c0c0c" : "#f2f2f0";
-  const ink = options.theme === "dark" ? "#ffffff" : "#1b1b1f";
-  const page = { ...options, accent, style: styleUrl(options.theme) };
-  const csp = "default-src 'none'; script-src 'unsafe-inline' blob:; worker-src blob:; child-src blob:; style-src 'unsafe-inline'; img-src data: blob: https:; connect-src https://tiles.openfreemap.org; font-src data:";
+  const bg = MAP_LOADING_BG;
+  const ink = "#ffffff"; // labels and planned pins sit on satellite imagery in both themes
+  const page = { ...options, accent, style: satelliteStyle(options.lang === "ar" ? "ar" : "en") };
+  const csp = "default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval' blob:; worker-src blob:; child-src blob:; style-src 'unsafe-inline'; img-src data: blob: https:; connect-src " + MAP_HOSTS.map((host) => "https://" + host).join(" ") + "; font-src data:";
   return "<!doctype html><html><head><meta charset=\"utf-8\">"
     + "<meta http-equiv=\"Content-Security-Policy\" content=\"" + csp + "\">"
     + "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no\">"
@@ -341,7 +403,7 @@ export function buildMapHtml(libs: { js: string; css: string }, options: MapOpti
     + "<style>:root{--bg:" + bg + ";--ink:" + ink + ";}" + PAGE_CSS + "</style></head><body>"
     + "<div id=\"map\"></div>" + crossSvg(accent)
     + "<script>" + libs.js.replace(/<\/script/gi, "<\\/script") + "<\/script>"
-    + "<script>window.__OPTIONS__=" + scriptJson(page) + ";<\/script>"
+    + "<script>window.__OPTIONS__=" + scriptJson(page) + ";" + (libs.rtl ? "window.__RTL_SRC__=" + scriptJson(libs.rtl) + ";" : "") + "<\/script>"
     + "<script>" + PAGE_SCRIPT + "<\/script>"
     + "</body></html>";
 }

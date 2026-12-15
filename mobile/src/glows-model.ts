@@ -367,3 +367,8 @@ export function normalizeLink(input: string): string | null {
     return null;
   }
 }
+
+/** Video links are paths on the API (its range-capable stream route); photos are absolute bucket or data: links. */
+export function resolveGlowMediaUrl(url: string, base: string) {
+  return url.startsWith("/") ? base.replace(/\/$/, "") + url : url;
+}

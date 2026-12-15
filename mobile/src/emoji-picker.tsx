@@ -217,7 +217,7 @@ export function EmojiPicker({ onPick, onBackspace, autoFocusSearch }: EmojiPicke
         <Ionicons name="backspace-outline" size={22} color={colors.muted} />
       </Pressable> : null}
     </View>
-    {searching ? null : <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.tabs} accessibilityRole="tablist" keyboardShouldPersistTaps="handled">
+    {searching ? null : <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.tabBar} contentContainerStyle={styles.tabs} accessibilityRole="tablist" keyboardShouldPersistTaps="handled">
       {EMOJI_TABS.map((tab) => <TabButton key={tab} tab={tab} active={activeTab === tab} onPress={() => jumpTo(tab)} />)}
     </ScrollView>}
     {width > 0 ? <FlatList
@@ -346,6 +346,9 @@ const styles = StyleSheet.create({
   search: { flex: 1, minHeight: 40, borderRadius: 12, borderWidth: 1, paddingHorizontal: 10, flexDirection: "row", alignItems: "center", gap: 6 },
   searchInput: { flex: 1, fontSize: 15, paddingVertical: 6, textAlign: "auto" },
   backspace: { width: 44, height: 40, alignItems: "center", justifyContent: "center" },
+  // A ScrollView grows by default (flexGrow 1). Next to the flex:1 grid it took half the height,
+  // which was the big empty gap between the category bar and the emoji.
+  tabBar: { flexGrow: 0, flexShrink: 0 },
   tabs: { paddingHorizontal: 2, gap: 2, paddingBottom: 4 },
   tab: { width: 40, height: 36, alignItems: "center", justifyContent: "center" },
   tabPill: { borderRadius: 12 },

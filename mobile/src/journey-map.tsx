@@ -13,14 +13,14 @@ import Animated, { Easing, useAnimatedStyle, useSharedValue, withTiming } from "
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { WebView } from "react-native-webview";
 import { scheduleOnRN } from "react-native-worklets";
-import { dirIcon, t } from "./i18n";
+import { appLocale, dirIcon, t } from "./i18n";
 import {
-  ATTRIBUTION, MAP_ORIGIN, buildMapHtml, isMapNavigationAllowed, mapCommandScript, mapUpdateScript, parseMapEvent, snapshotKey, snapshotScript, zoomFor,
+  ATTRIBUTION, MAP_LOADING_BG, MAP_ORIGIN, buildMapHtml, isMapNavigationAllowed, mapCommandScript, mapUpdateScript, parseMapEvent, snapshotKey, snapshotScript, zoomFor,
   type LatLng, type MapCommand, type MapEvent, type MapState, type MapTheme, type SnapshotJob,
 } from "./journey-map-html";
 import { hasMapContent, journeyMapState, personColor, updateTrails } from "./journey-map-model";
 import { personName, type JourneyDetail, type JourneyPerson } from "./journey-model";
-import { MAPLIBRE_CSS, MAPLIBRE_JS } from "./map-libs.generated";
+import { MAPLIBRE_CSS, MAPLIBRE_JS, MAP_RTL_PLUGIN_JS } from "./map-libs.generated";
 import { PressableScale, useReduceMotion } from "./motion";
 import { PersonBadge } from "./person-badge";
 import { useColors } from "./theme";
@@ -30,7 +30,8 @@ const NativeWebView: any = WebView;
 type WebViewHandle = { injectJavaScript: (script: string) => void };
 const EASE_OUT = Easing.bezier(0.22, 1, 0.36, 1);
 const EASE_IN = Easing.bezier(0.4, 0, 1, 1);
-const LIBS = { js: MAPLIBRE_JS, css: MAPLIBRE_CSS };
+const LIBS = { js: MAPLIBRE_JS, css: MAPLIBRE_CSS, rtl: MAP_RTL_PLUGIN_JS };
+const mapLang = () => (appLocale().startsWith("ar") ? "ar" : "en") as "ar" | "en";
 
 // ---------- Back button for overlays inside the Journeys host ----------
 
@@ -101,7 +102,7 @@ export function JourneyMapView({ state, accent, interactive, mode = "view", cent
   const [loaded, setLoaded] = useState(false);
   const fade = useSharedValue(0);
   const initial = useRef({ center, zoom });
-  const html = useMemo(() => buildMapHtml(LIBS, { theme, mode, interactive, accent, center: initial.current.center ?? null, zoom: initial.current.zoom, fitOnFirst }), [theme, mode, interactive, accent, fitOnFirst]);
+  const html = useMemo(() => buildMapHtml(LIBS, { theme, mode, interactive, accent, lang: mapLang(), center: initial.current.center ?? null, zoom: initial.current.zoom, fitOnFirst }), [theme, mode, interactive, accent, fitOnFirst]);
   const stateRef = useRef(state);
   stateRef.current = state;
   const eventRef = useRef(onEvent);
@@ -129,7 +130,7 @@ export function JourneyMapView({ state, accent, interactive, mode = "view", cent
   };
   const webStyle = useAnimatedStyle(() => ({ opacity: mode === "snapshot" ? 1 : fade.value }));
 
-  return <View style={[{ overflow: "hidden", backgroundColor: theme === "dark" ? "#0c0c0c" : "#f2f2f0" }, style]}>
+  return <View style={[{ overflow: "hidden", backgroundColor: MAP_LOADING_BG }, style]}>
     <Animated.View style={[StyleSheet.absoluteFill, webStyle]}>
       <NativeWebView
         ref={ref}
@@ -367,7 +368,7 @@ export function MapSnapshotHost({ accent, children }: { accent: string; children
     for (const entry of queue.current.splice(0)) entry.resolve(null);
     busy.current = null;
   };
-  const html = useMemo(() => buildMapHtml(LIBS, { theme, mode: "snapshot", interactive: false, accent }), [theme, accent]);
+  const html = useMemo(() => buildMapHtml(LIBS, { theme, mode: "snapshot", interactive: false, accent, lang: mapLang() }), [theme, accent]);
 
   return <SnapshotContext.Provider value={request}>
     {children}

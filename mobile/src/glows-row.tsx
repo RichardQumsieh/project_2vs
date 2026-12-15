@@ -255,7 +255,7 @@ export function GlowsRow({ cookie, profile, refreshKey, variant = "strip", grid 
       })}
     </ScrollView>
     {grid ? <View style={styles.gridWrap}>
-      {!loaded ? <SkeletonGroup style={[styles.grid, styles.reel]}>{[0, 1, 2].map((index) => <Skeleton key={index} width={cardWidth} height={glowCardHeight(cardWidth)} radius={20} />)}</SkeletonGroup>
+      {!loaded ? <SkeletonGroup style={{ ...styles.grid, ...styles.reel }}>{[0, 1, 2].map((index) => <Skeleton key={index} width={cardWidth} height={glowCardHeight(cardWidth)} radius={20} />)}</SkeletonGroup>
         : gridRows.length ? <>
           <Text accessibilityRole="header" style={[styles.gridTitle, { color: colors.ink }]}>{t("moments.freshGlows")}</Text>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.reelScroll} contentContainerStyle={[styles.grid, styles.reel]}

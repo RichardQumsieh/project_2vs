@@ -25,6 +25,17 @@ function useLoop(period: number, calm: boolean, delay = 0) {
   return value;
 }
 
+/** A linear 0→1 loop that restarts (for waves that scroll forever). */
+function useScroll(period: number, calm: boolean) {
+  const value = useSharedValue(0);
+  useEffect(() => {
+    if (calm) { value.value = 0; return; }
+    value.value = withRepeat(withTiming(1, { duration: period, easing: Easing.linear }), -1, false);
+    return () => cancelAnimation(value);
+  }, [calm, period, value]);
+  return value;
+}
+
 const BUBBLE_LAYOUT = [
   { x: 0.18, y: 0.2, dx: 0.22, dy: 0.12, size: 0.95, period: 9800, opacity: 0.75 },
   { x: 0.82, y: 0.32, dx: -0.2, dy: 0.16, size: 1.05, period: 11800, opacity: 0.7 },
