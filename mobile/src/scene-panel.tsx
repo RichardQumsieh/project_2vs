@@ -19,17 +19,18 @@ import {
 } from "../../frontend/lib/sophia/studio-scene";
 import { withAlpha } from "./color";
 import { useColors, type Palette } from "./theme";
+import { t } from "./i18n";
 
 type NumericKey = "intensity" | "wind" | "fogDensity" | "wetness" | "clouds" | "lightning" | "lightIntensity";
 
 const STEPPERS: Array<{ key: NumericKey; label: string; min: number; max: number; step: number; format: (value: number) => string }> = [
-  { key: "intensity", label: "Weather amount", min: 0, max: 1, step: 0.1, format: (v) => `${Math.round(v * 100)}%` },
-  { key: "wind", label: "Wind", min: -1, max: 1, step: 0.1, format: (v) => (v === 0 ? "Calm" : `${v > 0 ? "→" : "←"} ${Math.round(Math.abs(v) * 100)}%`) },
-  { key: "fogDensity", label: "Fog", min: 0, max: 1, step: 0.1, format: (v) => `${Math.round(v * 100)}%` },
-  { key: "clouds", label: "Clouds", min: 0, max: 1, step: 0.1, format: (v) => `${Math.round(v * 100)}%` },
-  { key: "wetness", label: "Wet floor", min: 0, max: 1, step: 0.1, format: (v) => `${Math.round(v * 100)}%` },
-  { key: "lightning", label: "Lightning", min: 0, max: 12, step: 1, format: (v) => (v === 0 ? "Off" : `${v}/min`) },
-  { key: "lightIntensity", label: "Light", min: 0.2, max: 2, step: 0.1, format: (v) => `${Math.round(v * 100)}%` },
+  { key: "intensity", label: t("scenePanel.weatherAmount"), min: 0, max: 1, step: 0.1, format: (v) => `${Math.round(v * 100)}%` },
+  { key: "wind", label: t("scenePanel.wind"), min: -1, max: 1, step: 0.1, format: (v) => (v === 0 ? "Calm" : `${v > 0 ? "→" : "←"} ${Math.round(Math.abs(v) * 100)}%`) },
+  { key: "fogDensity", label: t("scenePanel.fog"), min: 0, max: 1, step: 0.1, format: (v) => `${Math.round(v * 100)}%` },
+  { key: "clouds", label: t("scenePanel.clouds"), min: 0, max: 1, step: 0.1, format: (v) => `${Math.round(v * 100)}%` },
+  { key: "wetness", label: t("scenePanel.wetFloor"), min: 0, max: 1, step: 0.1, format: (v) => `${Math.round(v * 100)}%` },
+  { key: "lightning", label: t("scenePanel.lightning"), min: 0, max: 12, step: 1, format: (v) => (v === 0 ? "Off" : `${v}/min`) },
+  { key: "lightIntensity", label: t("app.light"), min: 0.2, max: 2, step: 0.1, format: (v) => `${Math.round(v * 100)}%` },
 ];
 
 const WEATHER_ICON: Record<string, keyof typeof Ionicons.glyphMap> = {
@@ -83,11 +84,11 @@ export function ScenePanel({
     >
       <BlurView pointerEvents="none" intensity={60} tint={tint} style={StyleSheet.absoluteFill} />
       <View style={styles.header}>
-        <Text accessibilityRole="header" style={styles.title}>Studio scene</Text>
+        <Text accessibilityRole="header" style={styles.title}>{t("scenePanel.studioScene")}</Text>
         <Text numberOfLines={1} style={styles.subtitle}>{scene.label}</Text>
       </View>
       <ScrollView style={styles.body} contentContainerStyle={styles.bodyContent} showsVerticalScrollIndicator={false}>
-        <Text style={styles.section}>Presets</Text>
+        <Text style={styles.section}>{t("scenePanel.presets")}</Text>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.row}>
           {SCENE_PRESET_IDS.map((id) => {
             const preset = SCENE_PRESETS[id]!;
@@ -110,7 +111,7 @@ export function ScenePanel({
           })}
         </ScrollView>
 
-        <Text style={styles.section}>Weather</Text>
+        <Text style={styles.section}>{t("scenePanel.weather")}</Text>
         <View style={styles.wrap}>
           {SCENE_WEATHER.map((weather) => (
             <Pressable
@@ -121,12 +122,12 @@ export function ScenePanel({
               style={({ pressed }) => [styles.chip, scene.weather === weather && styles.selected, pressed && styles.pressed]}
             >
               <Ionicons name={WEATHER_ICON[weather]!} size={14} color={colors.purple} />
-              <Text style={styles.chipText}>{weather === "none" ? "Clear" : weather[0]!.toUpperCase() + weather.slice(1)}</Text>
+              <Text style={styles.chipText}>{weather === "none" ? t("dateTimePicker.clear") : weather[0]!.toUpperCase() + weather.slice(1)}</Text>
             </Pressable>
           ))}
         </View>
 
-        <Text style={styles.section}>Light</Text>
+        <Text style={styles.section}>{t("app.light")}</Text>
         <View style={styles.wrap}>
           {SCENE_MOODS.map((mood) => (
             <Pressable
@@ -170,10 +171,10 @@ export function ScenePanel({
       </ScrollView>
       <View style={styles.footer}>
         <Pressable accessibilityRole="button" onPress={() => { tap(); onCancel(); }} style={({ pressed }) => [styles.secondary, pressed && styles.pressed]}>
-          <Text style={styles.secondaryText}>Cancel</Text>
+          <Text style={styles.secondaryText}>{t("app.cancel")}</Text>
         </Pressable>
         <Pressable accessibilityRole="button" onPress={() => { tap(); onDone(scene); }} style={({ pressed }) => [styles.primary, pressed && styles.pressed]}>
-          <Text style={styles.primaryText}>Done</Text>
+          <Text style={styles.primaryText}>{t("dateTimePicker.done")}</Text>
         </Pressable>
       </View>
     </Animated.View>

@@ -6,6 +6,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import { formatClock, fractionOf, isAtEnd, nextSpeed, seekFraction, speedLabel, stepSeek, timeAtFraction } from "./media-time";
+import { t } from "./i18n";
 
 /**
  * A scrubber: tap or drag anywhere on the track to jump to that exact moment. While dragging, the
@@ -33,7 +34,7 @@ export function SeekBar({ time, duration, onSeek, tint = "#FFFFFF", track = "rgb
     .onUpdate((event) => move(event.x))
     .onFinalize(finish);
   return <GestureDetector gesture={gesture}>
-    <View accessibilityRole="adjustable" accessibilityLabel="Seek" accessibilityValue={{ min: 0, max: Math.round(duration), now: Math.round(time), text: formatClock(time) + " of " + formatClock(duration) }}
+    <View accessibilityRole="adjustable" accessibilityLabel={t("mediaPlayers.seek")} accessibilityValue={{ min: 0, max: Math.round(duration), now: Math.round(time), text: formatClock(time) + " of " + formatClock(duration) }}
       accessibilityActions={[{ name: "increment" }, { name: "decrement" }]}
       onAccessibilityAction={(event) => onSeek(stepSeek(time, event.nativeEvent.actionName === "increment" ? 5 : -5, duration))}
       onLayout={(event) => setWidth(event.nativeEvent.layout.width)} style={styles.seekHit}>
@@ -71,20 +72,20 @@ export function ChatVideoPlayer({ uri, width }: { uri: string; width: number }) 
 
   const height = width * 9 / 16;
   return <View style={{ width }}>
-    <Pressable accessibilityRole="button" accessibilityLabel={isPlaying ? "Pause video" : "Play video"} onPress={toggle}>
+    <Pressable accessibilityRole="button" accessibilityLabel={isPlaying ? t("mediaPlayers.pauseVideo") : t("mediaPlayers.playVideo")} onPress={toggle}>
       <VideoView ref={viewRef} player={player} style={[styles.video, { width, height }]} nativeControls={false} contentFit="contain" />
       {!isPlaying ? <View style={styles.centerBadge} pointerEvents="none"><Ionicons name={ended ? "refresh" : "play"} size={22} color="#FFFFFF" /></View> : null}
     </Pressable>
     <View style={styles.videoBar}>
-      <ControlButton icon={isPlaying ? "pause" : ended ? "refresh" : "play"} label={isPlaying ? "Pause" : ended ? "Replay" : "Play"} onPress={toggle} />
-      <ControlButton icon="play-back" label="Back 10 seconds" onPress={() => seek(stepSeek(time, -10, duration))} />
+      <ControlButton icon={isPlaying ? "pause" : ended ? "refresh" : "play"} label={isPlaying ? t("mediaPlayers.pause") : ended ? t("mediaPlayers.replay") : t("mediaPlayers.play")} onPress={toggle} />
+      <ControlButton icon="play-back" label={t("mediaPlayers.back10Seconds")} onPress={() => seek(stepSeek(time, -10, duration))} />
       <Text style={styles.clock}>{formatClock(time)}</Text>
       <View style={{ flex: 1 }}><SeekBar time={time} duration={duration} onSeek={seek} onScrubbing={setScrub} /></View>
       <Text style={styles.clock}>{formatClock(duration)}</Text>
-      <ControlButton icon="play-forward" label="Forward 10 seconds" onPress={() => seek(stepSeek(time, 10, duration))} />
+      <ControlButton icon="play-forward" label={t("mediaPlayers.forward10Seconds")} onPress={() => seek(stepSeek(time, 10, duration))} />
       <Pressable accessibilityRole="button" accessibilityLabel={"Playback speed " + speedLabel(speed)} onPress={changeSpeed} style={styles.speed}><Text style={styles.speedText}>{speedLabel(speed)}</Text></Pressable>
-      <ControlButton icon="refresh" label="Replay from start" onPress={() => player.replay()} />
-      <ControlButton icon="expand" label="Full screen" onPress={() => void viewRef.current?.enterFullscreen()} />
+      <ControlButton icon="refresh" label={t("mediaPlayers.replayFromStart")} onPress={() => player.replay()} />
+      <ControlButton icon="expand" label={t("mediaPlayers.fullScreen")} onPress={() => void viewRef.current?.enterFullscreen()} />
     </View>
   </View>;
 }
@@ -149,7 +150,7 @@ export function VoiceNotePlayer({ uri, duration: hintDuration, wave, ink, accent
   const bars = (wave.length ? wave : [0.3, 0.6, 0.4, 0.8, 0.5, 0.7, 0.35]).slice(0, 32);
   return <View style={styles.voice}>
     <View style={styles.voiceRow}>
-      <Pressable accessibilityRole="button" accessibilityLabel={playing ? "Pause voice note" : "Play voice note"} disabled={!uri} onPress={toggle} style={[styles.voicePlay, { backgroundColor: accent }]}>
+      <Pressable accessibilityRole="button" accessibilityLabel={playing ? t("mediaPlayers.pauseVoiceNote") : t("mediaPlayers.playVoiceNote")} disabled={!uri} onPress={toggle} style={[styles.voicePlay, { backgroundColor: accent }]}>
         <Ionicons name={playing ? "pause" : "play"} size={16} color="#FFFFFF" />
       </Pressable>
       <View style={{ flex: 1, gap: 4 }}>
@@ -162,7 +163,7 @@ export function VoiceNotePlayer({ uri, duration: hintDuration, wave, ink, accent
     <View style={styles.voiceRow}>
       <Text style={[styles.voiceClock, { color: ink }]}>{formatClock(shownTime)} / {formatClock(duration)}</Text>
       <View style={{ flex: 1 }} />
-      <ControlButton icon="stop" label="Stop voice note" color={ink} onPress={stop} />
+      <ControlButton icon="stop" label={t("mediaPlayers.stopVoiceNote")} color={ink} onPress={stop} />
       <Pressable accessibilityRole="button" accessibilityLabel={"Playback speed " + speedLabel(speed)} onPress={changeSpeed} style={[styles.speed, { borderColor: ink }]}><Text style={[styles.speedText, { color: ink }]}>{speedLabel(speed)}</Text></Pressable>
     </View>
   </View>;
@@ -174,9 +175,9 @@ const styles = StyleSheet.create({
   seekFill: { height: 4 },
   seekThumb: { position: "absolute", width: 14, height: 14, borderRadius: 7, top: 4 },
   seekThumbActive: { transform: [{ scale: 1.3 }] },
-  video: { backgroundColor: "#000000", borderTopLeftRadius: 14, borderTopRightRadius: 14 },
+  video: { backgroundColor: "#000000", borderTopStartRadius: 14, borderTopEndRadius: 14 },
   centerBadge: { position: "absolute", left: "50%", top: "50%", width: 48, height: 48, marginLeft: -24, marginTop: -24, borderRadius: 24, backgroundColor: "rgba(0,0,0,0.55)", alignItems: "center", justifyContent: "center" },
-  videoBar: { flexDirection: "row", alignItems: "center", gap: 2, paddingHorizontal: 4, paddingVertical: 4, backgroundColor: "rgba(0,0,0,0.78)", borderBottomLeftRadius: 14, borderBottomRightRadius: 14, flexWrap: "nowrap" },
+  videoBar: { flexDirection: "row", alignItems: "center", gap: 2, paddingHorizontal: 4, paddingVertical: 4, backgroundColor: "rgba(0,0,0,0.78)", borderBottomStartRadius: 14, borderBottomEndRadius: 14, flexWrap: "nowrap" },
   ctrl: { width: 28, height: 30, alignItems: "center", justifyContent: "center" },
   clock: { color: "#FFFFFF", fontSize: 10, fontVariant: ["tabular-nums"], minWidth: 28, textAlign: "center" },
   speed: { borderWidth: 1, borderColor: "#FFFFFF", borderRadius: 8, paddingHorizontal: 4, minHeight: 20, justifyContent: "center", marginHorizontal: 2 },

@@ -9,7 +9,7 @@ import {
   MEDIA_FILTERS, boardStats, confirmCopy, directMembers, indexAfterDelete, mediaCounts, mediaItems, memberPlan, neighbourMedia,
   type InfoMember, type MediaFilter, type MediaItem, type MemberAction,
 } from "./chat-info-model";
-import { t } from "./i18n";
+import { t, dirIcon } from "./i18n";
 import { NativeMessageBody } from "./message-body";
 import type { DeleteScope } from "./message-actions";
 import { PressableScale } from "./motion";
@@ -21,9 +21,9 @@ import { useColors } from "./theme";
 const NEON = "#67E8F9";
 export type InfoTab = "board" | "members" | "media";
 const TABS: { id: InfoTab; label: string; icon: keyof typeof Ionicons.glyphMap }[] = [
-  { id: "board", label: "Board", icon: "grid" },
-  { id: "members", label: "Members", icon: "people" },
-  { id: "media", label: "Media", icon: "images" },
+  { id: "board", label: t("chatInfo.board"), icon: "grid" },
+  { id: "members", label: t("app.members"), icon: "people" },
+  { id: "media", label: t("chatInfo.media"), icon: "images" },
 ];
 const PAGE = 60;
 
@@ -92,7 +92,7 @@ export function ChatInfoScreen({
       await onRenamed?.(next);
       onChanged();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Could not rename the group.");
+      setError(cause instanceof Error ? cause.message : t("chatInfo.couldNotRenameThe"));
     }
   }
 
@@ -103,7 +103,7 @@ export function ChatInfoScreen({
     try {
       const page = await api.searchPeople(needle);
       const person = page.users.find((user) => user.username === needle) ?? (page.users.length === 1 ? page.users[0] : null);
-      if (!person) { setError("No person matches that name."); return; }
+      if (!person) { setError(t("chatInfo.noPersonMatchesThat")); return; }
       await api.addGroupMember(conversation.id, person.id);
       setMembers((current) => current.some((member) => member.userId === person.id) ? current : [...current, {
         userId: person.id, username: person.username, displayName: person.displayName, avatarUrl: person.avatarUrl, role: "MEMBER" as const,
@@ -111,7 +111,7 @@ export function ChatInfoScreen({
       setQuery("");
       onChanged();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Could not add that member.");
+      setError(cause instanceof Error ? cause.message : t("chatInfo.couldNotAddThat"));
     }
   }
 
@@ -119,10 +119,10 @@ export function ChatInfoScreen({
     const label = memberLabel(member);
     const plan = memberPlan({ members, selfUserId, targetUserId: member.userId, group });
     const allowed = action === "promote" ? plan.canPromote : action === "demote" ? plan.canDemote : plan.canRemove;
-    if (!allowed) { setError(plan.blocked ?? "You can't do that here."); return; }
+    if (!allowed) { setError(plan.blocked ?? t("chatInfo.youCanTDo")); return; }
     const copy = confirmCopy(action, plan.isSelf && action === "demote" ? "yourself" : label);
     Alert.alert(copy.title, copy.message, [
-      { text: "Cancel", style: "cancel" },
+      { text: t("app.cancel"), style: "cancel" },
       {
         text: copy.confirm,
         style: copy.destructive ? "destructive" : "default",
@@ -132,14 +132,14 @@ export function ChatInfoScreen({
             void (onRemoveMember ? onRemoveMember(member.userId, label) : Promise.reject(new Error("Removing people isn't available here."))).then(() => {
               setMembers((current) => current.filter((item) => item.userId !== member.userId));
               onChanged();
-            }).catch((cause) => setError(cause instanceof Error ? cause.message : "Could not remove that member."));
+            }).catch((cause) => setError(cause instanceof Error ? cause.message : t("chatInfo.couldNotRemoveThat")));
             return;
           }
           const role = action === "promote" ? "ADMIN" : "MEMBER";
           void api.setGroupMemberRole(conversation.id, member.userId, role).then(() => {
             setMembers((current) => current.map((item) => item.userId === member.userId ? { ...item, role } : item));
             onChanged();
-          }).catch((cause) => setError(cause instanceof Error ? cause.message : "Could not change that role."));
+          }).catch((cause) => setError(cause instanceof Error ? cause.message : t("chatInfo.couldNotChangeThat")));
         },
       },
     ]);
@@ -158,8 +158,8 @@ export function ChatInfoScreen({
         setViewerId((current) => current === item.message.id ? (after && indexAfterDelete(allItems.length, viewerIndex) >= 0 ? after.message.id : null) : current);
       }).catch((cause) => setError(cause instanceof Error ? cause.message : "Could not delete that " + noun + "."));
     };
-    Alert.alert("Delete this " + noun + "?", "This can't be undone.", [
-      { text: "Cancel", style: "cancel" },
+    Alert.alert("Delete this " + noun + "?", t("chatInfo.thisCanTBe"), [
+      { text: t("app.cancel"), style: "cancel" },
       { text: t("deleteForMe"), style: "destructive", onPress: () => run("me") },
       ...(scopes.includes("everyone") ? [{ text: t("deleteForEveryone"), style: "destructive" as const, onPress: () => run("everyone") }] : []),
     ]);
@@ -177,7 +177,7 @@ export function ChatInfoScreen({
       <View style={[styles.root, { backgroundColor: colors.bg }]}>
         <View style={styles.header}>
           <Pressable accessibilityRole="button" accessibilityLabel={t("cancel")} onPress={onClose} style={styles.back}>
-            <Ionicons name="chevron-back" size={22} color={colors.ink} />
+            <Ionicons name={dirIcon("chevron-back")} size={22} color={colors.ink} />
           </Pressable>
           <Text style={[styles.title, { color: colors.ink }]} numberOfLines={1}>{group ? t("groupInfo") : heading}</Text>
         </View>
@@ -200,38 +200,38 @@ export function ChatInfoScreen({
                   <PersonBadge person={conversation.peer} title={heading} size={72} />
                 </Pressable>}
               <Text style={[styles.name, { color: colors.ink }]}>{heading}</Text>
-              <Text style={{ color: colors.muted }}>{group ? members.length + " members" : conversation.peer ? "@" + conversation.peer.username : "Direct chat"}</Text>
+              <Text style={{ color: colors.muted }}>{group ? members.length + " members" : conversation.peer ? "@" + conversation.peer.username : t("chatInfo.directChat")}</Text>
               {!group && conversation.peer ? <>
                 <StatusPill status={conversation.peer.status} style={{ marginTop: 4 }} />
                 {conversation.peer.bio ? <Text numberOfLines={3} style={{ color: colors.ink, textAlign: "center", lineHeight: 20, paddingHorizontal: 12 }}>{conversation.peer.bio}</Text> : null}
-                <Pressable accessibilityRole="button" onPress={() => setProfileOpen(true)} hitSlop={6}><Text style={{ color: colors.purple, fontWeight: "700", fontSize: 13 }}>View profile</Text></Pressable>
+                <Pressable accessibilityRole="button" onPress={() => setProfileOpen(true)} hitSlop={6}><Text style={{ color: colors.purple, fontWeight: "700", fontSize: 13 }}>{t("chatInfo.viewProfile")}</Text></Pressable>
               </> : null}
-              <View style={styles.secure}><Ionicons name="shield-checkmark" size={13} color="#34D399" /><Text style={styles.secureText}>End-to-end encrypted</Text></View>
+              <View style={styles.secure}><Ionicons name="shield-checkmark" size={13} color="#34D399" /><Text style={styles.secureText}>{t("callScreen.endToEndEncrypted")}</Text></View>
             </View>
             <View style={styles.statGrid}>
               {[
-                { label: "Messages", value: stats.messages, go: null as MediaFilter | null },
-                { label: "Photos", value: counts.photos, go: "photos" as MediaFilter },
-                { label: "Videos", value: counts.videos, go: "videos" as MediaFilter },
-                { label: "Voice", value: counts.audio, go: "audio" as MediaFilter },
-                { label: "Files", value: counts.files, go: "files" as MediaFilter },
+                { label: t("chatInfo.messages"), value: stats.messages, go: null as MediaFilter | null },
+                { label: t("chatInfo.photos"), value: counts.photos, go: "photos" as MediaFilter },
+                { label: t("chatInfo.videos"), value: counts.videos, go: "videos" as MediaFilter },
+                { label: t("chatInfo.voice"), value: counts.audio, go: "audio" as MediaFilter },
+                { label: t("chatInfo.files"), value: counts.files, go: "files" as MediaFilter },
               ].map((stat) => <PressableScale key={stat.label} accessibilityRole="button" accessibilityLabel={stat.value + " " + stat.label} disabled={!stat.go} onPress={() => { if (stat.go) { setFilter(stat.go); setTab("media"); } }} style={[styles.stat, card]}>
                 <Text style={[styles.statValue, { color: colors.ink }]}>{stat.value}</Text>
                 <Text style={[styles.statLabel, { color: colors.muted }]}>{stat.label}</Text>
               </PressableScale>)}
             </View>
-            {stats.firstAt ? <Text style={{ color: colors.muted }}>Talking since {new Date(stats.firstAt).toLocaleDateString()}{stats.lastAt ? " · last message " + new Date(stats.lastAt).toLocaleDateString() : ""}</Text> : null}
+            {stats.firstAt ? <Text style={{ color: colors.muted }}>{t("chatInfo.talkingSince")}{" "}{new Date(stats.firstAt).toLocaleDateString()}{stats.lastAt ? " · last message " + new Date(stats.lastAt).toLocaleDateString() : ""}</Text> : null}
             {group ? <>
-              <Text style={[styles.section, { color: colors.muted }]}>Admins</Text>
+              <Text style={[styles.section, { color: colors.muted }]}>{t("chatInfo.admins")}</Text>
               <View style={[styles.box, card]}>
                 {members.filter((member) => member.role === "ADMIN").map((member) => <View key={member.userId} style={styles.line}>
                   <PersonBadge person={member} title={memberLabel(member)} size={28} />
-                  <Text style={{ color: colors.ink, fontWeight: "700", flex: 1 }}>{memberLabel(member)}{member.userId === selfUserId ? " (you)" : ""}</Text>
+                  <Text style={{ color: colors.ink, fontWeight: "700", flex: 1 }}>{memberLabel(member)}{member.userId === selfUserId ? t("chatInfo.you") : ""}</Text>
                   <Ionicons name="star" size={14} color={accent} />
                 </View>)}
               </View>
               {stats.bySender.length > 1 ? <>
-                <Text style={[styles.section, { color: colors.muted }]}>Most active</Text>
+                <Text style={[styles.section, { color: colors.muted }]}>{t("chatInfo.mostActive")}</Text>
                 <View style={[styles.box, card]}>
                   {stats.bySender.slice(0, 3).map((row) => <View key={row.key} style={styles.line}>
                     <Text style={{ color: colors.ink, flex: 1 }}>{nameOf(row.key, row.key === selfUserId)}</Text>
@@ -240,7 +240,7 @@ export function ChatInfoScreen({
                 </View>
               </> : null}
               {admin ? <>
-                <Text style={[styles.section, { color: colors.muted }]}>Group name</Text>
+                <Text style={[styles.section, { color: colors.muted }]}>{t("chatInfo.groupName")}</Text>
                 <View style={styles.row}>
                   <TextInput value={title} onChangeText={setTitle} placeholder={t("saveName")} placeholderTextColor={colors.faint} style={[styles.input, { color: colors.ink, borderColor: colors.line }]} maxLength={80} />
                   <Pressable accessibilityRole="button" accessibilityLabel={t("saveName")} onPress={() => void rename()} style={styles.action}>
@@ -251,7 +251,7 @@ export function ChatInfoScreen({
               {onLeave ? <Pressable accessibilityRole="button" accessibilityLabel={t("leaveGroup")} onPress={() => void onLeave(me?.displayName?.trim() || me?.username || "A member")} style={styles.leave}>
                 <Text style={styles.danger}>{t("leaveGroup")}</Text>
               </Pressable> : null}
-            </> : <Text style={{ color: colors.muted, lineHeight: 20 }}>Messages and media in this chat are encrypted on your devices. Nobody else, including Sophia's servers, can read them.</Text>}
+            </> : <Text style={{ color: colors.muted, lineHeight: 20 }}>{t("chatInfo.messagesAndMediaIn")}</Text>}
           </> : null}
 
           {tab === "members" ? <>
@@ -265,22 +265,22 @@ export function ChatInfoScreen({
                     <PersonBadge person={member} title={label} size={36} />
                   </Pressable>
                   <View style={{ flex: 1 }}>
-                    <Text style={{ color: colors.ink, fontWeight: "700" }}>{label}{member.userId === selfUserId ? " (you)" : ""}</Text>
-                    <Text style={{ color: colors.muted, fontSize: 12 }}>@{member.username}{group ? " · " + (member.role === "ADMIN" ? "Admin" : "Member") : ""}</Text>
+                    <Text style={{ color: colors.ink, fontWeight: "700" }}>{label}{member.userId === selfUserId ? t("chatInfo.you") : ""}</Text>
+                    <Text style={{ color: colors.muted, fontSize: 12 }}>@{member.username}{group ? " · " + (member.role === "ADMIN" ? t("chatInfo.admin") : t("chatInfo.member")) : ""}</Text>
                     <StatusLine status={member.status} size={12} max={60} style={{ marginTop: 2 }} />
                   </View>
                 </View>
                 {group && (plan.canPromote || plan.canDemote || plan.canRemove || plan.blocked) ? <View style={styles.memberActions}>
-                  {plan.canPromote ? <Pressable accessibilityRole="button" accessibilityLabel={"Make " + label + " admin"} onPress={() => manage(member, "promote")} style={styles.chipBtn}><Text style={[styles.actionText, { color: accent }]}>Make admin</Text></Pressable> : null}
-                  {plan.canDemote ? <Pressable accessibilityRole="button" accessibilityLabel={plan.isSelf ? "Step down as admin" : "Remove " + label + " as admin"} onPress={() => manage(member, "demote")} style={styles.chipBtn}><Text style={[styles.actionText, { color: accent }]}>{plan.isSelf ? "Step down" : "Remove admin"}</Text></Pressable> : null}
+                  {plan.canPromote ? <Pressable accessibilityRole="button" accessibilityLabel={"Make " + label + " admin"} onPress={() => manage(member, "promote")} style={styles.chipBtn}><Text style={[styles.actionText, { color: accent }]}>{t("chatInfo.makeAdmin")}</Text></Pressable> : null}
+                  {plan.canDemote ? <Pressable accessibilityRole="button" accessibilityLabel={plan.isSelf ? t("chatInfo.stepDownAsAdmin") : "Remove " + label + " as admin"} onPress={() => manage(member, "demote")} style={styles.chipBtn}><Text style={[styles.actionText, { color: accent }]}>{plan.isSelf ? t("chatInfo.stepDown") : t("chatInfo.removeAdmin")}</Text></Pressable> : null}
                   {plan.canRemove ? <Pressable accessibilityRole="button" accessibilityLabel={t("removeMember")} onPress={() => manage(member, "remove")} style={styles.chipBtn}><Text style={styles.danger}>{t("removeMember")}</Text></Pressable> : null}
                   {plan.blocked ? <Text style={{ color: colors.muted, fontSize: 12, flex: 1 }}>{plan.blocked}</Text> : null}
                 </View> : null}
               </View>;
             })}
-            {!group ? <Text style={{ color: colors.muted }}>Direct chats have no admins. Create a group to add more people.</Text> : null}
+            {!group ? <Text style={{ color: colors.muted }}>{t("chatInfo.directChatsHaveNo")}</Text> : null}
             {admin ? <View style={styles.row}>
-              <TextInput value={query} onChangeText={setQuery} placeholder="@username" placeholderTextColor={colors.faint} autoCapitalize="none" style={[styles.input, { color: colors.ink, borderColor: colors.line }]} />
+              <TextInput value={query} onChangeText={setQuery} placeholder={t("chatInfo.username")} placeholderTextColor={colors.faint} autoCapitalize="none" style={[styles.input, { color: colors.ink, borderColor: colors.line }]} />
               <Pressable accessibilityRole="button" accessibilityLabel={t("addMember")} onPress={() => void add()} style={styles.action}>
                 <Text style={[styles.actionText, { color: accent }]}>{t("addMember")}</Text>
               </Pressable>
@@ -338,10 +338,10 @@ function MediaTab({ items, counts, filter, onFilter, conversationId, shown, onMo
       <NativeMessageBody conversationId={conversationId} plaintext={item.message.plaintext} fromMe={Boolean(item.message.fromMe)} />
       <View style={styles.line}>
         <Text style={{ color: colors.muted, fontSize: 12, flex: 1 }}>{nameOf(item.message.senderUserId, item.message.fromMe)} · {new Date(item.at).toLocaleDateString()}</Text>
-        <Pressable accessibilityRole="button" accessibilityLabel="Open" onPress={() => onOpen(item)} hitSlop={8}><Text style={[styles.actionText, { color: accent }]}>Options</Text></Pressable>
+        <Pressable accessibilityRole="button" accessibilityLabel={t("chatInfo.open")} onPress={() => onOpen(item)} hitSlop={8}><Text style={[styles.actionText, { color: accent }]}>{t("chatInfo.options")}</Text></Pressable>
       </View>
     </View>)}
-    {items.length > shown ? <Pressable accessibilityRole="button" onPress={onMore} style={styles.more}><Text style={[styles.actionText, { color: accent }]}>Show more</Text></Pressable> : null}
+    {items.length > shown ? <Pressable accessibilityRole="button" onPress={onMore} style={styles.more}><Text style={[styles.actionText, { color: accent }]}>{t("chatInfo.showMore")}</Text></Pressable> : null}
   </>;
 }
 
@@ -359,7 +359,7 @@ function MediaViewer({ item, index, total, conversationId, accent, sender, onClo
   return <Modal visible={Boolean(item)} animationType="fade" onRequestClose={onClose}>
     <View style={styles.viewer}>
       <View style={styles.vtop}>
-        <Pressable accessibilityRole="button" accessibilityLabel="Close viewer" onPress={onClose} hitSlop={12}><Ionicons name="close" size={26} color="#FFFFFF" /></Pressable>
+        <Pressable accessibilityRole="button" accessibilityLabel={t("chatInfo.closeViewer")} onPress={onClose} hitSlop={12}><Ionicons name="close" size={26} color="#FFFFFF" /></Pressable>
         <View style={{ flex: 1 }}>
           <Text style={styles.vtitle} numberOfLines={1}>{sender}</Text>
           {item ? <Text style={styles.vsub}>{new Date(item.at).toLocaleString()} · {index + 1} of {total}</Text> : null}

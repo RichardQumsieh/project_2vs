@@ -6,6 +6,7 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { ApiError, api } from "./api";
 import { useColors } from "./theme";
 import { ActionButton, C, Card, Input, Notice } from "./ui";
+import { t, dirIcon } from "./i18n";
 
 function errorText(error: unknown, fallback: string) {
   return error instanceof ApiError || error instanceof Error ? error.message : fallback;
@@ -61,36 +62,36 @@ export function ForgotPasswordModal({ visible, onClose }: { visible: boolean; on
     <SafeAreaView style={[styles.screen, { backgroundColor: colors.bg }]}>
       <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.content}>
         <View style={styles.header}>
-          <Text style={[styles.title, { color: colors.ink }]}>{step === "done" ? "Password changed" : "Reset your password"}</Text>
-          <Pressable accessibilityLabel="Close" onPress={close} hitSlop={10}><Ionicons name="close" size={24} color={colors.ink} /></Pressable>
+          <Text style={[styles.title, { color: colors.ink }]}>{step === "done" ? t("accountRecovery.passwordChanged") : t("accountRecovery.resetYourPassword")}</Text>
+          <Pressable accessibilityLabel={t("app.close")} onPress={close} hitSlop={10}><Ionicons name="close" size={24} color={colors.ink} /></Pressable>
         </View>
         {step === "request" && <>
-          <Text style={[styles.copy, { color: colors.muted }]}>Enter your email or username. If the account has a verified email, we send a 6-digit code.</Text>
-          <Input label="EMAIL OR USERNAME" value={identifier} onChangeText={setIdentifier} autoCapitalize="none" autoCorrect={false} editable={!busy} />
+          <Text style={[styles.copy, { color: colors.muted }]}>{t("accountRecovery.enterYourEmailOr")}</Text>
+          <Input label={t("accountRecovery.emailOrUsername")} value={identifier} onChangeText={setIdentifier} autoCapitalize="none" autoCorrect={false} editable={!busy} />
           {!!error && <Notice text={error} />}
-          <ActionButton title="Send reset code" icon="mail-outline" onPress={request} busy={busy} disabled={identifier.trim().length < 3} />
+          <ActionButton title={t("accountRecovery.sendResetCode")} icon="mail-outline" onPress={request} busy={busy} disabled={identifier.trim().length < 3} />
           {link("I already have a code", "code")}
           {link("Use a recovery code instead", "recovery")}
         </>}
         {(step === "code" || step === "recovery") && <>
           {!!info && step === "code" && <Notice tone="info" text={info} />}
-          <Text style={[styles.copy, { color: colors.muted }]}>{step === "code" ? "Enter the code from the email, your authenticator code (or a recovery code), and a new password." : "Enter one recovery code plus your authenticator code (or a second, different recovery code)."}</Text>
-          <Input label="EMAIL OR USERNAME" value={identifier} onChangeText={setIdentifier} autoCapitalize="none" autoCorrect={false} editable={!busy} />
+          <Text style={[styles.copy, { color: colors.muted }]}>{step === "code" ? t("accountRecovery.enterTheCodeFrom") : t("accountRecovery.enterOneRecoveryCode")}</Text>
+          <Input label={t("accountRecovery.emailOrUsername")} value={identifier} onChangeText={setIdentifier} autoCapitalize="none" autoCorrect={false} editable={!busy} />
           {step === "code"
-            ? <Input label="6-DIGIT CODE FROM THE EMAIL" value={emailCode} onChangeText={setEmailCode} keyboardType="number-pad" maxLength={7} editable={!busy} />
-            : <Input label="RECOVERY CODE" value={recoveryCode} onChangeText={setRecoveryCode} autoCapitalize="characters" autoCorrect={false} maxLength={40} editable={!busy} />}
-          <Input label="AUTHENTICATOR OR RECOVERY CODE" value={code} onChangeText={setCode} autoCapitalize="characters" autoCorrect={false} maxLength={40} editable={!busy} />
-          <Input label="NEW PASSWORD" value={password} onChangeText={setPassword} secureTextEntry autoComplete="new-password" editable={!busy} />
-          <Input label="CONFIRM NEW PASSWORD" value={confirm} onChangeText={setConfirm} secureTextEntry autoComplete="new-password" editable={!busy} />
+            ? <Input label={t("accountRecovery.6DigitCodeFrom")} value={emailCode} onChangeText={setEmailCode} keyboardType="number-pad" maxLength={7} editable={!busy} />
+            : <Input label={t("accountRecovery.recoveryCode")} value={recoveryCode} onChangeText={setRecoveryCode} autoCapitalize="characters" autoCorrect={false} maxLength={40} editable={!busy} />}
+          <Input label={t("accountRecovery.authenticatorOrRecoveryCode")} value={code} onChangeText={setCode} autoCapitalize="characters" autoCorrect={false} maxLength={40} editable={!busy} />
+          <Input label={t("accountRecovery.newPassword")} value={password} onChangeText={setPassword} secureTextEntry autoComplete="new-password" editable={!busy} />
+          <Input label={t("accountRecovery.confirmNewPassword")} value={confirm} onChangeText={setConfirm} secureTextEntry autoComplete="new-password" editable={!busy} />
           <Notice tone="info" text={HISTORY_WARNING} />
           {!!error && <Notice text={error} />}
-          <ActionButton title="Reset password" icon="key-outline" onPress={step === "code" ? resetWithEmailCode : resetWithRecovery} busy={busy} disabled={!identifier || !password || !code} />
+          <ActionButton title={t("accountRecovery.resetPassword")} icon="key-outline" onPress={step === "code" ? resetWithEmailCode : resetWithRecovery} busy={busy} disabled={!identifier || !password || !code} />
           {step === "code" ? link("Use a recovery code instead", "recovery") : link("Use an emailed code instead", "request")}
         </>}
         {step === "done" && <>
-          <Notice tone="success" text="Your password was changed and your other devices were signed out." />
-          <Text style={[styles.copy, { color: colors.muted }]}>Sign in with the new password. This phone creates a fresh secure device. If it asks for your history recovery code, enter it to reopen older history.</Text>
-          <ActionButton title="Back to sign in" icon="arrow-forward" onPress={close} />
+          <Notice tone="success" text={t("accountRecovery.yourPasswordWasChanged")} />
+          <Text style={[styles.copy, { color: colors.muted }]}>{t("accountRecovery.signInWithThe")}</Text>
+          <ActionButton title={t("accountRecovery.backToSignIn")} icon={dirIcon("arrow-forward")} onPress={close} />
         </>}
       </ScrollView>
     </SafeAreaView>
@@ -99,9 +100,9 @@ export function ForgotPasswordModal({ visible, onClose }: { visible: boolean; on
 
 type Info = Awaited<ReturnType<typeof api.securityInfo>>;
 const PREFS: { value: Info["emailPrefs"]; label: string; hint: string }[] = [
-  { value: "off", label: "Only account & security", hint: "No friendly emails at all." },
-  { value: "essential", label: "Essential updates", hint: "A welcome note and new-version notices." },
-  { value: "all", label: "Friendly nudges & digest", hint: "Plus a rare nudge and a weekly summary (counts only)." },
+  { value: "off", label: t("accountRecovery.onlyAccountSecurity"), hint: t("accountRecovery.noFriendlyEmailsAt") },
+  { value: "essential", label: t("accountRecovery.essentialUpdates"), hint: t("accountRecovery.aWelcomeNoteAnd") },
+  { value: "all", label: t("accountRecovery.friendlyNudgesDigest"), hint: t("accountRecovery.plusARareNudge") },
 ];
 
 function EmailSecurityScreen({ cookie, onClose }: { cookie: string; onClose: () => void }) {
@@ -132,35 +133,35 @@ function EmailSecurityScreen({ cookie, onClose }: { cookie: string; onClose: () 
   return <SafeAreaView style={[styles.screen, { backgroundColor: colors.bg }]}>
     <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.content}>
       <View style={styles.header}>
-        <Text style={[styles.title, { color: colors.ink }]}>Email & recovery</Text>
-        <Pressable accessibilityLabel="Close" onPress={onClose} hitSlop={10}><Ionicons name="close" size={24} color={colors.ink} /></Pressable>
+        <Text style={[styles.title, { color: colors.ink }]}>{t("accountRecovery.emailRecovery")}</Text>
+        <Pressable accessibilityLabel={t("app.close")} onPress={onClose} hitSlop={10}><Ionicons name="close" size={24} color={colors.ink} /></Pressable>
       </View>
-      {!info ? (error ? <Notice text={error} /> : <Text style={{ color: colors.muted }}>Loading\u2026</Text>) : <>
-        <Text style={[styles.copy, { color: colors.muted }]}>A verified email lets you reset your password by email. Recovery codes work even with no email.</Text>
+      {!info ? (error ? <Notice text={error} /> : <Text style={{ color: colors.muted }}>{t("accountRecovery.loading")}</Text>) : <>
+        <Text style={[styles.copy, { color: colors.muted }]}>{t("accountRecovery.aVerifiedEmailLets")}</Text>
         <Card style={{ gap: 12 }}>
           <Text style={[styles.label, { color: colors.ink }]}>{info.pendingEmail ?? info.email}</Text>
-          <Text style={{ color: verified ? C.green : C.red, fontWeight: "700" }}>{verified ? "Verified" : "Not verified"}</Text>
-          {!info.mailAvailable && <Notice tone="info" text="Email isn\u2019t set up on this server yet, so codes can\u2019t be sent." />}
+          <Text style={{ color: verified ? C.green : C.red, fontWeight: "700" }}>{verified ? t("accountRecovery.verified") : t("accountRecovery.notVerified")}</Text>
+          {!info.mailAvailable && <Notice tone="info" text={t("accountRecovery.emailIsnTSet")} />}
           {info.mailAvailable && (!verified || changing) && <>
-            {changing && <Input label="NEW EMAIL" value={newEmail} onChangeText={setNewEmail} autoCapitalize="none" keyboardType="email-address" editable={!busy} />}
-            <ActionButton title="Send code" icon="mail-outline" busy={busy} disabled={changing && !newEmail.includes("@")} onPress={() => run(async () => {
+            {changing && <Input label={t("accountRecovery.newEmail")} value={newEmail} onChangeText={setNewEmail} autoCapitalize="none" keyboardType="email-address" editable={!busy} />}
+            <ActionButton title={t("accountRecovery.sendCode")} icon="mail-outline" busy={busy} disabled={changing && !newEmail.includes("@")} onPress={() => run(async () => {
               const result = await api.requestEmailVerification(changing ? newEmail.trim() : undefined, cookie);
               setSent(true); setNotice("We sent a 6-digit code to " + result.sentTo + ".");
               await load();
             })} />
             {sent && <>
-              <Input label="6-DIGIT CODE" value={code} onChangeText={(value) => setCode(value.replace(/\D/g, "").slice(0, 6))} keyboardType="number-pad" maxLength={6} editable={!busy} />
-              <ActionButton title="Verify" icon="checkmark" busy={busy} disabled={code.length !== 6} onPress={() => run(async () => {
+              <Input label={t("accountRecovery.6DigitCode")} value={code} onChangeText={(value) => setCode(value.replace(/\D/g, "").slice(0, 6))} keyboardType="number-pad" maxLength={6} editable={!busy} />
+              <ActionButton title={t("accountRecovery.verify")} icon="checkmark" busy={busy} disabled={code.length !== 6} onPress={() => run(async () => {
                 await api.verifyEmail(code, cookie);
-                setSent(false); setCode(""); setChanging(false); setNewEmail(""); setNotice("Email verified.");
+                setSent(false); setCode(""); setChanging(false); setNewEmail(""); setNotice(t("accountRecovery.emailVerified"));
                 await load();
               })} />
             </>}
           </>}
-          {info.mailAvailable && verified && !changing && <Pressable onPress={() => setChanging(true)} style={styles.link}><Text style={styles.linkText}>Use a different email</Text></Pressable>}
+          {info.mailAvailable && verified && !changing && <Pressable onPress={() => setChanging(true)} style={styles.link}><Text style={styles.linkText}>{t("accountRecovery.useADifferentEmail")}</Text></Pressable>}
         </Card>
 
-        <Text style={[styles.label, { color: colors.ink }]}>Emails from Sophia</Text>
+        <Text style={[styles.label, { color: colors.ink }]}>{t("accountRecovery.emailsFromSophia")}</Text>
         {PREFS.map((option) => {
           const selected = info.emailPrefs === option.value;
           return <Pressable key={option.value} accessibilityRole="radio" accessibilityState={{ selected }} disabled={busy} onPress={() => run(async () => { await api.setEmailPreferences({ emailPrefs: option.value }, cookie); await load(); })}
@@ -170,19 +171,19 @@ function EmailSecurityScreen({ cookie, onClose }: { cookie: string; onClose: () 
           </Pressable>;
         })}
 
-        <Text style={[styles.label, { color: colors.ink }]}>Recovery codes ({info.recoveryCodesRemaining} unused)</Text>
-        <Text style={[styles.copy, { color: colors.muted }]}>Enter your password and a current authenticator code. New codes replace the old ones and are shown once.</Text>
-        <Input label="PASSWORD" value={password} onChangeText={setPassword} secureTextEntry editable={!busy} />
-        <Input label="AUTHENTICATOR CODE" value={totp} onChangeText={(value) => setTotp(value.replace(/\D/g, "").slice(0, 6))} keyboardType="number-pad" maxLength={6} editable={!busy} />
-        <ActionButton title="Generate new codes" icon="refresh" busy={busy} disabled={!password || totp.length !== 6} onPress={() => run(async () => {
+        <Text style={[styles.label, { color: colors.ink }]}>{t("accountRecovery.recoveryCodes")}{info.recoveryCodesRemaining}{" "}{t("accountRecovery.unused")}</Text>
+        <Text style={[styles.copy, { color: colors.muted }]}>{t("accountRecovery.enterYourPasswordAnd")}</Text>
+        <Input label={t("accountRecovery.password")} value={password} onChangeText={setPassword} secureTextEntry editable={!busy} />
+        <Input label={t("accountRecovery.authenticatorCode")} value={totp} onChangeText={(value) => setTotp(value.replace(/\D/g, "").slice(0, 6))} keyboardType="number-pad" maxLength={6} editable={!busy} />
+        <ActionButton title={t("accountRecovery.generateNewCodes")} icon="refresh" busy={busy} disabled={!password || totp.length !== 6} onPress={() => run(async () => {
           const result = await api.regenerateRecoveryCodes({ password, code: totp }, cookie);
           setCodes(result.recoveryCodes); setPassword(""); setTotp("");
           await load();
         })} />
         {codes && <Card style={{ gap: 10 }}>
-          <Notice tone="info" text="Save these now. They are shown only once." />
+          <Notice tone="info" text={t("accountRecovery.saveTheseNowThey")} />
           <Text selectable style={[styles.codes, { color: colors.ink }]}>{codes.join("\n")}</Text>
-          <ActionButton title="Copy codes" icon="copy-outline" secondary onPress={() => { void Clipboard.setStringAsync(codes.join("\n")); setNotice("Copied."); }} />
+          <ActionButton title={t("accountRecovery.copyCodes")} icon="copy-outline" secondary onPress={() => { void Clipboard.setStringAsync(codes.join("\n")); setNotice(t("accountRecovery.copied")); }} />
         </Card>}
         {!!notice && <Notice tone="success" text={notice} />}
         {!!error && <Notice text={error} />}
@@ -203,8 +204,8 @@ export function EmailSecurityRow({ cookie }: { cookie: string }) {
   return <>
     <Pressable style={styles.row} onPress={() => setOpen(true)}>
       <View style={[styles.rowIcon, { backgroundColor: C.lilac }]}><Ionicons name="mail-outline" size={18} color={C.purple} /></View>
-      <View style={{ flex: 1 }}><Text style={{ color: colors.ink, fontSize: 15, fontWeight: "600" }}>Email & recovery</Text><Text style={{ color: colors.muted, fontSize: 12 }}>Verify your email, recovery codes, email preferences</Text></View>
-      <Ionicons name="chevron-forward" size={17} color={C.faint} />
+      <View style={{ flex: 1 }}><Text style={{ color: colors.ink, fontSize: 15, fontWeight: "600" }}>{t("accountRecovery.emailRecovery")}</Text><Text style={{ color: colors.muted, fontSize: 12 }}>{t("accountRecovery.verifyYourEmailRecovery")}</Text></View>
+      <Ionicons name={dirIcon("chevron-forward")} size={17} color={C.faint} />
     </Pressable>
     <Modal visible={open} animationType="slide" onRequestClose={() => setOpen(false)}>
       <EmailSecurityScreen cookie={cookie} onClose={() => setOpen(false)} />

@@ -12,6 +12,7 @@ import { formatAgo, liveStatus, type LiveAction, type LiveState, type LiveStatus
 import { loadPersona, markNudged, resumeAgent, setTakenOver, subscribeNegotiations } from "./negotiation-store";
 import { useColors } from "./theme";
 import { threadHandle } from "./thread-bridge";
+import { t } from "./i18n";
 
 export const STATE_COLOR: Record<LiveState, string> = {
   negotiating: "#67E8F9", "your-turn": "#FBBF24", "their-turn": "#A5B4FC", paused: "#FBBF24",
@@ -84,27 +85,27 @@ export function LiveStatusPill({ status, compact = false }: { status: LiveStatus
     <View style={styles.pillHead}>
       <Ionicons name={STATE_ICON[status.state]} size={14} color={color} />
       <Text style={[styles.pillLabel, { color }]} numberOfLines={1}>{status.label}</Text>
-      {status.lastMoveAt ? <Text style={[styles.pillAgo, { color: colors.muted }]}>· last move {formatAgo(Date.now() - Date.parse(status.lastMoveAt))}</Text> : null}
+      {status.lastMoveAt ? <Text style={[styles.pillAgo, { color: colors.muted }]}>{t("negotiationLiveUi.lastMove")}{" "}{formatAgo(Date.now() - Date.parse(status.lastMoveAt))}</Text> : null}
     </View>
     {compact ? null : <Text style={[styles.pillReason, { color: colors.ink }]}>{status.reason}</Text>}
   </View>;
 }
 
 const ACTION_COPY: Record<LiveAction, { label: string; icon: keyof typeof Ionicons.glyphMap }> = {
-  nudge: { label: "Nudge", icon: "notifications-outline" },
-  takeover: { label: "Take over", icon: "hand-left-outline" },
-  resume: { label: "Let my agent continue", icon: "sparkles-outline" },
-  cancel: { label: "Cancel deal", icon: "close-outline" },
-  counter: { label: "Counter", icon: "swap-horizontal" },
-  accept: { label: "Accept", icon: "thumbs-up-outline" },
-  commit: { label: "Approve & commit", icon: "checkmark-done" },
-  message: { label: "Message", icon: "chatbubble-ellipses-outline" },
-  "open-chat": { label: "Open chat", icon: "chatbubbles-outline" },
+  nudge: { label: t("negotiationLiveUi.nudge"), icon: "notifications-outline" },
+  takeover: { label: t("negotiationLiveUi.takeOver"), icon: "hand-left-outline" },
+  resume: { label: t("negotiationLiveUi.letMyAgentContinue"), icon: "sparkles-outline" },
+  cancel: { label: t("negotiationLiveUi.cancelDeal"), icon: "close-outline" },
+  counter: { label: t("negotiationLiveUi.counter"), icon: "swap-horizontal" },
+  accept: { label: t("negotiationLiveUi.accept"), icon: "thumbs-up-outline" },
+  commit: { label: t("negotiationBubble.approveCommit"), icon: "checkmark-done" },
+  message: { label: t("mediaComposer.message"), icon: "chatbubble-ellipses-outline" },
+  "open-chat": { label: t("negotiationLiveUi.openChat"), icon: "chatbubbles-outline" },
 };
 
 export async function nudge(thread: NegotiationThread) {
   if (thread.nudgedAt && Date.now() - Date.parse(thread.nudgedAt) < 10 * 60_000) {
-    Alert.alert("Already nudged", "You nudged " + formatAgo(Date.now() - Date.parse(thread.nudgedAt)) + ". Give them a moment.");
+    Alert.alert(t("negotiationLiveUi.alreadyNudged"), "You nudged " + formatAgo(Date.now() - Date.parse(thread.nudgedAt)) + ". Give them a moment.");
     return;
   }
   // A plain chat message: it notifies them, and opening the chat lets their agent answer.
@@ -122,7 +123,7 @@ export async function letAgentContinue(thread: NegotiationThread) {
 
 /** Runs one of the card's actions. Counter, message and open-chat need the screen, so they are callbacks. */
 export function runLiveAction(action: LiveAction, thread: NegotiationThread, ui: { onCounter: () => void; onMessage: () => void; onOpenChat?: () => void }) {
-  const fail = (error: unknown) => Alert.alert("Couldn't do that", error instanceof Error ? error.message : "Try again.");
+  const fail = (error: unknown) => Alert.alert(t("groupPlanUi.couldnTDoThat"), error instanceof Error ? error.message : t("groupPlanUi.tryAgain"));
   switch (action) {
     case "nudge": return void nudge(thread).catch(fail);
     case "takeover": return void setTakenOver(nativeLivingKv, thread.id, true).catch(fail);

@@ -9,6 +9,7 @@ import Animated, { FadeIn, FadeOut, ReduceMotion, SlideInLeft, SlideOutLeft } fr
 import { withAlpha } from "./color";
 import type { SophiaConversationSummary } from "./sophia-agent-api";
 import { useColors, type Palette } from "./theme";
+import { t } from "./i18n";
 
 const tap = () => void Haptics.selectionAsync().catch(() => undefined);
 
@@ -57,9 +58,9 @@ export function SophiaHistoryDrawer({
 
   function confirmDelete(item: SophiaConversationSummary) {
     tap();
-    Alert.alert("Delete this chat with Sophia?", `"${item.title}" and its messages will be removed. What she remembers about you stays (manage that in What Sophia remembers).`, [
-      { text: "Cancel", style: "cancel" },
-      { text: "Delete", style: "destructive", onPress: () => onDelete(item.id) },
+    Alert.alert(t("sophiaHistoryDrawer.deleteThisChatWith"), `"${item.title}" and its messages will be removed. What she remembers about you stays (manage that in What Sophia remembers).`, [
+      { text: t("app.cancel"), style: "cancel" },
+      { text: t("knowledgeScreen.delete"), style: "destructive", onPress: () => onDelete(item.id) },
     ]);
   }
 
@@ -73,7 +74,7 @@ export function SophiaHistoryDrawer({
   return (
     <>
       <Animated.View entering={FadeIn.duration(180).reduceMotion(ReduceMotion.System)} exiting={FadeOut.duration(150).reduceMotion(ReduceMotion.System)} style={[StyleSheet.absoluteFill, styles.scrim]}>
-        <Pressable accessibilityRole="button" accessibilityLabel="Close past chats" style={StyleSheet.absoluteFill} onPress={onClose} />
+        <Pressable accessibilityRole="button" accessibilityLabel={t("sophiaHistoryDrawer.closePastChats")} style={StyleSheet.absoluteFill} onPress={onClose} />
       </Animated.View>
       <Animated.View
         entering={SlideInLeft.duration(240).reduceMotion(ReduceMotion.System)}
@@ -82,19 +83,19 @@ export function SophiaHistoryDrawer({
       >
         <BlurView pointerEvents="none" intensity={70} tint={tint} style={StyleSheet.absoluteFill} />
         <View style={styles.header}>
-          <Text accessibilityRole="header" style={styles.title}>Chats with Sophia</Text>
-          <Pressable accessibilityRole="button" accessibilityLabel="Close" hitSlop={8} onPress={onClose} style={styles.iconButton}>
+          <Text accessibilityRole="header" style={styles.title}>{t("sophiaHistoryDrawer.chatsWithSophia")}</Text>
+          <Pressable accessibilityRole="button" accessibilityLabel={t("app.close")} hitSlop={8} onPress={onClose} style={styles.iconButton}>
             <Ionicons name="close" size={18} color={colors.ink} />
           </Pressable>
         </View>
         <Pressable accessibilityRole="button" onPress={() => { tap(); onNew(); }} style={({ pressed }) => [styles.newChat, pressed && styles.pressed]}>
           <Ionicons name="add" size={18} color={colors.mineInk} />
-          <Text style={styles.newChatText}>New chat</Text>
+          <Text style={styles.newChatText}>{t("sophiaHistoryDrawer.newChat")}</Text>
         </Pressable>
         {error ? <Text style={styles.error}>{error}</Text> : null}
         <ScrollView style={styles.list} contentContainerStyle={styles.listContent} keyboardShouldPersistTaps="handled">
           {loading && conversations.length === 0 ? <ActivityIndicator color={colors.purple} style={styles.loading} /> : null}
-          {!loading && conversations.length === 0 ? <Text style={styles.empty}>Your chats with Sophia are saved here, so you can pick one up later.</Text> : null}
+          {!loading && conversations.length === 0 ? <Text style={styles.empty}>{t("sophiaHistoryDrawer.yourChatsWithSophia")}</Text> : null}
           {conversations.map((item) => {
             const active = item.id === activeId;
             if (editing?.id === item.id) {
@@ -109,7 +110,7 @@ export function SophiaHistoryDrawer({
                     maxLength={80}
                     returnKeyType="done"
                     style={styles.renameInput}
-                    accessibilityLabel="Chat name"
+                    accessibilityLabel={t("sophiaHistoryDrawer.chatName")}
                   />
                 </View>
               );
@@ -119,7 +120,7 @@ export function SophiaHistoryDrawer({
                 key={item.id}
                 accessibilityRole="button"
                 accessibilityState={{ selected: active }}
-                accessibilityHint="Opens this chat. Long press to rename."
+                accessibilityHint={t("sophiaHistoryDrawer.opensThisChatLong")}
                 onPress={() => { tap(); onResume(item.id); }}
                 onLongPress={() => { tap(); setEditing({ id: item.id, title: item.title }); }}
                 style={({ pressed }) => [styles.row, active && styles.rowActive, pressed && styles.pressed]}
@@ -140,11 +141,11 @@ export function SophiaHistoryDrawer({
         </ScrollView>
         <View style={styles.footer}>
           <View style={styles.footerText}>
-            <Text style={styles.footerTitle}>Auto-send</Text>
-            <Text style={styles.footerCopy}>{autoSend ? "Sophia sends messages and media without asking first. Calls still ask." : "Sophia asks for a tap before sending anything."}</Text>
+            <Text style={styles.footerTitle}>{t("sophiaHistoryDrawer.autoSend")}</Text>
+            <Text style={styles.footerCopy}>{autoSend ? t("sophiaHistoryDrawer.sophiaSendsMessagesAnd") : t("sophiaHistoryDrawer.sophiaAsksForA")}</Text>
           </View>
           <Switch
-            accessibilityLabel="Let Sophia send without asking"
+            accessibilityLabel={t("sophiaHistoryDrawer.letSophiaSendWithout")}
             value={autoSend}
             onValueChange={(value) => { tap(); onAutoSendChange(value); }}
             trackColor={{ false: withAlpha(colors.muted, 0.35), true: withAlpha(colors.purple, 0.55) }}

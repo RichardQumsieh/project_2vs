@@ -114,6 +114,7 @@ export async function sophiaAvatarRoutes(app: FastifyInstance, opts: SophiaAvata
 
       const turn = await completeAvatarTurn({
         userText: screened.text,
+        language: screened.language ?? null,
         memory: memory.map((item) => ({ kind: item.kind, text: item.text })),
         consent,
         profile: profilePromptBlock(await profileForPrompt(session.sub), "self"),

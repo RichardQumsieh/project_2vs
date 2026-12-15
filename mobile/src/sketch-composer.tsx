@@ -10,6 +10,7 @@ import { api } from "./api";
 import { studioStore } from "./studio-fs-native";
 import { nativeStudioSharePlaintext } from "./studio-transfer-native";
 import { useViewerChrome } from "./viewer-chrome";
+import { t } from "./i18n";
 
 type Stroke = { color: string; width: number; points: string };
 
@@ -57,7 +58,7 @@ export function SketchComposer({ open, conversationId, onClose, onSend }: { open
 
   async function make() {
     const useSketch = strokes.length > 0 && !describeOnly;
-    if (!useSketch && !prompt.trim()) { Alert.alert("Draw or describe it", "Sketch your idea on the canvas, or tap \u201cDescribe it instead\u201d and write what Sophia should make."); return; }
+    if (!useSketch && !prompt.trim()) { Alert.alert(t("sketchComposer.drawOrDescribeIt"), t("sketchComposer.sketchYourIdeaOn")); return; }
     setBusy(true);
     try {
       let image: string | undefined;
@@ -84,7 +85,7 @@ export function SketchComposer({ open, conversationId, onClose, onSend }: { open
       reset();
       onClose();
     } catch (cause) {
-      Alert.alert("Couldn't make the 3D scene", cause instanceof Error ? cause.message : "Try again.");
+      Alert.alert(t("sketchComposer.couldnTMakeThe"), cause instanceof Error ? cause.message : t("groupPlanUi.tryAgain"));
     } finally {
       setBusy(false);
     }
@@ -95,47 +96,47 @@ export function SketchComposer({ open, conversationId, onClose, onSend }: { open
       <GestureHandlerRootView style={{ flex: 1 }}>
     <KeyboardAvoidingView behavior="padding" style={[styles.root, { paddingTop: chrome.paddingTop, paddingBottom: chrome.paddingBottom }]}>
       <View style={styles.header}>
-        <Pressable accessibilityRole="button" accessibilityLabel="Close sketch" onPress={close} style={styles.headerBtn}><Ionicons name="close" size={24} color="#E8ECF5" /></Pressable>
-        <Text style={styles.title}>Sketch → 3D</Text>
+        <Pressable accessibilityRole="button" accessibilityLabel={t("sketchComposer.closeSketch")} onPress={close} style={styles.headerBtn}><Ionicons name="close" size={24} color="#E8ECF5" /></Pressable>
+        <Text style={styles.title}>{t("mediaComposer.sketch3d")}</Text>
         <View style={styles.headerBtn} />
       </View>
       <View style={styles.modes}>
-          <Pressable accessibilityRole="button" accessibilityState={{ selected: !describeOnly }} onPress={() => setDescribeOnly(false)} style={[styles.mode, !describeOnly && styles.modeOn]}><Ionicons name="brush-outline" size={16} color="#FFFFFF" /><Text style={styles.modeText}>Draw a sketch</Text></Pressable>
-          <Pressable accessibilityRole="button" accessibilityLabel="Describe it instead" accessibilityState={{ selected: describeOnly }} onPress={() => setDescribeOnly(true)} style={[styles.mode, describeOnly && styles.modeOn]}><Ionicons name="chatbox-ellipses-outline" size={16} color="#FFFFFF" /><Text style={styles.modeText}>Describe it instead</Text></Pressable>
+          <Pressable accessibilityRole="button" accessibilityState={{ selected: !describeOnly }} onPress={() => setDescribeOnly(false)} style={[styles.mode, !describeOnly && styles.modeOn]}><Ionicons name="brush-outline" size={16} color="#FFFFFF" /><Text style={styles.modeText}>{t("sketchComposer.drawASketch")}</Text></Pressable>
+          <Pressable accessibilityRole="button" accessibilityLabel={t("sketchComposer.describeItInstead")} accessibilityState={{ selected: describeOnly }} onPress={() => setDescribeOnly(true)} style={[styles.mode, describeOnly && styles.modeOn]}><Ionicons name="chatbox-ellipses-outline" size={16} color="#FFFFFF" /><Text style={styles.modeText}>{t("sketchComposer.describeItInstead")}</Text></Pressable>
         </View>
       <ScrollView contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled" scrollEnabled={!draft}>
         {!describeOnly ? <>
         <GestureDetector gesture={draw}>
-          <View ref={(node) => { canvasRef.current = node; }} collapsable={false} style={[styles.canvas, { width: size, height: size }]} accessibilityLabel="Sketch canvas. Draw with one finger.">
+          <View ref={(node) => { canvasRef.current = node; }} collapsable={false} style={[styles.canvas, { width: size, height: size }]} accessibilityLabel={t("sketchComposer.sketchCanvasDrawWith")}>
             <Svg width={size} height={size}>
               <Rect x={0} y={0} width={size} height={size} fill="#FFFFFF" />
               {visible.map((stroke, index) => <Polyline key={index} points={stroke.points} fill="none" stroke={stroke.color} strokeWidth={stroke.width} strokeLinecap="round" strokeLinejoin="round" />)}
             </Svg>
-            {!visible.length ? <Text style={styles.placeholder} pointerEvents="none">Draw your idea here ✏️{"\n"}a globe, a rocket, a creature…</Text> : null}
+            {!visible.length ? <Text style={styles.placeholder} pointerEvents="none">{t("sketchComposer.drawYourIdeaHere")}{"\n"}{t("sketchComposer.aGlobeARocket")}</Text> : null}
           </View>
         </GestureDetector>
         <View style={styles.row}>
-          {COLORS.map((item) => <Pressable key={item} accessibilityRole="button" accessibilityLabel={item === "#FFFFFF" ? "Eraser" : "Color " + item} onPress={() => setColor(item)} style={[styles.swatch, { backgroundColor: item }, color === item && styles.swatchOn]}>{item === "#FFFFFF" ? <Ionicons name="remove-circle-outline" size={16} color="#6B7280" /> : null}</Pressable>)}
+          {COLORS.map((item) => <Pressable key={item} accessibilityRole="button" accessibilityLabel={item === "#FFFFFF" ? t("sketchComposer.eraser") : "Color " + item} onPress={() => setColor(item)} style={[styles.swatch, { backgroundColor: item }, color === item && styles.swatchOn]}>{item === "#FFFFFF" ? <Ionicons name="remove-circle-outline" size={16} color="#6B7280" /> : null}</Pressable>)}
         </View>
         <View style={styles.row}>
           {BRUSHES.map((item) => <Pressable key={item} accessibilityRole="button" accessibilityLabel={"Brush size " + item} onPress={() => setBrush(item)} style={[styles.chip, brush === item && styles.chipOn]}><View style={{ width: item + 2, height: item + 2, borderRadius: 20, backgroundColor: "#E8ECF5" }} /></Pressable>)}
-          <Pressable accessibilityRole="button" accessibilityLabel="Undo" disabled={!strokes.length} onPress={() => setStrokes((list) => list.slice(0, -1))} style={[styles.chip, !strokes.length && styles.dim]}><Ionicons name="arrow-undo" size={18} color="#E8ECF5" /></Pressable>
-          <Pressable accessibilityRole="button" accessibilityLabel="Clear sketch" disabled={!strokes.length} onPress={() => setStrokes([])} style={[styles.chip, !strokes.length && styles.dim]}><Ionicons name="trash-outline" size={18} color="#E8ECF5" /></Pressable>
+          <Pressable accessibilityRole="button" accessibilityLabel={t("photoEditor.undo")} disabled={!strokes.length} onPress={() => setStrokes((list) => list.slice(0, -1))} style={[styles.chip, !strokes.length && styles.dim]}><Ionicons name="arrow-undo" size={18} color="#E8ECF5" /></Pressable>
+          <Pressable accessibilityRole="button" accessibilityLabel={t("sketchComposer.clearSketch")} disabled={!strokes.length} onPress={() => setStrokes([])} style={[styles.chip, !strokes.length && styles.dim]}><Ionicons name="trash-outline" size={18} color="#E8ECF5" /></Pressable>
         </View>
         </> : <View style={[styles.describeCard, { width: size }]}>
           <Ionicons name="sparkles" size={30} color="#A78BFA" />
-          <Text style={styles.describeTitle}>No sketch needed</Text>
-          <Text style={styles.describeText}>Just describe what you want, like “Cinderella in a blue ball gown” or “a realistic basketball on a wooden court”. Sophia builds it in realistic 3D.</Text>
+          <Text style={styles.describeTitle}>{t("sketchComposer.noSketchNeeded")}</Text>
+          <Text style={styles.describeText}>{t("sketchComposer.justDescribeWhatYou")}</Text>
         </View>}
-        <TextInput value={prompt} onChangeText={(value) => setPrompt(value.slice(0, 500))} placeholder={describeOnly || !strokes.length ? "Describe it, e.g. Cinderella in a blue ball gown" : "What should Sophia do? e.g. make it 3d and rotatable"} placeholderTextColor="#7C8499" style={styles.input} multiline accessibilityLabel="Prompt for Sophia" />
+        <TextInput value={prompt} onChangeText={(value) => setPrompt(value.slice(0, 500))} placeholder={describeOnly || !strokes.length ? t("sketchComposer.describeItEG") : t("sketchComposer.whatShouldSophiaDo")} placeholderTextColor="#7C8499" style={styles.input} multiline accessibilityLabel={t("sketchComposer.promptForSophia")} />
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
           {IDEAS.map((idea) => <Pressable key={idea} accessibilityRole="button" onPress={() => setPrompt(idea)} style={styles.idea}><Text style={styles.ideaText}>{idea}</Text></Pressable>)}
         </ScrollView>
-        <Pressable accessibilityRole="button" accessibilityLabel="Make it 3D and send" disabled={busy} onPress={() => void make()} style={[styles.go, busy && styles.dim]}>
+        <Pressable accessibilityRole="button" accessibilityLabel={t("sketchComposer.makeIt3dAnd")} disabled={busy} onPress={() => void make()} style={[styles.go, busy && styles.dim]}>
           {busy ? <ActivityIndicator color="#FFFFFF" /> : <Ionicons name="cube" size={18} color="#FFFFFF" />}
-          <Text style={styles.goText}>{busy ? "Sophia is sculpting your 3D scene…" : "Make it 3D & send"}</Text>
+          <Text style={styles.goText}>{busy ? t("sketchComposer.sophiaIsSculptingYour") : t("sketchComposer.makeIt3dSend")}</Text>
         </Pressable>
-        <Text style={styles.hint}>The sketch goes to Sophia to build the scene, then it's shared end-to-end encrypted. Everyone can spin it with a finger and pinch to zoom. It's also saved in your Studio.</Text>
+        <Text style={styles.hint}>{t("sketchComposer.theSketchGoesTo")}</Text>
       </ScrollView>
     </KeyboardAvoidingView>
     </GestureHandlerRootView>

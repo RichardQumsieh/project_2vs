@@ -26,6 +26,7 @@ import { CallScreen, useCallClock, type CallControl } from "./call-screen";
 import { PressableScale } from "./motion";
 import { parseCallAction } from "./call-alert";
 import { rememberQuickReply } from "../../frontend/lib/notifications/reply-store";
+import { t } from "./i18n";
 
 const maxGroupCallParticipants = 4;
 
@@ -461,7 +462,7 @@ export function CallProvider({ cookie, userId, children }: { cookie: string; use
         direction: "incoming",
         phase: "ringing",
         kind: "group",
-        title: caller ? personName(caller) : "Group call",
+        title: caller ? personName(caller) : t("callSession.groupCall"),
         participants,
       });
       scheduleMissed(value.callId);
@@ -722,7 +723,7 @@ export function CallProvider({ cookie, userId, children }: { cookie: string; use
       phase: "connecting",
       kind: conversation.type === "GROUP" ? "group" : "direct",
       title: conversation.type === "GROUP"
-        ? conversation.title || "Group call"
+        ? conversation.title || t("callSession.groupCall")
         : personName(conversation.peer ?? { username: "Someone" }),
       peerId: conversation.peer?.id,
       participants: conversation.type === "GROUP"
@@ -924,7 +925,7 @@ export function CallProvider({ cookie, userId, children }: { cookie: string; use
             direction: "incoming",
             phase: "ringing",
             kind: invite.scope === "group" ? "group" : "direct",
-            title: "Incoming call",
+            title: t("callSession.incomingCall"),
             peerId: invite.senderId,
             participants: [{ id: invite.senderId, username: "call", displayName: null }],
           });
@@ -1022,12 +1023,12 @@ export function CallProvider({ cookie, userId, children }: { cookie: string; use
   useEffect(() => () => { if (callRef.current) endRef.current(); }, []);
 
   const controls: CallControl[] = call ? [
-    { id: "mic", icon: muted ? "mic-off" : "mic", label: muted ? "Unmute" : "Mute", active: muted, onPress: toggleMute },
+    { id: "mic", icon: muted ? "mic-off" : "mic", label: muted ? t("callSession.unmute") : t("callSession.mute"), active: muted, onPress: toggleMute },
     ...(call.mode === "video" ? [
-      { id: "camera", icon: cameraOn ? "videocam" : "videocam-off", label: cameraOn ? "Camera" : "Camera off", active: !cameraOn, onPress: toggleCamera } as CallControl,
-      { id: "flip", icon: "camera-reverse", label: "Flip", onPress: flipCamera } as CallControl,
+      { id: "camera", icon: cameraOn ? "videocam" : "videocam-off", label: cameraOn ? t("callSession.camera") : t("callSession.cameraOff"), active: !cameraOn, onPress: toggleCamera } as CallControl,
+      { id: "flip", icon: "camera-reverse", label: t("callSession.flip"), onPress: flipCamera } as CallControl,
     ] : []),
-    { id: "speaker", icon: speaker ? "volume-high" : "volume-medium", label: "Speaker", active: speaker, onPress: toggleSpeaker },
+    { id: "speaker", icon: speaker ? "volume-high" : "volume-medium", label: t("callSession.speaker"), active: speaker, onPress: toggleSpeaker },
   ] : [];
   const status = !call ? "" : call.direction === "incoming" && call.phase === "ringing"
     ? `Incoming ${call.mode === "video" ? "video" : "voice"} call`
@@ -1040,13 +1041,13 @@ export function CallProvider({ cookie, userId, children }: { cookie: string; use
       {children}
       {call && minimized && !pip ? (
         <Animated.View entering={FadeIn} exiting={FadeOut} style={styles.mini}>
-          <PressableScale accessibilityRole="button" accessibilityLabel="Return to call" pressedScale={0.94} onPress={() => setMinimized(false)} style={styles.miniBody}>
+          <PressableScale accessibilityRole="button" accessibilityLabel={t("callSession.returnToCall")} pressedScale={0.94} onPress={() => setMinimized(false)} style={styles.miniBody}>
             {call.mode === "video" && remoteUrl ? <RTCView streamURL={remoteUrl} style={StyleSheet.absoluteFill} objectFit="cover" /> : null}
             <View style={styles.miniDot} />
             <Text numberOfLines={1} style={styles.miniText}>{call.title}</Text>
             <Text style={styles.miniStatus}>{clock ?? status}</Text>
           </PressableScale>
-          <PressableScale accessibilityRole="button" accessibilityLabel="End call" haptic pressedScale={0.88} onPress={end} style={styles.miniEnd}>
+          <PressableScale accessibilityRole="button" accessibilityLabel={t("callSession.endCall")} haptic pressedScale={0.88} onPress={end} style={styles.miniEnd}>
             <Ionicons name="call" size={18} color="#FFFFFF" />
           </PressableScale>
         </Animated.View>

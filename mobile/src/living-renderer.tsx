@@ -8,6 +8,7 @@ import Svg, { Circle, Polyline } from "react-native-svg";
 import type { Tone, UiAction, UiNode, UiScreen } from "../../frontend/lib/living/ui-spec";
 import { PressableScale } from "./motion";
 import { useColors, type Palette } from "./theme";
+import { t, dirIcon } from "./i18n";
 
 /**
  * The native renderer for Sophia's UI spec. Every part maps to a polished component in the app's
@@ -101,13 +102,13 @@ function renderNode(node: UiNode, key: string, ctx: Ctx): React.ReactNode {
             {node.title ? <Text style={[styles.cardTitle, { color: colors.ink }]}>{node.title}</Text> : null}
             {node.subtitle ? <Text style={[styles.cardSubtitle, { color: colors.muted }]}>{node.subtitle}</Text> : null}
           </View>
-          {node.action ? <Ionicons name="chevron-forward" size={16} color={colors.muted} /> : null}
+          {node.action ? <Ionicons name={dirIcon("chevron-forward")} size={16} color={colors.muted} /> : null}
         </View> : null}
         {node.children.length ? <View style={{ gap: 8 }}>{kids(node.children, key, ctx)}</View> : null}
       </View>;
       const action = node.action;
       return <Animated.View key={key} entering={FadeInDown.duration(240)}>
-        {action ? <PressableScale accessibilityRole="button" accessibilityLabel={node.title ?? "Card"} pressedScale={0.97} onPress={() => ctx.fire(action)}>{body}</PressableScale> : body}
+        {action ? <PressableScale accessibilityRole="button" accessibilityLabel={node.title ?? t("livingRenderer.card")} pressedScale={0.97} onPress={() => ctx.fire(action)}>{body}</PressableScale> : body}
       </Animated.View>;
     }
     case "tabs": return <LivingTabs key={key} node={node} ctx={ctx} path={key} />;
@@ -213,7 +214,7 @@ function LivingSheet({ node, ctx, path }: { node: Extract<UiNode, { type: "sheet
       <Text style={[styles.buttonText, { color: colors.ink }]}>{node.label}</Text>
     </PressableScale>
     <Modal visible={open} transparent animationType="slide" onRequestClose={() => setOpen(false)}>
-      <Pressable style={[StyleSheet.absoluteFill, { backgroundColor: colors.scrim }]} onPress={() => setOpen(false)} accessibilityLabel="Close" />
+      <Pressable style={[StyleSheet.absoluteFill, { backgroundColor: colors.scrim }]} onPress={() => setOpen(false)} accessibilityLabel={t("app.close")} />
       <View style={[styles.sheet, { backgroundColor: colors.scheme === "dark" ? "rgba(10,14,30,0.94)" : colors.paper }]}>
         <BlurView pointerEvents="none" intensity={40} tint={colors.scheme === "dark" ? "dark" : "light"} style={StyleSheet.absoluteFill} />
         <View style={[styles.sheetHandle, { backgroundColor: colors.line }]} />
@@ -329,6 +330,6 @@ const styles = StyleSheet.create({
   tabs: { flexDirection: "row", borderRadius: 14, padding: 4, gap: 4 },
   tab: { flex: 1, minHeight: 36, borderRadius: 10, alignItems: "center", justifyContent: "center" },
   tabText: { fontSize: 13, fontWeight: "700" },
-  sheet: { position: "absolute", left: 0, right: 0, bottom: 0, borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: 18, paddingBottom: 34, gap: 12, overflow: "hidden" },
+  sheet: { position: "absolute", left: 0, right: 0, bottom: 0, borderTopStartRadius: 24, borderTopEndRadius: 24, padding: 18, paddingBottom: 34, gap: 12, overflow: "hidden" },
   sheetHandle: { width: 38, height: 4, borderRadius: 2, alignSelf: "center" },
 });

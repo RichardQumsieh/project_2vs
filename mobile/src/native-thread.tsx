@@ -759,9 +759,9 @@ export function NativeThread({ conversation, cookie, embedded = false }: Props) 
     setTimeout(() => {
       const plan = planJump(rowsRef.current, messageId);
       if (plan.action === "not-loaded") {
-        Alert.alert("Message not loaded", "That message is older than what is loaded in this chat.", [
-          { text: "Cancel", style: "cancel" },
-          { text: "Load earlier", onPress: () => { void loadEarlier(); } },
+        Alert.alert(t("nativeThread.messageNotLoaded"), t("nativeThread.thatMessageIsOlder"), [
+          { text: t("app.cancel"), style: "cancel" },
+          { text: t("nativeThread.loadEarlier"), onPress: () => { void loadEarlier(); } },
         ]);
         return;
       }
@@ -815,13 +815,13 @@ export function NativeThread({ conversation, cookie, embedded = false }: Props) 
   const unlockView = (
     <View style={[styles.unlockRoot, { backgroundColor: colors.bg }]}>
       <View style={styles.unlockIcon}><Ionicons name="lock-closed" size={23} color={colors.green} /></View>
-      <Text style={[styles.unlockTitle, { color: colors.ink }]}>Finish setting up secure messages</Text>
-      <Text style={[styles.unlockCopy, { color: colors.muted }]}>One-time setup for this device: enter your Sophia password to create or restore your encryption keys. After this you will not be asked again until you sign out.</Text>
+      <Text style={[styles.unlockTitle, { color: colors.ink }]}>{t("nativeThread.finishSettingUpSecure")}</Text>
+      <Text style={[styles.unlockCopy, { color: colors.muted }]}>{t("nativeThread.oneTimeSetupFor")}</Text>
       <Input
-        label="MESSAGING VAULT PASSWORD"
+        label={t("nativeThread.messagingVaultPassword")}
         value={vaultPassword}
         onChangeText={setVaultPassword}
-        placeholder="Enter your vault password"
+        placeholder={t("nativeThread.enterYourVaultPassword")}
         secureTextEntry
         autoCapitalize="none"
         autoCorrect={false}
@@ -830,10 +830,10 @@ export function NativeThread({ conversation, cookie, embedded = false }: Props) 
         editable={!unlocking}
       />
       <Input
-        label="HISTORY RECOVERY CODE (OPTIONAL)"
+        label={t("nativeThread.historyRecoveryCodeOptional")}
         value={historyRecoveryInput}
         onChangeText={setHistoryRecoveryInput}
-        placeholder="Needed after a password reset"
+        placeholder={t("nativeThread.neededAfterAPassword")}
         autoCapitalize="characters"
         autoCorrect={false}
         editable={!unlocking}
@@ -841,8 +841,8 @@ export function NativeThread({ conversation, cookie, embedded = false }: Props) 
       {!!unlockError && <Notice text={unlockError} />}
       {!!unlockDiagnostic && <Text selectable style={styles.unlockDiagnostic}>{unlockDiagnostic}</Text>}
       {unlocking && !!unlockStep && <Text accessibilityLiveRegion="polite" style={styles.unlockFoot}>{unlockStep}…</Text>}
-      <ActionButton title="Unlock secure messages" icon="lock-open-outline" onPress={() => void unlock()} busy={unlocking} disabled={!vaultPassword} />
-      <Text style={styles.unlockFoot}>Message keys and chat history are encrypted on this device. Sophia's servers only receive encrypted content.</Text>
+      <ActionButton title={t("nativeThread.unlockSecureMessages")} icon="lock-open-outline" onPress={() => void unlock()} busy={unlocking} disabled={!vaultPassword} />
+      <Text style={styles.unlockFoot}>{t("nativeThread.messageKeysAndChat")}</Text>
     </View>
   );
 
@@ -855,17 +855,17 @@ if (locked && !hasSession.current) return unlockView;
   return <View style={[styles.root, { backgroundColor: screen?.backgroundColor ?? colors.bg }]}>
     {wallpaper ? <ThemeWallpaper wallpaper={wallpaper} scrim={screen?.backgroundColor ?? colors.bg} /> : null}
     {!!recoveryCode && <View style={styles.recoveryCard}>
-      <View style={styles.recoveryTitleRow}><Ionicons name="key-outline" size={17} color={colors.amber} /><Text style={styles.recoveryTitle}>Save your history recovery code</Text></View>
-      <Text style={styles.recoveryCopy}>Keep this code somewhere private. It can restore your encrypted chat history if you forget your messaging vault password. Press and hold the code to copy it.</Text>
+      <View style={styles.recoveryTitleRow}><Ionicons name="key-outline" size={17} color={colors.amber} /><Text style={styles.recoveryTitle}>{t("nativeThread.saveYourHistoryRecovery")}</Text></View>
+      <Text style={styles.recoveryCopy}>{t("nativeThread.keepThisCodeSomewhere")}</Text>
       <Text selectable style={styles.recoveryCode}>{recoveryCode}</Text>
-      <ActionButton title="I've saved it" icon="checkmark" onPress={() => {
+      <ActionButton title={t("nativeThread.iVeSavedIt")} icon="checkmark" onPress={() => {
         void acknowledgeArchiveRecoveryCode().then(() => setRecoveryCode("")).catch((error) => setHistoryError(friendlyError(error)));
       }} secondary />
     </View>}
-    {historyBusy && <View style={styles.syncBanner}><ActivityIndicator color={colors.purple} size="small" /><Text style={styles.syncBannerText}>Restoring encrypted history for this device…</Text></View>}
+    {historyBusy && <View style={styles.syncBanner}><ActivityIndicator color={colors.purple} size="small" /><Text style={styles.syncBannerText}>{t("nativeThread.restoringEncryptedHistoryFor")}</Text></View>}
     {!!historyError && <View style={styles.inlineNotice}><Notice text={`Some history could not be restored: ${historyError}`} tone="info" />{!!unlockDiagnostic && <Text selectable style={styles.unlockDiagnostic}>{unlockDiagnostic}</Text>}</View>}
     {!!syncError && <View style={styles.inlineNotice}><Notice text={syncError} tone="info" />{!!unlockDiagnostic && <Text selectable style={styles.unlockDiagnostic}>{unlockDiagnostic}</Text>}</View>}
-    {conversation.type === "GROUP" && groupStatus && !groupStatus.joined && <View style={styles.inlineNotice}><Notice text="This device is waiting for an existing group member to add it securely. Group history already available to your account can still be restored." tone="info" /></View>}
+    {conversation.type === "GROUP" && groupStatus && !groupStatus.joined && <View style={styles.inlineNotice}><Notice text={t("nativeThread.thisDeviceIsWaiting")} tone="info" /></View>}
     {conversation.type === "GROUP" && groupStatus?.error && <View style={styles.inlineNotice}><Notice text={groupStatus.error} tone="info" /></View>}
     {!!leftNotice && <View style={styles.inlineNotice}><Notice text={leftNotice} tone="info" /></View>}
     {conversation.type === "GROUP" ? (
@@ -874,7 +874,7 @@ if (locked && !hasSession.current) return unlockView;
           <Text style={styles.groupAvatarText}>{memberInitials(conversation.title?.trim() || "Group")}</Text>
         </View>
         <View style={styles.groupHeaderText}>
-          <Text numberOfLines={1} style={[styles.groupTitle, { color: colors.ink }]}>{conversation.title?.trim() || "Group"}</Text>
+          <Text numberOfLines={1} style={[styles.groupTitle, { color: colors.ink }]}>{conversation.title?.trim() || t("nativeThread.group")}</Text>
           <Text numberOfLines={1} style={{ color: colors.muted, fontSize: 12 }}>{typingLabel(typingNames) ?? `${conversation.members?.length ?? 0} members`}</Text>
         </View>
       </Pressable>
@@ -969,7 +969,7 @@ if (locked && !hasSession.current) return unlockView;
         joined={conversation.type !== "GROUP" || Boolean(groupStatus?.joined)}
         messages={displayMessages}
         disabled={sending || locked}
-        placeholder={conversation.type === "GROUP" ? "Message your group…" : "Write a message…"}
+        placeholder={conversation.type === "GROUP" ? t("nativeThread.messageYourGroup") : t("nativeThread.writeAMessage")}
         replyIds={replyIds}
         selectingReplies={selectingReplies}
         onRemoveReply={(messageId) => setReplyIds((current) => removeReplyTarget(current, messageId))}
@@ -1146,8 +1146,8 @@ function makeStyles(C: Palette) {
   messageRowMine: { justifyContent: "flex-end" },
   messageRowPeer: { justifyContent: "flex-start" },
   messageBubble: { maxWidth: "84%", minWidth: 84, borderRadius: 19, paddingHorizontal: 13, paddingTop: 10, paddingBottom: 7 },
-  messageBubbleMine: { backgroundColor: C.mine, borderBottomRightRadius: 6 },
-  messageBubblePeer: { backgroundColor: C.paper, borderWidth: 1, borderColor: C.line, borderBottomLeftRadius: 6 },
+  messageBubbleMine: { backgroundColor: C.mine, borderBottomEndRadius: 6 },
+  messageBubblePeer: { backgroundColor: C.paper, borderWidth: 1, borderColor: C.line, borderBottomStartRadius: 6 },
   senderName: { color: C.purple, fontSize: 11, fontWeight: "700", marginBottom: 4 },
   messageText: { color: C.ink, fontSize: 15, lineHeight: 21 },
   messageTextMine: { color: C.mineInk },

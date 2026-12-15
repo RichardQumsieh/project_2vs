@@ -1,126 +1,73 @@
+import { reloadAppAsync } from "expo";
 import * as Localization from "expo-localization";
+import * as SecureStore from "expo-secure-store";
+import { I18nManager } from "react-native";
+import { isRtlLanguage, mirrorIcon, needsDirectionChange, resolveLanguage, translate, type AppLanguage, type CopyKey, type DirectionalIcon, type TranslateVars } from "./i18n-core";
 
-const en = {
-  deleteTitle: "Delete this message?",
-  deleteForMe: "Delete for me",
-  deleteForEveryone: "Delete for everyone",
-  cancel: "Cancel",
-  reply: "Reply",
-  copy: "Copy",
-  select: "Select",
-  delete: "Delete",
-  undo: "Undo",
-  deletedForYou: "Deleted for you",
-  deletingForEveryone: "Deleting for everyone",
-  scrollToLatest: "Scroll to latest messages",
-  loadEarlier: "Load earlier messages",
-  loadingEarlier: "Loading earlier messages",
-  emptyTitle: "A fresh start",
-  emptyCopy: "Messages are private to the people in this conversation. Send the first note when you're ready.",
-  mediaUnavailable: "Couldn't open this attachment",
-  retry: "Retry",
-  photo: "Photo",
-  video: "Video",
-  voiceNote: "Voice note",
-  loading: "Loading",
-  save: "Save",
-  share: "Share",
-  saved: "Saved on this device",
-  voiceCall: "Start voice call",
-  videoCall: "Start video call",
-  private: "Private",
-  endToEnd: "End-to-end encrypted",
-  lockTitle: "Lock messaging",
-  lockMeta: "After you leave the app",
-  lockImmediate: "Immediately",
-  lock30: "After 30 seconds",
-  lock60: "After 1 minute",
-  lockHelp: "Choose when Sophia locks encrypted chats after you leave. Opening the camera, photo library, or a permission prompt does not lock the vault.",
-  appLockTitle: "App lock",
-  appLockOffMeta: "Off · you stay unlocked until you sign out",
-  appLockOnMeta: "On · asks for your password",
-  appLockHelp: "Off by default. You stay signed in and unlocked on this phone until you sign out. Turn it on to lock Sophia after you leave and ask for your password to open it again. Your password is still needed for sensitive account actions.",
-  appLockFailed: "Could not change the app lock. Try again.",
-  couldNotSave: "This photo could not be saved.",
-  couldNotShare: "This photo could not be shared.",
-  encryptedPreview: "Encrypted message",
-  waitingMessage: "Waiting for this message",
-  sent: "Sent",
-  groupInfo: "Group info",
-  members: "Members",
-  media: "Media",
-  leaveGroup: "Leave group",
-  addMember: "Add member",
-  removeMember: "Remove",
-  saveName: "Save name",
-  noMedia: "No photos, videos, or files in this group yet.",
-  typing: "is typing",
-};
+export type { AppLanguage, CopyKey, TranslateVars };
 
-const ar: typeof en = {
-  deleteTitle: "حذف هذه الرسالة؟",
-  deleteForMe: "الحذف لدي",
-  deleteForEveryone: "الحذف لدى الجميع",
-  cancel: "إلغاء",
-  reply: "رد",
-  copy: "نسخ",
-  select: "تحديد",
-  delete: "حذف",
-  undo: "تراجع",
-  deletedForYou: "حُذفت لديك",
-  deletingForEveryone: "جارٍ الحذف لدى الجميع",
-  scrollToLatest: "الانتقال إلى أحدث الرسائل",
-  loadEarlier: "تحميل الرسائل الأقدم",
-  loadingEarlier: "جارٍ تحميل الرسائل الأقدم",
-  emptyTitle: "بداية جديدة",
-  emptyCopy: "الرسائل خاصة بالأشخاص في هذه المحادثة. أرسل أول ملاحظة عندما تكون جاهزًا.",
-  mediaUnavailable: "تعذر فتح هذا المرفق",
-  retry: "إعادة المحاولة",
-  photo: "صورة",
-  video: "فيديو",
-  voiceNote: "رسالة صوتية",
-  loading: "جارٍ التحميل",
-  save: "حفظ",
-  share: "مشاركة",
-  saved: "تم الحفظ على هذا الجهاز",
-  voiceCall: "بدء مكالمة صوتية",
-  videoCall: "بدء مكالمة فيديو",
-  private: "خاصة",
-  endToEnd: "مشفرة من الطرف إلى الطرف",
-  lockTitle: "قفل الرسائل",
-  lockMeta: "بعد مغادرة التطبيق",
-  lockImmediate: "فورًا",
-  lock30: "بعد 30 ثانية",
-  lock60: "بعد دقيقة",
-  lockHelp: "اختر متى تقفل صوفيا المحادثات المشفرة بعد مغادرتك. فتح الكاميرا أو مكتبة الصور أو طلب الإذن لا يقفل الخزنة.",
-  appLockTitle: "قفل التطبيق",
-  appLockOffMeta: "متوقف · تبقى مفتوحًا حتى تسجّل الخروج",
-  appLockOnMeta: "يعمل · يطلب كلمة السر",
-  appLockHelp: "متوقف افتراضيًا. تبقى مسجّلًا ومفتوحًا على هذا الهاتف حتى تسجّل الخروج. فعّله لقفل صوفيا بعد مغادرتك وطلب كلمة السر لفتحها من جديد. ما زالت كلمة السر مطلوبة للإجراءات الحساسة في الحساب.",
-  appLockFailed: "تعذّر تغيير قفل التطبيق. حاول مرة أخرى.",
-  couldNotSave: "تعذر حفظ هذه الصورة.",
-  couldNotShare: "تعذر مشاركة هذه الصورة.",
-  encryptedPreview: "رسالة مشفرة",
-  waitingMessage: "بانتظار هذه الرسالة",
-  sent: "أُرسلت",
-  groupInfo: "معلومات المجموعة",
-  members: "الأعضاء",
-  media: "الوسائط",
-  leaveGroup: "مغادرة المجموعة",
-  addMember: "إضافة عضو",
-  removeMember: "إزالة",
-  saveName: "حفظ الاسم",
-  noMedia: "لا توجد صور أو فيديو أو ملفات في هذه المجموعة بعد.",
-  typing: "يكتب الآن",
-};
+/** Saved per device. Read synchronously at startup so every screen renders in the right language. */
+const LANGUAGE_KEY = "sophia_app_language";
 
-export type CopyKey = keyof typeof en;
-
-export function appLocale(): "en" | "ar" {
-  const code = Localization.getLocales()[0]?.languageCode;
-  return code === "ar" ? "ar" : "en";
+function storedLanguage(): string | null {
+  try {
+    return SecureStore.getItem(LANGUAGE_KEY);
+  } catch {
+    return null;
+  }
 }
 
-export function t(key: CopyKey): string {
-  return (appLocale() === "ar" ? ar : en)[key];
+function deviceLanguageCode(): string | null {
+  try {
+    return Localization.getLocales()[0]?.languageCode ?? null;
+  } catch {
+    return null;
+  }
+}
+
+// Fixed for the whole session: changing language restarts the app, so module-level copy stays correct.
+const current: AppLanguage = resolveLanguage(storedLanguage(), deviceLanguageCode());
+
+export function appLocale(): AppLanguage {
+  return current;
+}
+
+export function isRTL(): boolean {
+  return isRtlLanguage(current);
+}
+
+/** An Ionicons back/forward name that points the right way for the current layout direction. */
+export function dirIcon(name: DirectionalIcon): DirectionalIcon {
+  return mirrorIcon(name, isRTL());
+}
+
+export function t(key: CopyKey, vars?: TranslateVars): string {
+  return translate(current, key, vars);
+}
+
+/**
+ * Lines the native layout direction up with the language. Returns true when it changed,
+ * which only takes effect after a reload.
+ */
+export function syncLayoutDirection(language: AppLanguage = current): boolean {
+  I18nManager.allowRTL(true);
+  I18nManager.swapLeftAndRightInRTL(true);
+  if (!needsDirectionChange(language, I18nManager.isRTL)) return false;
+  I18nManager.forceRTL(isRtlLanguage(language));
+  return true;
+}
+
+/** Saves the choice for this device and sets the layout direction for the next start. */
+export function saveAppLanguage(language: AppLanguage) {
+  try {
+    SecureStore.setItem(LANGUAGE_KEY, language);
+  } catch {
+    // Storage can fail on a locked keystore; the choice still applies until the app restarts.
+  }
+  syncLayoutDirection(language);
+}
+
+/** Restarts the JS app so strings and the RTL/LTR layout switch together. */
+export async function restartForLanguage() {
+  await reloadAppAsync("Language changed");
 }

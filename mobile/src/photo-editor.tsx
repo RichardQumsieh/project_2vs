@@ -21,13 +21,14 @@ import { centeredCrop, rotatedSize, type CropAspect } from "./photo-edit-math";
 import type { NativeMediaAsset } from "./prepare-chat-media";
 import { useViewerChrome } from "./viewer-chrome";
 import { CAPTION_START, captionTransformStyle, initialCaption, panCaption, pinchCaption, rotateCaption, type CaptionTransform } from "./caption-transform";
+import { t } from "./i18n";
 
 type Stroke = { color: string; width: number; points: string };
 
 const COLORS = ["#ff5d9e", "#ffffff", "#111827", "#f5c16c", "#7c5cbf"];
 const CROPS: { id: CropAspect; label: string }[] = [
-  { id: "original", label: "Original" },
-  { id: "square", label: "Square" },
+  { id: "original", label: t("photoEditor.original") },
+  { id: "square", label: t("photoEditor.square") },
   { id: "fourFive", label: "4:5" },
   { id: "wide", label: "16:9" },
 ];
@@ -98,7 +99,7 @@ export function NativePhotoEditor({ asset, onCancel, onSave }: Props) {
       setStrokes([]);
       setDraftStroke(null);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Could not edit this photo.");
+      setError(cause instanceof Error ? cause.message : t("photoEditor.couldNotEditThis"));
     } finally {
       setBusy(false);
     }
@@ -151,7 +152,7 @@ export function NativePhotoEditor({ asset, onCancel, onSave }: Props) {
         height: asset.height,
       }, caption.trim());
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Could not save the edited photo.");
+      setError(cause instanceof Error ? cause.message : t("photoEditor.couldNotSaveThe"));
       setBusy(false);
     }
   }
@@ -163,18 +164,18 @@ export function NativePhotoEditor({ asset, onCancel, onSave }: Props) {
       <GestureHandlerRootView style={{ flex: 1 }}>
       <KeyboardAvoidingView behavior="padding" style={[styles.root, { paddingBottom: chrome.paddingBottom }]} keyboardVerticalOffset={8}>
         <View style={[styles.header, { paddingTop: chrome.paddingTop }]}>
-          <Pressable accessibilityRole="button" accessibilityLabel="Cancel photo edit" onPress={onCancel} style={styles.headerBtn}>
-            <Text style={styles.headerBtnText}>Cancel</Text>
+          <Pressable accessibilityRole="button" accessibilityLabel={t("photoEditor.cancelPhotoEdit")} onPress={onCancel} style={styles.headerBtn}>
+            <Text style={styles.headerBtnText}>{t("app.cancel")}</Text>
           </Pressable>
-          <Text style={styles.title}>Edit photo</Text>
-          <Pressable accessibilityRole="button" accessibilityLabel="Save photo" disabled={busy} onPress={() => void save()} style={styles.headerBtn}>
-            {busy ? <ActivityIndicator color="#C4B5FD" /> : <Text style={[styles.headerBtnText, styles.save]}>Save</Text>}
+          <Text style={styles.title}>{t("mediaComposer.editPhoto")}</Text>
+          <Pressable accessibilityRole="button" accessibilityLabel={t("photoEditor.savePhoto")} disabled={busy} onPress={() => void save()} style={styles.headerBtn}>
+            {busy ? <ActivityIndicator color="#C4B5FD" /> : <Text style={[styles.headerBtnText, styles.save]}>{t("contactQrUi.save")}</Text>}
           </Pressable>
         </View>
         <View ref={(node) => { previewRef.current = node; }} collapsable={false} style={styles.previewWrap} onLayout={(event) => setFrame({ width: event.nativeEvent.layout.width, height: event.nativeEvent.layout.height })}>
-          <Image source={{ uri }} style={styles.preview} resizeMode="contain" accessibilityLabel="Photo preview" />
+          <Image source={{ uri }} style={styles.preview} resizeMode="contain" accessibilityLabel={t("photoEditor.photoPreview")} />
           <GestureDetector gesture={draw}>
-            <View style={styles.drawLayer} pointerEvents={mode === "draw" ? "auto" : "none"} accessibilityLabel="Draw on photo">
+            <View style={styles.drawLayer} pointerEvents={mode === "draw" ? "auto" : "none"} accessibilityLabel={t("photoEditor.drawOnPhoto")}>
               <Svg style={StyleSheet.absoluteFill as never}>
                 {visible.map((stroke, index) => (
                   <Polyline
@@ -192,7 +193,7 @@ export function NativePhotoEditor({ asset, onCancel, onSave }: Props) {
           </GestureDetector>
           {caption.trim() ? <View style={styles.captionLayer} pointerEvents={mode === "text" ? "box-none" : "none"}>
             <GestureDetector gesture={textGesture}>
-              <View collapsable={false} style={[styles.captionBox, { transform: captionTransformStyle(captionT) }, mode === "text" && styles.captionBoxActive]} accessibilityLabel="Caption. Drag to move, pinch to resize, twist to rotate.">
+              <View collapsable={false} style={[styles.captionBox, { transform: captionTransformStyle(captionT) }, mode === "text" && styles.captionBoxActive]} accessibilityLabel={t("photoEditor.captionDragToMove")}>
                 <Text style={[styles.overlayCaption, { color: captionColor }]}>{caption}</Text>
               </View>
             </GestureDetector>
@@ -212,46 +213,46 @@ export function NativePhotoEditor({ asset, onCancel, onSave }: Props) {
               <Text style={styles.chipText}>{item.label}</Text>
             </Pressable>
           ))}
-          <Pressable accessibilityRole="button" accessibilityLabel="Rotate photo" disabled={busy} onPress={() => void applyFrame(rotation + 90, crop)} style={styles.chip}>
+          <Pressable accessibilityRole="button" accessibilityLabel={t("photoEditor.rotatePhoto")} disabled={busy} onPress={() => void applyFrame(rotation + 90, crop)} style={styles.chip}>
             <Ionicons name="refresh" size={16} color="#E8ECF5" />
-            <Text style={styles.chipText}>Rotate</Text>
+            <Text style={styles.chipText}>{t("photoEditor.rotate")}</Text>
           </Pressable>
         </View>
         <View style={styles.tools}>
-          <Pressable accessibilityRole="button" accessibilityState={{ selected: mode === "draw" }} accessibilityLabel="Draw mode" onPress={() => setMode("draw")} style={[styles.chip, mode === "draw" && styles.chipOn]}>
-            <Ionicons name="brush" size={15} color="#E8ECF5" /><Text style={styles.chipText}>Draw</Text>
+          <Pressable accessibilityRole="button" accessibilityState={{ selected: mode === "draw" }} accessibilityLabel={t("photoEditor.drawMode")} onPress={() => setMode("draw")} style={[styles.chip, mode === "draw" && styles.chipOn]}>
+            <Ionicons name="brush" size={15} color="#E8ECF5" /><Text style={styles.chipText}>{t("photoEditor.draw")}</Text>
           </Pressable>
-          <Pressable accessibilityRole="button" accessibilityState={{ selected: mode === "text" }} accessibilityLabel="Move text mode" onPress={() => setMode("text")} style={[styles.chip, mode === "text" && styles.chipOn]}>
-            <Ionicons name="text" size={15} color="#E8ECF5" /><Text style={styles.chipText}>Move text</Text>
+          <Pressable accessibilityRole="button" accessibilityState={{ selected: mode === "text" }} accessibilityLabel={t("photoEditor.moveTextMode")} onPress={() => setMode("text")} style={[styles.chip, mode === "text" && styles.chipOn]}>
+            <Ionicons name="text" size={15} color="#E8ECF5" /><Text style={styles.chipText}>{t("photoEditor.moveText")}</Text>
           </Pressable>
-          <Pressable accessibilityRole="button" accessibilityLabel="Undo last stroke" disabled={strokes.length === 0} onPress={() => setStrokes((list) => list.slice(0, -1))} style={[styles.chip, strokes.length === 0 && { opacity: 0.4 }]}>
-            <Ionicons name="arrow-undo" size={15} color="#E8ECF5" /><Text style={styles.chipText}>Undo</Text>
+          <Pressable accessibilityRole="button" accessibilityLabel={t("photoEditor.undoLastStroke")} disabled={strokes.length === 0} onPress={() => setStrokes((list) => list.slice(0, -1))} style={[styles.chip, strokes.length === 0 && { opacity: 0.4 }]}>
+            <Ionicons name="arrow-undo" size={15} color="#E8ECF5" /><Text style={styles.chipText}>{t("photoEditor.undo")}</Text>
           </Pressable>
         </View>
         <View style={styles.tools}>
           {COLORS.map((item) => (
-            <Pressable key={item} accessibilityRole="button" accessibilityLabel={(mode === "text" ? "Text color " : "Paint color ") + item} onPress={() => (mode === "text" ? setCaptionColor(item) : setColor(item))} style={[styles.swatch, { backgroundColor: item }, (mode === "text" ? captionColor : color) === item && styles.swatchOn]} />
+            <Pressable key={item} accessibilityRole="button" accessibilityLabel={(mode === "text" ? t("photoEditor.textColor") : t("photoEditor.paintColor")) + item} onPress={() => (mode === "text" ? setCaptionColor(item) : setColor(item))} style={[styles.swatch, { backgroundColor: item }, (mode === "text" ? captionColor : color) === item && styles.swatchOn]} />
           ))}
-          <Pressable accessibilityRole="button" accessibilityLabel="Smaller brush" onPress={() => setBrush((size) => Math.max(3, size - 4))} style={styles.chip}>
-            <Text style={styles.chipText}>Thin</Text>
+          <Pressable accessibilityRole="button" accessibilityLabel={t("photoEditor.smallerBrush")} onPress={() => setBrush((size) => Math.max(3, size - 4))} style={styles.chip}>
+            <Text style={styles.chipText}>{t("photoEditor.thin")}</Text>
           </Pressable>
-          <Pressable accessibilityRole="button" accessibilityLabel="Larger brush" onPress={() => setBrush((size) => Math.min(28, size + 4))} style={styles.chip}>
-            <Text style={styles.chipText}>Thick</Text>
+          <Pressable accessibilityRole="button" accessibilityLabel={t("photoEditor.largerBrush")} onPress={() => setBrush((size) => Math.min(28, size + 4))} style={styles.chip}>
+            <Text style={styles.chipText}>{t("photoEditor.thick")}</Text>
           </Pressable>
-          <Pressable accessibilityRole="button" accessibilityLabel="Clear drawing" onPress={() => { setStrokes([]); setDraftStroke(null); }} style={styles.chip}>
-            <Text style={styles.chipText}>Clear</Text>
+          <Pressable accessibilityRole="button" accessibilityLabel={t("photoEditor.clearDrawing")} onPress={() => { setStrokes([]); setDraftStroke(null); }} style={styles.chip}>
+            <Text style={styles.chipText}>{t("dateTimePicker.clear")}</Text>
           </Pressable>
         </View>
         <TextInput
           value={caption}
           onChangeText={onCaptionChange}
-          placeholder="Add a caption on the photo"
+          placeholder={t("photoEditor.addACaptionOn")}
           placeholderTextColor="#8E95A8"
           style={styles.caption}
-          accessibilityLabel="Photo caption"
+          accessibilityLabel={t("photoEditor.photoCaption")}
           maxLength={140}
         />
-        <Text style={styles.hint}>{mode === "draw" ? "Draw with your finger. Tap Move text to drag, pinch or twist the caption." : "Drag the caption, pinch to resize, twist to rotate. Tap Draw to sketch again."} Rotate and crop reset drawings. Edits stay on this device until you send the encrypted photo.</Text>
+        <Text style={styles.hint}>{mode === "draw" ? t("photoEditor.drawWithYourFinger") : t("photoEditor.dragTheCaptionPinch")}{" "}{t("photoEditor.rotateAndCropReset")}</Text>
         {!!error && <Text style={styles.error}>{error}</Text>}
       </KeyboardAvoidingView>
       </GestureHandlerRootView>

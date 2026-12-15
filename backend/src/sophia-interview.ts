@@ -83,7 +83,7 @@ export const INTERVIEW_TOPICS: InterviewTopic[] = [
   t("values.cares", "values", "What you value in people", "What do you value most in the people you work with?", "deals"),
   t("values.dealbreakers", "values", "Dealbreakers", "Is there anything you never want to be part of: industries, practices, kinds of deals?"),
   t("boundaries.share", "boundaries", "Never share", "Is there anything about you I should never share with other people's agents?"),
-  t("boundaries.contact", "boundaries", "Do not disturb", "When shouldn't I disturb you: evenings, weekends, prayer times?"),
+  t("boundaries.contact", "boundaries", "Do not disturb", "When shouldn't I disturb you: evenings, weekends, late nights?"),
   t("family.dates", "family", "Family dates", "Are there birthdays or anniversaries in your family you'd like me to keep in mind?", "private", "family.household"),
   t("goals.career", "goals", "Career goal", "Where do you want your work to be in a year or two?", "private", "work.role"),
   t("preferences.food", "preferences", "Food", "Any food preferences or things you avoid? Handy when I plan meetings."),

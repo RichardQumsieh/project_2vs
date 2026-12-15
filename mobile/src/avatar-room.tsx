@@ -46,6 +46,7 @@ import { withAlpha } from "./color";
 import { MiniChatWindow, type MiniWindowState } from "./mini-chat-window";
 import { prepareNativeChatMediaPlaintext } from "./prepare-chat-media";
 import { RevealText } from "./reveal-text";
+import { CollapsibleText } from "./collapsible-text";
 import { ScenePanel } from "./scene-panel";
 import {
   sophiaAgentApi,
@@ -72,6 +73,7 @@ import { useColors, type Palette } from "./theme";
 import { markQuest } from "./quest-store";
 import { useMobileTheme } from "./theme-provider";
 import { threadHandle, waitForThread } from "./thread-bridge";
+import { appLocale, t } from "./i18n";
 
 type Line = { id: string; role: "user" | "sophia" | "event"; text: string; performanceId?: number; ok?: boolean };
 type MiniChat = { conversation: Conversation; state: MiniWindowState };
@@ -93,9 +95,9 @@ const USER_ENTER = new Keyframe({
 }).duration(300).reduceMotion(ReduceMotion.System);
 
 const CHIPS: Array<{ label: string; icon: keyof typeof Ionicons.glyphMap; directive: SophiaActionDirective }> = [
-  { label: "Wave", icon: "hand-left-outline", directive: directiveFromSentiment("wave hello") },
-  { label: "Dance", icon: "musical-notes-outline", directive: directiveFromSentiment("dance") },
-  { label: "Listen", icon: "ear-outline", directive: directiveFromSentiment("yes, I'm listening") },
+  { label: t("avatarRoom.wave"), icon: "hand-left-outline", directive: directiveFromSentiment("wave hello") },
+  { label: t("avatarRoom.dance"), icon: "musical-notes-outline", directive: directiveFromSentiment("dance") },
+  { label: t("avatarRoom.listen"), icon: "ear-outline", directive: directiveFromSentiment("yes, I'm listening") },
 ];
 
 const WORKING: Record<string, string> = {
@@ -509,13 +511,13 @@ export function AvatarRoom({
     try {
       openMini(conversation);
       if (!isUnlocked()) {
-        setNotice("Finish setting up secure messages in the window, then tap Send again.");
+        setNotice(t("avatarRoom.finishSettingUpSecure"));
         return;
       }
       const thread = await waitForThread(conversation.id, 10_000);
       if (!thread) throw new Error("The chat window didn't open in time.");
       if (thread.isLocked()) {
-        setNotice("Finish setting up secure messages in the window, then tap Send again.");
+        setNotice(t("avatarRoom.finishSettingUpSecure"));
         return;
       }
       const status = await thread.send(await encodeFor(conversation, item, ""));
@@ -571,7 +573,7 @@ export function AvatarRoom({
       const thread = await waitForThread(conversation.id, 10_000);
       if (!thread) throw new Error("The chat window didn't open in time.");
       if (thread.isLocked()) {
-        setNotice("Finish setting up secure messages in the window first.");
+        setNotice(t("avatarRoom.finishSettingUpSecure2"));
         return;
       }
       const status = await thread.send(text.trim());
@@ -604,6 +606,7 @@ export function AvatarRoom({
       voiceMuted: mutedRef.current,
       avatarAutomatic: automaticRef.current,
       locale: Intl.DateTimeFormat().resolvedOptions().locale,
+      language: appLocale(),
       localTime: new Date().toString(),
       lastMediaId: activeMediaRef.current,
       timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone ?? null,
@@ -753,10 +756,10 @@ export function AvatarRoom({
       setOfferCloud(final.reason === "consent");
       if (final.mode === "rules") {
         setNotice(final.reason === "consent"
-          ? "Cloud Sophia is off, so this reply stays on a simple reaction. Turn it on to get real answers from the AI."
+          ? t("avatarRoom.cloudSophiaIsOff")
           : `${friendlyCodeMessage(final.failure?.code, "Sophia is reacting on this phone because the model is unavailable.")} Sophia is reacting on this phone for now.`);
       } else if (final.memoryAvailable === false) {
-        setNotice("Sophia answered, but her memory isn't set up on the server yet, so she can't remember this.");
+        setNotice(t("avatarRoom.sophiaAnsweredButHer"));
       }
     } catch (error) {
       if (token !== turnToken.current || !alive.current) return;
@@ -764,7 +767,7 @@ export function AvatarRoom({
         // The phone is newer than the API: the agent routes are not there yet. Answer
         // through the older avatar route so she still talks, and say what to update.
         try {
-          const legacy = await api.avatarTurn(cookie, text);
+          const legacy = await api.avatarTurn(cookie, text, appLocale());
           if (token !== turnToken.current || !alive.current) return;
           const reply = legacy.reply?.trim() || "I'm here.";
           const actions = parseSophiaActions(legacy.actions);
@@ -805,7 +808,7 @@ export function AvatarRoom({
       const status = await api.cloudConsent(cookie);
       await api.grantCloudConsent(cookie, status.purposeText, status.versionId);
       setOfferCloud(false);
-      setNotice("Cloud Sophia is on. Say something and she'll answer with the AI.");
+      setNotice(t("avatarRoom.cloudSophiaIsOn"));
     } catch (error) {
       setNotice(friendlySophiaError(error));
     }
@@ -944,7 +947,7 @@ export function AvatarRoom({
         onContentSizeChange={() => messagesRef.current?.scrollToEnd({ animated: true })}
       >
         {lines.length === 0 ? (
-          <Text style={styles.empty}>Say hello, ask her to change the studio to a rainy night, make an image, or send a message to a friend.</Text>
+          <Text style={styles.empty}>{t("avatarRoom.sayHelloAskHer")}</Text>
         ) : null}
         {lines.map((line) => (
           line.role === "event" ? (
@@ -959,16 +962,18 @@ export function AvatarRoom({
               style={[styles.bubble, line.role === "user" ? styles.mine : styles.hers]}
             >
               {line.role === "sophia" && line.performanceId !== undefined ? (
-                <RevealText
-                  text={line.text}
-                  conductor={conductor}
-                  performanceId={line.performanceId}
-                  reduceMotion={reduceMotion}
-                  style={styles.bubbleText}
-                  glow={withAlpha(colors.purple, 0.55)}
-                />
+                <CollapsibleText text={line.text} style={styles.bubbleText} toggleColor={colors.purple}>
+                  <RevealText
+                    text={line.text}
+                    conductor={conductor}
+                    performanceId={line.performanceId}
+                    reduceMotion={reduceMotion}
+                    style={styles.bubbleText}
+                    glow={withAlpha(colors.purple, 0.55)}
+                  />
+                </CollapsibleText>
               ) : (
-                <Text style={[styles.bubbleText, line.role === "user" && styles.mineText]}>{line.text}</Text>
+                <CollapsibleText text={line.text} style={[styles.bubbleText, line.role === "user" && styles.mineText]} toggleColor={line.role === "user" ? "#FFFFFF" : colors.purple} />
               )}
             </Animated.View>
           )
@@ -1010,17 +1015,17 @@ export function AvatarRoom({
       {suggestConnect && onOpenConnectedApps ? (
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel="Open Connected apps"
+          accessibilityLabel={t("avatarRoom.openConnectedApps")}
           onPress={() => { tap(); setSuggestConnect(false); onOpenConnectedApps(); }}
           style={({ pressed }) => [styles.cloudButton, pressed && styles.pressed]}
         >
           <Ionicons name="apps-outline" size={14} color={colors.mineInk} />
-          <Text style={styles.cloudButtonText}>Connect email and calendar</Text>
+          <Text style={styles.cloudButtonText}>{t("avatarRoom.connectEmailAndCalendar")}</Text>
         </Pressable>
       ) : null}
       {pickingChat ? (
         <View style={styles.picker}>
-          <Text style={styles.pickerTitle}>Send it to…</Text>
+          <Text style={styles.pickerTitle}>{t("avatarRoom.sendItTo")}</Text>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips} keyboardShouldPersistTaps="handled">
             {pickingChat.map((conversation) => (
               <Pressable
@@ -1034,7 +1039,7 @@ export function AvatarRoom({
               </Pressable>
             ))}
             <Pressable accessibilityRole="button" onPress={() => setPickingChat(null)} style={({ pressed }) => [styles.chip, pressed && styles.chipPressed]}>
-              <Text style={styles.chipText}>Cancel</Text>
+              <Text style={styles.chipText}>{t("app.cancel")}</Text>
             </Pressable>
           </ScrollView>
         </View>
@@ -1043,12 +1048,12 @@ export function AvatarRoom({
       {offerCloud ? (
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel="Turn on cloud Sophia"
+          accessibilityLabel={t("avatarRoom.turnOnCloudSophia")}
           onPress={() => void enableCloud()}
           style={({ pressed }) => [styles.cloudButton, pressed && styles.pressed]}
         >
           <Ionicons name="sparkles" size={14} color={colors.mineInk} />
-          <Text style={styles.cloudButtonText}>Turn on cloud Sophia</Text>
+          <Text style={styles.cloudButtonText}>{t("avatarRoom.turnOnCloudSophia")}</Text>
         </Pressable>
       ) : null}
       <View style={styles.composer}>
@@ -1057,7 +1062,7 @@ export function AvatarRoom({
           onChangeText={onDraftChange}
           onFocus={() => setSophiaFocused(true)}
           onBlur={() => setSophiaFocused(false)}
-          placeholder={busy ? "Type to change course…" : "Talk to Sophia"}
+          placeholder={busy ? t("avatarRoom.typeToChangeCourse") : t("avatarRoom.talkToSophia")}
           placeholderTextColor={colors.muted}
           selectionColor={colors.purple}
           style={styles.input}
@@ -1068,7 +1073,7 @@ export function AvatarRoom({
         {speaking && !draft.trim() && !busy ? (
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel="Stop Sophia speaking"
+            accessibilityLabel={t("avatarRoom.stopSophiaSpeaking")}
             onPress={() => { tap(); interrupt(); }}
             style={({ pressed }) => [styles.send, styles.stop, pressed && styles.pressed]}
           >
@@ -1077,7 +1082,7 @@ export function AvatarRoom({
         ) : (
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel="Send to Sophia"
+            accessibilityLabel={t("avatarRoom.sendToSophia")}
             disabled={!draft.trim()}
             onPress={() => { tap(); playUi("send"); send(); }}
             style={({ pressed }) => [styles.send, !draft.trim() && styles.sendIdle, pressed && styles.pressed]}
@@ -1109,8 +1114,8 @@ export function AvatarRoom({
       <View pointerEvents="box-none" style={[styles.topBar, { top: chrome.topBarTop }]}>
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel="Open chats"
-          accessibilityHint="Turns Sophia's page to your conversations"
+          accessibilityLabel={t("avatarRoom.openChats")}
+          accessibilityHint={t("avatarRoom.turnsSophiaSPage")}
           hitSlop={8}
           onPress={() => { tap(); onExit(); }}
           style={({ pressed }) => [styles.iconButton, pressed && styles.pressed]}
@@ -1120,7 +1125,7 @@ export function AvatarRoom({
         </Pressable>
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel="Past chats with Sophia"
+          accessibilityLabel={t("avatarRoom.pastChatsWithSophia")}
           hitSlop={8}
           onPress={openDrawer}
           style={({ pressed }) => [styles.iconButton, styles.voiceButton, pressed && styles.pressed]}
@@ -1129,7 +1134,7 @@ export function AvatarRoom({
           <Ionicons name="chatbubbles-outline" size={17} color={colors.purple} />
         </Pressable>
         <View style={styles.titleBlock}>
-          <Text accessibilityRole="header" style={styles.title}>Sophia</Text>
+          <Text accessibilityRole="header" style={styles.title}>{t("appUpdateUi.sophia")}</Text>
           <View style={styles.statusRow}>
             <View style={[styles.statusDot, busy && { backgroundColor: colors.amber }]} />
             <Text numberOfLines={1} style={styles.statusText} accessibilityLiveRegion="polite">{status}</Text>
@@ -1137,7 +1142,7 @@ export function AvatarRoom({
         </View>
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={muted ? "Unmute Sophia's voice" : "Mute Sophia's voice"}
+          accessibilityLabel={muted ? t("avatarRoom.unmuteSophiaSVoice") : t("avatarRoom.muteSophiaSVoice")}
           accessibilityState={{ selected: !muted }}
           hitSlop={8}
           onPress={toggleMute}
@@ -1148,7 +1153,7 @@ export function AvatarRoom({
         </Pressable>
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel="Change the studio scene"
+          accessibilityLabel={t("avatarRoom.changeTheStudioScene")}
           hitSlop={8}
           onPress={openSceneEditor}
           style={({ pressed }) => [styles.iconButton, styles.voiceButton, pressed && styles.pressed]}
@@ -1158,9 +1163,9 @@ export function AvatarRoom({
         </Pressable>
         <View style={styles.autoPill}>
           <BlurView pointerEvents="none" intensity={40} tint={tint} style={StyleSheet.absoluteFill} />
-          <Text style={styles.autoLabel}>Auto</Text>
+          <Text style={styles.autoLabel}>{t("avatarRoom.auto")}</Text>
           <Switch
-            accessibilityLabel="Let Sophia move on her own"
+            accessibilityLabel={t("avatarRoom.letSophiaMoveOn")}
             value={automatic}
             onValueChange={(value) => { tap(); onAutomaticChange(value); }}
             trackColor={{ false: withAlpha(colors.muted, 0.35), true: withAlpha(colors.purple, 0.55) }}

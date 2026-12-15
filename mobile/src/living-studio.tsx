@@ -17,6 +17,7 @@ import { useColors } from "./theme";
 import { markQuest } from "./quest-store";
 import { useMobileTheme } from "./theme-provider";
 import { requestOpenStudio } from "./studio-nav";
+import { t, dirIcon } from "./i18n";
 
 type Kind = "auto" | "screen" | "miniapp" | "theme";
 type Result =
@@ -25,10 +26,10 @@ type Result =
   | { kind: "theme"; theme: GeneratedTheme; prompt: string; notice: string | null };
 
 const KINDS: { id: Kind; label: string; icon: keyof typeof Ionicons.glyphMap }[] = [
-  { id: "auto", label: "Surprise me", icon: "sparkles" },
-  { id: "screen", label: "Screen", icon: "albums-outline" },
-  { id: "miniapp", label: "Mini-app", icon: "cube-outline" },
-  { id: "theme", label: "Theme", icon: "color-palette-outline" },
+  { id: "auto", label: t("livingStudio.surpriseMe"), icon: "sparkles" },
+  { id: "screen", label: t("livingStudio.screen"), icon: "albums-outline" },
+  { id: "miniapp", label: t("livingStudio.miniApp"), icon: "cube-outline" },
+  { id: "theme", label: t("livingStudio.theme"), icon: "color-palette-outline" },
 ];
 
 const IDEAS = [
@@ -89,7 +90,7 @@ export function LivingStudio({ cookie, onNavigate, onOpenConversation }: { cooki
       }
       playUi("open");
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Sophia could not build that. Try again.");
+      setError(cause instanceof Error ? cause.message : t("livingStudio.sophiaCouldNotBuild"));
     } finally {
       setBusy(false);
     }
@@ -104,9 +105,9 @@ export function LivingStudio({ cookie, onNavigate, onOpenConversation }: { cooki
       themes.setPreview(null);
       await themes.refresh();
       playUi("page");
-      Alert.alert("Theme applied", theme.vibe ? "Sophia now looks, moves and sounds like “" + theme.name + "”." : "Sophia now wears “" + theme.name + "”.");
+      Alert.alert(t("livingStudio.themeApplied"), theme.vibe ? "Sophia now looks, moves and sounds like “" + theme.name + "”." : "Sophia now wears “" + theme.name + "”.");
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Could not apply the theme.");
+      setError(cause instanceof Error ? cause.message : t("livingStudio.couldNotApplyThe"));
     }
   }
 
@@ -114,7 +115,7 @@ export function LivingStudio({ cookie, onNavigate, onOpenConversation }: { cooki
     if (action.type === "navigate") onNavigate(action.to);
     else if (action.type === "command" && action.name === "askSophia") onNavigate("avatar");
     else if (action.type === "command" && action.name === "openLibrary") return;
-    else if (action.type === "send") Alert.alert("Send from a chat", "Open a chat to post this: " + action.text);
+    else if (action.type === "send") Alert.alert(t("livingStudio.sendFromAChat"), "Open a chat to post this: " + action.text);
     else playUi("tap");
   }
 
@@ -123,12 +124,12 @@ export function LivingStudio({ cookie, onNavigate, onOpenConversation }: { cooki
 
   return <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
     <Animated.View entering={FadeInUp.duration(320)} style={[styles.hero, { borderColor: "rgba(103,232,249,0.4)", backgroundColor: colors.scheme === "dark" ? "rgba(14,20,44,0.9)" : colors.paper }]}>
-      <Text style={[styles.heroTitle, { color: colors.ink }]}>What should Sophia build?</Text>
-      <Text style={[styles.heroCopy, { color: colors.muted }]}>A screen, a whole new look with its own motion and sound, or a tiny app that lives in your chats. Nothing here is fixed.</Text>
+      <Text style={[styles.heroTitle, { color: colors.ink }]}>{t("livingStudio.whatShouldSophiaBuild")}</Text>
+      <Text style={[styles.heroCopy, { color: colors.muted }]}>{t("livingStudio.aScreenAWhole")}</Text>
       <TextInput
         value={prompt}
         onChangeText={setPrompt}
-        placeholder="“A habit tracker for Ramadan” or “sunset in Wadi Rum”"
+        placeholder={t("livingStudio.aHabitTrackerFor")}
         placeholderTextColor={colors.faint}
         multiline
         maxLength={400}
@@ -140,9 +141,9 @@ export function LivingStudio({ cookie, onNavigate, onOpenConversation }: { cooki
           <Text style={[styles.kindText, { color: kind === item.id ? "#67E8F9" : colors.muted }]}>{item.label}</Text>
         </PressableScale>)}
       </View>
-      <PressableScale accessibilityRole="button" accessibilityLabel="Build it" haptic disabled={busy || prompt.trim().length < 2} onPress={() => void build()} style={[styles.build, (busy || prompt.trim().length < 2) && { opacity: 0.5 }]}>
+      <PressableScale accessibilityRole="button" accessibilityLabel={t("livingStudio.buildIt")} haptic disabled={busy || prompt.trim().length < 2} onPress={() => void build()} style={[styles.build, (busy || prompt.trim().length < 2) && { opacity: 0.5 }]}>
         {busy ? <ActivityIndicator color="#061018" /> : <Ionicons name="sparkles" size={17} color="#061018" />}
-        <Text style={styles.buildText}>{busy ? "Sophia is building…" : "Build it"}</Text>
+        <Text style={styles.buildText}>{busy ? t("livingStudio.sophiaIsBuilding") : t("livingStudio.buildIt")}</Text>
       </PressableScale>
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
         {IDEAS.map((idea) => <PressableScale key={idea} accessibilityRole="button" accessibilityLabel={idea} pressedScale={0.94} onPress={() => { setPrompt(idea); void build(idea, "auto"); }} style={[styles.idea, { backgroundColor: colors.lilac }]}>
@@ -151,13 +152,13 @@ export function LivingStudio({ cookie, onNavigate, onOpenConversation }: { cooki
       </ScrollView>
     </Animated.View>
 
-    <PressableScale accessibilityRole="button" accessibilityLabel="Open Living Studio" onPress={() => requestOpenStudio(null)} style={[styles.screenRow, { borderColor: "#67E8F9", backgroundColor: colors.scheme === "dark" ? "rgba(103,232,249,0.08)" : colors.paper }]}>
+    <PressableScale accessibilityRole="button" accessibilityLabel={t("livingStudio.openLivingStudio")} onPress={() => requestOpenStudio(null)} style={[styles.screenRow, { borderColor: "#67E8F9", backgroundColor: colors.scheme === "dark" ? "rgba(103,232,249,0.08)" : colors.paper }]}>
       <Ionicons name="construct" size={18} color="#67E8F9" />
       <View style={{ flex: 1, paddingVertical: 8 }}>
-        <Text style={[styles.tileName, { color: colors.ink }]}>Want a real app? Open Living Studio</Text>
-        <Text style={[styles.tileMeta, { color: colors.muted }]}>Camera, microphone, games, files: full apps you can keep improving.</Text>
+        <Text style={[styles.tileName, { color: colors.ink }]}>{t("livingStudio.wantARealApp")}</Text>
+        <Text style={[styles.tileMeta, { color: colors.muted }]}>{t("livingStudio.cameraMicrophoneGamesFiles")}</Text>
       </View>
-      <Ionicons name="chevron-forward" size={16} color={colors.muted} />
+      <Ionicons name={dirIcon("chevron-forward")} size={16} color={colors.muted} />
     </PressableScale>
 
     {error ? <Text style={styles.error}>{error}</Text> : null}
@@ -167,45 +168,45 @@ export function LivingStudio({ cookie, onNavigate, onOpenConversation }: { cooki
       {result.kind === "screen" ? <View style={[styles.panel, { borderColor: colors.line, backgroundColor: colors.paper }]}>
         <LivingView screen={result.screen} onAction={onScreenAction} />
         <View style={styles.row}>
-          <SmallButton icon="bookmark-outline" label="Pin to library" onPress={() => void saveLibraryItem(nativeLivingKv, { kind: "screen", id: "screen-" + Date.now().toString(36), prompt: result.prompt, screen: result.screen, savedAt: new Date().toISOString() }).then(() => playUi("open"))} />
-          <SmallButton icon="refresh" label="Again" onPress={() => void build(result.prompt, "screen")} />
+          <SmallButton icon="bookmark-outline" label={t("livingStudio.pinToLibrary")} onPress={() => void saveLibraryItem(nativeLivingKv, { kind: "screen", id: "screen-" + Date.now().toString(36), prompt: result.prompt, screen: result.screen, savedAt: new Date().toISOString() }).then(() => playUi("open"))} />
+          <SmallButton icon="refresh" label={t("livingStudio.again")} onPress={() => void build(result.prompt, "screen")} />
         </View>
       </View> : null}
       {result.kind === "miniapp" ? <MiniAppCard app={result.app} onNavigate={onNavigate} onShare={setShareApp} /> : null}
       {result.kind === "theme" ? <View style={[styles.panel, { borderColor: colors.line, backgroundColor: colors.paper }]}>
         <Text style={[styles.sectionTitle, { color: colors.ink }]}>{result.theme.emoji} {result.theme.name}</Text>
         <View style={styles.swatches}>{[result.theme.dark.background, result.theme.dark.surface, result.theme.dark.primary, result.theme.dark.accent, result.theme.finish.glow].map((hex, index) => <View key={index} style={[styles.swatch, { backgroundColor: hex }]} />)}</View>
-        {result.theme.vibe ? <Text style={[styles.notice, { color: colors.muted }]}>Motion: {result.theme.vibe.motion} · speed ×{result.theme.vibe.speed} · sounds: {result.theme.vibe.sound}</Text> : null}
-        <Text style={[styles.notice, { color: colors.muted }]}>You're previewing it now across the app.</Text>
+        {result.theme.vibe ? <Text style={[styles.notice, { color: colors.muted }]}>{t("livingStudio.motion")}{" "}{result.theme.vibe.motion}{" "}{t("livingStudio.speed")}{result.theme.vibe.speed}{" "}{t("livingStudio.sounds")}{" "}{result.theme.vibe.sound}</Text> : null}
+        <Text style={[styles.notice, { color: colors.muted }]}>{t("livingStudio.youRePreviewingIt")}</Text>
         <View style={styles.row}>
-          <SmallButton icon="checkmark" label="Apply everywhere" onPress={() => void applyTheme(result.theme, result.prompt)} />
-          <SmallButton icon="close" label="Discard" onPress={() => { themes.setPreview(null); setResult(null); }} />
+          <SmallButton icon="checkmark" label={t("livingStudio.applyEverywhere")} onPress={() => void applyTheme(result.theme, result.prompt)} />
+          <SmallButton icon="close" label={t("livingStudio.discard")} onPress={() => { themes.setPreview(null); setResult(null); }} />
         </View>
       </View> : null}
     </Animated.View> : null}
 
-    <Text style={[styles.sectionTitle, { color: colors.ink }]}>Your mini-apps</Text>
+    <Text style={[styles.sectionTitle, { color: colors.ink }]}>{t("livingStudio.yourMiniApps")}</Text>
     <View style={styles.grid}>
       {[...savedApps.map((item) => item.app), ...BUILTIN_MINI_APPS.filter((app) => !savedApps.some((item) => item.app.id === app.id))].map((app, index) => (
         <Animated.View key={app.id} entering={FadeInDown.delay(index * 40).duration(240)} style={styles.tileWrap}>
           <PressableScale accessibilityRole="button" accessibilityLabel={"Open " + app.name} onPress={() => setOpenItem({ kind: "builtin", app })} onLongPress={() => {
             if (app.author === "builtin" && !savedApps.some((item) => item.app.id === app.id)) return;
-            Alert.alert("Remove " + app.name + "?", "Its saved data on this phone is deleted too.", [{ text: "Cancel", style: "cancel" }, { text: "Remove", style: "destructive", onPress: () => void removeLibraryItem(nativeLivingKv, app.id) }]);
+            Alert.alert("Remove " + app.name + "?", t("livingStudio.itsSavedDataOn"), [{ text: t("app.cancel"), style: "cancel" }, { text: t("agentScreens.remove"), style: "destructive", onPress: () => void removeLibraryItem(nativeLivingKv, app.id) }]);
           }} style={[styles.tile, { borderColor: colors.line, backgroundColor: colors.paper }]}>
             <Text style={styles.tileEmoji}>{app.emoji}</Text>
             <Text numberOfLines={2} style={[styles.tileName, { color: colors.ink }]}>{app.name}</Text>
-            <Text numberOfLines={1} style={[styles.tileMeta, { color: colors.muted }]}>{app.author === "builtin" ? "Built-in" : app.author === "sophia" ? "By Sophia" : "Saved"}</Text>
+            <Text numberOfLines={1} style={[styles.tileMeta, { color: colors.muted }]}>{app.author === "builtin" ? t("livingStudio.builtIn") : app.author === "sophia" ? t("livingStudio.bySophia") : t("agentScreens.saved")}</Text>
           </PressableScale>
         </Animated.View>
       ))}
     </View>
 
     {savedScreens.length ? <>
-      <Text style={[styles.sectionTitle, { color: colors.ink }]}>Pinned screens</Text>
-      {savedScreens.map((item) => <PressableScale key={item.id} accessibilityRole="button" accessibilityLabel={"Open " + (item.screen.title ?? item.prompt)} onPress={() => setOpenItem(item)} onLongPress={() => Alert.alert("Unpin this screen?", undefined, [{ text: "Cancel", style: "cancel" }, { text: "Unpin", style: "destructive", onPress: () => void removeLibraryItem(nativeLivingKv, libraryItemId(item)) }])} style={[styles.screenRow, { borderColor: colors.line, backgroundColor: colors.paper }]}>
+      <Text style={[styles.sectionTitle, { color: colors.ink }]}>{t("livingStudio.pinnedScreens")}</Text>
+      {savedScreens.map((item) => <PressableScale key={item.id} accessibilityRole="button" accessibilityLabel={"Open " + (item.screen.title ?? item.prompt)} onPress={() => setOpenItem(item)} onLongPress={() => Alert.alert(t("livingStudio.unpinThisScreen"), undefined, [{ text: t("app.cancel"), style: "cancel" }, { text: t("livingStudio.unpin"), style: "destructive", onPress: () => void removeLibraryItem(nativeLivingKv, libraryItemId(item)) }])} style={[styles.screenRow, { borderColor: colors.line, backgroundColor: colors.paper }]}>
         <Ionicons name="albums-outline" size={18} color="#67E8F9" />
         <Text numberOfLines={1} style={[styles.tileName, { color: colors.ink, flex: 1 }]}>{item.screen.title ?? item.prompt}</Text>
-        <Ionicons name="chevron-forward" size={16} color={colors.muted} />
+        <Ionicons name={dirIcon("chevron-forward")} size={16} color={colors.muted} />
       </PressableScale>)}
     </> : null}
 
@@ -214,7 +215,7 @@ export function LivingStudio({ cookie, onNavigate, onOpenConversation }: { cooki
         <ScrollView contentContainerStyle={{ gap: 12, paddingBottom: 40 }} keyboardShouldPersistTaps="handled">
           {openItem && (openItem.kind === "builtin" || openItem.kind === "miniapp") ? <MiniAppCard app={openItem.app} onNavigate={(to) => { setOpenItem(null); onNavigate(to); }} onShare={(app) => { setOpenItem(null); setShareApp(app); }} onClose={() => setOpenItem(null)} /> : null}
           {openItem && openItem.kind === "screen" ? <>
-            <View style={styles.row}><View style={{ flex: 1 }} /><SmallButton icon="close" label="Close" onPress={() => setOpenItem(null)} /></View>
+            <View style={styles.row}><View style={{ flex: 1 }} /><SmallButton icon="close" label={t("app.close")} onPress={() => setOpenItem(null)} /></View>
             <LivingView screen={openItem.screen} onAction={(action) => { if (action.type === "navigate") setOpenItem(null); onScreenAction(action); }} />
           </> : null}
         </ScrollView>
@@ -244,13 +245,13 @@ function ShareSheet({ cookie, app, onClose, onShared }: { cookie: string; app: M
   }, [app, cookie]);
   const name = (conversation: Conversation) => conversation.type === "GROUP" ? conversation.title?.trim() || "Group" : conversation.peer?.displayName?.trim() || conversation.peer?.username || "Chat";
   return <Modal visible={Boolean(app)} transparent animationType="slide" onRequestClose={onClose}>
-    <Pressable style={[StyleSheet.absoluteFill, { backgroundColor: colors.scrim }]} onPress={onClose} accessibilityLabel="Close" />
+    <Pressable style={[StyleSheet.absoluteFill, { backgroundColor: colors.scrim }]} onPress={onClose} accessibilityLabel={t("app.close")} />
     <View style={[styles.sheet, { backgroundColor: colors.scheme === "dark" ? "#0B1022" : colors.paper }]}>
-      <Text style={[styles.sectionTitle, { color: colors.ink }]}>Share {app?.emoji} {app?.name}</Text>
+      <Text style={[styles.sectionTitle, { color: colors.ink }]}>{t("contactQrUi.share")}{" "}{app?.emoji} {app?.name}</Text>
       {!conversations ? <ActivityIndicator color="#67E8F9" /> : <FlatList
         data={conversations}
         keyExtractor={(item) => item.id}
-        ListEmptyComponent={<Text style={{ color: colors.muted }}>No chats yet.</Text>}
+        ListEmptyComponent={<Text style={{ color: colors.muted }}>{t("livingStudio.noChatsYet")}</Text>}
         renderItem={({ item }) => <PressableScale accessibilityRole="button" accessibilityLabel={"Share to " + name(item)} disabled={sending} onPress={() => {
           if (!app || sending) return;
           // Big apps are encrypted and uploaded as an attachment first; small ones go inline.
@@ -258,7 +259,7 @@ function ShareSheet({ cookie, app, onClose, onShared }: { cookie: string; app: M
           nativeMiniAppPlaintext(item.id, app).then((plaintext) => {
             queueLivingShare(item.id, plaintext);
             onShared(item);
-          }, (cause: unknown) => Alert.alert("Couldn't share the mini-app", cause instanceof Error ? cause.message : "Try again.")).finally(() => setSending(false));
+          }, (cause: unknown) => Alert.alert(t("livingStudio.couldnTShareThe"), cause instanceof Error ? cause.message : t("groupPlanUi.tryAgain"))).finally(() => setSending(false));
         }} style={[styles.screenRow, { borderColor: colors.line }]}>
           <Ionicons name={item.type === "GROUP" ? "people" : "person"} size={16} color="#67E8F9" />
           <Text style={[styles.tileName, { color: colors.ink, flex: 1 }]}>{name(item)}</Text>
@@ -299,5 +300,5 @@ const styles = StyleSheet.create({
   modal: { flex: 1, padding: 14, paddingTop: 48 },
   small: { flexDirection: "row", alignItems: "center", gap: 5, borderRadius: 12, paddingHorizontal: 12, minHeight: 38 },
   smallText: { fontSize: 13, fontWeight: "700" },
-  sheet: { position: "absolute", left: 0, right: 0, bottom: 0, maxHeight: "70%", borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: 16, paddingBottom: 30, gap: 10 },
+  sheet: { position: "absolute", left: 0, right: 0, bottom: 0, maxHeight: "70%", borderTopStartRadius: 24, borderTopEndRadius: 24, padding: 16, paddingBottom: 30, gap: 10 },
 });

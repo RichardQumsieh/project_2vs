@@ -177,7 +177,7 @@ export function SwipeableMessage({
           <Pressable
             accessibilityRole={selecting ? "checkbox" : "button"}
             accessibilityState={selecting ? { checked: selected } : undefined}
-            accessibilityHint="Swipe to reply or delete. Long press for more actions."
+            accessibilityHint={t("swipeableMessage.swipeToReplyOr")}
             delayLongPress={320}
             onLongPress={() => {
               void Haptics.selectionAsync().catch(() => undefined);

@@ -4,6 +4,8 @@ import type { StudioScene } from "../../frontend/lib/sophia/studio-scene";
 import { request, requestBytes } from "./api";
 
 export type SophiaAppState = {
+  /** App language the person picked; Sophia replies in it. */
+  language?: "en" | "ar" | null;
   themeName?: string | null;
   scheme?: "light" | "dark" | null;
   sceneLabel?: string | null;

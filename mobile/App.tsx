@@ -1,8 +1,6 @@
 import { Ionicons } from "@expo/vector-icons";
-import { reloadAppAsync } from "expo";
 import * as Notifications from "expo-notifications";
 import * as Haptics from "expo-haptics";
-import * as Localization from "expo-localization";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import {
@@ -11,7 +9,6 @@ import {
   BackHandler,
   FlatList,
   Linking,
-  I18nManager,
   Modal,
   Platform,
   Pressable,
@@ -52,7 +49,8 @@ import { currentLockDelayMs, subscribeAppLockSetting, type LockDelayMs } from ".
 import { loadAppLock, loadLockDelayMs, saveAppLockEnabled, saveLockDelayMs } from "./src/app-lock-store";
 import { setSessionRejectedHandler } from "./src/session-guard";
 import { CallProvider, useCallControls } from "./src/call-session";
-import { t } from "./src/i18n";
+import { appLocale, dirIcon, restartForLanguage, saveAppLanguage, syncLayoutDirection, t, type CopyKey } from "./src/i18n";
+import { APP_LANGUAGES, languageLabel, type AppLanguage } from "./src/i18n-core";
 import { wipeDecryptedCache } from "./src/media-cache";
 import { NativeThread } from "./src/native-thread";
 import { NotificationSettings } from "./src/notification-settings";
@@ -105,29 +103,42 @@ import { questProgress, type QuestId } from "./src/quests";
 import type { NavTarget } from "../frontend/lib/living/ui-spec";
 import { ActionButton, Avatar, C, Card, EmptyState, Eyebrow, FadeIn, Heading, Input, LoadingLine, Notice, RoundAction } from "./src/ui";
 
+/** Header titles for settings sub-pages, translated at render. */
+const SUBPAGE_TITLE_KEYS: Partial<Record<Page, CopyKey>> = {
+  themes: "pages.themes",
+  notifications: "pages.notifications",
+  "sophia-memory": "pages.memory",
+  "connected-apps": "pages.connectedApps",
+  living: "pages.living",
+  studio: "pages.studio",
+  agent: "pages.agent",
+  negotiations: "pages.negotiations",
+  knowledge: "pages.knowledge",
+  quests: "pages.quests",
+  usage: "pages.usage",
+};
+
 const TABS: { id: Tab; title: string; icon: keyof typeof Ionicons.glyphMap; selected: keyof typeof Ionicons.glyphMap }[] = [
-  { id: "inbox", title: "Inbox", icon: "chatbubbles-outline", selected: "chatbubbles" },
-  { id: "you", title: "You", icon: "person-outline", selected: "person" },
+  { id: "inbox", title: t("app.inbox"), icon: "chatbubbles-outline", selected: "chatbubbles" },
+  { id: "you", title: t("app.you"), icon: "person-outline", selected: "person" },
 ];
 function message(error: unknown) {
-  return error instanceof Error ? error.message : "Something went wrong. Please try again.";
+  return error instanceof Error ? error.message : t("app.somethingWrong");
 }
 function prettyTime(value: string) {
   const date = new Date(value);
   return Number.isNaN(date.getTime()) ? value : new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" }).format(date);
 }
 function conversationName(item: Conversation) {
-  return item.type === "GROUP" ? item.title || "Group conversation" : item.peer?.displayName || `@${item.peer?.username || "person"}`;
+  return item.type === "GROUP" ? item.title || t("app.groupConversation") : item.peer?.displayName || `@${item.peer?.username || "person"}`;
 }
 
 export default function App() {
   useEffect(() => { prepareSounds(); }, []);
   useEffect(() => {
-    const rtl = Localization.getLocales()[0]?.languageCode === "ar";
-    I18nManager.allowRTL(true);
-    if (I18nManager.isRTL === rtl) return;
-    I18nManager.forceRTL(rtl);
-    void reloadAppAsync();
+    // Arabic lays the whole app out right to left. The native direction only changes on a reload,
+    // so a mismatch (first Arabic start, or a language picked "for next time") reloads once.
+    if (syncLayoutDirection()) void restartForLanguage().catch(() => undefined);
   }, []);
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
@@ -389,7 +400,8 @@ const token = currentPushToken();
   if (bootError) return <OfflineStart onRetry={() => { setBooting(true); setBootAttempt((value) => value + 1); }} />;
   if (!cookie || !profile) return <AuthStory onSignedIn={signIn} />;
   const themedChrome = page === "inbox";
-  const title = SUBPAGE_TITLES[page] ?? null;
+  const titleKey = SUBPAGE_TITLE_KEYS[page];
+  const title = titleKey ? t(titleKey) : SUBPAGE_TITLES[page] ?? null;
   const floating = chrome === "floating";
   const dark = colors.scheme === "dark";
   const headerBg = themedChrome ? colors.bg : floating ? "transparent" : colors.bg;
@@ -430,7 +442,7 @@ const token = currentPushToken();
       {floating ? <FloatingBackdrop calm={calmMotion} /> : null}
       <View style={[styles.appHeader, { paddingTop: insets.top, backgroundColor: headerBg }, themedChrome && { borderBottomColor: colors.line }]}>
         <View style={styles.headerRow}>
-          {isSubpage ? <RoundAction icon="chevron-back" accessibilityLabel="Go back" onPress={goBack} /> : <Brand />}
+          {isSubpage ? <RoundAction icon={dirIcon("chevron-back")} accessibilityLabel={t("app.goBack")} onPress={goBack} /> : <Brand />}
           <Animated.View key={title ?? "brand"} entering={RFadeIn.duration(200)} style={{ flex: 1 }}>
             {isSubpage ? <Text numberOfLines={1} style={[styles.subpageTitle, { color: colors.ink }]}>{title}</Text> : <Text style={[styles.headerWordmark, { color: colors.ink }]}>sophia</Text>}
           </Animated.View>
@@ -438,7 +450,7 @@ const token = currentPushToken();
         </View>
         <PressableScale
           accessibilityRole="button"
-          accessibilityLabel="Turn back to Sophia"
+          accessibilityLabel={t("app.turnBackToSophia")}
           pressedScale={0.9}
           haptic
           onPress={() => setDeck("home")}
@@ -534,10 +546,10 @@ function ChatHeader({ conversation, onBack }: { conversation: Conversation; onBa
     else if (item === "delete") confirmDeleteChat(conversation, onBack);
   };
   return <View style={[styles.chatHeader, { borderBottomColor: colors.line }]}>
-    <PressableScale accessibilityRole="button" accessibilityLabel="Go back" haptic pressedScale={0.88} hitSlop={4} onPress={onBack} style={styles.chatBack}>
-      <Ionicons name="chevron-back" size={22} color={colors.ink} />
+    <PressableScale accessibilityRole="button" accessibilityLabel={t("app.goBack")} haptic pressedScale={0.88} hitSlop={4} onPress={onBack} style={styles.chatBack}>
+      <Ionicons name={dirIcon("chevron-back")} size={22} color={colors.ink} />
     </PressableScale>
-    <Pressable accessibilityRole="button" accessibilityLabel={name + ", chat info"} onPress={() => openInfo("board")} style={styles.chatIdentity}>
+    <Pressable accessibilityRole="button" accessibilityLabel={t("app.chatInfoA11y", { name })} onPress={() => openInfo("board")} style={styles.chatIdentity}>
       {group ? <Avatar title={name} group size={34} /> : <PersonBadge person={conversation.peer} title={name} size={34} />}
       <View style={styles.chatIdentityText}>
         <Text numberOfLines={1} ellipsizeMode="tail" style={[styles.chatHeaderTitle, { color: colors.ink }]}>{name}</Text>
@@ -550,7 +562,7 @@ function ChatHeader({ conversation, onBack }: { conversation: Conversation; onBa
       </View>
     </Pressable>
     <View style={styles.headerActions}>
-      {inline.includes("info") && <Pressable accessibilityRole="button" accessibilityLabel="Chat info" onPress={() => openInfo("board")} style={styles.headerIcon}>
+      {inline.includes("info") && <Pressable accessibilityRole="button" accessibilityLabel={t("app.chatInfo")} onPress={() => openInfo("board")} style={styles.headerIcon}>
         <Ionicons name="information-circle-outline" size={21} color={colors.purple} />
       </Pressable>}
       {inline.includes("audio") && <Pressable accessibilityRole="button" accessibilityLabel={t("voiceCall")} onPress={() => void calls.startCall(conversation, "audio")} style={styles.headerIcon}>
@@ -559,7 +571,7 @@ function ChatHeader({ conversation, onBack }: { conversation: Conversation; onBa
       {inline.includes("video") && <Pressable accessibilityRole="button" accessibilityLabel={t("videoCall")} onPress={() => void calls.startCall(conversation, "video")} style={styles.headerIcon}>
         <Ionicons name="videocam-outline" size={20} color={colors.purple} />
       </Pressable>}
-      <Pressable accessibilityRole="button" accessibilityLabel="More chat options" onPress={() => setMenu(true)} style={styles.headerIcon}>
+      <Pressable accessibilityRole="button" accessibilityLabel={t("app.moreChatOptions")} onPress={() => setMenu(true)} style={styles.headerIcon}>
         <Ionicons name="ellipsis-horizontal" size={20} color={colors.purple} />
       </Pressable>
     </View>
@@ -568,11 +580,11 @@ function ChatHeader({ conversation, onBack }: { conversation: Conversation; onBa
 }
 
 const MENU_COPY: Record<MenuItem, { label: string; icon: keyof typeof Ionicons.glyphMap }> = {
-  video: { label: "Video call", icon: "videocam-outline" },
-  info: { label: "Chat info", icon: "information-circle-outline" },
-  media: { label: "Shared media", icon: "images-outline" },
-  members: { label: "Members", icon: "people-outline" },
-  delete: { label: "Delete chat", icon: "trash-outline" },
+  video: { label: t("app.videoCall"), icon: "videocam-outline" },
+  info: { label: t("app.chatInfo"), icon: "information-circle-outline" },
+  media: { label: t("app.sharedMedia"), icon: "images-outline" },
+  members: { label: t("app.members"), icon: "people-outline" },
+  delete: { label: t("app.deleteChat"), icon: "trash-outline" },
 };
 
 /** The "⋯" menu: a small card under the header's right edge; tapping outside closes it. */
@@ -580,12 +592,12 @@ function ChatHeaderMenu({ visible, items, group, onClose, onPick }: { visible: b
   const colors = useColors();
   const insets = useSafeAreaInsets();
   return <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose} statusBarTranslucent>
-    <Pressable accessibilityLabel="Close menu" style={StyleSheet.absoluteFill} onPress={onClose} />
+    <Pressable accessibilityLabel={t("app.closeMenu")} style={StyleSheet.absoluteFill} onPress={onClose} />
     <View style={[styles.chatMenu, { top: insets.top + 54, backgroundColor: colors.paper, borderColor: colors.line }]}>
       {items.map((item) => {
         const copy = MENU_COPY[item];
         const danger = item === "delete";
-        const label = danger && group ? "Delete or leave group" : copy.label;
+        const label = danger && group ? t("app.deleteOrLeaveGroup") : copy.label;
         return <Pressable key={item} accessibilityRole="menuitem" accessibilityLabel={label} onPress={() => onPick(item)} style={({ pressed }) => [styles.chatMenuItem, danger && { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.line }, pressed && { opacity: 0.6 }]}>
           <Ionicons name={copy.icon} size={19} color={danger ? "#FB7185" : colors.purple} />
           <Text numberOfLines={1} style={[styles.chatMenuText, { color: danger ? "#FB7185" : colors.ink }]}>{label}</Text>
@@ -600,9 +612,9 @@ function OfflineStart({ onRetry }: { onRetry: () => void }) {
   return <SafeAreaView style={[styles.safe, { backgroundColor: colors.bg }]}>
     <StatusBar barStyle={colors.statusBar} />
     <View style={{ flex: 1, justifyContent: "center", paddingHorizontal: 24, gap: 14 }}>
-      <Text style={[styles.loginTitle, { color: colors.ink }]}>Can’t reach Sophia right now</Text>
-      <Text style={[styles.loginCopy, { color: colors.muted }]}>You’re still signed in. Check your connection and try again.</Text>
-      <ActionButton title="Try again" icon="refresh" onPress={onRetry} />
+      <Text style={[styles.loginTitle, { color: colors.ink }]}>{t("app.canTReachSophia")}</Text>
+      <Text style={[styles.loginCopy, { color: colors.muted }]}>{t("app.youReStillSigned")}</Text>
+      <ActionButton title={t("app.tryAgain")} icon="refresh" onPress={onRetry} />
     </View>
   </SafeAreaView>;
 }
@@ -662,10 +674,10 @@ function Inbox({ cookie, profile, onOpen, onQuest, onQuests }: { cookie: string;
     <ScrollPage refreshing={refreshing} onRefresh={() => { setRefreshing(true); setBriefRefresh((value) => value + 1); void load(); }} contentStyle={styles.inboxPage}>
       <DailyBriefCard cookie={cookie} refreshKey={briefRefresh} />
       <QuestCard onGo={onQuest} onOpenAll={onQuests} />
-      <FadeIn><Heading title="Your people." subtitle="A quieter place for the conversations that matter." right={<View style={{ flexDirection: "row", gap: 8 }}><RoundAction icon="qr-code-outline" accessibilityLabel="My QR code" onPress={() => setQrView("mine")} /><RoundAction icon="create-outline" accessibilityLabel="Start a conversation" active onPress={() => setShowPeople(true)} /></View>} />
-        <View style={styles.encryptionCallout}><Ionicons name="lock-closed" size={16} color={C.green} /><Text style={styles.encryptionCopy}>Private conversations are end-to-end encrypted. Only you and the people in them can read messages.</Text></View>
-        {loading ? <InboxSkeleton /> : error ? <Notice text={error} /> : rows.length ? <View style={[styles.conversationList, { backgroundColor: colors.paper, borderColor: colors.line }]}>{rows.map((row) => <ConversationRow key={row.id} onDelete={() => confirmDeleteChat(row, () => { setRows((current) => current.filter((item) => item.id !== row.id)); })} conversation={row} preview={previews[row.id]} onPress={(origin) => onOpen(row, origin)} />)}</View> : <Card><EmptyState icon="chatbubbles-outline" title="Your inbox starts here" detail="Find someone you trust and start a private conversation." action={<Pressable accessibilityRole="button" style={styles.emptyAction} onPress={() => setShowPeople(true)}><Text style={styles.emptyActionText}>Find someone</Text></Pressable>} /></Card>}
-        <Text style={styles.inboxFootnote}>Messages are encrypted on your device before they leave it.</Text>
+      <FadeIn><Heading title={t("app.yourPeople")} subtitle={t("app.aQuieterPlaceFor")} right={<View style={{ flexDirection: "row", gap: 8 }}><RoundAction icon="qr-code-outline" accessibilityLabel={t("app.myQrCode")} onPress={() => setQrView("mine")} /><RoundAction icon="create-outline" accessibilityLabel={t("app.startAConversation")} active onPress={() => setShowPeople(true)} /></View>} />
+        <View style={styles.encryptionCallout}><Ionicons name="lock-closed" size={16} color={C.green} /><Text style={styles.encryptionCopy}>{t("app.privateConversationsAreEnd")}</Text></View>
+        {loading ? <InboxSkeleton /> : error ? <Notice text={error} /> : rows.length ? <View style={[styles.conversationList, { backgroundColor: colors.paper, borderColor: colors.line }]}>{rows.map((row) => <ConversationRow key={row.id} onDelete={() => confirmDeleteChat(row, () => { setRows((current) => current.filter((item) => item.id !== row.id)); })} conversation={row} preview={previews[row.id]} onPress={(origin) => onOpen(row, origin)} />)}</View> : <Card><EmptyState icon="chatbubbles-outline" title={t("app.yourInboxStartsHere")} detail={t("app.findSomeoneYouTrust")} action={<Pressable accessibilityRole="button" style={styles.emptyAction} onPress={() => setShowPeople(true)}><Text style={styles.emptyActionText}>{t("app.findSomeone")}</Text></Pressable>} /></Card>}
+        <Text style={styles.inboxFootnote}>{t("app.messagesAreEncryptedOn")}</Text>
       </FadeIn>
     </ScrollPage>
     <PeopleSheet visible={showPeople} cookie={cookie} onClose={() => setShowPeople(false)} onOpen={(row) => { setShowPeople(false); onOpen(row); void load(); }} onQr={(view) => { setShowPeople(false); setTimeout(() => setQrView(view), 350); }} />
@@ -691,14 +703,14 @@ function InboxSkeleton() {
 function confirmDeleteChat(conversation: Conversation, done: () => void) {
   const group = conversation.type === "GROUP";
   Alert.alert(
-    group ? "Delete or leave this group?" : "Delete this chat?",
+    group ? t("app.deleteOrLeaveThis") : t("app.deleteThisChat"),
     group
       ? `If you are the admin, “${conversationName(conversation)}” is deleted for everyone. Otherwise you leave the group. This can't be undone.`
       : `The conversation with ${conversationName(conversation)} and its encrypted messages are deleted for both of you. This can't be undone.`,
     [
-      { text: "Cancel", style: "cancel" },
-      { text: group ? "Delete / leave" : "Delete chat", style: "destructive", onPress: () => {
-        api.deleteConversation(conversation.id).then(done, (error: unknown) => Alert.alert("Couldn't delete the chat", message(error)));
+      { text: t("app.cancel"), style: "cancel" },
+      { text: group ? t("app.deleteLeave") : t("app.deleteChat"), style: "destructive", onPress: () => {
+        api.deleteConversation(conversation.id).then(done, (error: unknown) => Alert.alert(t("app.couldnTDeleteThe"), message(error)));
       } },
     ],
   );
@@ -727,7 +739,7 @@ function ConversationRow({ conversation, preview, onPress, onDelete }: { convers
   const name = conversationName(conversation);
   const group = conversation.type === "GROUP";
   const subtitle = preview || (group ? "Family & team space" : conversation.peer?.username ? `@${conversation.peer.username}` : "Private conversation");
-  return <View ref={rowRef} collapsable={false}><PressableScale accessibilityRole="button" accessibilityLabel={name} accessibilityHint="Long press to delete this chat" haptic sound="open" pressedScale={0.97} onPress={open} onLongPress={onDelete} style={({ pressed }) => [styles.conversationRow, pressed && styles.rowPressed]}>
+  return <View ref={rowRef} collapsable={false}><PressableScale accessibilityRole="button" accessibilityLabel={name} accessibilityHint={t("app.longPressToDelete")} haptic sound="open" pressedScale={0.97} onPress={open} onLongPress={onDelete} style={({ pressed }) => [styles.conversationRow, pressed && styles.rowPressed]}>
     {group ? <Avatar title={name} group size={52} /> : <PersonBadge person={conversation.peer} title={name} size={52} />}
     <View style={styles.conversationCopy}><View style={styles.conversationTitleRow}><View style={styles.conversationNameRow}><Text numberOfLines={1} style={[styles.conversationTitle, styles.conversationTitleShrink, { color: colors.ink }]}>{name}</Text>{!group ? <StatusLine status={conversation.peer?.status} max={28} size={12} color={colors.faint} style={styles.conversationStatus} /> : null}</View><Text style={[styles.conversationTime, { color: colors.faint }]}>{conversation.lastMessageAt ? prettyTime(conversation.lastMessageAt) : ""}</Text></View>
       <View style={styles.conversationSubRow}><Text style={[styles.conversationSubtitle, { color: colors.muted }]} numberOfLines={1}>{subtitle}</Text>{!!conversation.unreadCount && <View style={styles.unreadBadge}><Text style={styles.unreadText}>{conversation.unreadCount > 99 ? "99+" : conversation.unreadCount}</Text></View>}</View>
@@ -778,22 +790,22 @@ function PeopleSheet({ visible, cookie, onClose, onOpen, onQr }: { visible: bool
     finally { setStarting(""); }
   }
   return <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
-    <KeyboardAvoidingView behavior="padding" style={styles.sheetScrim}><Pressable style={StyleSheet.absoluteFill} onPress={onClose} accessibilityLabel="Close" /><View style={styles.sheet}>
-      <View style={styles.sheetHandle} /><View style={styles.sheetHeader}><View><Eyebrow>MAKE A CONNECTION</Eyebrow><Text style={styles.sheetTitle}>Find your people</Text></View><RoundAction icon="close" accessibilityLabel="Close search" onPress={onClose} /></View>
-      <View style={styles.groupModeRow}>{(["direct", "group"] as const).map((choice) => <Pressable key={choice} onPress={() => { setMode(choice); setError(""); }} style={[styles.groupModeButton, mode === choice && styles.groupModeButtonActive]}><Ionicons name={choice === "direct" ? "person-outline" : "people-outline"} size={15} color={mode === choice ? C.purple : C.muted} /><Text style={[styles.groupModeText, mode === choice && styles.groupModeTextActive]}>{choice === "direct" ? "One to one" : "Group chat"}</Text></Pressable>)}</View>
-      {mode === "group" && <View style={{ flexDirection: "row", gap: 8, marginBottom: 10 }}>{[{ name: "Family 🏡", label: "Family", icon: "home-outline" }, { name: "Work 💼", label: "Work", icon: "briefcase-outline" }].map((idea) => <PressableScale key={idea.label} accessibilityRole="button" accessibilityLabel={`Create a ${idea.label} group`} pressedScale={0.94} onPress={() => setGroupTitle(idea.name)} style={[styles.groupModeButton, groupTitle === idea.name && styles.groupModeButtonActive, { flex: 1, flexDirection: "row", gap: 6, justifyContent: "center" }]}><Ionicons name={idea.icon as keyof typeof Ionicons.glyphMap} size={16} color={C.purple} /><Text style={{ color: C.purple, fontWeight: "700" }}>{idea.label}</Text></PressableScale>)}</View>}
-      {mode === "group" && <Input value={groupTitle} onChangeText={setGroupTitle} placeholder="Group name (optional)" maxLength={80} />}
-      <View style={{ flexDirection: "row", gap: 8, marginBottom: 10 }}><Pressable accessibilityRole="button" accessibilityLabel="Scan a QR code" onPress={() => onQr("scan")} style={styles.qrEntry}><Ionicons name="scan-outline" size={17} color={C.purple} /><Text style={styles.qrEntryText}>Scan QR code</Text></Pressable><Pressable accessibilityRole="button" accessibilityLabel="My QR code" onPress={() => onQr("mine")} style={styles.qrEntry}><Ionicons name="qr-code-outline" size={17} color={C.purple} /><Text style={styles.qrEntryText}>My QR code</Text></Pressable></View>
-      <Input autoFocus value={query} onChangeText={setQuery} placeholder="Search by name or username" autoCapitalize="none" returnKeyType="search" />
+    <KeyboardAvoidingView behavior="padding" style={styles.sheetScrim}><Pressable style={StyleSheet.absoluteFill} onPress={onClose} accessibilityLabel={t("app.close")} /><View style={styles.sheet}>
+      <View style={styles.sheetHandle} /><View style={styles.sheetHeader}><View><Eyebrow>{t("app.makeAConnection")}</Eyebrow><Text style={styles.sheetTitle}>{t("app.findYourPeople")}</Text></View><RoundAction icon="close" accessibilityLabel={t("app.closeSearch")} onPress={onClose} /></View>
+      <View style={styles.groupModeRow}>{(["direct", "group"] as const).map((choice) => <Pressable key={choice} onPress={() => { setMode(choice); setError(""); }} style={[styles.groupModeButton, mode === choice && styles.groupModeButtonActive]}><Ionicons name={choice === "direct" ? "person-outline" : "people-outline"} size={15} color={mode === choice ? C.purple : C.muted} /><Text style={[styles.groupModeText, mode === choice && styles.groupModeTextActive]}>{choice === "direct" ? t("app.oneToOne") : t("app.groupChat")}</Text></Pressable>)}</View>
+      {mode === "group" && <View style={{ flexDirection: "row", gap: 8, marginBottom: 10 }}>{[{ name: "Family 🏡", label: t("app.family"), icon: "home-outline" }, { name: "Work 💼", label: t("app.work"), icon: "briefcase-outline" }].map((idea) => <PressableScale key={idea.label} accessibilityRole="button" accessibilityLabel={`Create a ${idea.label} group`} pressedScale={0.94} onPress={() => setGroupTitle(idea.name)} style={[styles.groupModeButton, groupTitle === idea.name && styles.groupModeButtonActive, { flex: 1, flexDirection: "row", gap: 6, justifyContent: "center" }]}><Ionicons name={idea.icon as keyof typeof Ionicons.glyphMap} size={16} color={C.purple} /><Text style={{ color: C.purple, fontWeight: "700" }}>{idea.label}</Text></PressableScale>)}</View>}
+      {mode === "group" && <Input value={groupTitle} onChangeText={setGroupTitle} placeholder={t("app.groupNameOptional")} maxLength={80} />}
+      <View style={{ flexDirection: "row", gap: 8, marginBottom: 10 }}><Pressable accessibilityRole="button" accessibilityLabel={t("app.scanAQrCode")} onPress={() => onQr("scan")} style={styles.qrEntry}><Ionicons name="scan-outline" size={17} color={C.purple} /><Text style={styles.qrEntryText}>{t("app.scanQrCode")}</Text></Pressable><Pressable accessibilityRole="button" accessibilityLabel={t("app.myQrCode")} onPress={() => onQr("mine")} style={styles.qrEntry}><Ionicons name="qr-code-outline" size={17} color={C.purple} /><Text style={styles.qrEntryText}>{t("app.myQrCode")}</Text></Pressable></View>
+      <Input autoFocus value={query} onChangeText={setQuery} placeholder={t("app.searchByNameOr")} autoCapitalize="none" returnKeyType="search" />
       <View style={{ minHeight: 210, marginTop: 16 }}>
-        {busy ? <LoadingLine label="Finding people" /> : error ? <Notice text={error} /> : query.trim().length < 2 ? <Text style={styles.searchHint}>{mode === "group" ? "Choose at least two people. Groups can have up to eight members including you." : "Enter at least two characters to search."}</Text> : people.length ? people.map((person) => {
+        {busy ? <LoadingLine label={t("app.findingPeople")} /> : error ? <Notice text={error} /> : query.trim().length < 2 ? <Text style={styles.searchHint}>{mode === "group" ? t("app.chooseAtLeastTwo") : t("app.enterAtLeastTwo")}</Text> : people.length ? people.map((person) => {
           const selected = selectedPeople.some((item) => item.id === person.id);
           return <Pressable key={person.id} onPress={() => mode === "group" ? toggleGroupMember(person) : void start(person)} style={styles.personRow}>
           <PersonBadge person={person} size={45} /><View style={{ flex: 1 }}><Text style={styles.personName}>{person.displayName || person.username}</Text><Text style={styles.personUsername} numberOfLines={1}>@{person.username}{statusLabel(person.status) ? "  ·  " + statusLabel(person.status, { max: 40 }) : ""}</Text></View>{mode === "group" ? <View style={[styles.memberCheck, selected && styles.memberCheckOn]}>{selected && <Ionicons name="checkmark" size={15} color="white" />}</View> : starting === person.id ? <ActivityIndicator color={C.purple} /> : <Ionicons name="arrow-forward-circle-outline" size={23} color={C.purple} />}
         </Pressable>;
-        }) : <Text style={styles.searchHint}>No one found yet. Check the spelling and try again.</Text>}
+        }) : <Text style={styles.searchHint}>{t("app.noOneFoundYet")}</Text>}
       </View>
-      {mode === "group" && <View style={styles.groupCreateFooter}><Text style={styles.selectedCount}>{selectedPeople.length}/7 people selected</Text><ActionButton title="Create encrypted group" icon="arrow-forward" onPress={() => void createGroup()} busy={starting === "group"} disabled={selectedPeople.length < 2} /></View>}
+      {mode === "group" && <View style={styles.groupCreateFooter}><Text style={styles.selectedCount}>{t("app.peopleSelected", { count: selectedPeople.length })}</Text><ActionButton title={t("app.createEncryptedGroup")} icon={dirIcon("arrow-forward")} onPress={() => void createGroup()} busy={starting === "group"} disabled={selectedPeople.length < 2} /></View>}
     </View></KeyboardAvoidingView>
   </Modal>;
 }
@@ -811,14 +823,40 @@ function ChromeThemeRow({ cookie }: { cookie: string }) {
     themes.setPreview(null);
     void api.clearAppliedTheme({ scope: "app" }, cookie).then(() => themes.refresh()).catch(() => undefined);
   }
-  return <Pressable accessibilityRole="button" accessibilityLabel="App theme" style={styles.settingRow} onPress={() => Alert.alert("App theme", "AI floating colours is Sophia’s default. You can switch away and come back in one tap.", [
-    { text: "AI floating colours", onPress: () => choose("floating") },
-    { text: "System", onPress: () => choose("system") },
-    { text: "Light", onPress: () => choose("light") },
-    { text: "Dark", onPress: () => choose("dark") },
-    { text: "Restore Sophia default", onPress: restore },
-    { text: "Cancel", style: "cancel" },
-  ])}><View style={[styles.settingIcon, { backgroundColor: C.lilac }]}><Ionicons name="color-wand-outline" size={18} color={C.purple} /></View><View style={{ flex: 1 }}><Text style={[styles.settingTitle, colors.bg === "#070914" && { color: colors.ink }]}>App theme</Text><Text style={[styles.settingMeta, colors.bg === "#070914" && { color: colors.muted }]}>{label}</Text></View><Ionicons name="chevron-forward" size={17} color={C.faint} /></Pressable>;
+  return <Pressable accessibilityRole="button" accessibilityLabel={t("app.appTheme")} style={styles.settingRow} onPress={() => Alert.alert(t("app.appTheme"), t("app.aiFloatingColoursIs"), [
+    { text: t("app.aiFloatingColours"), onPress: () => choose("floating") },
+    { text: t("app.system"), onPress: () => choose("system") },
+    { text: t("app.light"), onPress: () => choose("light") },
+    { text: t("app.dark"), onPress: () => choose("dark") },
+    { text: t("app.restoreSophiaDefault"), onPress: restore },
+    { text: t("app.cancel"), style: "cancel" },
+  ])}><View style={[styles.settingIcon, { backgroundColor: C.lilac }]}><Ionicons name="color-wand-outline" size={18} color={C.purple} /></View><View style={{ flex: 1 }}><Text style={[styles.settingTitle, colors.bg === "#070914" && { color: colors.ink }]}>{t("app.appTheme")}</Text><Text style={[styles.settingMeta, colors.bg === "#070914" && { color: colors.muted }]}>{label}</Text></View><Ionicons name={dirIcon("chevron-forward")} size={17} color={C.faint} /></Pressable>;
+}
+
+/** Settings → Language. Saved per device; switching restarts Sophia so text and layout direction change together. */
+function LanguageRow() {
+  const colors = useColors();
+  const current = appLocale();
+  const dark = colors.bg === "#070914";
+  function confirm(next: AppLanguage) {
+    if (next === current) return;
+    const language = languageLabel(next);
+    Alert.alert(t("settings.languageRestartTitle", { language }), t("settings.languageRestartBody"), [
+      { text: t("settings.languageRestartNow"), onPress: () => {
+        saveAppLanguage(next);
+        void restartForLanguage().catch(() => Alert.alert(t("settings.language"), t("settings.languageSaved", { language })));
+      } },
+      { text: t("settings.languageRestartLater"), onPress: () => {
+        saveAppLanguage(next);
+        Alert.alert(t("settings.language"), t("settings.languageSaved", { language }));
+      } },
+      { text: t("cancel"), style: "cancel" },
+    ]);
+  }
+  return <Pressable accessibilityRole="button" accessibilityLabel={t("settings.language") + ", " + languageLabel(current)} accessibilityHint={t("settings.languageHelp")} style={styles.settingRow} onPress={() => Alert.alert(t("settings.language"), t("settings.languageHelp"), [
+    ...APP_LANGUAGES.map((item) => ({ text: (item.id === current ? "✓ " : "") + item.label, onPress: () => confirm(item.id) })),
+    { text: t("cancel"), style: "cancel" as const },
+  ])}><View style={[styles.settingIcon, { backgroundColor: C.lilac }]}><Ionicons name="language-outline" size={18} color={C.purple} /></View><View style={{ flex: 1 }}><Text style={[styles.settingTitle, dark && { color: colors.ink }]}>{t("settings.language")}</Text><Text style={[styles.settingMeta, dark && { color: colors.muted }]}>{languageLabel(current)}</Text></View><Ionicons name={dirIcon("chevron-forward")} size={17} color={C.faint} /></Pressable>;
 }
 
 function You({ profile, cookie, onSignOut, onThemes, onNotifications, onAvatar, onMemory, onConnectedApps, onLiving, onAgent, onQuests, onUsage }: { profile: SessionUser; cookie: string; onSignOut: () => void; onThemes: () => void; onNotifications: () => void; onAvatar: () => void; onMemory: () => void; onConnectedApps: () => void; onLiving: () => void; onAgent: () => void; onQuests: () => void; onUsage: () => void }) {
@@ -829,28 +867,29 @@ function You({ profile, cookie, onSignOut, onThemes, onNotifications, onAvatar, 
     try { await onSignOut(); } finally { setBusy(false); }
   }
   return <ScrollPage>
-    <FadeIn><Heading title="A space that’s yours." subtitle="Your account, privacy, and Sophia." />
+    <FadeIn><Heading title={t("app.aSpaceThatS")} subtitle={t("app.yourAccountPrivacyAnd")} />
       <ProfileCard profile={profile} />
-      <Eyebrow>YOUR SOPHIA</Eyebrow>
-      <PressableScale accessibilityRole="button" style={styles.settingRow} onPress={() => requestOpenStudio(null)}><View style={[styles.settingIcon,{backgroundColor:C.lilac}]}><Ionicons name="construct" size={18} color={C.purple} /></View><View style={{flex:1}}><Text style={[styles.settingTitle, colors.bg === "#070914" && { color: colors.ink }]}>Living Studio</Text><Text style={[styles.settingMeta, colors.bg === "#070914" && { color: colors.muted }]}>Build real apps with Sophia: camera, mic, games and more</Text></View><Ionicons name="chevron-forward" size={17} color={C.faint} /></PressableScale>
-      <PressableScale accessibilityRole="button" style={styles.settingRow} onPress={onLiving}><View style={[styles.settingIcon,{backgroundColor:C.lilac}]}><Ionicons name="sparkles" size={18} color={C.purple} /></View><View style={{flex:1}}><Text style={[styles.settingTitle, colors.bg === "#070914" && { color: colors.ink }]}>Living canvas</Text><Text style={[styles.settingMeta, colors.bg === "#070914" && { color: colors.muted }]}>Sophia builds screens, themes and mini-apps on the fly</Text></View><Ionicons name="chevron-forward" size={17} color={C.faint} /></PressableScale>
-      <PressableScale accessibilityRole="button" style={styles.settingRow} onPress={onAgent}><View style={[styles.settingIcon,{backgroundColor:C.lilac}]}><Ionicons name="git-compare" size={18} color={C.purple} /></View><View style={{flex:1}}><Text style={[styles.settingTitle, colors.bg === "#070914" && { color: colors.ink }]}>Negotiating agent</Text><Text style={[styles.settingMeta, colors.bg === "#070914" && { color: colors.muted }]}>Rules for times and money; you approve anything binding</Text></View><Ionicons name="chevron-forward" size={17} color={C.faint} /></PressableScale>
-      <Pressable accessibilityRole="button" style={styles.settingRow} onPress={onAvatar}><View style={[styles.settingIcon,{backgroundColor:C.lilac}]}><Ionicons name="body-outline" size={18} color={C.purple} /></View><View style={{flex:1}}><Text style={[styles.settingTitle, colors.bg === "#070914" && { color: colors.ink }]}>Talk with Sophia</Text><Text style={[styles.settingMeta, colors.bg === "#070914" && { color: colors.muted }]}>Full-length avatar, face to face</Text></View><Ionicons name="chevron-forward" size={17} color={C.faint} /></Pressable>
-      <Pressable accessibilityRole="button" style={styles.settingRow} onPress={onMemory}><View style={[styles.settingIcon,{backgroundColor:C.lilac}]}><Ionicons name="book-outline" size={18} color={C.purple} /></View><View style={{flex:1}}><Text style={[styles.settingTitle, colors.bg === "#070914" && { color: colors.ink }]}>What Sophia knows about me</Text><Text style={[styles.settingMeta, colors.bg === "#070914" && { color: colors.muted }]}>View or delete notes from your talks with her</Text></View><Ionicons name="chevron-forward" size={17} color={C.faint} /></Pressable>
-      <Pressable accessibilityRole="button" style={styles.settingRow} onPress={onConnectedApps}><View style={[styles.settingIcon,{backgroundColor:C.lilac}]}><Ionicons name="apps-outline" size={18} color={C.purple} /></View><View style={{flex:1}}><Text style={[styles.settingTitle, colors.bg === "#070914" && { color: colors.ink }]}>Connected apps</Text><Text style={[styles.settingMeta, colors.bg === "#070914" && { color: colors.muted }]}>Gmail, Outlook and calendars Sophia can use</Text></View><Ionicons name="chevron-forward" size={17} color={C.faint} /></Pressable>
-      <Pressable style={styles.settingRow} onPress={() => Alert.alert("Your privacy", "Sophia stores encrypted message content. Your message text stays on your devices; the server routes encrypted envelopes.")}><View style={[styles.settingIcon,{backgroundColor:C.greenWash}]}><Ionicons name="lock-closed-outline" size={18} color={C.green} /></View><View style={{flex:1}}><Text style={[styles.settingTitle, colors.bg === "#070914" && { color: colors.ink }]}>Privacy & security</Text><Text style={[styles.settingMeta, colors.bg === "#070914" && { color: colors.muted }]}>End-to-end encrypted conversations</Text></View><Ionicons name="chevron-forward" size={17} color={C.faint} /></Pressable>
+      <Eyebrow>{t("app.yourSophia")}</Eyebrow>
+      <PressableScale accessibilityRole="button" style={styles.settingRow} onPress={() => requestOpenStudio(null)}><View style={[styles.settingIcon,{backgroundColor:C.lilac}]}><Ionicons name="construct" size={18} color={C.purple} /></View><View style={{flex:1}}><Text style={[styles.settingTitle, colors.bg === "#070914" && { color: colors.ink }]}>{t("app.livingStudio")}</Text><Text style={[styles.settingMeta, colors.bg === "#070914" && { color: colors.muted }]}>{t("app.buildRealAppsWith")}</Text></View><Ionicons name={dirIcon("chevron-forward")} size={17} color={C.faint} /></PressableScale>
+      <PressableScale accessibilityRole="button" style={styles.settingRow} onPress={onLiving}><View style={[styles.settingIcon,{backgroundColor:C.lilac}]}><Ionicons name="sparkles" size={18} color={C.purple} /></View><View style={{flex:1}}><Text style={[styles.settingTitle, colors.bg === "#070914" && { color: colors.ink }]}>{t("app.livingCanvas")}</Text><Text style={[styles.settingMeta, colors.bg === "#070914" && { color: colors.muted }]}>{t("app.sophiaBuildsScreensThemes")}</Text></View><Ionicons name={dirIcon("chevron-forward")} size={17} color={C.faint} /></PressableScale>
+      <PressableScale accessibilityRole="button" style={styles.settingRow} onPress={onAgent}><View style={[styles.settingIcon,{backgroundColor:C.lilac}]}><Ionicons name="git-compare" size={18} color={C.purple} /></View><View style={{flex:1}}><Text style={[styles.settingTitle, colors.bg === "#070914" && { color: colors.ink }]}>{t("app.negotiatingAgent")}</Text><Text style={[styles.settingMeta, colors.bg === "#070914" && { color: colors.muted }]}>{t("app.rulesForTimesAnd")}</Text></View><Ionicons name={dirIcon("chevron-forward")} size={17} color={C.faint} /></PressableScale>
+      <Pressable accessibilityRole="button" style={styles.settingRow} onPress={onAvatar}><View style={[styles.settingIcon,{backgroundColor:C.lilac}]}><Ionicons name="body-outline" size={18} color={C.purple} /></View><View style={{flex:1}}><Text style={[styles.settingTitle, colors.bg === "#070914" && { color: colors.ink }]}>{t("app.talkWithSophia")}</Text><Text style={[styles.settingMeta, colors.bg === "#070914" && { color: colors.muted }]}>{t("app.fullLengthAvatarFace")}</Text></View><Ionicons name={dirIcon("chevron-forward")} size={17} color={C.faint} /></Pressable>
+      <Pressable accessibilityRole="button" style={styles.settingRow} onPress={onMemory}><View style={[styles.settingIcon,{backgroundColor:C.lilac}]}><Ionicons name="book-outline" size={18} color={C.purple} /></View><View style={{flex:1}}><Text style={[styles.settingTitle, colors.bg === "#070914" && { color: colors.ink }]}>{t("app.whatSophiaKnowsAbout")}</Text><Text style={[styles.settingMeta, colors.bg === "#070914" && { color: colors.muted }]}>{t("app.viewOrDeleteNotes")}</Text></View><Ionicons name={dirIcon("chevron-forward")} size={17} color={C.faint} /></Pressable>
+      <Pressable accessibilityRole="button" style={styles.settingRow} onPress={onConnectedApps}><View style={[styles.settingIcon,{backgroundColor:C.lilac}]}><Ionicons name="apps-outline" size={18} color={C.purple} /></View><View style={{flex:1}}><Text style={[styles.settingTitle, colors.bg === "#070914" && { color: colors.ink }]}>{t("app.connectedApps")}</Text><Text style={[styles.settingMeta, colors.bg === "#070914" && { color: colors.muted }]}>{t("app.gmailOutlookAndCalendars")}</Text></View><Ionicons name={dirIcon("chevron-forward")} size={17} color={C.faint} /></Pressable>
+      <Pressable style={styles.settingRow} onPress={() => Alert.alert(t("app.yourPrivacy"), t("app.sophiaStoresEncryptedMessage"))}><View style={[styles.settingIcon,{backgroundColor:C.greenWash}]}><Ionicons name="lock-closed-outline" size={18} color={C.green} /></View><View style={{flex:1}}><Text style={[styles.settingTitle, colors.bg === "#070914" && { color: colors.ink }]}>{t("app.privacySecurity")}</Text><Text style={[styles.settingMeta, colors.bg === "#070914" && { color: colors.muted }]}>{t("app.endToEndEncrypted")}</Text></View><Ionicons name={dirIcon("chevron-forward")} size={17} color={C.faint} /></Pressable>
       <ChromeThemeRow cookie={cookie} />
-      <Pressable style={styles.settingRow} onPress={onThemes}><View style={[styles.settingIcon,{backgroundColor:C.lilac}]}><Ionicons name="color-palette-outline" size={18} color={C.purple} /></View><View style={{flex:1}}><Text style={[styles.settingTitle, colors.bg === "#070914" && { color: colors.ink }]}>Themes</Text><Text style={[styles.settingMeta, colors.bg === "#070914" && { color: colors.muted }]}>Generate a palette and wallpaper</Text></View><Ionicons name="chevron-forward" size={17} color={C.faint} /></Pressable>
-      <Pressable style={styles.settingRow} onPress={onNotifications}><View style={[styles.settingIcon,{backgroundColor:C.greenWash}]}><Ionicons name="notifications-outline" size={18} color={C.green} /></View><View style={{flex:1}}><Text style={[styles.settingTitle, colors.bg === "#070914" && { color: colors.ink }]}>Notifications</Text><Text style={[styles.settingMeta, colors.bg === "#070914" && { color: colors.muted }]}>Alerts without message text</Text></View><Ionicons name="chevron-forward" size={17} color={C.faint} /></Pressable>
-      <Pressable style={styles.settingRow} onPress={onUsage}><View style={[styles.settingIcon,{backgroundColor:C.lilac}]}><Ionicons name="stats-chart-outline" size={18} color={C.purple} /></View><View style={{flex:1}}><Text style={[styles.settingTitle, colors.bg === "#070914" && { color: colors.ink }]}>Usage</Text><Text style={[styles.settingMeta, colors.bg === "#070914" && { color: colors.muted }]}>How much you use Sophia, AI and storage</Text></View><Ionicons name="chevron-forward" size={17} color={C.faint} /></Pressable>
+      <LanguageRow />
+      <Pressable style={styles.settingRow} onPress={onThemes}><View style={[styles.settingIcon,{backgroundColor:C.lilac}]}><Ionicons name="color-palette-outline" size={18} color={C.purple} /></View><View style={{flex:1}}><Text style={[styles.settingTitle, colors.bg === "#070914" && { color: colors.ink }]}>{t("app.themes")}</Text><Text style={[styles.settingMeta, colors.bg === "#070914" && { color: colors.muted }]}>{t("app.generateAPaletteAnd")}</Text></View><Ionicons name={dirIcon("chevron-forward")} size={17} color={C.faint} /></Pressable>
+      <Pressable style={styles.settingRow} onPress={onNotifications}><View style={[styles.settingIcon,{backgroundColor:C.greenWash}]}><Ionicons name="notifications-outline" size={18} color={C.green} /></View><View style={{flex:1}}><Text style={[styles.settingTitle, colors.bg === "#070914" && { color: colors.ink }]}>{t("app.notifications")}</Text><Text style={[styles.settingMeta, colors.bg === "#070914" && { color: colors.muted }]}>{t("app.alertsWithoutMessageText")}</Text></View><Ionicons name={dirIcon("chevron-forward")} size={17} color={C.faint} /></Pressable>
+      <Pressable style={styles.settingRow} onPress={onUsage}><View style={[styles.settingIcon,{backgroundColor:C.lilac}]}><Ionicons name="stats-chart-outline" size={18} color={C.purple} /></View><View style={{flex:1}}><Text style={[styles.settingTitle, colors.bg === "#070914" && { color: colors.ink }]}>{t("app.usage")}</Text><Text style={[styles.settingMeta, colors.bg === "#070914" && { color: colors.muted }]}>{t("app.howMuchYouUse")}</Text></View><Ionicons name={dirIcon("chevron-forward")} size={17} color={C.faint} /></Pressable>
       <EmailSecurityRow cookie={cookie} />
       <QuestsRow onPress={onQuests} />
       <AppLockRow />
       <SoundsRow />
       <CheckForUpdatesRow />
-      <Card style={styles.deviceInfo}><Ionicons name="phone-portrait-outline" size={17} color={C.muted} /><Text style={styles.deviceInfoText}>This app is signed in with a protected session. Message keys are set up separately on this device when you open a conversation.</Text></Card>
-      <ActionButton title="Sign out" icon="log-out-outline" onPress={() => void signOut()} busy={busy} secondary />
-      <Text style={styles.versionText}>Sophia Mobile · {installedLabel(installedApp())} · Connected to Sophia securely</Text>
+      <Card style={styles.deviceInfo}><Ionicons name="phone-portrait-outline" size={17} color={C.muted} /><Text style={styles.deviceInfoText}>{t("app.thisAppIsSigned")}</Text></Card>
+      <ActionButton title={t("app.signOut")} icon="log-out-outline" onPress={() => void signOut()} busy={busy} secondary />
+      <Text style={styles.versionText}>{t("app.versionLine", { version: installedLabel(installedApp()) })}</Text>
     </FadeIn>
   </ScrollPage>;
 }
@@ -858,10 +897,10 @@ function You({ profile, cookie, onSignOut, onThemes, onNotifications, onAvatar, 
 function QuestsRow({ onPress }: { onPress: () => void }) {
   const colors = useColors();
   const progress = questProgress(useQuests());
-  return <Pressable accessibilityRole="button" accessibilityLabel={"Tutorial and quests, " + progress.done + " of " + progress.total + " done"} style={styles.settingRow} onPress={onPress}>
+  return <Pressable accessibilityRole="button" accessibilityLabel={t("app.questsA11y", { done: progress.done, total: progress.total })} style={styles.settingRow} onPress={onPress}>
     <ProgressRing ratio={progress.ratio} size={36} stroke={4} />
-    <View style={{flex:1}}><Text style={[styles.settingTitle, colors.bg === "#070914" && { color: colors.ink }]}>Tutorial & quests</Text><Text style={[styles.settingMeta, colors.bg === "#070914" && { color: colors.muted }]}>{progress.complete ? "All done. Replay any time" : progress.done + " of " + progress.total + " done. Skip or replay any time"}</Text></View>
-    <Ionicons name="chevron-forward" size={17} color={C.faint} />
+    <View style={{flex:1}}><Text style={[styles.settingTitle, colors.bg === "#070914" && { color: colors.ink }]}>{t("app.tutorialQuests")}</Text><Text style={[styles.settingMeta, colors.bg === "#070914" && { color: colors.muted }]}>{progress.complete ? t("app.allDoneReplayAny") : t("app.questsProgressSkip", { done: progress.done, total: progress.total })}</Text></View>
+    <Ionicons name={dirIcon("chevron-forward")} size={17} color={C.faint} />
   </Pressable>;
 }
 
@@ -870,10 +909,10 @@ function SoundsRow() {
   const dark = colors.bg === "#070914";
   const [on, setOn] = useState(soundsEnabled());
   useEffect(() => subscribeSounds(setOn), []);
-  return <Pressable accessibilityRole="switch" accessibilityState={{ checked: on }} accessibilityLabel="Sounds" style={styles.settingRow} onPress={() => setSoundsEnabled(!on)}>
+  return <Pressable accessibilityRole="switch" accessibilityState={{ checked: on }} accessibilityLabel={t("app.sounds")} style={styles.settingRow} onPress={() => setSoundsEnabled(!on)}>
     <View style={[styles.settingIcon, { backgroundColor: C.lilac }]}><Ionicons name={on ? "musical-notes-outline" : "volume-mute-outline"} size={18} color={C.purple} /></View>
-    <View style={{ flex: 1 }}><Text style={[styles.settingTitle, dark && { color: colors.ink }]}>Sounds</Text><Text style={[styles.settingMeta, dark && { color: colors.muted }]}>{on ? "Playful taps, page turns and send sounds" : "Off"}</Text></View>
-    <Switch accessibilityLabel="Sounds" value={on} onValueChange={(next) => { setSoundsEnabled(next); if (next) playUi("tap"); }} />
+    <View style={{ flex: 1 }}><Text style={[styles.settingTitle, dark && { color: colors.ink }]}>{t("app.sounds")}</Text><Text style={[styles.settingMeta, dark && { color: colors.muted }]}>{on ? t("app.playfulTapsPageTurns") : t("app.off")}</Text></View>
+    <Switch accessibilityLabel={t("app.sounds")} value={on} onValueChange={(next) => { setSoundsEnabled(next); if (next) playUi("tap"); }} />
   </Pressable>;
 }
 
@@ -942,7 +981,7 @@ const styles = StyleSheet.create({
   pageContent: { paddingHorizontal: 22, paddingTop: 25, paddingBottom: 34, gap: 14 },
   taskRow: { minHeight: 61, flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: 3, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: C.line }, checkButton: { width: 23, height: 23, borderRadius: 8, borderWidth: 1.5, borderColor: C.lilac2, alignItems: "center", justifyContent: "center" }, checkButtonDone: { backgroundColor: C.green, borderColor: C.green }, taskTitle: { color: C.ink, fontSize: 13, fontWeight: "600" }, taskTitleDone: { color: C.muted, textDecorationLine: "line-through" }, taskDue: { color: C.muted, fontSize: 10, marginTop: 4 }, emptyAction: { marginTop: 14, paddingVertical: 7 }, emptyActionText: { color: C.purple, fontSize: 13, fontWeight: "700" },
   inboxPage: { paddingTop: 26 }, encryptionCallout: { flexDirection: "row", gap: 9, padding: 13, borderRadius: 15, backgroundColor: C.greenWash, marginBottom: 17 }, encryptionCopy: { color: C.green, fontSize: 11, lineHeight: 16, flex: 1 }, conversationList: { backgroundColor: "white", borderWidth: 1, borderColor: C.line, borderRadius: 22, paddingHorizontal: 13 }, conversationRow: { flexDirection: "row", alignItems: "center", minHeight: 76, gap: 13, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: C.line, paddingVertical: 11 }, rowPressed: { opacity: 0.82 }, conversationCopy: { flex: 1, gap: 7 }, conversationTitleRow: { flexDirection: "row", alignItems: "center", gap: 8 }, conversationTitle: { color: C.ink, fontSize: 14, fontWeight: "700", flex: 1 }, conversationNameRow: { flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 6 }, conversationTitleShrink: { flex: 0, flexShrink: 1 }, conversationStatus: { flexShrink: 2, maxWidth: "55%" }, conversationTime: { color: C.faint, fontSize: 9 }, conversationSubRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" }, conversationSubtitle: { color: C.muted, fontSize: 11, flex: 1 }, unreadBadge: { minWidth: 21, height: 21, paddingHorizontal: 5, borderRadius: 11, backgroundColor: C.purple, alignItems: "center", justifyContent: "center" }, unreadText: { color: "white", fontSize: 10, fontWeight: "700" }, inboxFootnote: { color: C.faint, fontSize: 10, textAlign: "center", marginTop: 17 },
-  sheetScrim: { flex: 1, justifyContent: "flex-end", backgroundColor: "rgba(35,31,44,0.32)" }, sheet: { minHeight: "53%", maxHeight: "90%", paddingHorizontal: 23, paddingTop: 12, paddingBottom: Platform.OS === "ios" ? 30 : 22, backgroundColor: C.bg, borderTopLeftRadius: 28, borderTopRightRadius: 28 }, sheetHandle: { width: 38, height: 4, borderRadius: 2, backgroundColor: C.lilac2, alignSelf: "center", marginBottom: 18 }, sheetHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 18 }, sheetTitle: { color: C.ink, fontFamily: "Georgia", fontSize: 23, marginTop: 4 }, searchHint: { color: C.muted, fontSize: 12, lineHeight: 18, textAlign: "center", paddingTop: 30 }, personRow: { flexDirection: "row", alignItems: "center", gap: 12, minHeight: 62, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: C.line }, personName: { color: C.ink, fontSize: 13, fontWeight: "700" }, personUsername: { color: C.muted, fontSize: 11, marginTop: 3 },
+  sheetScrim: { flex: 1, justifyContent: "flex-end", backgroundColor: "rgba(35,31,44,0.32)" }, sheet: { minHeight: "53%", maxHeight: "90%", paddingHorizontal: 23, paddingTop: 12, paddingBottom: Platform.OS === "ios" ? 30 : 22, backgroundColor: C.bg, borderTopStartRadius: 28, borderTopEndRadius: 28 }, sheetHandle: { width: 38, height: 4, borderRadius: 2, backgroundColor: C.lilac2, alignSelf: "center", marginBottom: 18 }, sheetHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 18 }, sheetTitle: { color: C.ink, fontFamily: "Georgia", fontSize: 23, marginTop: 4 }, searchHint: { color: C.muted, fontSize: 12, lineHeight: 18, textAlign: "center", paddingTop: 30 }, personRow: { flexDirection: "row", alignItems: "center", gap: 12, minHeight: 62, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: C.line }, personName: { color: C.ink, fontSize: 13, fontWeight: "700" }, personUsername: { color: C.muted, fontSize: 11, marginTop: 3 },
   qrEntry: { flex: 1, minHeight: 42, borderRadius: 14, borderWidth: 1, borderColor: C.lilac2, backgroundColor: C.lilac, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 7 }, qrEntryText: { color: C.purple, fontSize: 12, fontWeight: "700" },
   groupModeRow: { flexDirection: "row", gap: 8, marginBottom: 13 }, groupModeButton: { minHeight: 37, paddingHorizontal: 12, borderRadius: 13, borderWidth: 1, borderColor: C.line, backgroundColor: C.paper, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 7, flex: 1 }, groupModeButtonActive: { backgroundColor: C.lilac, borderColor: C.lilac2 }, groupModeText: { color: C.muted, fontSize: 11, fontWeight: "600" }, groupModeTextActive: { color: C.purple }, memberCheck: { width: 22, height: 22, borderRadius: 8, borderWidth: 1.5, borderColor: C.lilac2, alignItems: "center", justifyContent: "center" }, memberCheckOn: { backgroundColor: C.purple, borderColor: C.purple }, groupCreateFooter: { paddingTop: 12, gap: 8 }, selectedCount: { color: C.muted, fontSize: 11, textAlign: "center" },
   createSpaceCard: { gap: 14 }, kindRow: { flexDirection: "row", gap: 9 }, kindOption: { flex: 1, minHeight: 43, borderRadius: 13, borderWidth: 1, borderColor: C.line, backgroundColor: "white", flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8 }, kindOptionActive: { backgroundColor: C.lilac, borderColor: C.lilac2 }, kindLabel: { color: C.muted, fontSize: 12, fontWeight: "600" }, spaceCard: { marginBottom: 2, padding: 18, borderRadius: 22, borderWidth: 1, borderColor: C.line, backgroundColor: C.paper }, spaceCardSelected: { borderColor: C.lilac2, backgroundColor: "#FBF9FF" }, spaceTop: { flexDirection: "row", alignItems: "center", gap: 12 }, spaceIcon: { width: 42, height: 42, borderRadius: 14, backgroundColor: C.lilac, alignItems: "center", justifyContent: "center" }, spaceName: { color: C.ink, fontSize: 14, fontWeight: "700" }, spaceMeta: { color: C.muted, fontSize: 10, marginTop: 4 }, spaceDivider: { height: 1, backgroundColor: C.line, marginVertical: 13 }, spaceBottom: { flexDirection: "row", justifyContent: "space-between" },

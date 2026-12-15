@@ -13,8 +13,9 @@ import { SealedLine } from "./promise-ui";
 import { LiveActions, LiveStatusPill, STATE_COLOR, useLiveStatus, usePeerName, usePersona } from "./negotiation-live-ui";
 import { makeId, pendingAgentReply } from "./negotiation-store";
 import { useColors } from "./theme";
+import { t, dirIcon } from "./i18n";
 
-const KIND: Record<NegotiationKind, string> = { proposal: "Proposed", counter: "Countered", accept: "Agreed in principle", decline: "Declined", escalate: "Handed to a person", commit: "Approved (binding)", note: "Wrote" };
+const KIND: Record<NegotiationKind, string> = { proposal: "Proposed", counter: "Countered", accept: "Agreed in principle", decline: "Declined", escalate: "Handed to a person", commit: "Approved (binding)", note: t("negotiationThreadScreen.wrote") };
 const AMBER = "#FBBF24";
 
 /** The terms on the table just before this entry (to show what a move changed). */
@@ -40,7 +41,7 @@ function Move({ thread, entry, index, peerName, myAgentName }: { thread: Negotia
       <Text style={[styles.who, { color: colors.muted }]} numberOfLines={1}>{who}</Text>
       <Text style={[styles.when, { color: colors.faint }]}>{new Date(message.at).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" })}</Text>
     </View>
-    {stepIn ? <Text style={[styles.stepIn, { color: AMBER }]}>{peerName} stepped in personally</Text> : null}
+    {stepIn ? <Text style={[styles.stepIn, { color: AMBER }]}>{peerName}{" "}{t("negotiationThreadScreen.steppedInPersonally")}</Text> : null}
     <Text style={[styles.kind, { color: colors.ink }]}>{KIND[message.kind]}</Text>
     {message.kind === "note" ? <Text style={[styles.body, { color: colors.ink }]}>“{message.text}”</Text>
       : message.kind === "proposal" || message.kind === "accept" || message.kind === "commit" ? <Text style={[styles.body, { color: colors.ink }]}>{describeTerms(message.terms)}</Text> : null}
@@ -48,11 +49,11 @@ function Move({ thread, entry, index, peerName, myAgentName }: { thread: Negotia
       {changes.map((change) => <View key={change.field} style={[styles.diff, { borderColor: colors.line }]}>
         <Text style={[styles.diffField, { color: colors.muted }]}>{change.field}</Text>
         {change.from ? <Text style={[styles.diffFrom, { color: colors.muted }]}>{change.from}</Text> : null}
-        <Ionicons name="arrow-forward" size={11} color={colors.muted} />
+        <Ionicons name={dirIcon("arrow-forward")} size={11} color={colors.muted} />
         <Text style={[styles.diffTo, { color: colors.ink }]}>{change.to ?? "removed"}</Text>
       </View>)}
     </View> : message.kind === "counter" ? <Text style={[styles.body, { color: colors.ink }]}>{describeTerms(message.terms)}</Text> : null}
-    {message.reason ? <Text style={[styles.reason, { color: colors.muted }]}>{agent ? "Why: " : ""}{message.reason}</Text> : null}
+    {message.reason ? <Text style={[styles.reason, { color: colors.muted }]}>{agent ? t("negotiationThreadScreen.why") : ""}{message.reason}</Text> : null}
   </View>;
 }
 
@@ -105,7 +106,7 @@ export function NegotiationThreadScreen({ threadId, visible, onClose, onOpenChat
       await sendNegotiation(thread.conversationId, message);
       setDraft("");
     } catch (error) {
-      Alert.alert("Couldn't send", error instanceof Error ? error.message : "Try again.");
+      Alert.alert(t("negotiationThreadScreen.couldnTSend"), error instanceof Error ? error.message : t("groupPlanUi.tryAgain"));
     } finally {
       setSending(false);
     }
@@ -114,45 +115,45 @@ export function NegotiationThreadScreen({ threadId, visible, onClose, onOpenChat
   return <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
     <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={[styles.page, { backgroundColor: colors.scheme === "dark" ? "#070914" : colors.paper, paddingTop: insets.top + 8 }]}>
       <View style={styles.header}>
-        <Pressable accessibilityRole="button" accessibilityLabel="Close" onPress={onClose} style={styles.icon}><Ionicons name="chevron-down" size={24} color={colors.ink} /></Pressable>
+        <Pressable accessibilityRole="button" accessibilityLabel={t("app.close")} onPress={onClose} style={styles.icon}><Ionicons name="chevron-down" size={24} color={colors.ink} /></Pressable>
         <View style={{ flex: 1, minWidth: 0 }}>
-          <Text style={[styles.h1, { color: colors.ink }]} numberOfLines={1}>{thread?.title ?? "Deal"}</Text>
-          <Text style={[styles.sub, { color: colors.muted }]} numberOfLines={1}>With {peerName} · {thread?.entries.length ?? 0} moves</Text>
+          <Text style={[styles.h1, { color: colors.ink }]} numberOfLines={1}>{thread?.title ?? t("negotiationThreadScreen.deal")}</Text>
+          <Text style={[styles.sub, { color: colors.muted }]} numberOfLines={1}>{t("negotiationThreadScreen.with")}{" "}{peerName} · {thread?.entries.length ?? 0} moves</Text>
         </View>
-        {thread && onOpenChat ? <Pressable accessibilityRole="button" accessibilityLabel="Open chat" onPress={() => { onClose(); onOpenChat(thread.conversationId); }} style={styles.icon}><Ionicons name="chatbubble-ellipses" size={22} color="#67E8F9" /></Pressable> : null}
+        {thread && onOpenChat ? <Pressable accessibilityRole="button" accessibilityLabel={t("negotiationLiveUi.openChat")} onPress={() => { onClose(); onOpenChat(thread.conversationId); }} style={styles.icon}><Ionicons name="chatbubble-ellipses" size={22} color="#67E8F9" /></Pressable> : null}
       </View>
       <ScrollView ref={scrollRef} contentContainerStyle={styles.content} onContentSizeChange={() => scrollRef.current?.scrollToEnd({ animated: false })} keyboardShouldPersistTaps="handled">
         {thread ? <SealedLine threadId={thread.id} /> : null}
         {scenario ? <View style={[styles.scenario, { borderColor: colors.line }]}>
-          <Text style={[styles.label, { color: colors.muted }]}>The scenario</Text>
+          <Text style={[styles.label, { color: colors.muted }]}>{t("negotiationThreadScreen.theScenario")}</Text>
           <Text style={[styles.body, { color: colors.ink }]}>{scenario.startedByMe ? "You asked " + peerName : peerName + " asked you"}: {scenario.title}</Text>
-          {scenario.goal ? <Text style={[styles.meta, { color: colors.ink }]}>Goal: {scenario.goal}</Text> : null}
-          {scenario.opening ? <Text style={[styles.meta, { color: colors.muted }]}>Opening offer: {describeTerms(scenario.opening)}</Text> : null}
-          {scenario.onTable ? <Text style={[styles.meta, { color: colors.ink }]}>On the table now: {describeTerms(scenario.onTable)}</Text> : null}
+          {scenario.goal ? <Text style={[styles.meta, { color: colors.ink }]}>{t("negotiationThreadScreen.goal")}{" "}{scenario.goal}</Text> : null}
+          {scenario.opening ? <Text style={[styles.meta, { color: colors.muted }]}>{t("negotiationThreadScreen.openingOffer")}{" "}{describeTerms(scenario.opening)}</Text> : null}
+          {scenario.onTable ? <Text style={[styles.meta, { color: colors.ink }]}>{t("negotiationThreadScreen.onTheTableNow")}{" "}{describeTerms(scenario.onTable)}</Text> : null}
           {scenario.opening?.note ? <Text style={[styles.meta, { color: colors.muted }]}>“{scenario.opening.note}”</Text> : null}
         </View> : null}
         {status && thread ? <View>
           <LiveStatusPill status={status} />
           <LiveActions status={status} thread={thread} onCounter={() => setCounterOpen(true)} onMessage={() => inputRef.current?.focus()} onOpenChat={onOpenChat ? () => { onClose(); onOpenChat(thread.conversationId); } : undefined} />
         </View> : null}
-        <Text style={[styles.label, { color: colors.muted, marginTop: 8 }]}>Every move</Text>
-        {thread?.entries.map((entry, index) => <Move key={entry.message.id} thread={thread} entry={entry} index={index} peerName={peerName} myAgentName={persona?.name ?? "Your agent"} />)}
+        <Text style={[styles.label, { color: colors.muted, marginTop: 8 }]}>{t("negotiationThreadScreen.everyMove")}</Text>
+        {thread?.entries.map((entry, index) => <Move key={entry.message.id} thread={thread} entry={entry} index={index} peerName={peerName} myAgentName={persona?.name ?? t("negotiationThreadScreen.yourAgent")} />)}
       </ScrollView>
       {thread && !closed ? <View style={[styles.composer, { borderTopColor: colors.line, paddingBottom: insets.bottom + 8 }]}>
-        <Text style={[styles.hint, { color: colors.muted }]}>Stepping in pauses your agent until you let it continue. {peerName}'s agent sees it came from you personally.</Text>
+        <Text style={[styles.hint, { color: colors.muted }]}>{t("negotiationThreadScreen.steppingInPausesYour")}{" "}{peerName}{t("negotiationThreadScreen.sAgentSeesIt")}</Text>
         <View style={styles.composerRow}>
-          <Pressable accessibilityRole="button" accessibilityLabel="Send your own counter" onPress={() => setCounterOpen(true)} style={[styles.counterButton, { borderColor: STATE_COLOR["your-turn"] }]}>
+          <Pressable accessibilityRole="button" accessibilityLabel={t("negotiationThreadScreen.sendYourOwnCounter")} onPress={() => setCounterOpen(true)} style={[styles.counterButton, { borderColor: STATE_COLOR["your-turn"] }]}>
             <Ionicons name="swap-horizontal" size={16} color={STATE_COLOR["your-turn"]} />
-            <Text style={[styles.counterText, { color: STATE_COLOR["your-turn"] }]}>Counter</Text>
+            <Text style={[styles.counterText, { color: STATE_COLOR["your-turn"] }]}>{t("negotiationLiveUi.counter")}</Text>
           </Pressable>
           <TextInput ref={inputRef} value={draft} onChangeText={setDraft} maxLength={NEGOTIATION_LIMITS.text} placeholder={"Message " + peerName + " yourself…"} placeholderTextColor={colors.faint} multiline
             style={[styles.input, { color: colors.ink, borderColor: colors.line }]} accessibilityLabel={"Message " + peerName + " yourself"} />
-          <Pressable accessibilityRole="button" accessibilityLabel="Send message" disabled={!draft.trim() || sending} onPress={() => void sendNote()} style={[styles.send, { opacity: draft.trim() && !sending ? 1 : 0.4 }]}>
+          <Pressable accessibilityRole="button" accessibilityLabel={t("mediaComposer.sendMessage")} disabled={!draft.trim() || sending} onPress={() => void sendNote()} style={[styles.send, { opacity: draft.trim() && !sending ? 1 : 0.4 }]}>
             <Ionicons name="paper-plane" size={18} color="#04111A" />
           </Pressable>
         </View>
       </View> : null}
-      {thread ? <DealComposer open={counterOpen} title="Your own counter" initial={currentTerms(thread)} onClose={() => setCounterOpen(false)} onSubmit={async (terms) => { setCounterOpen(false); await humanMove(thread, "counter", terms); }} /> : null}
+      {thread ? <DealComposer open={counterOpen} title={t("negotiationThreadScreen.yourOwnCounter")} initial={currentTerms(thread)} onClose={() => setCounterOpen(false)} onSubmit={async (terms) => { setCounterOpen(false); await humanMove(thread, "counter", terms); }} /> : null}
     </KeyboardAvoidingView>
   </Modal>;
 }

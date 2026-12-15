@@ -3,6 +3,7 @@ import { StyleSheet, useWindowDimensions, View } from "react-native";
 import Animated, { Easing, useAnimatedProps, useSharedValue, withRepeat, withTiming } from "react-native-reanimated";
 import Svg, { Defs, G, LinearGradient, Mask, Path, Stop, Text as SvgText } from "react-native-svg";
 import { liquidEdgePath } from "./liquid-path";
+import { t } from "./i18n";
 
 const AnimatedPath = Animated.createAnimatedComponent(Path);
 const WORD = "Sophia";
@@ -32,7 +33,7 @@ export function LoadingExperience() {
   );
 
   return (
-    <View style={styles.screen} accessible accessibilityRole="progressbar" accessibilityLabel="Sophia is loading">
+    <View style={styles.screen} accessible accessibilityRole="progressbar" accessibilityLabel={t("loadingExperience.sophiaIsLoading")}>
       <Svg width={w} height={h}>
         <Defs>
           <LinearGradient id="neon" x1="0" y1="0" x2="1" y2="1">

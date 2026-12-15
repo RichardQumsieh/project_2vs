@@ -1,3 +1,4 @@
+import { I18nManager } from "react-native";
 import { Easing, FadeIn, FadeOut, withTiming, type EntryExitAnimationFunction } from "react-native-reanimated";
 import { pageTransition, type PushDirection, type TransitionSpec } from "./page-transition";
 
@@ -13,7 +14,8 @@ function build(spec: TransitionSpec, phase: "enter" | "exit"): EntryExitAnimatio
   if (spec.kind === "fade") {
     return phase === "enter" ? FadeIn.duration(spec.duration).build() : FadeOut.duration(spec.duration).build();
   }
-  const sign = spec.from === "right" ? 1 : -1;
+  // Right to left (Arabic) mirrors the push: forward pages arrive from the left.
+  const sign = (spec.from === "right" ? 1 : -1) * (I18nManager.isRTL ? -1 : 1);
   const distance = spec.distance;
   const fadeFrom = spec.fadeFrom;
   const duration = spec.duration;

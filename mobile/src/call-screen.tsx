@@ -8,6 +8,7 @@ import { RTCView } from "react-native-webrtc";
 import { formatCallDuration, layoutControls } from "./call-controls-layout";
 import { PressableScale, useReduceMotion } from "./motion";
 import { NeonOrbs } from "./neon-orbs";
+import { t } from "./i18n";
 
 export type CallControl = {
   id: string;
@@ -120,15 +121,15 @@ export function CallScreen(props: Props) {
     );
   }
 
-  const more: CallControl = { id: "more", icon: "ellipsis-horizontal", label: "More", active: moreOpen, onPress: () => setMoreOpen((open) => !open) };
+  const more: CallControl = { id: "more", icon: "ellipsis-horizontal", label: t("callScreen.more"), active: moreOpen, onPress: () => setMoreOpen((open) => !open) };
   return (
     <Animated.View entering={reduce ? FadeIn : SlideInDown.springify().damping(20)} exiting={reduce ? FadeOut : SlideOutDown.duration(260)} style={styles.root} accessibilityViewIsModal>
       <NeonOrbs calm={reduce} />
       <View style={[styles.top, { paddingTop: insets.top + 8 }]}>
-        <PressableScale accessibilityRole="button" accessibilityLabel="Picture in picture" haptic pressedScale={0.88} onPress={props.onMinimize} style={styles.topButton}>
+        <PressableScale accessibilityRole="button" accessibilityLabel={t("callScreen.pictureInPicture")} haptic pressedScale={0.88} onPress={props.onMinimize} style={styles.topButton}>
           <Ionicons name="contract-outline" size={20} color="#FFFFFF" />
         </PressableScale>
-        <View style={styles.secure}><Ionicons name="lock-closed" size={11} color="#86EFAC" /><Text style={styles.secureText}>End-to-end encrypted</Text></View>
+        <View style={styles.secure}><Ionicons name="lock-closed" size={11} color="#86EFAC" /><Text style={styles.secureText}>{t("callScreen.endToEndEncrypted")}</Text></View>
         <View style={styles.topButtonSpacer} />
       </View>
 
@@ -170,14 +171,14 @@ export function CallScreen(props: Props) {
         <BlurView pointerEvents="none" intensity={30} tint="dark" style={StyleSheet.absoluteFill} />
         {props.incoming ? (
           <View style={styles.answerRow}>
-            <ControlButton control={{ id: "decline", icon: "close", label: "Decline", onPress: props.onDecline }} size={68} danger />
-            <ControlButton control={{ id: "answer", icon: props.mode === "video" ? "videocam" : "call", label: "Answer", onPress: props.onAnswer }} size={68} accept />
+            <ControlButton control={{ id: "decline", icon: "close", label: t("callScreen.decline"), onPress: props.onDecline }} size={68} danger />
+            <ControlButton control={{ id: "answer", icon: props.mode === "video" ? "videocam" : "call", label: t("callScreen.answer"), onPress: props.onAnswer }} size={68} accept />
           </View>
         ) : (
           <View style={[styles.controlRow, { gap: layout.gap }]}>
             {layout.visible.map((control) => <ControlButton key={control.id} control={control} size={layout.size} />)}
             {layout.overflow.length ? <ControlButton control={more} size={layout.size} /> : null}
-            <ControlButton control={{ id: "end", icon: "call", label: "End", onPress: props.onEnd }} size={layout.size} danger />
+            <ControlButton control={{ id: "end", icon: "call", label: t("callScreen.end"), onPress: props.onEnd }} size={layout.size} danger />
           </View>
         )}
       </View>
@@ -211,7 +212,7 @@ const styles = StyleSheet.create({
   videoName: { color: "#FFFFFF", fontSize: 18, fontWeight: "700", textShadowColor: "rgba(0,0,0,0.6)", textShadowRadius: 6 },
   videoStatus: { color: "#A5F3FC", fontSize: 12, fontVariant: ["tabular-nums"] },
   self: { position: "absolute", right: 26, width: 96, height: 136, borderRadius: 18, overflow: "hidden", borderWidth: 1, borderColor: "rgba(255,255,255,0.4)", backgroundColor: "#111" },
-  bar: { paddingTop: 14, overflow: "hidden", borderTopLeftRadius: 28, borderTopRightRadius: 28, backgroundColor: "rgba(8,10,24,0.45)" },
+  bar: { paddingTop: 14, overflow: "hidden", borderTopStartRadius: 28, borderTopEndRadius: 28, backgroundColor: "rgba(8,10,24,0.45)" },
   controlRow: { flexDirection: "row", justifyContent: "center", alignItems: "flex-start", paddingHorizontal: 24 },
   answerRow: { flexDirection: "row", justifyContent: "space-around", paddingHorizontal: 32 },
   controlCell: { alignItems: "center", gap: 6 },

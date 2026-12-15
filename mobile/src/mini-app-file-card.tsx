@@ -5,6 +5,7 @@ import type { MiniAppDefinition, MiniAppFileRef } from "../../frontend/lib/livin
 import { MiniAppCard } from "./mini-app-card";
 import { nativeLoadMiniApp } from "./mini-app-transfer-native";
 import { useColors } from "./theme";
+import { t } from "./i18n";
 
 /**
  * A mini-app that arrived as an encrypted attachment. Your own load straight away; one from
@@ -18,7 +19,7 @@ export function MiniAppFileCard({ conversationId, fileRef, fromMe, width }: { co
   const load = useCallback(() => {
     setState("loading");
     nativeLoadMiniApp(conversationId, fileRef).then((loaded) => { setApp(loaded); setState("idle"); }, (failure: unknown) => {
-      setError(failure instanceof Error ? failure.message : "Couldn't open this mini-app.");
+      setError(failure instanceof Error ? failure.message : t("miniAppFileCard.couldnTOpenThis"));
       setState("failed");
     });
   }, [conversationId, fileRef]);
@@ -34,12 +35,12 @@ export function MiniAppFileCard({ conversationId, fileRef, fromMe, width }: { co
     </View>
     <View style={styles.meta}>
       <Ionicons name="lock-closed" size={12} color={colors.green} />
-      <Text style={[styles.metaText, { color: colors.muted }]}>Encrypted mini-app · {Math.max(1, Math.round(fileRef.file.bytes / 1024))} KB</Text>
+      <Text style={[styles.metaText, { color: colors.muted }]}>{t("miniAppFileCard.encryptedMiniApp")}{" "}{Math.max(1, Math.round(fileRef.file.bytes / 1024))}{" "}{t("miniAppFileCard.kb")}</Text>
     </View>
     {state === "failed" ? <Text style={[styles.error, { color: colors.red }]}>{error}</Text> : null}
     <Pressable accessibilityRole="button" accessibilityLabel={"Open " + fileRef.name} disabled={state === "loading"} onPress={load}
       style={({ pressed }) => [styles.open, { backgroundColor: colors.purple }, pressed && { opacity: 0.8 }]}>
-      {state === "loading" ? <ActivityIndicator color="#FFFFFF" /> : <Text style={styles.openText}>{state === "failed" ? "Try again" : "Open mini-app"}</Text>}
+      {state === "loading" ? <ActivityIndicator color="#FFFFFF" /> : <Text style={styles.openText}>{state === "failed" ? t("app.tryAgain") : t("miniAppCard.openMiniApp")}</Text>}
     </Pressable>
   </View>;
 }

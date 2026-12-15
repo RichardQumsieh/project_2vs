@@ -5,6 +5,7 @@ import Svg, { Circle } from "react-native-svg";
 import { QUESTS, badgeFor, questProgress, type QuestEvent, type QuestId, type QuestState } from "./quests";
 import { questStore } from "./quest-store";
 import { useColors } from "./theme";
+import { t } from "./i18n";
 
 export function useQuests(): QuestState {
   const [state, setState] = useState<QuestState>(questStore.get());
@@ -35,19 +36,19 @@ export function QuestCard({ onGo, onOpenAll }: { onGo: (id: QuestId) => void; on
   if (state.hidden || progress.complete || !progress.next) return null;
   const next = progress.next;
   return <View style={[styles.card, { backgroundColor: colors.paper, borderColor: colors.line }]}>
-    <Pressable accessibilityRole="button" accessibilityLabel="See all quests" onPress={onOpenAll}>
+    <Pressable accessibilityRole="button" accessibilityLabel={t("questsUi.seeAllQuests")} onPress={onOpenAll}>
       <ProgressRing ratio={progress.ratio} label={progress.done + "/" + progress.total} />
     </Pressable>
     <View style={{ flex: 1, minWidth: 0 }}>
-      <Text style={[styles.kicker, { color: colors.purple }]}>Next quest</Text>
+      <Text style={[styles.kicker, { color: colors.purple }]}>{t("questsUi.nextQuest")}</Text>
       <Text numberOfLines={1} style={[styles.title, { color: colors.ink }]}>{next.emoji} {next.title}</Text>
       <Text numberOfLines={2} style={[styles.hint, { color: colors.muted }]}>{next.hint}</Text>
       <View style={styles.actions}>
-        <Pressable accessibilityRole="button" onPress={() => onGo(next.id)} style={[styles.go, { backgroundColor: colors.purple }]}><Text style={styles.goText}>Let's go</Text></Pressable>
-        <Pressable accessibilityRole="button" onPress={onOpenAll} style={styles.link}><Text style={[styles.linkText, { color: colors.purple }]}>All quests</Text></Pressable>
+        <Pressable accessibilityRole="button" onPress={() => onGo(next.id)} style={[styles.go, { backgroundColor: colors.purple }]}><Text style={styles.goText}>{t("questsUi.letSGo")}</Text></Pressable>
+        <Pressable accessibilityRole="button" onPress={onOpenAll} style={styles.link}><Text style={[styles.linkText, { color: colors.purple }]}>{t("questsUi.allQuests")}</Text></Pressable>
       </View>
     </View>
-    <Pressable accessibilityRole="button" accessibilityLabel="Skip the tutorial (replay it any time from You → Quests)" onPress={() => void questStore.setHidden(true)} style={styles.close}>
+    <Pressable accessibilityRole="button" accessibilityLabel={t("questsUi.skipTheTutorialReplay")} onPress={() => void questStore.setHidden(true)} style={styles.close}>
       <Ionicons name="close" size={18} color={colors.muted} />
     </Pressable>
   </View>;
@@ -76,7 +77,7 @@ export function QuestToast({ bottom = 96 }: { bottom?: number }) {
   const hide = () => Animated.timing(opacity, { toValue: 0, duration: 180, useNativeDriver: true }).start(() => setText(null));
   return <Animated.View pointerEvents="box-none" style={[styles.toast, { bottom, opacity, backgroundColor: colors.scheme === "dark" ? "#1A1335" : "#FFFFFF", borderColor: colors.line }]}>
     <Text numberOfLines={2} style={[styles.toastText, { color: colors.ink, paddingHorizontal: 36 }]}>{text}</Text>
-    <Pressable accessibilityRole="button" accessibilityLabel="Dismiss" hitSlop={4} onPress={hide} style={styles.toastClose}>
+    <Pressable accessibilityRole="button" accessibilityLabel={t("alertToastUi.dismiss")} hitSlop={4} onPress={hide} style={styles.toastClose}>
       <Ionicons name="close" size={20} color={colors.muted} />
     </Pressable>
   </Animated.View>;
@@ -92,8 +93,8 @@ export function QuestsScreen({ onGo }: { onGo: (id: QuestId) => void }) {
     <View style={styles.hero}>
       <ProgressRing ratio={progress.ratio} size={96} stroke={9} label={progress.done + "/" + progress.total} />
       <View style={{ flex: 1 }}>
-        <Text style={[styles.heroTitle, { color: colors.ink }]}>{progress.complete ? "All quests done!" : "Get to know Sophia"}</Text>
-        <Text style={[styles.hint, { color: colors.muted }]}>Six little tours of what Sophia can do. No pressure, no streaks, just for fun.</Text>
+        <Text style={[styles.heroTitle, { color: colors.ink }]}>{progress.complete ? t("questsUi.allQuestsDone") : t("questsUi.getToKnowSophia")}</Text>
+        <Text style={[styles.hint, { color: colors.muted }]}>{t("questsUi.sixLittleToursOf")}</Text>
         {badge ? <View style={[styles.badge, { backgroundColor: colors.lilac }]}><Text style={[styles.badgeText, { color: colors.ink }]}>{badge.emoji} {badge.label}</Text></View> : null}
       </View>
     </View>
@@ -106,16 +107,16 @@ export function QuestsScreen({ onGo }: { onGo: (id: QuestId) => void }) {
           <Text numberOfLines={2} style={[styles.hint, { color: colors.muted }]}>{quest.hint}</Text>
         </View>
         {done
-          ? <Ionicons name="checkmark-circle" size={26} color={colors.green} accessibilityLabel="Done" />
-          : <Pressable accessibilityRole="button" accessibilityLabel={"Start: " + quest.title} onPress={() => onGo(quest.id)} style={[styles.go, { backgroundColor: colors.purple }]}><Text style={styles.goText}>Go</Text></Pressable>}
+          ? <Ionicons name="checkmark-circle" size={26} color={colors.green} accessibilityLabel={t("dateTimePicker.done")} />
+          : <Pressable accessibilityRole="button" accessibilityLabel={"Start: " + quest.title} onPress={() => onGo(quest.id)} style={[styles.go, { backgroundColor: colors.purple }]}><Text style={styles.goText}>{t("questsUi.go")}</Text></Pressable>}
       </View>;
     })}
     <View style={styles.footer}>
       <Pressable accessibilityRole="button" onPress={() => void questStore.setHidden(!state.hidden)} style={[styles.footerButton, { borderColor: colors.line }]}>
-        <Text style={[styles.linkText, { color: colors.ink }]}>{state.hidden ? "Show quest card" : "Hide quest card"}</Text>
+        <Text style={[styles.linkText, { color: colors.ink }]}>{state.hidden ? t("questsUi.showQuestCard") : t("questsUi.hideQuestCard")}</Text>
       </Pressable>
       <Pressable accessibilityRole="button" onPress={() => void questStore.replay()} style={[styles.footerButton, { borderColor: colors.line }]}>
-        <Text style={[styles.linkText, { color: colors.purple }]}>Replay tutorial</Text>
+        <Text style={[styles.linkText, { color: colors.purple }]}>{t("questsUi.replayTutorial")}</Text>
       </Pressable>
     </View>
   </ScrollView>;

@@ -14,6 +14,7 @@ import {
 import { wipeDecryptedCache } from "./media-cache";
 import { useColors } from "./theme";
 import { ActionButton, Input, Notice } from "./ui";
+import { t } from "./i18n";
 
 /**
  * The optional App lock. It renders nothing unless the user turned App lock ON in Settings
@@ -69,7 +70,7 @@ export function AppLockGate({ onSignOut }: { onSignOut: () => void }) {
       setPassword("");
       setLocked(false);
     } catch {
-      setError("That password didn't unlock your keys. Check it and try again.");
+      setError(t("appLockGate.thatPasswordDidnT"));
     } finally {
       setBusy(false);
     }
@@ -78,13 +79,13 @@ export function AppLockGate({ onSignOut }: { onSignOut: () => void }) {
   if (!enabled || !locked) return null;
   return <View style={[styles.root, { backgroundColor: colors.bg }]} accessibilityViewIsModal>
     <View style={styles.icon}><Ionicons name="lock-closed" size={23} color={colors.green} /></View>
-    <Text style={[styles.title, { color: colors.ink }]}>Sophia is locked</Text>
-    <Text style={[styles.copy, { color: colors.muted }]}>App lock is on. Enter your password to unlock your encrypted chats. You can turn App lock off in Settings.</Text>
+    <Text style={[styles.title, { color: colors.ink }]}>{t("appLockGate.sophiaIsLocked")}</Text>
+    <Text style={[styles.copy, { color: colors.muted }]}>{t("appLockGate.appLockIsOn")}</Text>
     <Input
-      label="PASSWORD"
+      label={t("accountRecovery.password")}
       value={password}
       onChangeText={setPassword}
-      placeholder="Your Sophia password"
+      placeholder={t("appLockGate.yourSophiaPassword")}
       secureTextEntry
       autoCapitalize="none"
       autoCorrect={false}
@@ -93,8 +94,8 @@ export function AppLockGate({ onSignOut }: { onSignOut: () => void }) {
       editable={!busy}
     />
     {!!error && <Notice text={error} />}
-    <ActionButton title="Unlock" icon="lock-open-outline" onPress={() => void unlock()} busy={busy} disabled={!password} />
-    <ActionButton title="Sign out instead" secondary onPress={onSignOut} />
+    <ActionButton title={t("appLockGate.unlock")} icon="lock-open-outline" onPress={() => void unlock()} busy={busy} disabled={!password} />
+    <ActionButton title={t("appLockGate.signOutInstead")} secondary onPress={onSignOut} />
   </View>;
 }
 

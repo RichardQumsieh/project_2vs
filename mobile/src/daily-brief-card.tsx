@@ -4,6 +4,7 @@ import { ActivityIndicator, Pressable, StyleSheet, Text, View } from "react-nati
 import { api, ApiError, type DailyBrief } from "./api";
 import { ActionButton, C, Card, Eyebrow } from "./ui";
 import { briefCollapseStore } from "./brief-collapse-store";
+import { t } from "./i18n";
 
 function message(error: unknown) {
   return error instanceof Error ? error.message : "Something went wrong. Please try again.";
@@ -50,7 +51,7 @@ export function DailyBriefCard({ cookie, refreshKey = 0 }: { cookie: string; ref
   async function prepare() {
     setBusy(true); setError("");
     try { setBrief(await api.generateBrief(cookie)); briefCollapseStore.set(false); }
-    catch (e) { setError(e instanceof ApiError && e.code === "daily_brief_plan" ? "Daily Brief is included with a Team plan." : message(e)); }
+    catch (e) { setError(e instanceof ApiError && e.code === "daily_brief_plan" ? t("dailyBriefCard.dailyBriefIsIncluded") : message(e)); }
     finally { setBusy(false); }
   }
 
@@ -75,9 +76,9 @@ export function DailyBriefCard({ cookie, refreshKey = 0 }: { cookie: string; ref
       <View style={styles.icon}><Ionicons name="sunny-outline" size={17} color={C.purple} /></View>
       <View style={styles.headText}>
         <View style={styles.titleRow}>
-          <Text style={styles.title}>Daily brief</Text>
+          <Text style={styles.title}>{t("dailyBriefCard.dailyBrief")}</Text>
           {!!dateText && <Text style={styles.date}>{dateText}</Text>}
-          {doc?.mode === "live" && <View style={styles.liveBadge}><View style={styles.liveDot} /><Text style={styles.liveText}>PERSONALIZED</Text></View>}
+          {doc?.mode === "live" && <View style={styles.liveBadge}><View style={styles.liveDot} /><Text style={styles.liveText}>{t("dailyBriefCard.personalized")}</Text></View>}
         </View>
         {!expanded && <Text numberOfLines={1} style={styles.summary}>{summary}</Text>}
       </View>
@@ -93,16 +94,16 @@ export function DailyBriefCard({ cookie, refreshKey = 0 }: { cookie: string; ref
           <View style={styles.meetingTime}><Text style={styles.meetingTimeText}>{prettyTime(meeting.startsAt)}</Text></View>
           <View style={{ flex: 1 }}><Text style={styles.itemTitle}>{meeting.title}</Text>{!!meeting.prepNote && <Text numberOfLines={2} style={styles.itemMeta}>{meeting.prepNote}</Text>}</View>
         </View>)}</View>}
-        {!!doc.needsReply.length && <View style={styles.subsection}><Eyebrow>NEEDS YOUR ATTENTION</Eyebrow>{doc.needsReply.slice(0, 2).map((item) => <View key={item.id} style={styles.attentionRow}>
+        {!!doc.needsReply.length && <View style={styles.subsection}><Eyebrow>{t("dailyBriefCard.needsYourAttention")}</Eyebrow>{doc.needsReply.slice(0, 2).map((item) => <View key={item.id} style={styles.attentionRow}>
           <View style={[styles.priorityDot, item.urgency === "high" && { backgroundColor: C.amber }]} />
           <View style={{ flex: 1 }}><Text numberOfLines={1} style={styles.itemTitle}>{item.subject}</Text><Text style={styles.itemMeta}>{item.fromAddress} · {item.reason}</Text></View>
         </View>)}</View>}
-        {!!doc.overdueFollowUps?.length && <View style={styles.followup}><View style={styles.followupHead}><Ionicons name="time-outline" size={15} color={C.amber} /><Text style={styles.followupTitle}>Follow-ups to revisit</Text></View>{doc.overdueFollowUps.slice(0, 2).map((item) => <Text key={item.id} style={styles.followupText}>{item.subject} · {item.daysOverdue}d overdue</Text>)}</View>}
-        {!!doc.actions.length && <View style={styles.approvalNote}><Ionicons name="hand-left-outline" size={15} color={C.amber} /><Text style={styles.approvalText}>Sophia can draft suggestions; sending or changing events always waits for your approval.</Text></View>}
+        {!!doc.overdueFollowUps?.length && <View style={styles.followup}><View style={styles.followupHead}><Ionicons name="time-outline" size={15} color={C.amber} /><Text style={styles.followupTitle}>{t("dailyBriefCard.followUpsToRevisit")}</Text></View>{doc.overdueFollowUps.slice(0, 2).map((item) => <Text key={item.id} style={styles.followupText}>{item.subject} · {item.daysOverdue}{t("dailyBriefCard.dOverdue")}</Text>)}</View>}
+        {!!doc.actions.length && <View style={styles.approvalNote}><Ionicons name="hand-left-outline" size={15} color={C.amber} /><Text style={styles.approvalText}>{t("dailyBriefCard.sophiaCanDraftSuggestions")}</Text></View>}
       </> : <View style={styles.empty}>
-        <Text style={styles.emptyTitle}>{brief?.pendingReason === "before_brief_time" ? "Your day is still ahead" : "A clearer start, whenever you want it"}</Text>
-        <Text style={styles.emptyCopy}>{brief?.pendingReason === "not_connected" ? "Connect a calendar or email to give Sophia context for your day." : "Prepare a brief from your connected calendar and email."}</Text>
-        <ActionButton title="Prepare my brief" icon="sparkles" onPress={prepare} busy={busy} />
+        <Text style={styles.emptyTitle}>{brief?.pendingReason === "before_brief_time" ? t("dailyBriefCard.yourDayIsStill") : t("dailyBriefCard.aClearerStartWhenever")}</Text>
+        <Text style={styles.emptyCopy}>{brief?.pendingReason === "not_connected" ? t("dailyBriefCard.connectACalendarOr") : t("dailyBriefCard.prepareABriefFrom")}</Text>
+        <ActionButton title={t("dailyBriefCard.prepareMyBrief")} icon="sparkles" onPress={prepare} busy={busy} />
       </View>}
       {!!error && <Text accessibilityRole="alert" style={styles.error}>{error}</Text>}
     </View>}

@@ -6,6 +6,7 @@ import { WebView } from "react-native-webview";
 import type { StudioFiles } from "../../frontend/lib/studio/spec";
 import { parseSketchPreviewMessage, SKETCH_PAN_ACTIVE_X, SKETCH_PAN_FAIL_Y } from "./sketch-preview-html";
 import { buildStudioHtml, isStudioNavigationAllowed, studioOrigin } from "./studio-html";
+import { t } from "./i18n";
 
 // react-native-webview's class typings do not match this React version (studio-webview.tsx does the same).
 const NativeWebView: any = WebView;
@@ -76,7 +77,7 @@ export function SketchPreview({ files, appId, name, version, size, paused, onOpe
   return <GestureDetector gesture={gesture}>
     <View collapsable={false} style={{ width: size, height: size }} accessible accessibilityRole="adjustable"
       accessibilityLabel={name + ", 3D sketch. Drag sideways to rotate. Double tap to open full size."}
-      accessibilityActions={[{ name: "activate", label: "Open full size" }]} onAccessibilityAction={() => handlers.current.onOpen()}>
+      accessibilityActions={[{ name: "activate", label: t("sketchPreview.openFullSize") }]} onAccessibilityAction={() => handlers.current.onOpen()}>
       <View pointerEvents="none" style={StyleSheet.absoluteFill}>
         <NativeWebView
           key={String(crashed)}
@@ -134,7 +135,7 @@ export function SketchStill({ size, snapshot, emoji, onOpen, label }: { size: nu
 export function SketchHint({ color }: { color: string }) {
   return <View pointerEvents="none" style={styles.hint}>
     <Ionicons name="sync-outline" size={12} color={color} />
-    <Text numberOfLines={1} style={[styles.hintText, { color }]}>Drag to rotate · tap to enlarge</Text>
+    <Text numberOfLines={1} style={[styles.hintText, { color }]}>{t("sketchPreview.dragToRotateTap")}</Text>
   </View>;
 }
 

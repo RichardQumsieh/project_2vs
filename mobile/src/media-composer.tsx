@@ -174,7 +174,7 @@ export function NativeMediaComposer({
       });
     });
     if (!result) {
-      setError("Photo library permission is required.");
+      setError(t("mediaComposer.photoLibraryPermissionIs"));
       return;
     }
     if (result.canceled || !result.assets.length) return;
@@ -198,7 +198,7 @@ export function NativeMediaComposer({
       setPhotos(assets);
       setEditorOpen(assets.length === 1);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Could not load the selected photos.");
+      setError(cause instanceof Error ? cause.message : t("mediaComposer.couldNotLoadThe"));
     }
   }
 
@@ -216,7 +216,7 @@ export function NativeMediaComposer({
       });
     });
     if (!result) {
-      setError("Media library permission is required for videos.");
+      setError(t("mediaComposer.mediaLibraryPermissionIs"));
       return;
     }
     if (result.canceled || !result.assets[0]) return;
@@ -245,7 +245,7 @@ export function NativeMediaComposer({
         setVideoPoster(null);
       }
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Could not load the selected video.");
+      setError(cause instanceof Error ? cause.message : t("mediaComposer.couldNotLoadThe2"));
     }
   }
 
@@ -258,7 +258,7 @@ export function NativeMediaComposer({
       return ImagePicker.launchCameraAsync({ mediaTypes: ["images"], quality: 0.92 });
     });
     if (!result) {
-      setError("Camera permission is required to take a photo.");
+      setError(t("mediaComposer.cameraPermissionIsRequired"));
       return;
     }
     if (result.canceled || !result.assets[0]) return;
@@ -277,7 +277,7 @@ export function NativeMediaComposer({
       }]);
       setEditorOpen(true);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Could not use that photo.");
+      setError(cause instanceof Error ? cause.message : t("mediaComposer.couldNotUseThat"));
     }
   }
 
@@ -295,7 +295,7 @@ export function NativeMediaComposer({
       });
     });
     if (!result) {
-      setError("Camera and microphone permission are required to record a video.");
+      setError(t("mediaComposer.cameraAndMicrophonePermission"));
       return;
     }
     if (result.canceled || !result.assets[0]) return;
@@ -324,7 +324,7 @@ export function NativeMediaComposer({
         setVideoPoster(null);
       }
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Could not use that video.");
+      setError(cause instanceof Error ? cause.message : t("mediaComposer.couldNotUseThat2"));
     }
   }
 
@@ -351,7 +351,7 @@ export function NativeMediaComposer({
       setFile(encrypted);
       setFilePlain({ name: item.name, mime: item.mimeType || "application/octet-stream", bytes });
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "The selected file could not be verified.");
+      setError(cause instanceof Error ? cause.message : t("mediaComposer.theSelectedFileCould"));
     } finally {
       setPreparingFile(false);
     }
@@ -419,7 +419,7 @@ export function NativeMediaComposer({
       setMenuOpen(false);
       setEmojiOpen(false);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Could not send the message.");
+      setError(cause instanceof Error ? cause.message : t("mediaComposer.couldNotSendThe"));
     } finally {
       setSending(false);
     }
@@ -443,7 +443,7 @@ export function NativeMediaComposer({
       selectedReplyIds.forEach((id) => onRemoveReply(id));
     } catch (cause) {
       setVoice(note);
-      setError(cause instanceof Error ? cause.message : "Could not send the voice note.");
+      setError(cause instanceof Error ? cause.message : t("mediaComposer.couldNotSendThe2"));
     } finally {
       setSending(false);
     }
@@ -493,7 +493,7 @@ export function NativeMediaComposer({
       await onSendPlaintext(plaintext);
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => undefined);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Could not share your location.");
+      setError(cause instanceof Error ? cause.message : t("mediaComposer.couldNotShareYour"));
     } finally {
       setSending(false);
     }
@@ -522,7 +522,7 @@ export function NativeMediaComposer({
       await onSendPlaintext(lines.join("\n"));
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => undefined);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Could not share that contact.");
+      setError(cause instanceof Error ? cause.message : t("mediaComposer.couldNotShareThat"));
     } finally {
       setSending(false);
     }
@@ -533,24 +533,22 @@ export function NativeMediaComposer({
       {glass ? <BlurView pointerEvents="none" intensity={36} tint="dark" style={StyleSheet.absoluteFill} /> : null}
       {selectingReplies ? (
         <View style={styles.replyBanner}>
-          <Text style={styles.replyBannerText}>
-            Long-press messages to add them, up to {maxReplyRefs}. Swipe left to add one more.
-          </Text>
-          <Pressable accessibilityRole="button" accessibilityLabel="Finish selecting replies" onPress={() => onSelectingChange(false)}>
-            <Text style={styles.clear}>Done</Text>
+          <Text style={styles.replyBannerText}>{t("mediaComposer.longPressMessagesTo")}{" "}{maxReplyRefs}{t("mediaComposer.swipeLeftToAdd")}</Text>
+          <Pressable accessibilityRole="button" accessibilityLabel={t("mediaComposer.finishSelectingReplies")} onPress={() => onSelectingChange(false)}>
+            <Text style={styles.clear}>{t("dateTimePicker.done")}</Text>
           </Pressable>
         </View>
       ) : null}
 
       {replyPreview.length > 0 ? (
-        <View style={styles.quoteStack} accessibilityLabel="Quoted messages">
+        <View style={styles.quoteStack} accessibilityLabel={t("mediaComposer.quotedMessages")}>
           {replyPreview.map((message) => (
             <View key={message.id} style={styles.quoteCard}>
               <View style={styles.quoteMark} />
               <Text style={styles.quoteText} numberOfLines={2}>
-                {message.fromMe ? "You" : "Member"} · {messagePreviewText(message.plaintext)}
+                {message.fromMe ? t("app.you") : t("chatInfo.member")} · {messagePreviewText(message.plaintext)}
               </Text>
-              <Pressable accessibilityRole="button" accessibilityLabel="Remove quoted message" onPress={() => onRemoveReply(message.id)} style={styles.removeBtn}>
+              <Pressable accessibilityRole="button" accessibilityLabel={t("mediaComposer.removeQuotedMessage")} onPress={() => onRemoveReply(message.id)} style={styles.removeBtn}>
                 <Ionicons name="close" size={16} color={colors.muted} />
               </Pressable>
             </View>
@@ -569,10 +567,10 @@ export function NativeMediaComposer({
           ) : video ? (
             <View style={styles.videoPreview}>
               {videoPoster ? <Image source={{ uri: videoPoster }} style={styles.thumb} /> : null}
-              <Text style={styles.attachmentLabel} numberOfLines={1}>{video.fileName || "Video"} · {Math.round(video.duration || 0)}s</Text>
+              <Text style={styles.attachmentLabel} numberOfLines={1}>{video.fileName || t("mediaComposer.video")} · {Math.round(video.duration || 0)}s</Text>
             </View>
           ) : voice ? (
-            <Text style={styles.attachmentLabel}>Voice note · {Math.floor(voice.duration)}s</Text>
+            <Text style={styles.attachmentLabel}>{t("mediaComposer.voiceNote")}{" "}{Math.floor(voice.duration)}s</Text>
           ) : file ? (
             <Text style={styles.attachmentLabel} numberOfLines={1}>{file.name}</Text>
           ) : null}
@@ -582,11 +580,11 @@ export function NativeMediaComposer({
             </Pressable>
           ) : null}
           {photos.length === 1 ? (
-            <Pressable accessibilityRole="button" accessibilityLabel="Edit photo" disabled={busy} onPress={() => setEditorOpen(true)} style={styles.editBtn}>
-              <Text style={styles.editText}>Edit</Text>
+            <Pressable accessibilityRole="button" accessibilityLabel={t("mediaComposer.editPhoto")} disabled={busy} onPress={() => setEditorOpen(true)} style={styles.editBtn}>
+              <Text style={styles.editText}>{t("mediaComposer.edit")}</Text>
             </Pressable>
           ) : null}
-          <Pressable accessibilityRole="button" accessibilityLabel="Remove attachment" disabled={busy} onPress={clearAttachments} style={styles.removeBtn}>
+          <Pressable accessibilityRole="button" accessibilityLabel={t("mediaComposer.removeAttachment")} disabled={busy} onPress={clearAttachments} style={styles.removeBtn}>
             <Ionicons name="close" size={16} color={colors.muted} />
           </Pressable>
         </View>
@@ -604,7 +602,7 @@ export function NativeMediaComposer({
       ) : null}
 
       {emojiOpen ? (
-        <View style={styles.emojiPanel} accessibilityLabel="Choose an emoji">
+        <View style={styles.emojiPanel} accessibilityLabel={t("mediaComposer.chooseAnEmoji")}>
           {COMPOSER_EMOJIS.map((emoji) => (
             <Pressable
               key={emoji}
@@ -623,18 +621,18 @@ export function NativeMediaComposer({
         open={menuOpen}
         onClose={() => setMenuOpen(false)}
         actions={[
-          { icon: "camera", label: "Camera", color: "#4C1D95", onPress: () => void capturePhoto() },
-          { icon: "images", label: "Gallery", color: "#155E75", onPress: () => void pickPhotos() },
-          { icon: "videocam", label: "Video", color: "#9D174D", onPress: () => void recordVideo() },
-          { icon: "document-text", label: "File", color: "#92400E", onPress: () => void pickDocument() },
-          { icon: "location", label: "Location", color: "#065F46", onPress: () => void shareLocation() },
-          { icon: "person", label: "Contact", color: "#5B21B6", onPress: () => void shareContact() },
-          { icon: "brush", label: "Sketch → 3D", color: "#7C3AED", onPress: () => { setMenuOpen(false); setSketchOpen(true); } },
-          { icon: "construct", label: "Studio app", color: "#0891B2", onPress: () => { setMenuOpen(false); setStudioPickerOpen(true); } },
-          { icon: "cube", label: "Mini-app", color: "#0E7490", onPress: () => { setMenuOpen(false); setAppPickerOpen(true); } },
-          { icon: "git-compare", label: "Agent deal", color: "#155E75", onPress: () => { setMenuOpen(false); setDealOpen(true); } },
-          { icon: "search", label: "Deal room", color: "#0F766E", onPress: () => { setMenuOpen(false); setRoomOpen(true); } },
-          { icon: "people", label: "Group plan", color: "#6D28D9", onPress: () => { setMenuOpen(false); setPlanOpen(true); } },
+          { icon: "camera", label: t("callSession.camera"), color: "#4C1D95", onPress: () => void capturePhoto() },
+          { icon: "images", label: t("mediaComposer.gallery"), color: "#155E75", onPress: () => void pickPhotos() },
+          { icon: "videocam", label: t("mediaComposer.video"), color: "#9D174D", onPress: () => void recordVideo() },
+          { icon: "document-text", label: t("mediaComposer.file"), color: "#92400E", onPress: () => void pickDocument() },
+          { icon: "location", label: t("mediaComposer.location"), color: "#065F46", onPress: () => void shareLocation() },
+          { icon: "person", label: t("mediaComposer.contact"), color: "#5B21B6", onPress: () => void shareContact() },
+          { icon: "brush", label: t("mediaComposer.sketch3d"), color: "#7C3AED", onPress: () => { setMenuOpen(false); setSketchOpen(true); } },
+          { icon: "construct", label: t("mediaComposer.studioApp"), color: "#0891B2", onPress: () => { setMenuOpen(false); setStudioPickerOpen(true); } },
+          { icon: "cube", label: t("livingStudio.miniApp"), color: "#0E7490", onPress: () => { setMenuOpen(false); setAppPickerOpen(true); } },
+          { icon: "git-compare", label: t("mediaComposer.agentDeal"), color: "#155E75", onPress: () => { setMenuOpen(false); setDealOpen(true); } },
+          { icon: "search", label: t("mediaComposer.dealRoom"), color: "#0F766E", onPress: () => { setMenuOpen(false); setRoomOpen(true); } },
+          { icon: "people", label: t("mediaComposer.groupPlan"), color: "#6D28D9", onPress: () => { setMenuOpen(false); setPlanOpen(true); } },
         ]}
       />
 
@@ -643,13 +641,13 @@ export function NativeMediaComposer({
       <NewDealSheet open={dealOpen} conversationId={conversationId} onClose={() => setDealOpen(false)} />
       <StudioAppPicker open={studioPickerOpen} conversationId={conversationId} onClose={() => setStudioPickerOpen(false)} onSend={(plaintext) => { void onSendPlaintext(plaintext); }} />
       <SketchComposer open={sketchOpen} conversationId={conversationId} onClose={() => setSketchOpen(false)} onSend={onSendPlaintext} />
-      <MiniAppPicker open={appPickerOpen} onClose={() => setAppPickerOpen(false)} onPick={(app) => { void nativeMiniAppPlaintext(conversationId, app).then(onSendPlaintext).catch((cause: unknown) => setError(cause instanceof Error ? cause.message : "Could not send the mini-app.")); }} />
+      <MiniAppPicker open={appPickerOpen} onClose={() => setAppPickerOpen(false)} onPick={(app) => { void nativeMiniAppPlaintext(conversationId, app).then(onSendPlaintext).catch((cause: unknown) => setError(cause instanceof Error ? cause.message : t("mediaComposer.couldNotSendThe3"))); }} />
 
       {recordingPreview ? <VoiceRecordingBar preview={recordingPreview} /> : null}
       <View style={styles.composer}>
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel="Attach photo, video, or document"
+          accessibilityLabel={t("mediaComposer.attachPhotoVideoOr")}
           disabled={busy || hasAttachment}
           onPress={() => {
             setEmojiOpen(false);
@@ -673,7 +671,7 @@ export function NativeMediaComposer({
         )}
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={emojiOpen ? "Close emoji picker" : "Open emoji picker"}
+          accessibilityLabel={emojiOpen ? t("mediaComposer.closeEmojiPicker") : t("mediaComposer.openEmojiPicker")}
           disabled={!joined || sending}
           onPress={() => {
             setMenuOpen(false);
@@ -718,7 +716,7 @@ export function NativeMediaComposer({
           }}
           placeholder={
             hasAttachment
-              ? "Add a caption…"
+              ? t("mediaComposer.addACaption")
               : selectedReplyIds.length
                 ? `Reply to ${selectedReplyIds.length}…`
                 : placeholder
@@ -729,13 +727,13 @@ export function NativeMediaComposer({
           editable={!sending && joined}
           textAlignVertical="center"
           style={[styles.input, glass && { color: "#F4F7FF" }]}
-          accessibilityLabel="Message"
+          accessibilityLabel={t("mediaComposer.message")}
         />
         {canSend ? (
           <Animated.View entering={ZoomIn.duration(160)} exiting={ZoomOut.duration(120)}>
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel={selectedReplyIds.length ? "Send reply" : "Send message"}
+              accessibilityLabel={selectedReplyIds.length ? t("mediaComposer.sendReply") : t("mediaComposer.sendMessage")}
               disabled={busy}
               onPress={() => {
                 void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => undefined);
@@ -759,14 +757,14 @@ export function NativeMediaComposer({
                 key={message.id}
                 accessibilityRole="checkbox"
                 accessibilityState={{ checked: selected }}
-                accessibilityLabel="Include in reply"
+                accessibilityLabel={t("mediaComposer.includeInReply")}
                 disabled={!selected && selectedReplyIds.length >= maxReplyRefs}
                 onPress={() => onToggleReply(message.id)}
                 style={styles.replyRow}
               >
                 <View style={[styles.checkbox, selected && styles.checkboxOn]} />
                 <Text style={styles.replyRowText} numberOfLines={2}>
-                  {message.fromMe ? "You" : "Member"} · {messagePreviewText(message.plaintext)}
+                  {message.fromMe ? t("app.you") : t("chatInfo.member")} · {messagePreviewText(message.plaintext)}
                 </Text>
               </Pressable>
             );
@@ -779,7 +777,7 @@ export function NativeMediaComposer({
         <Text style={styles.footerText}>{t("endToEnd")}</Text>
         <Text style={styles.charCount}>{draft.length}/8000</Text>
       </View>
-      {sending ? <Text style={styles.status}>Encrypting and sending…</Text> : null}
+      {sending ? <Text style={styles.status}>{t("mediaComposer.encryptingAndSending")}</Text> : null}
       {!!error && <Text style={styles.error}>{error}</Text>}
 
       {editorOpen && photos[0] ? (
@@ -956,11 +954,11 @@ type SheetAction = {
 function AttachmentSheet({ open, onClose, actions }: { open: boolean; onClose: () => void; actions: SheetAction[] }) {
   return (
     <Modal visible={open} transparent animationType="slide" onRequestClose={onClose}>
-      <Pressable style={sheetStyles.scrim} onPress={onClose} accessibilityLabel="Close attachments" />
+      <Pressable style={sheetStyles.scrim} onPress={onClose} accessibilityLabel={t("mediaComposer.closeAttachments")} />
       <View style={sheetStyles.sheet}>
         <BlurView pointerEvents="none" intensity={48} tint="dark" style={StyleSheet.absoluteFill} />
         <View style={sheetStyles.handle} />
-        <Text style={sheetStyles.title}>Attach</Text>
+        <Text style={sheetStyles.title}>{t("mediaComposer.attach")}</Text>
         <View style={sheetStyles.grid}>
           {actions.map((action) => (
             <Pressable key={action.label} accessibilityRole="button" accessibilityLabel={action.label} onPress={action.onPress} style={sheetStyles.cell}>
@@ -980,8 +978,8 @@ const sheetStyles = StyleSheet.create({
   scrim: { flex: 1, backgroundColor: "rgba(4, 6, 16, 0.46)" },
   sheet: {
     overflow: "hidden",
-    borderTopLeftRadius: 28,
-    borderTopRightRadius: 28,
+    borderTopStartRadius: 28,
+    borderTopEndRadius: 28,
     paddingHorizontal: 20,
     paddingTop: 12,
     paddingBottom: 28,

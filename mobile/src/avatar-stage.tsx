@@ -46,6 +46,7 @@ import { AvatarRuntime } from "./avatar-runtime";
 import { COMPANION_GLB_MODULE } from "./companion-asset";
 import { pickSpeechMorphNames } from "./clip-resolve";
 import { initialTier } from "./studio-weather-math";
+import { t } from "./i18n";
 
 const MODEL_ASSET = COMPANION_GLB_MODULE;
 
@@ -609,19 +610,19 @@ function AvatarViewControls({ frame }: { frame: AvatarFrame }) {
   return <>
     <GestureDetector gesture={gesture}>
       <View
-        accessibilityLabel="Sophia. Drag to turn her around, pinch to zoom, double-tap to recenter."
+        accessibilityLabel={t("avatarStage.sophiaDragToTurn")}
         onLayout={(event) => { width.current = event.nativeEvent.layout.width; }}
         style={{ position: "absolute", left: 0, right: 0, top: percent(frame.top), bottom: percent(1 - frame.bottom) }}
       />
     </GestureDetector>
     {offHome ? <Pressable
       accessibilityRole="button"
-      accessibilityLabel="Recenter Sophia"
+      accessibilityLabel={t("avatarStage.recenterSophia")}
       onPress={() => avatarViewStore.recenter()}
       style={({ pressed }) => [styles.recenter, { bottom: percent(1 - frame.bottom + 0.015) }, pressed && { opacity: 0.7 }]}
     >
       <Ionicons name="locate" size={18} color="#FFFFFF" />
-      <Text style={styles.recenterText}>Recenter</Text>
+      <Text style={styles.recenterText}>{t("avatarStage.recenter")}</Text>
     </Pressable> : null}
   </>;
 }
@@ -728,18 +729,18 @@ function StageOverlay({
           <View style={[styles.errorIcon, { backgroundColor: withAlpha(colors.accent, 0.12) }]}>
             <Ionicons name="sparkles-outline" size={22} color={colors.accent} />
           </View>
-          <Text style={[styles.errorTitle, { color: colors.ink }]}>Sophia couldn't appear</Text>
-          <Text style={[styles.errorBody, { color: colors.muted }]}>Her 3D model didn't load on this phone. You can still talk to her below.</Text>
+          <Text style={[styles.errorTitle, { color: colors.ink }]}>{t("avatarStage.sophiaCouldnTAppear")}</Text>
+          <Text style={[styles.errorBody, { color: colors.muted }]}>{t("avatarStage.her3dModelDidn")}</Text>
           <Text numberOfLines={2} style={[styles.errorDetail, { color: colors.muted }]}>{status.message}</Text>
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel="Try loading Sophia again"
+            accessibilityLabel={t("avatarStage.tryLoadingSophiaAgain")}
             onPress={onRetry}
             hitSlop={8}
             style={({ pressed }) => [styles.retry, { backgroundColor: colors.accent }, pressed && styles.retryPressed]}
           >
             <Ionicons name="refresh" size={16} color="#FFFFFF" />
-            <Text style={styles.retryText}>Try again</Text>
+            <Text style={styles.retryText}>{t("app.tryAgain")}</Text>
           </Pressable>
         </View>
       </View>
@@ -755,7 +756,7 @@ function StageOverlay({
         <Animated.View style={[styles.loaderRing, { borderTopColor: colors.accent, borderRightColor: withAlpha(colors.accent, 0.33), transform: [{ rotate }] }]} />
         <Ionicons name="sparkles" size={22} color={colors.accent} />
       </View>
-      <Text style={[styles.loaderTitle, { color: colors.ink }]}>Sophia is arriving</Text>
+      <Text style={[styles.loaderTitle, { color: colors.ink }]}>{t("avatarStage.sophiaIsArriving")}</Text>
       <Text style={[styles.loaderPhase, { color: colors.muted }]}>{PHASE_COPY[status.phase]}</Text>
     </View>
   );

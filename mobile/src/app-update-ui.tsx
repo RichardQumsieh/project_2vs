@@ -8,6 +8,7 @@ import {
   startUpdateChecks, subscribeUpdateSheet, subscribeUpdates, type UpdateState,
 } from "./app-update-service";
 import { useColors } from "./theme";
+import { t } from "./i18n";
 
 export function useUpdateState(): UpdateState {
   const [value, setValue] = useState(getUpdateState());
@@ -45,13 +46,13 @@ export function UpdateNoticeHost() {
     return <Modal visible animationType="fade" onRequestClose={() => undefined} statusBarTranslucent>
       <View style={[s.block, { backgroundColor: colors.bg, paddingTop: insets.top + 40, paddingBottom: insets.bottom + 24 }]}>
         <View style={[s.bigIcon, { backgroundColor: colors.lilac }]}><Ionicons name="rocket-outline" size={40} color={colors.purple} /></View>
-        <Text style={[s.blockTitle, { color: colors.ink }]}>Please update Sophia</Text>
-        <Text style={[s.blockText, { color: colors.muted }]}>This version is no longer supported. Update to Sophia {latest.version} to keep chatting securely.</Text>
+        <Text style={[s.blockTitle, { color: colors.ink }]}>{t("appUpdateUi.pleaseUpdateSophia")}</Text>
+        <Text style={[s.blockText, { color: colors.muted }]}>{t("appUpdateUi.thisVersionIsNo")}{" "}{latest.version}{" "}{t("appUpdateUi.toKeepChattingSecurely")}</Text>
         <ScrollView style={{ maxHeight: 220, alignSelf: "stretch" }} contentContainerStyle={{ paddingHorizontal: 8 }}>
           {notesOf(state).map((note, i) => <Note key={i} text={note} />)}
         </ScrollView>
         <Pressable accessibilityRole="button" onPress={() => void openDownload(latest)} style={[s.primary, { backgroundColor: colors.purple }]}>
-          <Ionicons name="download-outline" size={18} color="#fff" /><Text style={s.primaryText}>Update now</Text>
+          <Ionicons name="download-outline" size={18} color="#fff" /><Text style={s.primaryText}>{t("appUpdateUi.updateNow")}</Text>
         </Pressable>
         <Text style={[s.small, { color: colors.faint }]}>{installedLabel(state.installed)}</Text>
       </View>
@@ -62,30 +63,30 @@ export function UpdateNoticeHost() {
     {state.status === "available" && latest && state.dismissed && !state.bannerHidden && !sheetOpen ? <View pointerEvents="box-none" style={[s.bannerWrap, { top: insets.top + 58 }]}>
       <Pressable accessibilityRole="button" accessibilityLabel={"Sophia " + latest.version + " is available. See what's new"} onPress={requestUpdateSheet} style={[s.banner, { backgroundColor: dark ? colors.paper : "#FFFEFC", borderColor: colors.line }]}>
         <Ionicons name="sparkles" size={16} color={colors.purple} />
-        <Text numberOfLines={1} style={[s.bannerText, { color: colors.ink }]}>Sophia {latest.version} is available</Text>
-        <Text style={[s.bannerAction, { color: colors.purple }]}>What's new</Text>
-        <Pressable accessibilityRole="button" accessibilityLabel="Dismiss update reminder" hitSlop={10} onPress={() => void hideUpdateBanner()} style={{ paddingLeft: 4 }}>
+        <Text numberOfLines={1} style={[s.bannerText, { color: colors.ink }]}>{t("appUpdateUi.sophia")}{" "}{latest.version}{" "}{t("appUpdateUi.isAvailable")}</Text>
+        <Text style={[s.bannerAction, { color: colors.purple }]}>{t("appUpdateUi.whatSNew")}</Text>
+        <Pressable accessibilityRole="button" accessibilityLabel={t("appUpdateUi.dismissUpdateReminder")} hitSlop={10} onPress={() => void hideUpdateBanner()} style={{ paddingLeft: 4 }}>
           <Ionicons name="close" size={17} color={colors.muted} />
         </Pressable>
       </Pressable>
     </View> : null}
     <Modal visible={sheetOpen && state.status === "available" && !!latest} transparent animationType="slide" onRequestClose={() => setSheetOpen(false)} statusBarTranslucent>
-      <Pressable style={[s.scrim, { backgroundColor: colors.scrim }]} onPress={() => setSheetOpen(false)} accessibilityLabel="Close" />
+      <Pressable style={[s.scrim, { backgroundColor: colors.scrim }]} onPress={() => setSheetOpen(false)} accessibilityLabel={t("app.close")} />
       <View style={[s.sheet, { backgroundColor: dark ? colors.paper : "#FFFEFC", paddingBottom: insets.bottom + 18 }]}>
         <View style={[s.handle, { backgroundColor: colors.line }]} />
         <View style={s.sheetHead}>
           <View style={[s.icon, { backgroundColor: colors.lilac }]}><Ionicons name="sparkles" size={22} color={colors.purple} /></View>
           <View style={{ flex: 1 }}>
-            <Text style={[s.sheetTitle, { color: colors.ink }]}>What's new in Sophia</Text>
+            <Text style={[s.sheetTitle, { color: colors.ink }]}>{t("appUpdateUi.whatSNewIn")}</Text>
             <Text style={[s.sheetMeta, { color: colors.muted }]}>{latest ? "Version " + latest.version + " · build " + latest.build : ""}</Text>
           </View>
         </View>
         <ScrollView style={{ maxHeight: 280 }}>{notesOf(state).map((note, i) => <Note key={i} text={note} />)}</ScrollView>
         <Pressable accessibilityRole="button" onPress={() => { setSheetOpen(false); void openDownload(latest); }} style={[s.primary, { backgroundColor: colors.purple }]}>
-          <Ionicons name="download-outline" size={18} color="#fff" /><Text style={s.primaryText}>Update</Text>
+          <Ionicons name="download-outline" size={18} color="#fff" /><Text style={s.primaryText}>{t("appUpdateUi.update")}</Text>
         </Pressable>
         <Pressable accessibilityRole="button" onPress={() => { setSheetOpen(false); void dismissUpdate(); }} style={s.later}>
-          <Text style={[s.laterText, { color: colors.muted }]}>Later</Text>
+          <Text style={[s.laterText, { color: colors.muted }]}>{t("appUpdateUi.later")}</Text>
         </Pressable>
       </View>
     </Modal>
@@ -107,18 +108,18 @@ export function CheckForUpdatesRow() {
     setMessage(null);
     const next = await checkForUpdate("manual");
     if (next.error) setMessage(next.error);
-    else if (next.status === "current") setMessage("You're on the latest version.");
+    else if (next.status === "current") setMessage(t("appUpdateUi.youReOnThe"));
     else requestUpdateSheet();
   }
   const available = state.status !== "current" && state.latest;
   const meta = message ?? (available && state.latest ? "Sophia " + state.latest.version + " is ready · tap to see what's new" : installedLabel(state.installed));
-  return <Pressable accessibilityRole="button" accessibilityLabel="Check for updates" style={row.settingRow} onPress={() => available ? requestUpdateSheet() : void check()}>
+  return <Pressable accessibilityRole="button" accessibilityLabel={t("appUpdateUi.checkForUpdates")} style={row.settingRow} onPress={() => available ? requestUpdateSheet() : void check()}>
     <View style={[row.settingIcon, { backgroundColor: colors.lilac }]}><Ionicons name={available ? "arrow-up-circle" : "cloud-download-outline"} size={18} color={colors.purple} /></View>
     <View style={{ flex: 1 }}>
-      <Text style={[row.settingTitle, dark && { color: colors.ink }]}>Check for updates</Text>
+      <Text style={[row.settingTitle, dark && { color: colors.ink }]}>{t("appUpdateUi.checkForUpdates")}</Text>
       <Text style={[row.settingMeta, dark && { color: colors.muted }, available ? { color: colors.purple } : null]}>{meta}</Text>
     </View>
-    {state.checking ? <ActivityIndicator size="small" color={colors.purple} /> : available ? <Pressable accessibilityRole="button" onPress={() => void openDownload(state.latest)} hitSlop={8}><Text style={[s.bannerAction, { color: colors.purple }]}>Update</Text></Pressable> : <Ionicons name="refresh" size={17} color={colors.faint} />}
+    {state.checking ? <ActivityIndicator size="small" color={colors.purple} /> : available ? <Pressable accessibilityRole="button" onPress={() => void openDownload(state.latest)} hitSlop={8}><Text style={[s.bannerAction, { color: colors.purple }]}>{t("appUpdateUi.update")}</Text></Pressable> : <Ionicons name="refresh" size={17} color={colors.faint} />}
   </Pressable>;
 }
 
@@ -132,7 +133,7 @@ const row = StyleSheet.create({
 
 const s = StyleSheet.create({
   scrim: { flex: 1 },
-  sheet: { borderTopLeftRadius: 28, borderTopRightRadius: 28, paddingHorizontal: 22, paddingTop: 10, gap: 12 },
+  sheet: { borderTopStartRadius: 28, borderTopEndRadius: 28, paddingHorizontal: 22, paddingTop: 10, gap: 12 },
   handle: { alignSelf: "center", width: 42, height: 4, borderRadius: 2, marginBottom: 6 },
   sheetHead: { flexDirection: "row", alignItems: "center", gap: 12 },
   icon: { width: 44, height: 44, borderRadius: 14, alignItems: "center", justifyContent: "center" },
