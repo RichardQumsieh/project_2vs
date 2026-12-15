@@ -1,0 +1,324 @@
+import assert from "node:assert/strict";
+import { before, describe, it } from "node:test";
+import Fastify from "fastify";
+import {
+  GLOW_LIFETIME_MS,
+  MAX_GLOW_VIDEO_BYTES,
+  MAX_GLOW_VIDEO_SECONDS,
+  canViewGlow,
+  createGlowSchema,
+  glowMediaUrlSeconds,
+  glowPartCount,
+  glowUploadSizeOk,
+  isSafeGlowLink,
+} from "../src/glows.js";
+import type { GlowStorage } from "../src/glow-storage.js";
+
+type Mod = typeof import("../src/routes/glows.js");
+let glowRoutes: Mod["glowRoutes"];
+let runGlowCleanup: Mod["runGlowCleanup"];
+type GlowStore = import("../src/routes/glows.js").GlowStore;
+type GlowRecord = import("../src/routes/glows.js").GlowRecord;
+
+before(async () => {
+  process.env.DATABASE_URL ??= "postgresql://messenger:messenger@127.0.0.1:55432/messenger";
+  process.env.REDIS_URL ??= "redis://127.0.0.1:6379";
+  process.env.JWT_SECRET ??= "test-jwt-secret-test-jwt-secret-32";
+  process.env.TOTP_ENCRYPTION_KEY ??= "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+  process.env.FRONTEND_ORIGIN ??= "http://localhost:3000";
+  ({ glowRoutes, runGlowCleanup } = await import("../src/routes/glows.js"));
+});
+
+const ALICE = "11111111-1111-4111-8111-111111111111";
+const BOB = "22222222-2222-4222-8222-222222222222";
+const CARA = "33333333-3333-4333-8333-333333333333";
+const DAN = "44444444-4444-4444-8444-444444444444"; // not a contact of Alice
+
+function memoryStore(contacts: Array<[string, string]>) {
+  const glows = new Map<string, GlowRecord>();
+  const inline = new Map<string, Uint8Array>();
+  const picks = new Map<string, Set<string>>();
+  const close = new Map<string, Set<string>>();
+  const views = new Map<string, Map<string, { viewerUserId: string; viewedAt: Date; reaction: string | null }>>();
+  const linked = (a: string, b: string) => contacts.some(([x, y]) => (x === a && y === b) || (x === b && y === a));
+  const all = [ALICE, BOB, CARA, DAN];
+  const store: GlowStore = {
+    async contactIds(userId) { return all.filter((id) => id !== userId && linked(id, userId)); },
+    async people(ids) { return ids.map((id) => ({ id, username: "u" + id.slice(0, 4), displayName: null, avatarUrl: null })); },
+    async closeFriendIds(owner) { return [...(close.get(owner) ?? [])]; },
+    async setCloseFriends(owner, ids) { close.set(owner, new Set(ids)); },
+    async closeFriendOf(viewer, authors) { return new Set(authors.filter((a) => close.get(a)?.has(viewer))); },
+    async countLive(author, now) { return [...glows.values()].filter((g) => g.authorUserId === author && g.expiresAt > now).length; },
+    async create(data, custom) {
+      const record = { ...data, createdAt: new Date(Date.now() + glows.size) };
+      glows.set(record.id, record);
+      picks.set(record.id, new Set(custom));
+      return record;
+    },
+    async find(id) { return glows.get(id) ?? null; },
+    async update(id, patch) { const g = glows.get(id); if (g) glows.set(id, { ...g, ...patch }); },
+    async setInline(id, bytes) { inline.set(id, bytes); },
+    async getInline(id) { return inline.get(id) ?? null; },
+    async remove(id) { glows.delete(id); inline.delete(id); views.delete(id); },
+    async live(authors, now) { return [...glows.values()].filter((g) => authors.includes(g.authorUserId) && g.status === "live" && g.expiresAt > now); },
+    async customPicksFor(viewer, ids) { return new Set(ids.filter((id) => picks.get(id)?.has(viewer))); },
+    async recordView(glowId, viewer, now) {
+      const map = views.get(glowId) ?? new Map();
+      if (!map.has(viewer)) map.set(viewer, { viewerUserId: viewer, viewedAt: now, reaction: null });
+      views.set(glowId, map);
+    },
+    async react(glowId, viewer, emoji, now) {
+      const map = views.get(glowId) ?? new Map();
+      map.set(viewer, { viewerUserId: viewer, viewedAt: map.get(viewer)?.viewedAt ?? now, reaction: emoji });
+      views.set(glowId, map);
+    },
+    async viewsOf(glowId) { return [...(views.get(glowId)?.values() ?? [])]; },
+    async viewsBy(viewer, ids) {
+      const out = new Map();
+      for (const id of ids) { const v = views.get(id)?.get(viewer); if (v) out.set(id, v); }
+      return out;
+    },
+    async viewCounts(ids) { return new Map(ids.map((id) => [id, views.get(id)?.size ?? 0])); },
+    async expired(now) { return [...glows.values()].filter((g) => g.expiresAt <= now); },
+  };
+  return { store, glows, inline };
+}
+
+function fakeStorage(configured = true) {
+  const objects = new Map<string, number>();
+  const uploads = new Map<string, { key: string; parts: Map<number, number> }>();
+  const removed: string[] = [];
+  const aborted: string[] = [];
+  let nextUpload = 1;
+  let forceSize: number | null = null;
+  const storage: GlowStorage = {
+    configured: () => configured,
+    async start(key) { const id = "up-" + nextUpload++; uploads.set(id, { key, parts: new Map() }); return id; },
+    async partUrls(key, uploadId, parts) { return parts.map((partNumber) => ({ partNumber, url: "https://bucket.example/" + key + "?part=" + partNumber + "&upload=" + uploadId })); },
+    async listParts(_key, uploadId) { return [...(uploads.get(uploadId)?.parts ?? new Map()).entries()].map(([partNumber, size]) => ({ partNumber, etag: '"e' + partNumber + '"', size })); },
+    async complete(key, uploadId) {
+      const up = uploads.get(uploadId);
+      const total = [...(up?.parts.values() ?? [])].reduce((a, b) => a + b, 0);
+      objects.set(key, forceSize ?? total);
+      uploads.delete(uploadId);
+    },
+    async abort(_key, uploadId) { aborted.push(uploadId); uploads.delete(uploadId); },
+    async size(key) { return objects.get(key) ?? null; },
+    async remove(key) { removed.push(key); objects.delete(key); },
+    async downloadUrl(key, seconds) { return "https://bucket.example/" + key + "?signed=" + seconds; },
+  };
+  return {
+    storage, objects, removed, aborted,
+    putPart(uploadId: string, part: number, size: number) { uploads.get(uploadId)!.parts.set(part, size); },
+    forceSize(size: number | null) { forceSize = size; },
+  };
+}
+
+async function build(opts: { contacts?: Array<[string, string]>; configured?: boolean } = {}) {
+  const mem = memoryStore(opts.contacts ?? [[ALICE, BOB], [ALICE, CARA], [BOB, DAN]]);
+  const bucket = fakeStorage(opts.configured ?? true);
+  let clock = new Date("2026-12-15T10:00:00Z");
+  let user = ALICE;
+  const app = Fastify();
+  await app.register(glowRoutes, {
+    store: mem.store,
+    storage: bucket.storage,
+    now: () => clock,
+    authenticate: async () => ({ sub: user }),
+  });
+  return {
+    app, mem, bucket,
+    as(next: string) { user = next; },
+    advance(ms: number) { clock = new Date(clock.getTime() + ms); },
+    now: () => clock,
+  };
+}
+
+const textDesign = { text: "Good morning ✨", font: "neon", background: "vice-city", captionAnimation: "wave" };
+
+describe("glow rules", () => {
+  it("lets only the owner and allowed contacts view", () => {
+    const base = { viewerId: BOB, authorId: ALICE, isContact: true, isCloseFriend: false, isCustomPick: false };
+    assert.equal(canViewGlow({ ...base, audience: "contacts" }), true);
+    assert.equal(canViewGlow({ ...base, audience: "contacts", isContact: false }), false);
+    assert.equal(canViewGlow({ ...base, audience: "close" }), false);
+    assert.equal(canViewGlow({ ...base, audience: "close", isCloseFriend: true }), true);
+    assert.equal(canViewGlow({ ...base, audience: "custom", isCustomPick: true }), true);
+    assert.equal(canViewGlow({ ...base, audience: "custom", isCustomPick: true, isContact: false }), false);
+    assert.equal(canViewGlow({ ...base, viewerId: ALICE, audience: "custom" }), true);
+  });
+
+  it("enforces 50 minute video and size limits", () => {
+    const ok = createGlowSchema.safeParse({ kind: "video", design: {}, media: { mime: "video/mp4", byteSize: 900_000_000, durationSec: MAX_GLOW_VIDEO_SECONDS } });
+    assert.equal(ok.success, true);
+    assert.equal(createGlowSchema.safeParse({ kind: "video", design: {}, media: { mime: "video/mp4", byteSize: 1000, durationSec: MAX_GLOW_VIDEO_SECONDS + 1 } }).success, false);
+    assert.equal(createGlowSchema.safeParse({ kind: "video", design: {}, media: { mime: "video/mp4", byteSize: MAX_GLOW_VIDEO_BYTES + 1, durationSec: 60 } }).success, false);
+    assert.equal(createGlowSchema.safeParse({ kind: "video", design: {}, media: { mime: "video/mp4", byteSize: 1000 } }).success, false);
+    assert.equal(createGlowSchema.safeParse({ kind: "photo", design: {}, media: { mime: "video/mp4", byteSize: 1000, durationSec: 3 } }).success, false);
+    assert.equal(createGlowSchema.safeParse({ kind: "text", design: { text: "  " } }).success, false);
+    assert.equal(createGlowSchema.safeParse({ kind: "text", design: { text: "hi", font: "comic-sans" } }).success, false);
+    assert.equal(glowUploadSizeOk("video", 100, 101), false);
+    assert.equal(glowUploadSizeOk("photo", 20_000_000, 16_000_000), false);
+    assert.equal(glowUploadSizeOk("video", 500, 400), true);
+  });
+
+  it("plans parts, links and signed URL lifetimes", () => {
+    assert.equal(glowPartCount(1), 1);
+    assert.equal(glowPartCount(16 * 1024 * 1024 + 1), 2);
+    assert.ok(glowPartCount(MAX_GLOW_VIDEO_BYTES) <= 200);
+    assert.equal(isSafeGlowLink("https://example.com/x"), true);
+    assert.equal(isSafeGlowLink("javascript:alert(1)"), false);
+    assert.equal(isSafeGlowLink("http://example.com"), false);
+    assert.equal(glowMediaUrlSeconds("image/jpeg"), 600);
+    assert.ok(glowMediaUrlSeconds("video/mp4", 3000) >= 3000 * 2);
+  });
+});
+
+describe("glow routes", () => {
+  it("posts a text Glow that contacts see and strangers don't", async () => {
+    const t = await build();
+    const created = await t.app.inject({ method: "POST", url: "/glows", payload: { kind: "text", design: textDesign } });
+    assert.equal(created.statusCode, 201);
+    const glow = created.json().glow;
+    assert.equal(glow.status, "live");
+    assert.equal(new Date(glow.expiresAt).getTime() - t.now().getTime(), GLOW_LIFETIME_MS);
+
+    t.as(BOB);
+    const feed = (await t.app.inject({ method: "GET", url: "/glows" })).json();
+    assert.equal(feed.people.length, 1);
+    assert.equal(feed.people[0].person.id, ALICE);
+    assert.equal(feed.people[0].glows[0].seen, false);
+    assert.equal(feed.people[0].glows[0].design.font, "neon");
+
+    t.as(DAN);
+    assert.equal((await t.app.inject({ method: "GET", url: "/glows" })).json().people.length, 0);
+    assert.equal((await t.app.inject({ method: "POST", url: "/glows/" + glow.id + "/view" })).statusCode, 404);
+  });
+
+  it("respects close friends and custom audiences", async () => {
+    const t = await build();
+    assert.deepEqual((await t.app.inject({ method: "PUT", url: "/glows/close-friends", payload: { userIds: [CARA, DAN] } })).json().closeFriendIds, [CARA]);
+    await t.app.inject({ method: "POST", url: "/glows", payload: { kind: "text", audience: "close", design: { text: "close only" } } });
+    await t.app.inject({ method: "POST", url: "/glows", payload: { kind: "text", audience: "custom", customUserIds: [BOB, DAN], design: { text: "bob only" } } });
+    t.as(BOB);
+    const bobFeed = (await t.app.inject({ method: "GET", url: "/glows" })).json();
+    assert.deepEqual(bobFeed.people[0].glows.map((g: { design: { text: string } }) => g.design.text), ["bob only"]);
+    t.as(CARA);
+    const caraFeed = (await t.app.inject({ method: "GET", url: "/glows" })).json();
+    assert.deepEqual(caraFeed.people[0].glows.map((g: { design: { text: string } }) => g.design.text), ["close only"]);
+  });
+
+  it("records views and reactions, shows seen-by to the owner only, and lets the owner delete", async () => {
+    const t = await build();
+    const id = (await t.app.inject({ method: "POST", url: "/glows", payload: { kind: "text", design: textDesign } })).json().glow.id;
+    t.as(BOB);
+    assert.equal((await t.app.inject({ method: "POST", url: "/glows/" + id + "/view" })).statusCode, 200);
+    assert.equal((await t.app.inject({ method: "POST", url: "/glows/" + id + "/react", payload: { emoji: "🔥" } })).statusCode, 200);
+    assert.equal((await t.app.inject({ method: "POST", url: "/glows/" + id + "/react", payload: { emoji: "💩" } })).statusCode, 400);
+    assert.equal((await t.app.inject({ method: "GET", url: "/glows/" + id + "/viewers" })).statusCode, 404);
+    assert.equal((await t.app.inject({ method: "DELETE", url: "/glows/" + id })).statusCode, 404);
+    const feed = (await t.app.inject({ method: "GET", url: "/glows" })).json();
+    assert.equal(feed.people[0].allSeen, true);
+    assert.equal(feed.people[0].glows[0].myReaction, "🔥");
+    t.as(ALICE);
+    const viewers = (await t.app.inject({ method: "GET", url: "/glows/" + id + "/viewers" })).json().viewers;
+    assert.equal(viewers.length, 1);
+    assert.equal(viewers[0].person.id, BOB);
+    assert.equal(viewers[0].reaction, "🔥");
+    assert.equal((await t.app.inject({ method: "GET", url: "/glows" })).json().mine[0].viewCount, 1);
+    assert.equal((await t.app.inject({ method: "DELETE", url: "/glows/" + id })).statusCode, 200);
+    assert.equal(t.mem.glows.size, 0);
+  });
+
+  it("uploads a long video in resumable parts and streams it only to allowed viewers", async () => {
+    const t = await build();
+    const size = 40 * 1024 * 1024;
+    const res = await t.app.inject({ method: "POST", url: "/glows", payload: { kind: "video", design: { caption: "Road trip", palette: ["#FF2D95", "#22D3EE"] }, media: { mime: "video/mp4", byteSize: size, durationSec: 2400 } } });
+    assert.equal(res.statusCode, 201);
+    const { glow, upload } = res.json();
+    assert.equal(glow.status, "uploading");
+    assert.equal(upload.mode, "multipart");
+    assert.equal(upload.partCount, 3);
+    const record = t.mem.glows.get(glow.id)!;
+
+    // Not visible while uploading.
+    t.as(BOB);
+    assert.equal((await t.app.inject({ method: "GET", url: "/glows" })).json().people.length, 0);
+    assert.equal((await t.app.inject({ method: "POST", url: "/glows/" + glow.id + "/upload/parts", payload: { partNumbers: [1] } })).statusCode, 404);
+    t.as(ALICE);
+
+    const urls = (await t.app.inject({ method: "POST", url: "/glows/" + glow.id + "/upload/parts", payload: { partNumbers: [1, 2, 3] } })).json().parts;
+    assert.equal(urls.length, 3);
+    assert.equal((await t.app.inject({ method: "POST", url: "/glows/" + glow.id + "/upload/parts", payload: { partNumbers: [4] } })).statusCode, 400);
+    t.bucket.putPart(record.uploadId!, 1, 16 * 1024 * 1024);
+    // Resume: the phone asks which parts already landed.
+    const done = (await t.app.inject({ method: "GET", url: "/glows/" + glow.id + "/upload" })).json().parts;
+    assert.deepEqual(done.map((p: { partNumber: number }) => p.partNumber), [1]);
+    t.bucket.putPart(record.uploadId!, 2, 16 * 1024 * 1024);
+    t.bucket.putPart(record.uploadId!, 3, 8 * 1024 * 1024);
+    const complete = await t.app.inject({ method: "POST", url: "/glows/" + glow.id + "/upload/complete", payload: { parts: [1, 2, 3].map((n) => ({ partNumber: n, etag: '"e' + n + '"' })) } });
+    assert.equal(complete.statusCode, 200);
+    assert.equal(complete.json().glow.status, "live");
+
+    t.as(BOB);
+    const media = await t.app.inject({ method: "POST", url: "/glows/" + glow.id + "/media" });
+    assert.equal(media.statusCode, 200);
+    assert.match(media.json().url, /^https:\/\/bucket\.example\/glows\//);
+    t.as(DAN);
+    assert.equal((await t.app.inject({ method: "POST", url: "/glows/" + glow.id + "/media" })).statusCode, 404);
+  });
+
+  it("rejects an upload that ends up bigger than declared", async () => {
+    const t = await build();
+    const { glow } = (await t.app.inject({ method: "POST", url: "/glows", payload: { kind: "photo", design: {}, media: { mime: "image/jpeg", byteSize: 1000 } } })).json();
+    t.bucket.forceSize(5000);
+    const res = await t.app.inject({ method: "POST", url: "/glows/" + glow.id + "/upload/complete", payload: { parts: [{ partNumber: 1, etag: "x" }] } });
+    assert.equal(res.statusCode, 413);
+    assert.equal(t.mem.glows.size, 0);
+    assert.equal(t.bucket.removed.length, 1);
+  });
+
+  it("stores small photos inline when no bucket is configured and refuses video", async () => {
+    const t = await build({ configured: false });
+    const video = await t.app.inject({ method: "POST", url: "/glows", payload: { kind: "video", design: {}, media: { mime: "video/mp4", byteSize: 1000, durationSec: 4 } } });
+    assert.equal(video.statusCode, 503);
+    const { glow, upload } = (await t.app.inject({ method: "POST", url: "/glows", payload: { kind: "sketch", design: {}, media: { mime: "image/png", byteSize: 8 } } })).json();
+    assert.equal(upload.mode, "inline");
+    const put = await t.app.inject({ method: "PUT", url: "/glows/" + glow.id + "/upload/inline", payload: { base64: Buffer.from("PNGBYTES").toString("base64") } });
+    assert.equal(put.statusCode, 200);
+    t.as(CARA);
+    const media = (await t.app.inject({ method: "POST", url: "/glows/" + glow.id + "/media" })).json();
+    assert.match(media.url, /^data:image\/png;base64,/);
+  });
+
+  it("expires after 24 hours and the cleanup job deletes media and abandoned uploads", async () => {
+    const t = await build();
+    const { glow } = (await t.app.inject({ method: "POST", url: "/glows", payload: { kind: "photo", design: {}, media: { mime: "image/jpeg", byteSize: 100 } } })).json();
+    const record = t.mem.glows.get(glow.id)!;
+    t.bucket.putPart(record.uploadId!, 1, 100);
+    await t.app.inject({ method: "POST", url: "/glows/" + glow.id + "/upload/complete", payload: { parts: [{ partNumber: 1, etag: "e" }] } });
+    const abandoned = (await t.app.inject({ method: "POST", url: "/glows", payload: { kind: "video", design: {}, media: { mime: "video/mp4", byteSize: 100, durationSec: 3 } } })).json().glow;
+    await t.app.inject({ method: "POST", url: "/glows", payload: { kind: "text", design: { text: "hi" } } });
+
+    t.advance(GLOW_LIFETIME_MS + 1000);
+    t.as(BOB);
+    assert.equal((await t.app.inject({ method: "GET", url: "/glows" })).json().people.length, 0);
+    assert.equal((await t.app.inject({ method: "POST", url: "/glows/" + glow.id + "/media" })).statusCode, 404);
+
+    const counts = await runGlowCleanup({ store: t.mem.store, storage: t.bucket.storage, now: t.now() });
+    assert.equal(counts.removed, 3);
+    assert.equal(counts.mediaDeleted, 2);
+    assert.equal(t.mem.glows.size, 0);
+    assert.equal(t.bucket.objects.size, 0);
+    assert.equal(t.bucket.aborted.length, 1);
+    void abandoned;
+  });
+
+  it("caps live Glows per person", async () => {
+    const t = await build();
+    for (let i = 0; i < 30; i += 1) {
+      assert.equal((await t.app.inject({ method: "POST", url: "/glows", payload: { kind: "text", design: { text: "n" + i } } })).statusCode, 201);
+    }
+    assert.equal((await t.app.inject({ method: "POST", url: "/glows", payload: { kind: "text", design: { text: "too many" } } })).statusCode, 429);
+  });
+});

@@ -1,0 +1,178 @@
+import { z } from "zod";
+
+/**
+ * Glows: a daily status that lasts 24 hours. Pure rules shared by the routes and tests:
+ * limits, the audience check, design validation and the multipart upload plan.
+ */
+
+export const GLOW_LIFETIME_MS = 24 * 60 * 60 * 1000;
+/** Abandoned uploads are aborted after this long. */
+export const GLOW_UPLOAD_GRACE_MS = 6 * 60 * 60 * 1000;
+export const MAX_GLOW_VIDEO_SECONDS = 50 * 60;
+/**
+ * 50 minutes at about 4 Mbps (720p H.264 plus AAC) is roughly 1.5 GB. Phones compress before
+ * upload where they can; anything bigger is refused by the server after the upload completes too.
+ */
+export const MAX_GLOW_VIDEO_BYTES = 1_600_000_000;
+export const MAX_GLOW_PHOTO_BYTES = 15_000_000;
+/** Inline (database) storage is only for photos and sketches when no bucket is configured. */
+export const MAX_GLOW_INLINE_BYTES = 8_000_000;
+/** S3 parts must be at least 5 MiB except the last; 16 MiB keeps a 50 min video near 100 parts. */
+export const GLOW_PART_BYTES = 16 * 1024 * 1024;
+export const MAX_GLOW_PARTS = 200;
+export const MAX_LIVE_GLOWS_PER_USER = 30;
+export const MAX_CLOSE_FRIENDS = 300;
+export const MAX_CUSTOM_AUDIENCE = 500;
+export const GLOW_REACTIONS = ["❤️", "🔥", "😂", "😮", "😢", "👏", "✨", "🙌"] as const;
+
+export const GLOW_FONTS = ["neon", "typewriter", "poster", "handwritten", "outline", "retro", "classic", "mono"] as const;
+export const GLOW_CAPTION_ANIMATIONS = ["none", "fade", "slide", "typewriter", "wave", "pulse", "marquee"] as const;
+export const GLOW_BACKGROUNDS = [
+  "vice-city", "aurora", "sunset", "ocean", "midnight", "pastel", "lava", "forest", "galaxy", "candy", "mono-noir", "citrus",
+] as const;
+export const GLOW_KINDS = ["text", "photo", "video", "sketch"] as const;
+export const GLOW_AUDIENCES = ["contacts", "close", "custom"] as const;
+
+export type GlowKind = (typeof GLOW_KINDS)[number];
+export type GlowAudience = (typeof GLOW_AUDIENCES)[number];
+
+const hexColor = z.string().regex(/^#[0-9a-fA-F]{6}$/);
+const uuid = z.string().uuid();
+
+export const glowStickerSchema = z.object({
+  emoji: z.string().min(1).max(16),
+  x: z.number().min(0).max(1),
+  y: z.number().min(0).max(1),
+  scale: z.number().min(0.3).max(4).default(1),
+  rotate: z.number().min(-360).max(360).default(0),
+});
+
+export const glowDesignSchema = z.object({
+  text: z.string().max(700).default(""),
+  font: z.enum(GLOW_FONTS).default("neon"),
+  textColor: hexColor.default("#FFFFFF"),
+  align: z.enum(["start", "center", "end"]).default("center"),
+  caption: z.string().max(280).default(""),
+  captionAnimation: z.enum(GLOW_CAPTION_ANIMATIONS).default("fade"),
+  captionPosition: z.enum(["top", "center", "bottom"]).default("bottom"),
+  captionColor: hexColor.default("#FFFFFF"),
+  background: z.enum(GLOW_BACKGROUNDS).default("vice-city"),
+  /** Dominant colours of the photo or video frame, extracted on the phone. */
+  palette: z.array(hexColor).max(6).default([]),
+  stickers: z.array(glowStickerSchema).max(12).default([]),
+  mentionUserId: uuid.nullable().default(null),
+  link: z.string().max(500).nullable().default(null),
+}).strict();
+
+export type GlowDesign = z.infer<typeof glowDesignSchema>;
+
+export const glowMediaSchema = z.object({
+  mime: z.string().regex(/^(image\/(jpeg|png|webp|gif)|video\/(mp4|quicktime|webm|3gpp))$/),
+  byteSize: z.number().int().positive(),
+  durationSec: z.number().min(0).max(MAX_GLOW_VIDEO_SECONDS).optional(),
+  width: z.number().int().positive().max(10000).optional(),
+  height: z.number().int().positive().max(10000).optional(),
+});
+
+export const createGlowSchema = z.object({
+  kind: z.enum(GLOW_KINDS),
+  audience: z.enum(GLOW_AUDIENCES).default("contacts"),
+  customUserIds: z.array(uuid).max(MAX_CUSTOM_AUDIENCE).default([]),
+  design: glowDesignSchema,
+  media: glowMediaSchema.optional(),
+}).superRefine((value, ctx) => {
+  const issue = glowCreateProblem(value);
+  if (issue) ctx.addIssue({ code: "custom", message: issue });
+});
+
+export type CreateGlowInput = z.infer<typeof createGlowSchema>;
+
+/** Returns a reason the Glow can't be created, or null. */
+export function glowCreateProblem(value: {
+  kind: GlowKind;
+  audience: GlowAudience;
+  customUserIds: string[];
+  design: { text: string; caption: string; link: string | null };
+  media?: { mime: string; byteSize: number; durationSec?: number };
+}): string | null {
+  if (value.kind === "text") {
+    if (value.media) return "Text Glows have no media";
+    if (!value.design.text.trim() && !value.design.caption.trim()) return "Write something for a text Glow";
+  } else {
+    if (!value.media) return "This Glow needs its photo or video";
+    const isVideo = value.media.mime.startsWith("video/");
+    if (value.kind === "video" && !isVideo) return "Choose a video";
+    if (value.kind !== "video" && isVideo) return "Choose a photo";
+    if (isVideo) {
+      if (value.media.durationSec === undefined) return "Video length is missing";
+      if (value.media.durationSec > MAX_GLOW_VIDEO_SECONDS) return "Videos can be up to 50 minutes";
+      if (value.media.byteSize > MAX_GLOW_VIDEO_BYTES) return "This video is too large";
+    } else if (value.media.byteSize > MAX_GLOW_PHOTO_BYTES) {
+      return "This photo is too large";
+    }
+  }
+  if (value.audience === "custom" && value.customUserIds.length === 0) return "Pick at least one person";
+  if (value.design.link && !isSafeGlowLink(value.design.link)) return "Links must start with https://";
+  return null;
+}
+
+export function isSafeGlowLink(link: string) {
+  try {
+    const url = new URL(link);
+    return url.protocol === "https:" && !!url.hostname && !url.username && !url.password;
+  } catch {
+    return false;
+  }
+}
+
+export function glowPartCount(byteSize: number, partBytes = GLOW_PART_BYTES) {
+  return Math.max(1, Math.ceil(byteSize / partBytes));
+}
+
+export type GlowAccessFacts = {
+  viewerId: string;
+  authorId: string;
+  audience: GlowAudience | string;
+  /** The viewer and author share a direct conversation. */
+  isContact: boolean;
+  /** The author put the viewer on their close friends list. */
+  isCloseFriend: boolean;
+  /** The viewer was picked for a custom audience. */
+  isCustomPick: boolean;
+};
+
+/** Who may see a Glow. The owner always can; everyone else must be a contact and in the audience. */
+export function canViewGlow(facts: GlowAccessFacts) {
+  if (facts.viewerId === facts.authorId) return true;
+  if (!facts.isContact) return false;
+  if (facts.audience === "contacts") return true;
+  if (facts.audience === "close") return facts.isCloseFriend;
+  if (facts.audience === "custom") return facts.isCustomPick;
+  return false;
+}
+
+export function isGlowExpired(expiresAt: Date, now = new Date()) {
+  return expiresAt.getTime() <= now.getTime();
+}
+
+/** Signed media links: long enough to stream a 50 minute video with pauses, short for photos. */
+export function glowMediaUrlSeconds(mime: string | null | undefined, durationSec?: number | null) {
+  if (mime?.startsWith("video/")) return Math.min(6 * 60 * 60, Math.max(30 * 60, Math.ceil((durationSec ?? 0) * 3)));
+  return 10 * 60;
+}
+
+/** Media sizes the server accepts after the upload: within the declared size and the hard limit. */
+export function glowUploadSizeOk(kind: GlowKind, declared: number, actual: number) {
+  if (actual <= 0) return false;
+  const hard = kind === "video" ? MAX_GLOW_VIDEO_BYTES : MAX_GLOW_PHOTO_BYTES;
+  return actual <= hard && actual <= declared;
+}
+
+export const glowIdParamSchema = z.object({ id: uuid });
+export const glowPartsSchema = z.object({ partNumbers: z.array(z.number().int().min(1).max(MAX_GLOW_PARTS)).min(1).max(24) });
+export const glowCompleteSchema = z.object({
+  parts: z.array(z.object({ partNumber: z.number().int().min(1).max(MAX_GLOW_PARTS), etag: z.string().min(1).max(200) })).min(1).max(MAX_GLOW_PARTS),
+});
+export const glowInlineSchema = z.object({ base64: z.string().min(4).max(Math.ceil(MAX_GLOW_INLINE_BYTES / 3) * 4 + 8) });
+export const glowReactionSchema = z.object({ emoji: z.enum(GLOW_REACTIONS).nullable() });
+export const glowCloseFriendsSchema = z.object({ userIds: z.array(uuid).max(MAX_CLOSE_FRIENDS) });

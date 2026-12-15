@@ -1235,3 +1235,64 @@ model ProfileImage {
 
   @@index([userId, kind])
 }
+
+// Glows: a 24-hour daily status. Media lives in the bucket under glows/ (or inline bytes for
+// photos when no bucket is configured). A cleanup job deletes rows and media after expiresAt.
+// While status is "uploading", expiresAt is the abandon deadline for the multipart upload.
+model Glow {
+  id               String   @id @default(uuid())
+  authorUserId     String
+  kind             String   @db.VarChar(12)
+  audience         String   @db.VarChar(12)
+  design           Json
+  status           String   @default("live") @db.VarChar(12)
+  mediaMime        String?  @db.VarChar(40)
+  mediaBytes       Int?
+  mediaDurationSec Float?
+  mediaWidth       Int?
+  mediaHeight      Int?
+  objectKey        String?  @unique
+  uploadId         String?
+  inlineBytes      Bytes?
+  createdAt        DateTime @default(now())
+  expiresAt        DateTime
+
+  audienceMembers GlowAudienceMember[]
+  views           GlowView[]
+
+  @@index([authorUserId, expiresAt])
+  @@index([expiresAt])
+}
+
+model GlowAudienceMember {
+  glowId String
+  userId String
+
+  glow Glow @relation(fields: [glowId], references: [id], onDelete: Cascade)
+
+  @@id([glowId, userId])
+  @@index([userId])
+}
+
+model GlowView {
+  glowId       String
+  viewerUserId String
+  viewedAt     DateTime  @default(now())
+  reaction     String?   @db.VarChar(16)
+  reactedAt    DateTime?
+
+  glow Glow @relation(fields: [glowId], references: [id], onDelete: Cascade)
+
+  @@id([glowId, viewerUserId])
+  @@index([viewerUserId])
+}
+
+model GlowCloseFriend {
+  ownerUserId  String
+  friendUserId String
+  createdAt    DateTime @default(now())
+
+  @@id([ownerUserId, friendUserId])
+  @@index([friendUserId])
+}
+

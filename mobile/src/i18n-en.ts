@@ -2,7 +2,10 @@
  * English copy for the mobile app. Every key here has an Arabic twin in i18n-ar.ts
  * (a test checks the key sets match). Use {name} placeholders for values.
  */
+import { glowsEn } from "./i18n-glows";
+
 export const en = {
+  ...glowsEn,
 
   deleteTitle: "Delete this message?",
   deleteForMe: "Delete for me",
