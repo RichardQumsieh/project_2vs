@@ -42,6 +42,7 @@ import { parseGroupPayload } from "../../frontend/lib/agents/consensus";
 import { GroupPlanBubble } from "./group-plan-ui";
 import { appLocale, t } from "./i18n";
 import { CollapsibleText } from "./collapsible-text";
+import { SmartText } from "./smart-text-view";
 import { docText } from "../../frontend/lib/docs/strings";
 import { readRemoteCiphertext, writeDecryptedFile } from "./media-cache";
 import { decryptAesGcmBytes, extensionForMime, sanitizeCacheFileName } from "./media-bytes";
@@ -126,7 +127,7 @@ function Caption({ text, fromMe }: { text?: string; fromMe: boolean }) {
   const colors = useColors();
   const value = text?.trim();
   if (!value) return null;
-  return <Text style={[styles.caption, { color: fromMe ? "#FFFFFF" : colors.ink }]}>{value}</Text>;
+  return <SmartText text={value} style={[styles.caption, { color: fromMe ? "#FFFFFF" : colors.ink }]} linkColor={fromMe ? "#FFFFFF" : colors.purple} />;
 }
 
 function EncryptedPhotoView({ conversationId, payload, fromMe, displayWidth, showCaption = true }: { conversationId: string; payload: ImageChatPayload; fromMe: boolean; displayWidth: number; showCaption?: boolean }) {
@@ -281,7 +282,9 @@ function ReplyView({ payload, fromMe }: { payload: ReplyChatPayload; fromMe: boo
           </Text>
         ))}
       </View>
-      {payload.body ? <CollapsibleText text={payload.body} style={[styles.body, { color: fromMe ? "#FFFFFF" : colors.ink }]} toggleColor={fromMe ? "#FFFFFF" : colors.purple} /> : null}
+      {payload.body ? <CollapsibleText text={payload.body} style={[styles.body, { color: fromMe ? "#FFFFFF" : colors.ink }]} toggleColor={fromMe ? "#FFFFFF" : colors.purple}>
+        <SmartText text={payload.body} style={[styles.body, { color: fromMe ? "#FFFFFF" : colors.ink }]} linkColor={fromMe ? "#FFFFFF" : colors.purple} />
+      </CollapsibleText> : null}
     </View>
   );
 }
@@ -349,7 +352,9 @@ const ink = color ?? (fromMe ? "#FFFFFF" : colors.ink);
   if (payload.type === "location") {
     return <LocationView payload={payload} fromMe={fromMe} ink={ink} />;
   }
-  return <CollapsibleText selectable text={payload.text} style={[styles.body, { color: ink }]} toggleColor={fromMe ? "#FFFFFF" : colors.purple} />;
+  return <CollapsibleText selectable text={payload.text} style={[styles.body, { color: ink }]} toggleColor={fromMe ? "#FFFFFF" : colors.purple}>
+    <SmartText selectable text={payload.text} style={[styles.body, { color: ink }]} linkColor={fromMe ? ink : colors.purple} />
+  </CollapsibleText>;
 }
 
 function LocationView({ payload, fromMe, ink }: { payload: LocationChatPayload; fromMe: boolean; ink: string }) {

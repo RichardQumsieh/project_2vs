@@ -49,23 +49,38 @@ export function ReactionChips({ reactions, mine, onToggle }: { reactions: readon
 }
 
 /** The emoji row at the top of the long-press sheet. */
-export function QuickReactionBar({ current, onPick }: { current?: string; onPick: (emoji: string) => void }) {
+export function QuickReactionBar({ current, onPick, onMore }: { current?: string; onPick: (emoji: string) => void; onMore?: () => void }) {
   const colors = useColors();
+  // Your current reaction stays visible even when it came from the full picker.
+  const row: readonly string[] = current && !(quickReactions as readonly string[]).includes(current) ? [...quickReactions, current] : quickReactions;
+  const compact = row.length + (onMore ? 1 : 0) > 7;
   return (
     <View style={[styles.quickBar, { backgroundColor: colors.bg, borderColor: colors.line }]} accessibilityRole="toolbar" accessibilityLabel={t("chatExtras.react")}>
-      {quickReactions.map((emoji, index) => (
+      {row.map((emoji, index) => (
         <Animated.View key={emoji} entering={FadeIn.duration(160).delay(index * 24)}>
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={current === emoji ? t("chatExtras.removeReaction", { emoji }) : t("chatExtras.reactWith", { emoji })}
             accessibilityState={{ selected: current === emoji }}
             onPress={() => { tap(); onPick(emoji); }}
-            style={({ pressed }) => [styles.quickButton, current === emoji && { backgroundColor: withAlpha(colors.purple, 0.16) }, pressed && styles.pressed]}
+            style={({ pressed }) => [styles.quickButton, compact && styles.quickCompact, current === emoji && { backgroundColor: withAlpha(colors.purple, 0.16) }, pressed && styles.pressed]}
           >
             <Text style={styles.quickEmoji}>{emoji}</Text>
           </Pressable>
         </Animated.View>
       ))}
+      {onMore ? (
+        <Animated.View entering={FadeIn.duration(160).delay(row.length * 24)}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={t("emoji.moreReactions")}
+            onPress={() => { tap(); onMore(); }}
+            style={({ pressed }) => [styles.quickButton, compact && styles.quickCompact, { backgroundColor: withAlpha(colors.purple, 0.1) }, pressed && styles.pressed]}
+          >
+            <Ionicons name="add" size={24} color={colors.purple} />
+          </Pressable>
+        </Animated.View>
+      ) : null}
     </View>
   );
 }
@@ -164,6 +179,7 @@ const styles = StyleSheet.create({
   pressed: { opacity: 0.72 },
   quickBar: { flexDirection: "row", justifyContent: "space-between", alignSelf: "stretch", borderRadius: 999, borderWidth: StyleSheet.hairlineWidth, paddingHorizontal: 6, paddingVertical: 4, marginBottom: 8 },
   quickButton: { width: 46, height: 46, borderRadius: 23, alignItems: "center", justifyContent: "center" },
+  quickCompact: { width: 40, height: 40, borderRadius: 20 },
   quickEmoji: { fontSize: 26 },
   poll: { minWidth: 220, gap: 7, paddingVertical: 2 },
   pollHead: { flexDirection: "row", alignItems: "flex-start", gap: 6 },

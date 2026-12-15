@@ -65,6 +65,8 @@ import { catchUpLines, catchUpMessages, catchUpMinimum } from "./chat-extras-mod
 import { chatAssistApi, hasCloudConsent, isConsentRequired, noteCloudConsentGranted, translateCached } from "./chat-assist-api";
 import { AssistConsentSheet, CatchUpPill, CatchUpSheet, EditMessageSheet, type CatchUpState } from "./chat-extras-sheets";
 import { QuickReactionBar, type TranslationState } from "./chat-extras-ui";
+import { EmojiPickerSheet } from "./emoji-picker";
+import { SmartTextMembers } from "./smart-text-view";
 import { toggleStarred, useStarred } from "./chat-star-store";
 import { sweepDecryptedCache, wipeDecryptedCache } from "./media-cache";
 import { ChatInfoScreen, type InfoTab } from "./chat-info";
@@ -984,6 +986,11 @@ export function NativeThread({ conversation, cookie, embedded = false }: Props) 
     const key = messageKey(message);
     quietSend(encodeReaction({ target: key, emoji: nextReaction(extrasRef.current.folded.myReaction[key], emoji) }));
   }, [quietSend]);
+  const [reactPickerFor, setReactPickerFor] = useState<LocalMessage | null>(null);
+  const memberUsernames = useMemo(() => {
+    const names = (conversation.members ?? []).map((member) => member.username).filter((name): name is string => Boolean(name));
+    return names.length ? names : undefined;
+  }, [conversation.members]);
   const voteOn = useCallback((message: LocalMessage, choices: number[]) => {
     quietSend(encodeVote({ poll: messageKey(message), choices }));
   }, [quietSend]);
@@ -1207,6 +1214,7 @@ if (locked && !hasSession.current) return unlockView;
       </Pressable>
     ) : null}
     {!!sendError && <View style={styles.inlineNotice}><Notice text={sendQueued ? `Message safely queued. Sophia will retry when the connection returns. ${sendError}` : sendError} tone="info" /></View>}
+    <SmartTextMembers.Provider value={memberUsernames}>
     <View style={styles.listWrap}>
       <FlatList
         ref={listRef}
@@ -1295,6 +1303,7 @@ if (locked && !hasSession.current) return unlockView;
         </Pressable>
       ) : null}
     </View>
+    </SmartTextMembers.Provider>
     {undo ? (
       <View style={styles.undoBar}>
         <Text style={styles.undoText}>{undo.scope === "everyone" ? t("deletingForEveryone") : t("deletedForYou")}</Text>
@@ -1320,10 +1329,17 @@ if (locked && !hasSession.current) return unlockView;
         onSendPlaintext={sendFromComposer}
         seed={replySeed}
         members={conversation.members}
+        selfUserId={myUserId}
         conversationType={conversation.type}
       />
       </KeyboardStickyView>
     )}
+    <EmojiPickerSheet
+      open={Boolean(reactPickerFor)}
+      title={t("emoji.moreReactions")}
+      onClose={() => setReactPickerFor(null)}
+      onPick={(emoji) => { const target = reactPickerFor; if (target) reactTo(target, emoji); }}
+    />
     <EditMessageSheet open={Boolean(editTarget)} initial={editTarget ? assistantVisibleText(editTarget.plaintext) : ""} onSave={saveEdit} onClose={() => setEditTarget(null)} />
     <AssistConsentSheet open={Boolean(pendingConsent)} onAllow={() => { void allowCloud(); }} onClose={() => setPendingConsent(null)} />
     <CatchUpSheet
@@ -1374,7 +1390,12 @@ if (locked && !hasSession.current) return unlockView;
       <Pressable style={[styles.scrim, { backgroundColor: colors.scrim }]} onPress={() => setMenuMessage(null)} />
       <View style={[styles.sheet, { backgroundColor: colors.paper }]}>
         <View style={[styles.sheetHandle, { backgroundColor: colors.line }]} />
-        {menuMessage ? <QuickReactionBar current={folded.myReaction[messageKey(menuMessage)]} onPick={(emoji) => { const target = menuMessage; setMenuMessage(null); reactTo(target, emoji); }} /> : null}
+        {menuMessage ? <QuickReactionBar current={folded.myReaction[messageKey(menuMessage)]} onPick={(emoji) => { const target = menuMessage; setMenuMessage(null); reactTo(target, emoji); }} onMore={() => {
+          const target = menuMessage;
+          setMenuMessage(null);
+          // iOS cannot present a second modal while the first is still sliding away.
+          setTimeout(() => setReactPickerFor(target), Platform.OS === "ios" ? 360 : 60);
+        }} /> : null}
         <Pressable accessibilityRole="button" accessibilityLabel={t("reply")} onPress={() => {
           if (!menuMessage) return;
           setReplyIds((current) => addReplyTarget(current, menuMessage.id));

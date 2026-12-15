@@ -8,6 +8,7 @@ import Animated, { Easing, FadeIn, FadeInDown, FadeOut, LinearTransition } from 
 import { withExternalActivity } from "./app-lock";
 import { TemplateSwatch } from "./glow-backdrops";
 import { GlowCanvas } from "./glow-canvas";
+import { EmojiPickerSheet } from "./emoji-picker";
 import { paletteFromImage, paletteFromVideo, preparePhoto } from "./glow-palette";
 import { GlowSketchPad } from "./glow-sketch";
 import { fontStyle } from "./glow-text";
@@ -91,6 +92,7 @@ export function GlowComposer({ visible, cookie, onClose }: { visible: boolean; c
   const [design, setDesign] = useState<GlowDesign>(DEFAULT_GLOW_DESIGN);
   const [media, setMedia] = useState<Media | null>(null);
   const [tab, setTab] = useState<Tab | null>("style");
+  const [emojiSheetOpen, setEmojiSheetOpen] = useState(false);
   const [audience, setAudience] = useState<GlowAudience>("contacts");
   const [customIds, setCustomIds] = useState<string[]>([]);
   const [closeIds, setCloseIds] = useState<string[]>([]);
@@ -350,7 +352,9 @@ export function GlowComposer({ visible, cookie, onClose }: { visible: boolean; c
               : <View style={styles.inlineRow}>{(design.palette.length ? design.palette : ["#A855F7", "#22D3EE"]).map((color, index) => <View key={index} style={[styles.paletteDot, { backgroundColor: color, shadowColor: color }]} />)}</View>) : null}
             {tab === "stickers" ? <View style={styles.stickerGrid}>
               {GLOW_STICKERS.map((emoji) => <Pressable key={emoji} accessibilityRole="button" accessibilityLabel={emoji} onPress={() => addSticker(emoji)} style={styles.stickerCell}><Text style={styles.stickerEmoji}>{emoji}</Text></Pressable>)}
+              <Pressable accessibilityRole="button" accessibilityLabel={t("emoji.moreEmoji")} onPress={() => setEmojiSheetOpen(true)} style={styles.stickerCell}><Ionicons name="add-circle-outline" size={30} color="#FFFFFF" /></Pressable>
             </View> : null}
+            <EmojiPickerSheet open={emojiSheetOpen} onClose={() => setEmojiSheetOpen(false)} onPick={addSticker} />
             {tab === "more" ? <>
               <Pressable accessibilityRole="button" onPress={() => setSheet("mention")} style={styles.moreRow}>
                 <Ionicons name="at" size={18} color="#FFFFFF" />

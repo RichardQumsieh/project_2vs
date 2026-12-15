@@ -219,7 +219,13 @@ describe("glow routes", () => {
     t.as(BOB);
     assert.equal((await t.app.inject({ method: "POST", url: "/glows/" + id + "/view" })).statusCode, 200);
     assert.equal((await t.app.inject({ method: "POST", url: "/glows/" + id + "/react", payload: { emoji: "🔥" } })).statusCode, 200);
-    assert.equal((await t.app.inject({ method: "POST", url: "/glows/" + id + "/react", payload: { emoji: "💩" } })).statusCode, 400);
+    for (const emoji of ["💩", "🇯🇴", "1️⃣", "👍🏽", "👨‍👩‍👧‍👦"]) {
+      assert.equal((await t.app.inject({ method: "POST", url: "/glows/" + id + "/react", payload: { emoji } })).statusCode, 200, emoji);
+    }
+    for (const emoji of ["🔥🔥", "lol", "", "1", "👍 ok", "<b>"]) {
+      assert.equal((await t.app.inject({ method: "POST", url: "/glows/" + id + "/react", payload: { emoji } })).statusCode, 400, emoji);
+    }
+    assert.equal((await t.app.inject({ method: "POST", url: "/glows/" + id + "/react", payload: { emoji: "🔥" } })).statusCode, 200);
     assert.equal((await t.app.inject({ method: "GET", url: "/glows/" + id + "/viewers" })).statusCode, 404);
     assert.equal((await t.app.inject({ method: "DELETE", url: "/glows/" + id })).statusCode, 404);
     const feed = (await t.app.inject({ method: "GET", url: "/glows" })).json();
