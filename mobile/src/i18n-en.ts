@@ -6,9 +6,11 @@ import { glowsEn } from "./i18n-glows";
 import { momentsEn } from "./i18n-moments";
 
 import { chatExtrasEn } from "./i18n-chat-extras";
+import { emojiEn } from "./i18n-emoji";
 
 export const en = {
   ...chatExtrasEn,
+  ...emojiEn,
   ...glowsEn,
   ...momentsEn,
   // Journeys

@@ -7,6 +7,8 @@
  * drawing them as bubbles.
  */
 
+import { isSingleEmoji } from "./emoji-grapheme";
+
 export const reactionPayloadPrefix = "PM1RXN:";
 export const editPayloadPrefix = "PM1EDT:";
 export const pollPayloadPrefix = "PM1POL:";
@@ -58,13 +60,12 @@ function validTarget(value: unknown): value is string {
   return typeof value === "string" && value.length > 0 && value.length <= 120;
 }
 
-/** One emoji (or a short emoji sequence such as a flag or a skin-toned hand); "" removes. */
+/** Exactly one emoji (any sequence: a flag, a keycap, a skin-toned hand, a family); "" removes. */
 export function cleanEmoji(value: unknown): string | null {
   if (typeof value !== "string") return null;
   const trimmed = value.trim();
   if (!trimmed) return "";
-  if (trimmed.length > 16 || /[A-Za-z0-9<>{}\s]/.test(trimmed)) return null;
-  return trimmed;
+  return isSingleEmoji(trimmed) ? trimmed : null;
 }
 
 export function encodeReaction(payload: ReactionPayload): string {
