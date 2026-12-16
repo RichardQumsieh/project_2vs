@@ -7,12 +7,12 @@ afterAll(() => { process.env.TZ = original; });
 
 describe("birthday dates in Amman (UTC+3)", () => {
   it("runs in Asia/Amman", () => {
-    expect(new Date(2003, 1, 1).getTimezoneOffset()).toBe(-180);
+    expect(new Date(2026, 1, 1).getTimezoneOffset()).toBe(-180);
   });
 
   it("names the tapped day exactly, whichever zone the formatter uses", () => {
     const date = calendarDate(2, 1, 2003);
-    for (const timeZone of ["UTC", "Asia/Amman", "Pacific/Kiritimati", "Pacific/Pago_Pago"]) {
+    for (const timeZone of ["UTC", "Asia/Amman", "Asia/Tokyo", "Pacific/Auckland", "America/Los_Angeles", "Pacific/Pago_Pago"]) {
       expect(new Intl.DateTimeFormat("en", { month: "long", day: "numeric", timeZone }).format(date)).toBe("February 1");
     }
     // The old way: local midnight read back in UTC (what Hermes does) lands on 31 January.
