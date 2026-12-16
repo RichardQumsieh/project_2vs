@@ -1,22 +1,16 @@
 {
   "android": {
     "version": "1.0.0",
-    "build": 55,
+    "build": 56,
     "notes": [
-      "Glow captions drag smoothly and pinch anywhere to resize",
-      "Birthday calendar saves the day you tap",
-      "Deal room prompts appear on top",
-      "Drafts are saved per chat",
-      "Link previews, including YouTube",
-      "Scheduled messages in one-to-one chats",
-      "Forward messages to other chats and groups",
-      "Read receipts in one-to-one chats",
-      "New messages divider inside chats",
-      "Unread message counters in the Inbox"
+      "Birthday calendar: 1 February no longer shifts to 31 January",
+      "Glow captions: moving a caption no longer freezes the app",
+      "Glow captions starting with @ stay visible",
+      "Link preview comes back after x when the link changes"
     ],
-    "downloadUrl": "https://github.com/RichardQumsieh/project_2vs/releases/download/build-51/Sophia-build-51.apk",
+    "downloadUrl": "https://github.com/RichardQumsieh/project_2vs/releases/download/build-52/Sophia-build-52.apk",
     "minSupportedBuild": 0,
-    "publishedAt": "2026-12-16T06:49:44.356Z"
+    "publishedAt": "2026-12-16T16:54:25.296Z"
   },
   "ios": {
     "version": "1.0.0",
