@@ -4,6 +4,7 @@ import * as Haptics from "expo-haptics";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import {
+  AppState,
   ActivityIndicator,
   Alert,
   BackHandler,
@@ -91,7 +92,8 @@ import { PulseScreen } from "./src/pulse-screen";
 import { TabBar, type TabSpec } from "./src/tab-bar";
 import { TabPager } from "./src/tab-pager";
 import { emitTabReselect, setTabBadge, subscribeTabReselect } from "./src/tab-events";
-import { unreadChats } from "./src/tab-bar-model";
+import { unreadTotal } from "./src/receipts-model";
+import { subscribeChatRead, subscribeInboxRefresh } from "./src/chat-events";
 import { ContactLinkPreview, MyQrSheet, QrScanner } from "./src/contact-qr-ui";
 import { parseContactLink } from "./src/contact-qr";
 import { ConnectedAppsScreen } from "./src/connected-apps-screen";
@@ -697,7 +699,16 @@ function Inbox({ cookie, profile, onOpen, onQuest, onQuests, onSeeAllGlows }: { 
   }, [cookie]);
   useEffect(() => { void load(); }, [load]);
   // The Inbox tab badge: how many chats have unread messages.
-  useEffect(() => { setTabBadge("inbox", unreadChats(rows)); }, [rows]);
+  useEffect(() => { setTabBadge("inbox", unreadTotal(rows)); }, [rows]);
+  // Badges stay current: a chat marked read clears its row now; the list reloads when a chat
+  // closes, when the app comes back to the front, and every 30 s while it's in front.
+  useEffect(() => subscribeChatRead((id) => setRows((current) => current.map((row) => row.id === id && row.unreadCount ? { ...row, unreadCount: 0 } : row))), []);
+  useEffect(() => subscribeInboxRefresh(() => { void load(); }), [load]);
+  useEffect(() => {
+    const subscription = AppState.addEventListener("change", (state) => { if (state === "active") void load(); });
+    const timer = setInterval(() => { if (AppState.currentState === "active") void load(); }, 30_000);
+    return () => { subscription.remove(); clearInterval(timer); };
+  }, [load]);
   useEffect(() => {
     if (!rows.length || !isUnlocked()) return;
     let alive = true;
@@ -723,7 +734,7 @@ function Inbox({ cookie, profile, onOpen, onQuest, onQuests, onSeeAllGlows }: { 
       <QuestCard onGo={onQuest} onOpenAll={onQuests} />
       <FadeIn><Heading title={t("app.yourPeople")} subtitle={t("app.aQuieterPlaceFor")} right={<View style={{ flexDirection: "row", gap: 8 }}><RoundAction icon="qr-code-outline" accessibilityLabel={t("app.myQrCode")} onPress={() => setQrView("mine")} /><RoundAction icon="create-outline" accessibilityLabel={t("app.startAConversation")} active onPress={() => setShowPeople(true)} /></View>} />
         <View style={styles.encryptionCallout}><Ionicons name="lock-closed" size={16} color={C.green} /><Text style={styles.encryptionCopy}>{t("app.privateConversationsAreEnd")}</Text></View>
-        {loading ? <InboxSkeleton /> : error ? <Notice text={error} /> : rows.length ? <View style={[styles.conversationList, { backgroundColor: colors.paper, borderColor: colors.line }]}>{rows.map((row) => <ConversationRow key={row.id} onDelete={() => confirmDeleteChat(row, () => { setRows((current) => current.filter((item) => item.id !== row.id)); })} conversation={row} preview={previews[row.id]} draft={drafts[row.id]?.text} onPress={(origin) => onOpen(row, origin)} />)}</View> : <Card><EmptyState icon="chatbubbles-outline" title={t("app.yourInboxStartsHere")} detail={t("app.findSomeoneYouTrust")} action={<Pressable accessibilityRole="button" style={styles.emptyAction} onPress={() => setShowPeople(true)}><Text style={styles.emptyActionText}>{t("app.findSomeone")}</Text></Pressable>} /></Card>}
+        {loading ? <InboxSkeleton /> : error ? <Notice text={error} /> : rows.length ? <View style={[styles.conversationList, { backgroundColor: colors.paper, borderColor: colors.line }]}>{rows.map((row) => <ConversationRow key={row.id} onDelete={() => confirmDeleteChat(row, () => { setRows((current) => current.filter((item) => item.id !== row.id)); })} conversation={row} preview={previews[row.id]} draft={drafts[row.id]?.text} onPress={(origin) => { setRows((current) => current.map((item) => item.id === row.id ? { ...item, unreadCount: 0 } : item)); onOpen(row, origin); }} />)}</View> : <Card><EmptyState icon="chatbubbles-outline" title={t("app.yourInboxStartsHere")} detail={t("app.findSomeoneYouTrust")} action={<Pressable accessibilityRole="button" style={styles.emptyAction} onPress={() => setShowPeople(true)}><Text style={styles.emptyActionText}>{t("app.findSomeone")}</Text></Pressable>} /></Card>}
         <Text style={styles.inboxFootnote}>{t("app.messagesAreEncryptedOn")}</Text>
       </FadeIn>
     </ScrollPage>
