@@ -43,6 +43,7 @@ import { GroupPlanBubble } from "./group-plan-ui";
 import { appLocale, t } from "./i18n";
 import { CollapsibleText } from "./collapsible-text";
 import { SmartText } from "./smart-text-view";
+import { LinkPreviewCard } from "./link-preview-ui";
 import { docText } from "../../frontend/lib/docs/strings";
 import { readRemoteCiphertext, writeDecryptedFile } from "./media-cache";
 import { decryptAesGcmBytes, extensionForMime, sanitizeCacheFileName } from "./media-bytes";
@@ -352,9 +353,11 @@ const ink = color ?? (fromMe ? "#FFFFFF" : colors.ink);
   if (payload.type === "location") {
     return <LocationView payload={payload} fromMe={fromMe} ink={ink} />;
   }
-  return <CollapsibleText selectable text={payload.text} style={[styles.body, { color: ink }]} toggleColor={fromMe ? "#FFFFFF" : colors.purple}>
+  const body = <CollapsibleText selectable text={payload.text} style={[styles.body, { color: ink }]} toggleColor={fromMe ? "#FFFFFF" : colors.purple}>
     <SmartText selectable text={payload.text} style={[styles.body, { color: ink }]} linkColor={fromMe ? ink : colors.purple} />
   </CollapsibleText>;
+  if (payload.preview) return <View>{body}<LinkPreviewCard preview={payload.preview} fromMe={fromMe} maxWidth={cardMaxWidth} /></View>;
+  return body;
 }
 
 function LocationView({ payload, fromMe, ink }: { payload: LocationChatPayload; fromMe: boolean; ink: string }) {

@@ -1,4 +1,6 @@
 import { getDraft, saveDraft } from "./draft-store";
+import { attachLinkPreview, firstLink } from "../../frontend/lib/link-preview";
+import { ComposerLinkPreview, loadLinkPreview, type ComposerPreviewState } from "./link-preview-ui";
 import { Ionicons } from "@expo/vector-icons";
 import { requestRecordingPermissionsAsync } from "expo-audio";
 import { BlurView } from "expo-blur";
@@ -127,6 +129,23 @@ export function NativeMediaComposer({
     }).finally(() => { if (live) draftLoaded.current = true; });
     return () => { live = false; void saveDraft(conversationId, draftRef.current); };
   }, [conversationId]);
+  // Link previews: fetched only by the sender, shortly after a link is typed.
+  const [linkPreview, setLinkPreview] = useState<ComposerPreviewState | null>(null);
+  const dismissedLinks = useRef(new Set<string>());
+  const typedLink = useMemo(() => firstLink(draft), [draft]);
+  useEffect(() => {
+    if (!typedLink || dismissedLinks.current.has(typedLink)) { setLinkPreview(null); return; }
+    if (linkPreview?.url === typedLink) return;
+    let live = true;
+    const timer = setTimeout(() => {
+      setLinkPreview({ url: typedLink, status: "loading", preview: null });
+      loadLinkPreview(typedLink)
+        .then((preview) => { if (live) setLinkPreview({ url: typedLink, status: "ready", preview }); })
+        .catch(() => { if (live) setLinkPreview({ url: typedLink, status: "ready", preview: null }); });
+    }, 700);
+    return () => { live = false; clearTimeout(timer); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [typedLink]);
   useEffect(() => {
     if (!draftLoaded.current) return;
     const timer = setTimeout(() => { void saveDraft(conversationId, draft); }, 400);
@@ -449,7 +468,8 @@ export function NativeMediaComposer({
       } else {
         if (!caption) return;
         await assertOutgoingLinksSafe(caption);
-        plaintext = caption;
+        const ready = linkPreview?.status === "ready" && linkPreview.preview && linkPreview.url === firstLink(caption) ? linkPreview.preview : null;
+        plaintext = ready ? attachLinkPreview(caption, ready) : caption;
       }
       await onSendPlaintext(plaintext);
       setDraft("");
@@ -675,6 +695,7 @@ export function NativeMediaComposer({
         if (mention) applyEdit(insertMention(draftRef.current, mention, selectionRef.current.start, member.username));
       }} />
       {recordingPreview ? <VoiceRecordingBar preview={recordingPreview} /> : null}
+      {!hasAttachment && !selectedReplyIds.length ? <ComposerLinkPreview state={linkPreview} onRemove={() => { if (linkPreview) dismissedLinks.current.add(linkPreview.url); setLinkPreview(null); }} /> : null}
       <View style={styles.composer}>
         <Pressable
           accessibilityRole="button"
