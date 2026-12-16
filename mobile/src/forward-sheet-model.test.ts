@@ -1,15 +1,6 @@
-import { describe, expect, it, vi } from "vitest";
-
-vi.mock("./forward-sheet-deps", () => ({}));
-
+import { describe, expect, it } from "vitest";
 import { MAX_FORWARD_TARGETS } from "../../frontend/lib/forwarding";
-
-/** Mirrors toggleTarget in forward-sheet.tsx (kept pure there; tested here without React Native). */
-function toggleTarget(current: readonly string[], id: string) {
-  if (current.includes(id)) return { next: current.filter((item) => item !== id), limited: false };
-  if (current.length >= MAX_FORWARD_TARGETS) return { next: [...current], limited: true };
-  return { next: [...current, id], limited: false };
-}
+import { toggleTarget } from "./forward-model";
 
 describe("forward selection", () => {
   it("toggles chats and stops at the limit", () => {

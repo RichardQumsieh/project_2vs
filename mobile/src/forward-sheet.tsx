@@ -3,7 +3,7 @@ import * as Haptics from "expo-haptics";
 import React, { useEffect, useMemo, useState } from "react";
 import { ActivityIndicator, Alert, FlatList, Modal, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { MAX_FORWARD_TARGETS } from "../../frontend/lib/forwarding";
+import { toggleTarget } from "./forward-model";
 import { messagePreviewText } from "../../frontend/lib/chat-payload";
 import { api, type Conversation } from "./api";
 import { requestInboxRefresh } from "./chat-events";
@@ -14,13 +14,6 @@ import { useColors } from "./theme";
 export function chatTitle(conversation: Conversation) {
   if (conversation.type === "GROUP") return conversation.title?.trim() || t("forward.group");
   return conversation.peer?.displayName?.trim() || conversation.peer?.username || "Chat";
-}
-
-/** Toggles a chat in the selection, keeping at most MAX_FORWARD_TARGETS. */
-export function toggleTarget(current: readonly string[], id: string): { next: string[]; limited: boolean } {
-  if (current.includes(id)) return { next: current.filter((item) => item !== id), limited: false };
-  if (current.length >= MAX_FORWARD_TARGETS) return { next: [...current], limited: true };
-  return { next: [...current, id], limited: false };
 }
 
 type Props = {
