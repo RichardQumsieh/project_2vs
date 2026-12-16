@@ -97,6 +97,11 @@ import {
 import { addReplyTarget, removeReplyTarget, toggleReplyTarget } from "./reply-selection";
 import { SwipeableMessage } from "./swipeable-message";
 import { registerThread, type ThreadSendStatus } from "./thread-bridge";
+import { syncGroupCore } from "./group-sync";
+import { ForwardSheet } from "./forward-sheet";
+import { forwardKind } from "../../frontend/lib/forwarding";
+import { arrivedIncoming, firstUnreadId, readThroughFor, tickFor } from "./receipts-model";
+import { noteChatRead, requestInboxRefresh } from "./chat-events";
 import { buildThreadRows, type ThreadRow } from "./thread-rows";
 import { clearVisibleMessages, setVisibleMessages } from "./sketch-slots";
 import { withAlpha } from "./color";
@@ -126,19 +131,6 @@ function runtimeDiagnostic(error: unknown) {
   return error instanceof Error ? error.stack ?? `${error.name}: ${detail}` : detail;
 }
 
-async function loadGroupBlobs(conversationId: string, deviceId: string, after?: string) {
-  const blobs: GroupWireBlob[] = [];
-  let cursor = after;
-  for (let page = 0; page < 20; page += 1) {
-    const result = await api.groupMls(conversationId, deviceId, cursor);
-    blobs.push(...result.blobs);
-    if (result.blobs.length < 100) break;
-    const next = result.blobs[result.blobs.length - 1]?.id;
-    if (!next || next === cursor) break;
-    cursor = next;
-  }
-  return blobs;
-}
 
 /** Keep the previous object when a message's reactions or poll tally didn't change, so memoized rows stay put. */
 function reuseEqual<T>(previous: Record<string, T>, next: Record<string, T>): Record<string, T> {
@@ -200,6 +192,28 @@ export function NativeThread({ conversation, cookie, embedded = false }: Props) 
   const [menuMessage, setMenuMessage] = useState<LocalMessage | null>(null);
   const [awayFromLatest, setAwayFromLatest] = useState(false);
   const [unreadBelow, setUnreadBelow] = useState(0);
+  const [forwardSource, setForwardSource] = useState<{ conversationId: string; plaintext: string } | null>(null);
+  // One-to-one receipts (ticks), the read cursor this phone last reported, and the "New messages" divider.
+  const [receipts, setReceipts] = useState(conversation.receipts ?? null);
+  const lastReadSent = useRef<string | null>(conversation.receipts?.myReadAt ?? null);
+  const [newMarker, setNewMarker] = useState<string | null>(null);
+  const markerFrozen = useRef(false);
+  const markerScrolled = useRef(false);
+  const openSnapshot = useRef({
+    readAt: conversation.type === "DIRECT"
+      ? conversation.receipts?.myReadAt ?? null
+      : conversation.members?.find((member) => member.userId === currentUserId())?.readCursor?.createdAt ?? null,
+    unread: conversation.unreadCount ?? 0,
+  });
+  const refreshReceipts = useCallback(async () => {
+    if (conversation.type !== "DIRECT") return;
+    try {
+      const result = await api.receipts(conversation.id);
+      setReceipts(result.receipts);
+    } catch {
+      // Keep the last known ticks.
+    }
+  }, [conversation.id, conversation.type]);
   const [hiddenIds, setHiddenIds] = useState<string[]>([]);
   const [undo, setUndo] = useState<{ message: LocalMessage; scope: DeleteScope; pending: boolean } | null>(null);
   const [infoOpen, setInfoOpen] = useState(false);
@@ -216,7 +230,7 @@ export function NativeThread({ conversation, cookie, embedded = false }: Props) 
   const onViewableItemsChanged = useRef(({ viewableItems }: { viewableItems: { item: unknown }[] }) => {
     setVisibleMessages(visibleListId, viewableItems.flatMap((token) => {
       const row = token.item as ThreadRow;
-      return row.kind !== "date" && row.message ? [row.message.id] : [];
+      return row.kind === "message" && row.message ? [row.message.id] : [];
     }));
   }).current;
   useEffect(() => () => clearVisibleMessages(visibleListId), [visibleListId]);
@@ -319,78 +333,7 @@ export function NativeThread({ conversation, cookie, embedded = false }: Props) 
   }, [conversation.id]);
 
   const syncGroupConversation = useCallback(async () => {
-    const userId = currentUserId();
-    const deviceId = currentDeviceId();
-    const signing = currentSigningMaterial();
-    const vaultKey = currentVaultKey();
-    if (!userId || !signing || !vaultKey) throw new Error("Unlock this device to use group chat.");
-
-    const [devices, sealed] = await Promise.all([
-      api.groupDevices(conversation.id),
-      loadSealedGroup(userId, conversation.id),
-    ]);
-    const existing = sealed ? await openGroupRecord(vaultKey, userId, conversation.id, sealed) : null;
-    const after = mlsHistoryCursor(existing);
-    const blobs = await loadGroupBlobs(conversation.id, deviceId, after);
-    const member = conversation.members?.find((item) => item.userId === userId);
-    const directory = devices.devices.map((device) => ({
-      userId: device.userId,
-      deviceId: device.deviceId,
-      signingPublicKey: b64ToBytes(device.signingPublicKey),
-      role: device.role,
-      label: device.displayName?.trim() || device.username,
-    }));
-    const role = member?.role === "ADMIN" || (!member && directory.some((device) => device.userId === userId && device.role === "admin"))
-      ? "admin"
-      : "member";
-
-    const result = await syncGroup({
-      record: existing,
-      userId,
-      deviceId,
-      role,
-      conversationId: conversation.id,
-      signingPrivateJwk: signing.privateJwk,
-      signingPublicKey: signing.publicKey,
-      memberUserIds: conversation.memberUserIds ?? conversation.members?.map((item) => item.userId) ?? [userId],
-      directory,
-      blobs,
-      post: (body) => api.postGroupMls(conversation.id, { ...body, senderDeviceId: deviceId }),
-    });
-
-    const newlyDecrypted: LocalMessage[] = result.messages
-      .filter((message) => !isWaitingPlaintext(message.plaintext))
-      .map((message) => {
-      const sender = devices.devices.find((device) => device.deviceId === message.senderDeviceId);
-      return {
-        id: message.id,
-        conversationId: conversation.id,
-        senderDeviceId: message.senderDeviceId,
-        senderUserId: sender?.userId,
-        fromMe: message.senderDeviceId === deviceId,
-        plaintext: message.plaintext,
-        createdAt: message.createdAt,
-      };
-    });
-    for (const message of newlyDecrypted) await saveLocalMessage(message);
-    if (result.pending) {
-      const sender = devices.devices.find((device) => device.deviceId === result.pending?.senderDeviceId);
-      await saveLocalMessage({
-        id: result.pending.id,
-        conversationId: conversation.id,
-        senderDeviceId: result.pending.senderDeviceId,
-        senderUserId: sender?.userId,
-        fromMe: result.pending.senderDeviceId === deviceId,
-        plaintext: encodeWaitingPayload({ id: result.pending.id }),
-        createdAt: result.pending.createdAt,
-      });
-    }
-    await saveSealedGroup(
-      userId,
-      conversation.id,
-      await sealGroupRecord(vaultKey, userId, conversation.id, ackGroupDeliveries(result.record, newlyDecrypted.map((message) => message.id))),
-    );
-    if (newlyDecrypted.length) await archiveGroupMessages(newlyDecrypted);
+    const { result, blobs } = await syncGroupCore(conversation);
 
     const latestBlob = blobs[blobs.length - 1]?.id;
     const joined = Boolean(result.record.session) && !result.selfRemoved;
@@ -508,6 +451,8 @@ export function NativeThread({ conversation, cookie, embedded = false }: Props) 
       void applyRemoteMessageDeletion(payload.conversationId, payload.logicalMessageId, payload.messageRecordIds ?? [])
         .then(() => refreshLocal())
         .catch(() => undefined);
+    } else if (payload.type === "receipt") {
+      void refreshReceipts();
     } else if (payload.type === "group_mls") {
       void refreshConversation();
     }
@@ -630,7 +575,7 @@ export function NativeThread({ conversation, cookie, embedded = false }: Props) 
     try {
       let result: { logicalMessageId: string; createdAt: string };
       try {
-        result = await api.sendMessage(send.conversationId, send.payload);
+        result = await api.sendMessage(send.conversationId, send.payload, { quiet: isExtrasPlaintext(send.plaintext) });
       } catch (error) {
         if (!isStaleRoutingError(error)) throw error;
         // A device or archive key changed since the routing was cached: re-encrypt for the
@@ -642,7 +587,7 @@ export function NativeThread({ conversation, cookie, embedded = false }: Props) 
         });
         const refreshed: PendingDirectSend = { ...send, payload };
         await savePendingDirectSend(refreshed);
-        result = await api.sendMessage(send.conversationId, payload);
+        result = await api.sendMessage(send.conversationId, payload, { quiet: isExtrasPlaintext(send.plaintext) });
       }
       await storeSentMessage({
         id: result.logicalMessageId,
@@ -1079,13 +1024,63 @@ export function NativeThread({ conversation, cookie, embedded = false }: Props) 
     quietSend(encodeEdit({ target: messageKey(target), body }));
   }
 
+  // Receipts: on open, on a "receipt" ping and every 20 s as a fallback.
+  useEffect(() => {
+    if (conversation.type !== "DIRECT" || locked) return;
+    void refreshReceipts();
+    const timer = setInterval(() => { if (AppState.currentState === "active") void refreshReceipts(); }, 20_000);
+    return () => clearInterval(timer);
+  }, [conversation.type, locked, refreshReceipts]);
+
+  // Opening the chat clears its Inbox badge; leaving it asks the Inbox to reload.
+  useEffect(() => {
+    noteChatRead(conversation.id);
+    return () => requestInboxRefresh();
+  }, [conversation.id]);
+
+  // Report what's on screen as read, only while at the newest messages with the app in front.
+  useEffect(() => {
+    if (conversation.type !== "DIRECT" || locked || awayFromLatest || AppState.currentState !== "active") return;
+    const through = readThroughFor(displayMessages, lastReadSent.current);
+    if (!through) return;
+    lastReadSent.current = through;
+    api.directRead(conversation.id, through).then((result) => {
+      setReceipts(result.receipts);
+      noteChatRead(conversation.id);
+    }, () => { lastReadSent.current = null; });
+  }, [conversation.id, conversation.type, displayMessages, locked, awayFromLatest]);
+
+  // The divider stays where it first lands until the chat is closed.
+  useEffect(() => {
+    if (markerFrozen.current) return;
+    const { readAt, unread } = openSnapshot.current;
+    if (unread <= 0) { markerFrozen.current = true; return; }
+    const id = firstUnreadId(displayMessages, readAt, unread);
+    if (id) {
+      markerFrozen.current = true;
+      setNewMarker(id);
+    }
+  }, [displayMessages]);
+
   const rows = useMemo(
-    () => [...buildThreadRows(displayMessages, new Date(), appLocale())].reverse(),
-    [displayMessages],
+    () => [...buildThreadRows(displayMessages, new Date(), appLocale(), newMarker)].reverse(),
+    [displayMessages, newMarker],
   );
 
   const rowsRef = useRef(rows);
   rowsRef.current = rows;
+
+  // With many unread messages, open at the divider instead of the bottom.
+  useEffect(() => {
+    if (!newMarker || markerScrolled.current) return;
+    markerScrolled.current = true;
+    const index = rowsRef.current.findIndex((row) => row.kind === "new");
+    if (index < 8) return;
+    const timer = setTimeout(() => {
+      try { listRef.current?.scrollToIndex({ index, viewPosition: 0.9, animated: false }); } catch { /* list not ready */ }
+    }, 350);
+    return () => clearTimeout(timer);
+  }, [newMarker]);
 
   /** Close the info screen, scroll the chat to a message and make it glow. */
   function showInChat(messageId: string) {
@@ -1123,8 +1118,7 @@ export function NativeThread({ conversation, cookie, embedded = false }: Props) 
     const newest = displayMessages[displayMessages.length - 1];
     if (!newest) return;
     if (seenNewest.current && seenNewest.current !== newest.id && awayRef.current) {
-      const previousIndex = displayMessages.findIndex((item) => item.id === seenNewest.current);
-      const arrived = previousIndex === -1 ? 1 : displayMessages.length - 1 - previousIndex;
+      const arrived = arrivedIncoming(displayMessages, seenNewest.current);
       if (arrived > 0) setUnreadBelow((count) => count + arrived);
     }
     seenNewest.current = newest.id;
@@ -1249,7 +1243,13 @@ if (locked && !hasSession.current) return unlockView;
           <Text style={[styles.earlierText, { color: colors.purple }]}>{loadingEarlier ? t("loadingEarlier") : t("loadEarlier")}</Text>
         </Pressable> : undefined}
         ListEmptyComponent={<View style={styles.emptyMessages}><View style={[styles.emptyIcon, { backgroundColor: colors.lilac }]}><Ionicons name="chatbubble-ellipses-outline" size={21} color={colors.purple} /></View><Text style={[styles.emptyTitle, { color: colors.ink }]}>{t("emptyTitle")}</Text><Text style={[styles.emptyCopy, { color: colors.muted }]}>{t("emptyCopy")}</Text></View>}
-        renderItem={({ item }) => item.kind === "date" ? (
+        renderItem={({ item }) => item.kind === "new" ? (
+          <View accessibilityRole="header" style={{ flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 18, paddingVertical: 10 }}>
+            <View style={{ flex: 1, height: StyleSheet.hairlineWidth * 2, backgroundColor: colors.purple, opacity: 0.5 }} />
+            <Text style={{ color: colors.purple, fontSize: 12, fontWeight: "800" }}>{t("chat.newDivider")}</Text>
+            <View style={{ flex: 1, height: StyleSheet.hairlineWidth * 2, backgroundColor: colors.purple, opacity: 0.5 }} />
+          </View>
+        ) : item.kind === "date" ? (
           <View style={styles.dateRow} accessibilityRole="header">
             <View style={styles.datePill}><BlurView pointerEvents="none" intensity={24} tint={colors.scheme === "dark" ? "dark" : "light"} style={StyleSheet.absoluteFill} /><Text style={styles.dateText}>{item.label}</Text></View>
           </View>
@@ -1268,6 +1268,7 @@ if (locked && !hasSession.current) return unlockView;
             cluster={item.cluster}
             showSender={item.showSender}
             readLabel={conversation.type === "GROUP" && item.message.fromMe ? readByLabel(readersOfMessage(item.message, conversation.members ?? [], myUserId)) : null}
+            receipt={conversation.type === "DIRECT" ? tickFor(item.message, receipts, pendingIds.has(item.message.id)) : null}
             onReply={onReplyTo}
             onToggleSelect={onToggleReply}
             onOpenMenu={setMenuMessage}
@@ -1386,6 +1387,7 @@ if (locked && !hasSession.current) return unlockView;
         </Pressable>
       </View>
     </Modal>
+    <ForwardSheet visible={Boolean(forwardSource)} cookie={cookie} source={forwardSource} onClose={() => setForwardSource(null)} />
     <Modal visible={Boolean(menuMessage)} transparent animationType="slide" onRequestClose={() => setMenuMessage(null)}>
       <Pressable style={[styles.scrim, { backgroundColor: colors.scrim }]} onPress={() => setMenuMessage(null)} />
       <View style={[styles.sheet, { backgroundColor: colors.paper }]}>
@@ -1407,6 +1409,12 @@ if (locked && !hasSession.current) return unlockView;
           setMenuMessage(null);
           void copyMessage(target);
         }} style={styles.sheetButton}><Text style={[styles.sheetLabel, { color: colors.ink }]}>{t("copy")}</Text></Pressable>
+        {menuMessage && forwardKind(menuMessage.plaintext) && !pendingIds.has(menuMessage.id) ? <Pressable accessibilityRole="button" accessibilityLabel={t("forward.action")} onPress={() => {
+          const target = menuMessage;
+          setMenuMessage(null);
+          // iOS cannot present a second modal while the first is still sliding away.
+          setTimeout(() => setForwardSource({ conversationId: conversation.id, plaintext: target.plaintext }), Platform.OS === "ios" ? 360 : 60);
+        }} style={styles.sheetButton}><Text style={[styles.sheetLabel, { color: colors.ink }]}>{t("forward.action")}</Text></Pressable> : null}
         {menuMessage && canEdit(menuMessage, new Date(), pendingIds.has(menuMessage.id)) && !isPollPlaintext(menuMessage.plaintext) ? (
           <Pressable accessibilityRole="button" accessibilityLabel={t("chatExtras.edit")} onPress={() => {
             const target = menuMessage;

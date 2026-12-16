@@ -11,6 +11,7 @@ import type { Conversation } from "./api";
 import { t } from "./i18n";
 import { clusterSpacing, type MessageCluster } from "./thread-rows";
 import { NativeMessageBody } from "./message-body";
+import { isForwardedPlaintext } from "../../frontend/lib/forwarding";
 import { isPollPlaintext, type PollTally, type ReactionSummary } from "../../frontend/lib/chat-extras";
 import { PollCard, ReactionChips, TranslationBlock, type TranslationState } from "./chat-extras-ui";
 import { bubbleContentWidth, estimatedRowWidth } from "./bubble-fit";
@@ -42,6 +43,8 @@ type Props = {
   onOpenMenu: (message: LocalMessage) => void;
   onDelete: (message: LocalMessage) => void;
   readLabel?: string | null;
+  /** One-to-one chats: sent / delivered / read ticks on my messages. */
+  receipt?: "sent" | "delivered" | "read" | null;
   onRetry?: () => void;
   reactions?: ReactionSummary[];
   edited?: boolean;
@@ -76,6 +79,7 @@ function SwipeableMessageRow({
   onOpenMenu,
   onDelete,
   readLabel,
+  receipt,
   onRetry,
   reactions,
   edited,
@@ -88,6 +92,7 @@ function SwipeableMessageRow({
 }: Props) {
   const colors = useColors();
   const bubble = useBubbleStyle(message.fromMe);
+  const forwarded = useMemo(() => isForwardedPlaintext(message.plaintext), [message.plaintext]);
   const { width: screenWidth } = useWindowDimensions();
   const tx = useSharedValue(0);
   const tripped = useRef(false);
@@ -229,6 +234,7 @@ function SwipeableMessageRow({
               ]}
             >
               {showSender && group ? <Text style={[styles.sender, { color }]}>{name}</Text> : null}
+              {forwarded ? <View style={styles.forwarded}><Ionicons name="arrow-redo-outline" size={11} color={bubble?.color ?? (mine ? colors.mineInk : colors.faint)} /><Text style={[styles.forwardedText, { color: bubble?.color ?? (mine ? colors.mineInk : colors.faint) }]}>{t("forward.label")}</Text></View> : null}
               {isPollPlaintext(message.plaintext)
                 ? <PollCard plaintext={message.plaintext} tally={poll} fromMe={mine} ink={bubble?.color} onVote={(choices) => onVote?.(message, choices)} />
                 : <NativeMessageBody conversationId={conversation.id} plaintext={message.plaintext} fromMe={mine} onRetry={onRetry} color={bubble?.color} mediaWidth={mediaWidth} cardMaxWidth={cardMaxWidth} messageId={message.id} />}
@@ -236,7 +242,12 @@ function SwipeableMessageRow({
               <View style={styles.meta}>
                 {edited ? <Text style={[styles.time, { color: bubble?.color ?? (mine ? colors.mineInk : colors.faint), fontStyle: "italic" }]}>{t("chatExtras.edited")}</Text> : null}
                 <Text style={[styles.time, { color: bubble?.color ?? (mine ? colors.mineInk : colors.faint) }]}>{pending ? "…" : time}</Text>
-                {mine && !pending && !group ? <Ionicons name="checkmark-done" size={13} color={bubble?.color ?? colors.mineInk} /> : null}
+                {mine && !pending && !group ? <Ionicons
+                  name={receipt === "sent" ? "checkmark" : "checkmark-done"}
+                  size={receipt === "read" ? 14 : 13}
+                  color={receipt === "read" ? READ_TICK : bubble?.color ?? colors.mineInk}
+                  accessibilityLabel={t(receipt === "read" ? "receipts.read" : receipt === "sent" ? "receipts.sent" : "receipts.delivered")}
+                /> : null}
                 {mine && !pending && group ? <Ionicons name="checkmark" size={13} color={bubble?.color ?? colors.mineInk} accessibilityLabel={t("sent")} /> : null}
                 {readLabel ? <Text style={[styles.time, { color: bubble?.color ?? (mine ? colors.mineInk : colors.faint) }]}>{readLabel}</Text> : null}
               </View>
@@ -272,7 +283,12 @@ const styles = StyleSheet.create({
   avatarText: { color: "#FFFFFF", fontSize: 11, fontWeight: "700" },
   meta: { flexDirection: "row", justifyContent: "flex-end", alignItems: "center", gap: 4, marginTop: 3 },
   time: { fontSize: 11 },
+  forwarded: { flexDirection: "row", alignItems: "center", gap: 4, marginBottom: 3, opacity: 0.8 },
+  forwardedText: { fontSize: 11, fontStyle: "italic" },
 });
+
+/** Read ticks: a bright blue that reads on both light and dark bubbles. */
+const READ_TICK = "#38BDF8";
 
 // Memoized: a new message or a typing ping no longer re-renders every visible bubble.
 export const SwipeableMessage = React.memo(SwipeableMessageRow);

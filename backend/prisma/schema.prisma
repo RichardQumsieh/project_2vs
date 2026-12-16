@@ -147,6 +147,8 @@ model User {
   statusExpiresAt DateTime?
   // everyone | contacts | nobody: who may see the status line.
   statusPrivacy   String    @default("everyone") @db.VarChar(16)
+  // Off: this person neither shares nor sees read status in one-to-one chats.
+  readReceipts    Boolean   @default(true)
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -478,6 +480,9 @@ model ConversationMember {
   role           GroupMemberRole @default(MEMBER)
   /// Latest group blob this member has opened. Unread counts use it. Not message contents.
   groupReadBlobId String?
+  /// DIRECT chats: newest message this member's apps received / opened. Timestamps only, no contents.
+  directDeliveredAt DateTime?
+  directReadAt      DateTime?
 
   joinedAt DateTime @default(now())
 
@@ -512,6 +517,8 @@ model Message {
   ciphertext    Bytes
   nonce         Bytes
   ratchetHeader Json
+  /// Set by the sender for reactions, edits and votes so they don't count as unread.
+  quiet Boolean @default(false)
 
   createdAt DateTime @default(now())
 

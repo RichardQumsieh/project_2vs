@@ -5,6 +5,7 @@ export type MessageCluster = "single" | "first" | "middle" | "last";
 
 export type ThreadRow =
   | { kind: "date"; id: string; label: string }
+  | { kind: "new"; id: string }
   | { kind: "message"; id: string; message: LocalMessage; cluster: MessageCluster; showSender: boolean };
 
 const GROUP_WINDOW_MS = 5 * 60 * 1000;
@@ -37,7 +38,7 @@ function sameGroup(previous: LocalMessage | undefined, message: LocalMessage) {
   return delta >= 0 && delta <= GROUP_WINDOW_MS;
 }
 
-export function buildThreadRows(messages: readonly LocalMessage[], now = new Date(), locale = "en"): ThreadRow[] {
+export function buildThreadRows(messages: readonly LocalMessage[], now = new Date(), locale = "en", newMarkerId: string | null = null): ThreadRow[] {
   const sorted = [...messages].sort((left, right) =>
     left.createdAt === right.createdAt ? left.id.localeCompare(right.id) : left.createdAt.localeCompare(right.createdAt),
   );
@@ -50,6 +51,7 @@ export function buildThreadRows(messages: readonly LocalMessage[], now = new Dat
       rows.push({ kind: "date", id: `date-${dayKey}`, label: day });
       lastDay = String(dayKey);
     }
+    if (newMarkerId && message.id === newMarkerId) rows.push({ kind: "new", id: "new-divider" });
     const previous = sorted[index - 1];
     const next = sorted[index + 1];
     const previousGrouped = sameGroup(previous, message) && formatThreadDay(previous!.createdAt, now, locale) === day;

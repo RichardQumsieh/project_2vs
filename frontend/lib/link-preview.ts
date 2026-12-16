@@ -105,28 +105,39 @@ export function cleanLinkPreview(value: unknown): LinkPreview | null {
   return preview;
 }
 
-/** Appends the preview to the message text (see the wire format above). */
-export function attachLinkPreview(text: string, preview: LinkPreview): string {
-  const clean = cleanLinkPreview(preview);
-  if (!clean) return text;
-  const encoded = utf8ToB64Url(JSON.stringify(clean));
+/**
+ * Appends the hidden trailer (see the wire format above). It carries a link preview, a
+ * "forwarded" flag, or both; with neither the text is returned unchanged.
+ */
+export function attachTrailer(text: string, extras: { preview?: LinkPreview | null; forwarded?: boolean }): string {
+  const clean = extras.preview ? cleanLinkPreview(extras.preview) : null;
+  if (!clean && !extras.forwarded) return text;
+  const body: Record<string, unknown> = clean ? { ...clean } : {};
+  if (extras.forwarded) body.fwd = 1;
+  const encoded = utf8ToB64Url(JSON.stringify(body));
   let hidden = String.fromCodePoint(START);
   for (const char of encoded) hidden += String.fromCodePoint(TAG_BASE + char.charCodeAt(0));
   return text + " " + hidden + String.fromCodePoint(END);
 }
 
-/** Splits a received text into what people see and the preview, if one is attached. */
-export function splitLinkPreview(plaintext: string): { text: string; preview: LinkPreview | null } {
-  if (!plaintext.includes(String.fromCodePoint(START))) return { text: plaintext, preview: null };
+/** Appends the preview to the message text (see the wire format above). */
+export function attachLinkPreview(text: string, preview: LinkPreview): string {
+  return cleanLinkPreview(preview) ? attachTrailer(text, { preview }) : text;
+}
+
+/** Splits a received text into what people see, the preview and the forwarded flag. */
+export function splitLinkPreview(plaintext: string): { text: string; preview: LinkPreview | null; forwarded: boolean } {
+  if (!plaintext.includes(String.fromCodePoint(START))) return { text: plaintext, preview: null, forwarded: false };
   const match = TRAILER.exec(plaintext);
-  if (!match) return { text: plaintext, preview: null };
+  if (!match) return { text: plaintext, preview: null, forwarded: false };
   const text = plaintext.slice(0, match.index);
   try {
     let encoded = "";
     for (const char of match[1]!) encoded += String.fromCharCode(char.codePointAt(0)! - TAG_BASE);
-    return { text, preview: cleanLinkPreview(JSON.parse(b64UrlToUtf8(encoded))) };
+    const body = JSON.parse(b64UrlToUtf8(encoded)) as Record<string, unknown> | null;
+    return { text, preview: cleanLinkPreview(body), forwarded: Boolean(body && body.fwd === 1) };
   } catch {
-    return { text, preview: null };
+    return { text, preview: null, forwarded: false };
   }
 }
 

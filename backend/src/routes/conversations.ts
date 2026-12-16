@@ -3,6 +3,8 @@ import { randomUUID } from "node:crypto";
 import { prisma } from "../db.js";
 import { requireUser } from "../auth.js";
 import { readCursorsFor, unreadCountsFor } from "../group-read.js";
+import { memberState, receiptView, unreadSince, type ReceiptView } from "../direct-receipts.js";
+import { directUnreadCounts, markDelivered } from "../direct-receipts-store.js";
 import { queueMessagePush } from "../notifications-dispatch.js";
 import {
   createDirectSchema,
@@ -100,15 +102,36 @@ export async function conversationRoutes(app: FastifyInstance) {
       .map((conversation: { id: string }) => conversation.id);
     const unread = await unreadCountsFor(session.sub, groupIds);
     const readCursors = await readCursorsFor(groupIds);
+    // One-to-one chats: unread counts from receipt cursors, and "delivered" moves forward because
+    // this app has now seen that those messages exist.
+    const directs = visible.filter((conversation: any) => conversation.type === "DIRECT");
+    const directViewer = new Map<string, any>(directs.map((conversation: any) => [conversation.id, conversation.members.find((member: any) => member.userId === session.sub)]));
+    const directUnread = await directUnreadCounts(
+      session.sub,
+      directs.flatMap((conversation: any) => {
+        const viewer = directViewer.get(conversation.id);
+        return viewer ? [{ conversationId: conversation.id, since: unreadSince(memberState(viewer)) }] : [];
+      }),
+    ).catch(() => new Map<string, { count: number; latest: Date }>());
+    await Promise.all([...directUnread].map(([conversationId, entry]) => {
+      const delivered = directViewer.get(conversationId)?.directDeliveredAt as Date | null | undefined;
+      return delivered && delivered >= entry.latest ? undefined : markDelivered(conversationId, session.sub, entry.latest).catch(() => undefined);
+    }));
     return {
-      conversations: visible.map((conversation: any) =>
-        serializeConversation(
+      conversations: visible.map((conversation: any) => {
+        if (conversation.type !== "DIRECT") {
+          return serializeConversation(conversation, session.sub, unread.get(conversation.id) ?? 0, readCursors.get(conversation.id));
+        }
+        const viewer = directViewer.get(conversation.id);
+        const peer = conversation.members.find((member: any) => member.userId !== session.sub);
+        return serializeConversation(
           conversation,
           session.sub,
-          unread.get(conversation.id) ?? 0,
-          readCursors.get(conversation.id),
-        )
-      ),
+          directUnread.get(conversation.id)?.count ?? 0,
+          undefined,
+          viewer ? receiptView(memberState(viewer), peer ? memberState(peer) : undefined) : undefined,
+        );
+      }),
     };
   });
 
@@ -208,6 +231,16 @@ export async function conversationRoutes(app: FastifyInstance) {
     });
 
     const ordered = after || parsed.data.fromStart ? messages : messages.reverse();
+    if (listed?.type === "DIRECT" && parsed.data.deviceId) {
+      let newest: Date | null = null;
+      for (const message of messages as any[]) {
+        if (message.senderDevice?.userId === session.sub) continue;
+        if (!newest || message.createdAt > newest) newest = message.createdAt;
+      }
+      if (newest && (!member.directDeliveredAt || member.directDeliveredAt < newest)) {
+        await markDelivered(id, session.sub, newest).catch(() => undefined);
+      }
+    }
     return { messages: ordered.map(serializeMessage) };
   });
 
@@ -761,6 +794,7 @@ export async function deliverDirectMessage(senderUserId: string, id: string, inp
                 ciphertext: b64ToBytes(envelope.ciphertext),
                 nonce: b64ToBytes(envelope.nonce),
                 ratchetHeader: envelope.ratchetHeader,
+                quiet: "quiet" in parsed.data && parsed.data.quiet === true,
                 createdAt,
               },
               include: {
@@ -929,6 +963,7 @@ export function serializeConversation(
   userId: string,
   unreadCount = 0,
   readCursors?: ReadonlyMap<string, { blobId: string; createdAt: string }>,
+  receipts?: ReceiptView,
 ) {
   const now = new Date();
   const peer = conversation.members.find(
@@ -963,7 +998,8 @@ export function serializeConversation(
     updatedAt: conversation.updatedAt.toISOString(),
     peer: peer ? publicUser(peer, { relation: "contact", now }) : null,
     lastMessageAt: conversation.messages?.[0]?.createdAt.toISOString() ?? null,
-    unreadCount: conversation.type === "GROUP" ? unreadCount : 0,
+    unreadCount,
+    ...(conversation.type === "DIRECT" && receipts ? { receipts } : {}),
     ...(conversation.createdAt ? { createdAt: conversation.createdAt.toISOString() } : {}),
   };
 }

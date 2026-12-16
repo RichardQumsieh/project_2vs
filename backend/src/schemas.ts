@@ -283,6 +283,8 @@ export const sendMessageSchema = z.union([
       "Each recipient device must have exactly one envelope",
     ),
     logicalMessageId: z.string().uuid().optional(),
+    /** Reactions, edits and votes: stored like any message but not counted as unread. */
+    quiet: z.boolean().optional(),
     archiveEnvelopes: z.array(archiveEnvelopeSchema).min(2).max(200).refine(
       (envelopes) =>
         new Set(envelopes.map((envelope) => envelope.ownerUserId)).size === envelopes.length,

@@ -1,4 +1,5 @@
 import { Ionicons } from "@expo/vector-icons";
+import { ReadReceiptsRow } from "./read-receipts-row";
 import * as Haptics from "expo-haptics";
 import { Image } from "expo-image";
 import React, { useCallback, useEffect, useRef, useState } from "react";
@@ -195,6 +196,7 @@ export function ProfileSheet({ self, person, onClose }: { self?: ProfileView; pe
               <Ionicons name="eye-outline" size={17} color={colors.muted} />
               <Text style={[styles.privacyText, { color: colors.muted }]}>{t("profileScreen.statusVisibleTo")}{" "}<Text style={{ color: colors.ink, fontWeight: "700" }}>{STATUS_PRIVACY_OPTIONS.find((option) => option.id === (profile.statusPrivacy ?? "everyone"))?.label.toLowerCase()}</Text></Text>
             </View> : null}
+            {editable ? <ReadReceiptsRow /> : null}
             {editable ? <BirthdayRow mine={birthday} onPress={() => setBirthdayOpen(true)} /> : null}
             {live.error ? <Text style={[styles.error, { color: colors.red }]}>{live.error}</Text> : null}
           </Animated.View> : <ProfileSkeleton colors={colors} />}
