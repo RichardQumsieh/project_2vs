@@ -147,7 +147,10 @@ export type Conversation = {
   id: string; type: "DIRECT" | "GROUP"; title?: string | null; createdAt?: string; memberUserIds?: string[];
   members?: { userId: string; username: string; displayName: string | null; avatarUrl?: string | null; status?: ProfileStatus | null; role: "ADMIN" | "MEMBER"; readCursor?: { blobId: string; createdAt: string } | null }[];
   updatedAt: string; peer: User | null; lastMessageAt: string | null; unreadCount?: number;
+  /** One-to-one chats: delivery/read cursors (peerReadAt is null unless both people share receipts). */
+  receipts?: ReceiptView;
 };
+export type ReceiptView = { enabled: boolean; myReadAt: string | null; peerDeliveredAt: string | null; peerReadAt: string | null };
 export type Task = {
   id: string; title: string; dueAt: string | null; status: "OPEN" | "DONE" | "DISMISSED";
   source: "MANUAL" | "RADAR"; projectId: string | null; createdAt: string; updatedAt: string;
@@ -223,7 +226,21 @@ export const api = {
     senderDeviceId: string; logicalMessageId: string;
     envelopes: { recipientDeviceId: string; ciphertext: string; nonce: string; ratchetHeader: unknown }[];
     archiveEnvelopes: { ownerUserId: string; recipientPublicKey: string; ephemeralPublicKey: string; nonce: string; ciphertext: string }[];
-  }) => request<{ logicalMessageId: string; createdAt: string }>(`/conversations/${encodeURIComponent(conversationId)}/messages`, { method: "POST", body: JSON.stringify(body) }),
+  }, options: { quiet?: boolean } = {}) => {
+    const path = `/conversations/${encodeURIComponent(conversationId)}/messages`;
+    type Sent = { logicalMessageId: string; createdAt: string };
+    if (!options.quiet) return request<Sent>(path, { method: "POST", body: JSON.stringify(body) });
+    // Reactions, edits and votes are marked quiet so they don't count as unread. A server from
+    // before that flag rejects the unknown key, so retry once without it.
+    return request<Sent>(path, { method: "POST", body: JSON.stringify({ ...body, quiet: true }) }).catch((error: unknown) => {
+      if (error instanceof ApiError && error.status === 400) return request<Sent>(path, { method: "POST", body: JSON.stringify(body) });
+      throw error;
+    });
+  },
+  receipts: (conversationId: string) => request<{ receipts: ReceiptView }>(`/conversations/${encodeURIComponent(conversationId)}/receipts`),
+  directRead: (conversationId: string, through?: string) => request<{ ok: true; receipts: ReceiptView }>(`/conversations/${encodeURIComponent(conversationId)}/direct-read`, { method: "POST", body: JSON.stringify(through ? { through } : {}) }),
+  readReceiptsSetting: () => request<{ enabled: boolean }>("/me/read-receipts"),
+  setReadReceipts: (enabled: boolean) => request<{ enabled: boolean }>("/me/read-receipts", { method: "PUT", body: JSON.stringify({ enabled }) }),
   deleteConversation: (conversationId: string) => request<{ ok: true; action: "deleted" | "left" }>(`/conversations/${encodeURIComponent(conversationId)}`, { method: "DELETE" }),
   deleteMessage: (conversationId: string, logicalMessageId: string) => request<{ ok: true; logicalMessageId: string }>(`/conversations/${encodeURIComponent(conversationId)}/messages/${encodeURIComponent(logicalMessageId)}`, { method: "DELETE" }),
   deletedMessages: (conversationId: string, after?: string) => request<{ deletions: { logicalMessageId: string; messageRecordIds: string[] }[] }>(`/conversations/${encodeURIComponent(conversationId)}/message-deletions?limit=100${after ? `&after=${encodeURIComponent(after)}` : ""}`),

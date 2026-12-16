@@ -97,6 +97,7 @@ import {
 import { addReplyTarget, removeReplyTarget, toggleReplyTarget } from "./reply-selection";
 import { SwipeableMessage } from "./swipeable-message";
 import { registerThread, type ThreadSendStatus } from "./thread-bridge";
+import { syncGroupCore } from "./group-sync";
 import { buildThreadRows, type ThreadRow } from "./thread-rows";
 import { clearVisibleMessages, setVisibleMessages } from "./sketch-slots";
 import { withAlpha } from "./color";
@@ -126,19 +127,6 @@ function runtimeDiagnostic(error: unknown) {
   return error instanceof Error ? error.stack ?? `${error.name}: ${detail}` : detail;
 }
 
-async function loadGroupBlobs(conversationId: string, deviceId: string, after?: string) {
-  const blobs: GroupWireBlob[] = [];
-  let cursor = after;
-  for (let page = 0; page < 20; page += 1) {
-    const result = await api.groupMls(conversationId, deviceId, cursor);
-    blobs.push(...result.blobs);
-    if (result.blobs.length < 100) break;
-    const next = result.blobs[result.blobs.length - 1]?.id;
-    if (!next || next === cursor) break;
-    cursor = next;
-  }
-  return blobs;
-}
 
 /** Keep the previous object when a message's reactions or poll tally didn't change, so memoized rows stay put. */
 function reuseEqual<T>(previous: Record<string, T>, next: Record<string, T>): Record<string, T> {
@@ -319,78 +307,7 @@ export function NativeThread({ conversation, cookie, embedded = false }: Props) 
   }, [conversation.id]);
 
   const syncGroupConversation = useCallback(async () => {
-    const userId = currentUserId();
-    const deviceId = currentDeviceId();
-    const signing = currentSigningMaterial();
-    const vaultKey = currentVaultKey();
-    if (!userId || !signing || !vaultKey) throw new Error("Unlock this device to use group chat.");
-
-    const [devices, sealed] = await Promise.all([
-      api.groupDevices(conversation.id),
-      loadSealedGroup(userId, conversation.id),
-    ]);
-    const existing = sealed ? await openGroupRecord(vaultKey, userId, conversation.id, sealed) : null;
-    const after = mlsHistoryCursor(existing);
-    const blobs = await loadGroupBlobs(conversation.id, deviceId, after);
-    const member = conversation.members?.find((item) => item.userId === userId);
-    const directory = devices.devices.map((device) => ({
-      userId: device.userId,
-      deviceId: device.deviceId,
-      signingPublicKey: b64ToBytes(device.signingPublicKey),
-      role: device.role,
-      label: device.displayName?.trim() || device.username,
-    }));
-    const role = member?.role === "ADMIN" || (!member && directory.some((device) => device.userId === userId && device.role === "admin"))
-      ? "admin"
-      : "member";
-
-    const result = await syncGroup({
-      record: existing,
-      userId,
-      deviceId,
-      role,
-      conversationId: conversation.id,
-      signingPrivateJwk: signing.privateJwk,
-      signingPublicKey: signing.publicKey,
-      memberUserIds: conversation.memberUserIds ?? conversation.members?.map((item) => item.userId) ?? [userId],
-      directory,
-      blobs,
-      post: (body) => api.postGroupMls(conversation.id, { ...body, senderDeviceId: deviceId }),
-    });
-
-    const newlyDecrypted: LocalMessage[] = result.messages
-      .filter((message) => !isWaitingPlaintext(message.plaintext))
-      .map((message) => {
-      const sender = devices.devices.find((device) => device.deviceId === message.senderDeviceId);
-      return {
-        id: message.id,
-        conversationId: conversation.id,
-        senderDeviceId: message.senderDeviceId,
-        senderUserId: sender?.userId,
-        fromMe: message.senderDeviceId === deviceId,
-        plaintext: message.plaintext,
-        createdAt: message.createdAt,
-      };
-    });
-    for (const message of newlyDecrypted) await saveLocalMessage(message);
-    if (result.pending) {
-      const sender = devices.devices.find((device) => device.deviceId === result.pending?.senderDeviceId);
-      await saveLocalMessage({
-        id: result.pending.id,
-        conversationId: conversation.id,
-        senderDeviceId: result.pending.senderDeviceId,
-        senderUserId: sender?.userId,
-        fromMe: result.pending.senderDeviceId === deviceId,
-        plaintext: encodeWaitingPayload({ id: result.pending.id }),
-        createdAt: result.pending.createdAt,
-      });
-    }
-    await saveSealedGroup(
-      userId,
-      conversation.id,
-      await sealGroupRecord(vaultKey, userId, conversation.id, ackGroupDeliveries(result.record, newlyDecrypted.map((message) => message.id))),
-    );
-    if (newlyDecrypted.length) await archiveGroupMessages(newlyDecrypted);
+    const { result, blobs } = await syncGroupCore(conversation);
 
     const latestBlob = blobs[blobs.length - 1]?.id;
     const joined = Boolean(result.record.session) && !result.selfRemoved;
@@ -630,7 +547,7 @@ export function NativeThread({ conversation, cookie, embedded = false }: Props) 
     try {
       let result: { logicalMessageId: string; createdAt: string };
       try {
-        result = await api.sendMessage(send.conversationId, send.payload);
+        result = await api.sendMessage(send.conversationId, send.payload, { quiet: isExtrasPlaintext(send.plaintext) });
       } catch (error) {
         if (!isStaleRoutingError(error)) throw error;
         // A device or archive key changed since the routing was cached: re-encrypt for the
@@ -642,7 +559,7 @@ export function NativeThread({ conversation, cookie, embedded = false }: Props) 
         });
         const refreshed: PendingDirectSend = { ...send, payload };
         await savePendingDirectSend(refreshed);
-        result = await api.sendMessage(send.conversationId, payload);
+        result = await api.sendMessage(send.conversationId, payload, { quiet: isExtrasPlaintext(send.plaintext) });
       }
       await storeSentMessage({
         id: result.logicalMessageId,
