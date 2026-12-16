@@ -14,7 +14,7 @@ export const SNAP_PX = 10;
 export const ROTATE_SNAP_DEG = 4;
 /** Trash target: a circle near the bottom centre of the canvas. */
 export const TRASH_RADIUS = 56;
-export const TRASH_OFFSET = 110;
+export const TRASH_OFFSET = 56;
 
 export function normalizeAngle(degrees: number) {
   "worklet";
@@ -69,6 +69,18 @@ export function inTrashZone(point: { x: number; y: number }, canvas: Size) {
   const cx = canvas.width / 2;
   const cy = canvas.height - TRASH_OFFSET;
   return Math.hypot(point.x - cx, point.y - cy) <= TRASH_RADIUS;
+}
+
+/**
+ * Whether a dragged layer is armed to be removed on release. Judged by the layer centre in canvas
+ * pixels (not the finger's screen position, which is offset by everything above the canvas), and
+ * only once the layer has been outside the trash during this drag, so a caption that starts near
+ * the bottom is never deleted just by moving it a little.
+ */
+export function trashArmed(centre: { x: number; y: number }, leftZone: boolean, canvas: Size) {
+  "worklet";
+  if (!Number.isFinite(centre.x) || !Number.isFinite(centre.y)) return false;
+  return leftZone && inTrashZone({ x: centre.x * canvas.width, y: centre.y * canvas.height }, canvas);
 }
 
 /** Where the old fixed caption positions sit, so Glows from older builds render as before. */
@@ -220,6 +232,17 @@ export function richSegments(text: string): RichSegment[] {
   }
   push({ kind: "text", text: text.slice(last) });
   return out;
+}
+
+/**
+ * Runs safe to render as nested Text: never starts with a styled span. On Android a nested Text
+ * as the very first child of a Text gives its span style to the whole paragraph, so a caption
+ * starting with "@name" turned entirely into the mention style (and with a glow or outline font
+ * its colour covered the letters). A zero-width space as the first run keeps the base style.
+ */
+export function safeRichRuns(segments: RichSegment[]): RichSegment[] {
+  if (!segments.length || segments[0]!.kind === "text") return segments;
+  return [{ kind: "text", text: "\u200B" }, ...segments];
 }
 
 /** Unique links in one or more texts, in order. */

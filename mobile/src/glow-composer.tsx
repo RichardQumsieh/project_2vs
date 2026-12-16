@@ -17,7 +17,7 @@ import {
   clampTransform,
   defaultCaptionTransform,
   defaultTextTransform,
-  inTrashZone,
+  trashArmed,
   insertMention,
   layerBand,
   layerOffset,
@@ -82,7 +82,11 @@ const INKS = ["#FFFFFF", "#FF2D95", "#22D3EE", "#A855F7", "#FDE047", "#34D399", 
 /** Brush widths in thousandths of the canvas width. */
 const BRUSHES = [10, 22, 44];
 const SMOOTH = LinearTransition.duration(240).easing(Easing.out(Easing.cubic));
-const EASE = { duration: 180, easing: Easing.out(Easing.cubic) };
+/** Built inside each worklet so no easing closure is captured from the JS thread mid-gesture. */
+function ease(to: number) {
+  "worklet";
+  return withTiming(to, { duration: 180, easing: Easing.out(Easing.cubic) });
+}
 
 /** Layer ids for the canvas-wide pinch (the last layer touched is selected). */
 const LAYER_TEXT = 1;
@@ -124,13 +128,16 @@ function EditableLayer({ id, value, canvas, ui, simultaneous, onCommit, onDelete
   const base = useSharedValue({ scale: value.scale, rotate: value.rotate });
   const dragging = useSharedValue(0);
   const over = useSharedValue(0);
+  const leftZone = useSharedValue(false);
   const dim = useSharedValue(1);
   const snapped = useSharedValue({ x: false, y: false, r: false });
   // Callbacks live in a ref so the gestures are built once and never swapped mid-gesture.
   const handlers = useRef({ onCommit, onDelete, onTap });
   handlers.current = { onCommit, onDelete, onTap };
   const commit = useCallback((nx: number, ny: number, ns: number, nr: number) => handlers.current.onCommit(clampTransform({ x: nx, y: ny, scale: ns, rotate: nr })), []);
-  const remove = useCallback(() => handlers.current.onDelete(), []);
+  // Removing unmounts this layer's GestureDetector, so it waits until the gesture has fully
+  // ended; unmounting from inside the gesture's own callback crashes Gesture Handler on Android.
+  const remove = useCallback(() => { setTimeout(() => handlers.current.onDelete(), 0); }, []);
   const tapped = useCallback(() => handlers.current.onTap?.(), []);
   useEffect(() => {
     if (dragging.value || (ui.pinching.value > 0 && ui.focus.value === id)) return;
@@ -162,33 +169,38 @@ function EditableLayer({ id, value, canvas, ui, simultaneous, onCommit, onDelete
       .onBegin(() => { ui.focus.value = id; })
       .onStart(() => {
         start.value = { x: x.value, y: y.value };
+        leftZone.value = !trashArmed({ x: x.value, y: y.value }, true, canvas);
+        over.value = 0;
         dragging.value = 1;
-        ui.trash.value = withTiming(1, EASE);
+        ui.trash.value = ease(1);
       })
       .onUpdate((event) => {
+        if (!dragging.value || !Number.isFinite(event.translationX) || !Number.isFinite(event.translationY)) return;
         const moved = applyGesture({ x: start.value.x, y: start.value.y, scale: 1, rotate: 0 }, { dx: event.translationX, dy: event.translationY, scale: 1, rotation: 0 }, canvas);
         const snap = snapTransform({ x: moved.x, y: moved.y, scale: 1, rotate: 1e3 }, canvas);
         const was = snapped.value;
         if ((snap.snapX && !was.x) || (snap.snapY && !was.y)) runOnJS(tick)();
-        if (snap.snapX !== was.x) ui.guideX.value = withTiming(snap.snapX ? 1 : 0, EASE);
-        if (snap.snapY !== was.y) ui.guideY.value = withTiming(snap.snapY ? 1 : 0, EASE);
+        if (snap.snapX !== was.x) ui.guideX.value = ease(snap.snapX ? 1 : 0);
+        if (snap.snapY !== was.y) ui.guideY.value = ease(snap.snapY ? 1 : 0);
         if (snap.snapX !== was.x || snap.snapY !== was.y) snapped.value = { x: snap.snapX, y: snap.snapY, r: was.r };
         x.value = snap.transform.x;
         y.value = snap.transform.y;
-        const onTrash = inTrashZone({ x: event.absoluteX, y: event.absoluteY }, canvas) ? 1 : 0;
+        const centre = { x: snap.transform.x, y: snap.transform.y };
+        if (!leftZone.value && !trashArmed(centre, true, canvas)) leftZone.value = true;
+        const onTrash = trashArmed(centre, leftZone.value, canvas) ? 1 : 0;
         if (onTrash !== over.value) {
           if (onTrash) runOnJS(tick)();
           over.value = onTrash;
-          ui.trash.value = withTiming(onTrash ? 2 : 1, EASE);
-          dim.value = withTiming(onTrash ? 0.45 : 1, EASE);
+          ui.trash.value = ease(onTrash ? 2 : 1);
+          dim.value = ease(onTrash ? 0.45 : 1);
         }
       })
       .onFinalize(() => {
         if (!dragging.value) return;
         dragging.value = 0;
-        ui.guideX.value = withTiming(0, EASE);
-        ui.guideY.value = withTiming(0, EASE);
-        ui.trash.value = withTiming(0, EASE);
+        ui.guideX.value = ease(0);
+        ui.guideY.value = ease(0);
+        ui.trash.value = ease(0);
         snapped.value = { x: false, y: false, r: snapped.value.r };
         if (over.value) { over.value = 0; dim.value = 1; runOnJS(remove)(); return; }
         runOnJS(commit)(x.value, y.value, s.value, r.value);
