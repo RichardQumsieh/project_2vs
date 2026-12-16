@@ -37,3 +37,36 @@ export function monthName(month: number, locale: "en" | "ar") {
 export function formatBirthday(month: number, day: number, locale: "en" | "ar") {
   try { return new Intl.DateTimeFormat(locale === "ar" ? "ar" : "en", { month: "long", day: "numeric" }).format(new Date(2000, month - 1, day)); } catch { return day + "/" + month; }
 }
+
+/**
+ * The birthday calendar: a weekday-aligned month (6 rows of 7, null = padding) from whole-number
+ * date maths (no Date parsing, no UTC), so the cell you tap is exactly the month and day saved.
+ * Without a year the layout uses 2000 (a leap year, so 29 February is offered).
+ */
+export function weekdayOf(year: number, month: number, day: number) {
+  // Sakamoto's method: 0 = Sunday … 6 = Saturday.
+  const offsets = [0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4];
+  const y = month < 3 ? year - 1 : year;
+  return (y + Math.floor(y / 4) - Math.floor(y / 100) + Math.floor(y / 400) + offsets[month - 1]! + day) % 7;
+}
+
+export function birthdayCells(month: number, year?: number | null, weekStart = 0): (number | null)[] {
+  const layoutYear = year ?? 2000;
+  const lead = (weekdayOf(layoutYear, month, 1) - weekStart + 7) % 7;
+  const cells: (number | null)[] = Array.from({ length: lead }, () => null);
+  for (let day = 1; day <= daysInMonth(month, layoutYear); day += 1) cells.push(day);
+  while (cells.length < 42) cells.push(null);
+  return cells;
+}
+
+/** Month arrows wrap around the year. */
+export function stepMonth(month: number, delta: number) {
+  return ((((month - 1 + delta) % 12) + 12) % 12) + 1;
+}
+
+export function weekdayInitials(locale: "en" | "ar", weekStart = 0) {
+  return Array.from({ length: 7 }, (_, i) => {
+    const weekday = (i + weekStart) % 7;
+    try { return new Intl.DateTimeFormat(locale === "ar" ? "ar" : "en", { weekday: "narrow" }).format(new Date(2000, 0, 2 + weekday)); } catch { return "SMTWTFS"[weekday]!; }
+  });
+}
