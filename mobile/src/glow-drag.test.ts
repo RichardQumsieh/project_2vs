@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { inTrashZone, legacyCaptionTransform, trashArmed, TRASH_OFFSET } from "./glow-layout";
+import { defaultCaptionTransform, inTrashZone, legacyCaptionTransform, trashArmed, TRASH_OFFSET } from "./glow-layout";
 import { DEFAULT_GLOW_DESIGN, withDesignDefaults } from "./glows-model";
 
 const phones = [{ width: 360, height: 640 }, { width: 400, height: 800 }, { width: 412, height: 732 }, { width: 430, height: 932 }];
 
 describe("dragging a Glow caption", () => {
   it("never starts on the trash, wherever the caption sits by default", () => {
-    const defaults = [withDesignDefaults(DEFAULT_GLOW_DESIGN as never).captionTransform, legacyCaptionTransform("bottom"), legacyCaptionTransform("center"), legacyCaptionTransform("top")];
+    const defaults = [defaultCaptionTransform(), withDesignDefaults(DEFAULT_GLOW_DESIGN as never).captionTransform, legacyCaptionTransform("bottom"), legacyCaptionTransform("center"), legacyCaptionTransform("top")];
     for (const canvas of phones) for (const t of defaults) {
       if (!t) continue;
       expect(trashArmed({ x: t.x, y: t.y }, true, canvas)).toBe(false);
