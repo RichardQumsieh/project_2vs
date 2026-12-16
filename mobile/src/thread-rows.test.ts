@@ -32,7 +32,7 @@ describe("thread rows", () => {
       message("2", new Date(2026, 10, 27, 15, 2).toISOString(), true),
       message("4", new Date(2026, 10, 26, 9).toISOString(), false, "peer"),
     ], now, "en");
-    expect(rows.map((row) => row.kind === "date" ? row.label : `${row.message.id}:${row.cluster}`)).toEqual([
+    expect(rows.map((row) => row.kind !== "message" ? row.kind === "date" ? row.label : "new" : `${row.message.id}:${row.cluster}`)).toEqual([
       "Yesterday",
       "4:single",
       "Today",
@@ -43,5 +43,18 @@ describe("thread rows", () => {
     expect(rows.find((row) => row.kind === "message" && row.message.id === "1")).toMatchObject({ showSender: false });
     expect(clusterSpacing("first")).toBe(2);
     expect(clusterSpacing("last")).toBe(10);
+  });
+});
+
+describe("new messages divider", () => {
+  it("sits right above the first unread message", () => {
+    const at = (h: number) => new Date(2026, 11, 16, h).toISOString();
+    const list = [
+      { id: "a", conversationId: "c", senderDeviceId: "d", plaintext: "hi", createdAt: at(8), fromMe: false },
+      { id: "b", conversationId: "c", senderDeviceId: "d", plaintext: "there", createdAt: at(9), fromMe: false },
+    ];
+    const rows = buildThreadRows(list, new Date(2026, 11, 16, 12), "en", "b");
+    expect(rows.map((row) => row.kind)).toEqual(["date", "message", "new", "message"]);
+    expect(buildThreadRows(list, new Date(2026, 11, 16, 12), "en").some((row) => row.kind === "new")).toBe(false);
   });
 });
