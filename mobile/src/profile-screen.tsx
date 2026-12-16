@@ -33,7 +33,7 @@ import {
 import type { SessionUser } from "./api";
 import { PressableScale, useReduceMotion } from "./motion";
 import { PersonBadge } from "./person-badge";
-import { BirthdayRow } from "./birthdays-ui";
+import { BirthdayRow, BirthdaySettings, useMyBirthday } from "./birthdays-ui";
 import { profileApi, type ProfileImageKind, type ProfileView } from "./profile-api";
 import { pickProfileImage } from "./profile-image";
 import { getMyProfile, publishMyProfile, subscribeMyProfile } from "./profile-store";
@@ -106,6 +106,8 @@ export function ProfileSheet({ self, person, onClose }: { self?: ProfileView; pe
   const live = useLiveProfile(self ?? person ?? null, editable);
   const profile = live.profile;
   const [sheet, setSheet] = useState<"none" | "status" | "edit">("none");
+  const [birthday, setBirthday] = useMyBirthday(editable);
+  const [birthdayOpen, setBirthdayOpen] = useState(false);
   const progress = useSharedValue(0);
   const scrollY = useSharedValue(0);
   const coverHeight = Math.round(Math.min(260, width / 2.2) + insets.top * 0.6);
@@ -146,7 +148,7 @@ export function ProfileSheet({ self, person, onClose }: { self?: ProfileView; pe
   const name = profile ? profile.displayName || profile.username : "";
   const status = visibleStatus(profile?.status);
 
-  return <Modal visible transparent animationType="none" statusBarTranslucent navigationBarTranslucent onRequestClose={() => (sheet !== "none" ? setSheet("none") : close())}>
+  return <Modal visible transparent animationType="none" statusBarTranslucent navigationBarTranslucent onRequestClose={() => (birthdayOpen ? setBirthdayOpen(false) : sheet !== "none" ? setSheet("none") : close())}>
     <Animated.View style={[StyleSheet.absoluteFill, { backgroundColor: colors.bg }, layer]}>
       <Animated.ScrollView onScroll={onScroll} scrollEventThrottle={16} showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: insets.bottom + 40 }}>
         <Animated.View style={[{ height: coverHeight }, coverStyle]}>
@@ -193,7 +195,7 @@ export function ProfileSheet({ self, person, onClose }: { self?: ProfileView; pe
               <Ionicons name="eye-outline" size={17} color={colors.muted} />
               <Text style={[styles.privacyText, { color: colors.muted }]}>{t("profileScreen.statusVisibleTo")}{" "}<Text style={{ color: colors.ink, fontWeight: "700" }}>{STATUS_PRIVACY_OPTIONS.find((option) => option.id === (profile.statusPrivacy ?? "everyone"))?.label.toLowerCase()}</Text></Text>
             </View> : null}
-            {editable ? <BirthdayRow /> : null}
+            {editable ? <BirthdayRow mine={birthday} onPress={() => setBirthdayOpen(true)} /> : null}
             {live.error ? <Text style={[styles.error, { color: colors.red }]}>{live.error}</Text> : null}
           </Animated.View> : <ProfileSkeleton colors={colors} />}
         </View>
@@ -213,6 +215,7 @@ export function ProfileSheet({ self, person, onClose }: { self?: ProfileView; pe
         <BottomSheet open={sheet === "edit"} onClose={() => setSheet("none")} title={t("profileScreen.editProfile")}>
           <ProfileEditor profile={profile} onDone={() => setSheet("none")} />
         </BottomSheet>
+        <BirthdaySettings inline open={birthdayOpen} initial={birthday ?? null} onClose={() => setBirthdayOpen(false)} onSaved={(value) => { setBirthday(value); setBirthdayOpen(false); }} />
       </> : null}
     </Animated.View>
   </Modal>;

@@ -6,9 +6,11 @@ import { journeysExtraAr } from "./i18n-journeys-extra";
 /** Arabic (Modern Standard Arabic) copy for the mobile app. Keys mirror i18n-en.ts. */
 import { chatExtrasAr } from "./i18n-chat-extras";
 import { emojiAr } from "./i18n-emoji";
+import { build51Ar } from "./i18n-build51";
 
 export const ar: Record<CopyKey, string> = {
   ...chatExtrasAr,
+  ...build51Ar,
   ...emojiAr,
   ...glowsAr,
   ...momentsAr,

@@ -14,6 +14,8 @@ import { authRoutes } from "./routes/auth.js";
 import { socialAuthRoutes } from "./routes/social-auth.js";
 import { deviceRoutes } from "./routes/devices.js";
 import { conversationRoutes } from "./routes/conversations.js";
+import { linkPreviewRoutes } from "./routes/link-preview.js";
+import { scheduledMessageRoutes, startScheduledMessageSender } from "./routes/scheduled-messages.js";
 import { groupRoutes } from "./routes/groups.js";
 import { safetyNumberRoutes } from "./routes/safety-numbers.js";
 import { researchRoutes } from "./routes/research.js";
@@ -233,6 +235,8 @@ await app.register(journeyRoutes);
 await app.register(birthdayRoutes);
 await app.register(deviceRoutes);
 await app.register(conversationRoutes);
+await app.register(linkPreviewRoutes);
+await app.register(scheduledMessageRoutes);
 await app.register(groupRoutes);
 await app.register(safetyNumberRoutes);
 await app.register(mediaRoutes);
@@ -272,6 +276,9 @@ startGlowCleanup((fields) => app.log.info(fields, "glow cleanup"));
 await app.register(pulseRoutes);
 startDailyBriefScheduler((fields) => {
   app.log.info(fields, "daily brief scheduler");
+});
+startScheduledMessageSender((fields) => {
+  app.log.info(fields, "scheduled message sender");
 });
 startEngagementScheduler((fields) => {
   app.log.info(fields, "engagement email scheduler");

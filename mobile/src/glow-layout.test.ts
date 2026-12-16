@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { layerOffset, pinchLayer } from "./glow-layout";
 import {
   MAX_STROKE_NUMBERS,
   SNAP_PX,
@@ -210,5 +211,25 @@ describe("layer band", () => {
     const band = layerBand(0.25, canvas);
     expect(band.height).toBe(1600);
     expect(band.top + band.height / 2).toBe(200);
+  });
+});
+
+describe("caption pinch and drag (transform-only)", () => {
+  it("moves by translation from the canvas centre", () => {
+    expect(layerOffset(0.5, 0.5, { width: 400, height: 700 })).toEqual({ translateX: 0, translateY: 0 });
+    expect(layerOffset(0.75, 0.25, { width: 400, height: 700 })).toEqual({ translateX: 100, translateY: -175 });
+  });
+  it("scales from the starting size and is never stuck at 1", () => {
+    expect(pinchLayer({ scale: 1, rotate: 0 }, 2, 0).scale).toBe(2);
+    expect(pinchLayer({ scale: 2, rotate: 0 }, 1.5, 0).scale).toBe(3);
+    expect(pinchLayer({ scale: 1, rotate: 0 }, 100, 0).scale).toBe(4);
+    expect(pinchLayer({ scale: 1, rotate: 0 }, 0.01, 0).scale).toBe(0.35);
+    expect(pinchLayer({ scale: 1.4, rotate: 0 }, Number.NaN, 0).scale).toBe(1.4);
+  });
+  it("turns with two fingers and snaps to level", () => {
+    expect(pinchLayer({ scale: 1, rotate: 0 }, 1, Math.PI / 2).rotate).toBeCloseTo(90);
+    const near = pinchLayer({ scale: 1, rotate: 10 }, 1, (-8 * Math.PI) / 180);
+    expect(near.rotate).toBe(0);
+    expect(near.level).toBe(true);
   });
 });

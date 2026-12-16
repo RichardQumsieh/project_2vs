@@ -13,7 +13,7 @@ import { scheduleOnRN } from "react-native-worklets";
 import Svg, { Circle, Defs, LinearGradient, Rect, Stop } from "react-native-svg";
 import { encryptOutgoing, isUnlocked, storeSentMessage } from "../../frontend/lib/session";
 import { api, request, type Conversation } from "./api";
-import { clampDay, daysInMonth, formatBirthday, monthName, parseYear, whenLabel } from "./birthday-model";
+import { birthdayCells, clampDay, formatBirthday, monthName, parseYear, stepMonth, weekdayInitials, whenLabel } from "./birthday-model";
 import { birthdaysApi, type BirthdayVisibility, type MyBirthday, type UpcomingBirthday } from "./birthdays-api";
 import { appLocale, dirIcon, isRTL, t } from "./i18n";
 import { localToday, personName, type JourneyPerson } from "./journey-model";
@@ -99,7 +99,7 @@ function Confetti() {
 }
 
 /** A bottom sheet in its own Modal (Moments is not inside another Modal). */
-function ModalSheet({ open, onClose, title, children }: { open: boolean; onClose: () => void; title: string; children: React.ReactNode }) {
+function ModalSheet({ open, onClose, title, children, inline = false }: { open: boolean; onClose: () => void; title: string; children: React.ReactNode; inline?: boolean }) {
   const colors = useColors();
   const insets = useSafeAreaInsets();
   const reduce = useReduceMotion();
@@ -113,7 +113,11 @@ function ModalSheet({ open, onClose, title, children }: { open: boolean; onClose
   const scrim = useAnimatedStyle(() => ({ opacity: shown.value }));
   const panel = useAnimatedStyle(() => ({ transform: [{ translateY: interpolate(shown.value, [0, 1], [reduce ? 20 : 520, 0]) }] }));
   if (!mounted) return null;
-  return <Modal visible transparent animationType="none" statusBarTranslucent navigationBarTranslucent onRequestClose={onClose}>
+  // Inside another full-screen Modal (the profile), a second Modal window is laid out against a
+  // different frame than the one Android hit-tests, so taps landed on the wrong day or month.
+  // There the sheet is drawn in the host instead.
+  const Host = inline ? InlineHost : ModalHost;
+  return <Host onClose={onClose}>
     <Animated.View style={[StyleSheet.absoluteFill, { backgroundColor: colors.scrim }, scrim]}><Pressable style={StyleSheet.absoluteFill} onPress={onClose} accessibilityRole="button" accessibilityLabel={t("app.close")} /></Animated.View>
     <View style={styles.sheetHost} pointerEvents="box-none">
       <Animated.View accessibilityViewIsModal style={[styles.sheet, { backgroundColor: colors.bg, paddingBottom: insets.bottom + 16 }, panel]}>
@@ -125,7 +129,15 @@ function ModalSheet({ open, onClose, title, children }: { open: boolean; onClose
         <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 12, paddingBottom: 6 }}>{children}</ScrollView>
       </Animated.View>
     </View>
-  </Modal>;
+  </Host>;
+}
+
+function ModalHost({ onClose, children }: { onClose: () => void; children: React.ReactNode }) {
+  return <Modal visible transparent animationType="none" statusBarTranslucent navigationBarTranslucent onRequestClose={onClose}>{children}</Modal>;
+}
+
+function InlineHost({ children }: { onClose: () => void; children: React.ReactNode }) {
+  return <View style={[StyleSheet.absoluteFill, { zIndex: 120, elevation: 120 }]}>{children}</View>;
 }
 
 function WishesSheet({ person, cookie, onClose, onSent }: { person: JourneyPerson | null; cookie: string; onClose: () => void; onSent: (id: string) => void }) {
@@ -162,15 +174,20 @@ function WishesSheet({ person, cookie, onClose, onSent }: { person: JourneyPerso
 
 // ---------- Your birthday (profile) ----------
 
-export function BirthdayRow() {
-  const colors = useColors();
+/** Your birthday from the server (undefined while loading, null when not set). */
+export function useMyBirthday(enabled = true) {
   const [mine, setMine] = useState<MyBirthday | null | undefined>(undefined);
-  const [open, setOpen] = useState(false);
-  useEffect(() => { birthdaysApi.me().then((reply) => setMine(reply.birthday)).catch(() => setMine(null)); }, []);
+  useEffect(() => { if (enabled) birthdaysApi.me().then((reply) => setMine(reply.birthday)).catch(() => setMine(null)); }, [enabled]);
+  return [mine, setMine] as const;
+}
+
+/** The profile row. The settings sheet is rendered by the profile host (see BirthdaySettings inline). */
+export function BirthdayRow({ mine, onPress }: { mine: MyBirthday | null | undefined; onPress: () => void }) {
+  const colors = useColors();
   const locale = appLocale();
   const visibilityLabel = (v: BirthdayVisibility) => (v === "contacts" ? t("bday.contacts") : v === "chosen" ? t("bday.chosen") : t("bday.nobody"));
   return <>
-    <PressableScale accessibilityRole="button" pressedScale={0.98} onPress={() => setOpen(true)} style={[styles.profileRow, { backgroundColor: colors.paper, borderColor: colors.line }]}>
+    <PressableScale accessibilityRole="button" pressedScale={0.98} onPress={onPress} style={[styles.profileRow, { backgroundColor: colors.paper, borderColor: colors.line }]}>
       <Text style={{ fontSize: 17 }}>🎂</Text>
       <View style={{ flex: 1, minWidth: 0 }}>
         <Text style={{ color: colors.ink, fontWeight: "700", fontSize: 14, textAlign: "left" }}>{mine ? t("bday.yours") : t("bday.add")}</Text>
@@ -178,11 +195,10 @@ export function BirthdayRow() {
       </View>
       <Ionicons name={dirIcon("chevron-forward")} size={16} color={colors.faint} />
     </PressableScale>
-    <BirthdaySettings open={open} initial={mine ?? null} onClose={() => setOpen(false)} onSaved={(value) => { setMine(value); setOpen(false); }} />
   </>;
 }
 
-function BirthdaySettings({ open, initial, onClose, onSaved }: { open: boolean; initial: MyBirthday | null; onClose: () => void; onSaved: (value: MyBirthday | null) => void }) {
+export function BirthdaySettings({ open, initial, inline = false, onClose, onSaved }: { open: boolean; initial: MyBirthday | null; inline?: boolean; onClose: () => void; onSaved: (value: MyBirthday | null) => void }) {
   const colors = useColors();
   const [month, setMonth] = useState(1);
   const [day, setDay] = useState(1);
@@ -209,7 +225,8 @@ function BirthdaySettings({ open, initial, onClose, onSaved }: { open: boolean; 
   useEffect(() => { if (open && visibility === "chosen") loadContacts(); }, [open, visibility, loadContacts]);
   const locale = appLocale();
   const year = parseYear(yearText, new Date());
-  const maxDay = daysInMonth(month, typeof year === "number" ? year : null);
+  const cells = birthdayCells(month, typeof year === "number" ? year : null);
+  const weekdays = useMemo(() => weekdayInitials(locale), [locale]);
   const save = async () => {
     if (busy || year === "invalid") return;
     setBusy(true); setError("");
@@ -223,18 +240,30 @@ function BirthdaySettings({ open, initial, onClose, onSaved }: { open: boolean; 
     setBusy(true);
     try { await birthdaysApi.remove(); onSaved(null); } catch { setError(t("bday.saveFailed")); } finally { setBusy(false); }
   };
-  return <ModalSheet open={open} onClose={onClose} title={t("bday.yours")}>
-    <Text style={[styles.label, { color: colors.muted }]}>{t("bday.month")}</Text>
-    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
-      {Array.from({ length: 12 }, (_, i) => i + 1).map((m) => <Chip key={m} label={monthName(m, locale)} active={month === m} onPress={() => { setMonth(m); setDay((d) => clampDay(d, m)); }} colors={colors} />)}
-    </ScrollView>
-    <Text style={[styles.label, { color: colors.muted }]}>{t("bday.day")}</Text>
-    <View style={styles.dayGrid}>{Array.from({ length: maxDay }, (_, i) => i + 1).map((d) => <Pressable key={d} accessibilityRole="button" accessibilityState={{ selected: day === d }} onPress={() => setDay(d)} style={[styles.dayCell, { backgroundColor: day === d ? colors.purple : "transparent" }]}>
-      <Text style={{ color: day === d ? "#fff" : colors.ink, fontWeight: day === d ? "800" : "500" }}>{d}</Text>
-    </Pressable>)}</View>
+  return <ModalSheet open={open} onClose={onClose} title={t("bday.yours")} inline={inline}>
     <Text style={[styles.label, { color: colors.muted }]}>{t("bday.year")}</Text>
     <TextInput value={yearText} onChangeText={setYearText} keyboardType="number-pad" maxLength={4} placeholder="1995" placeholderTextColor={colors.faint}
       style={[styles.input, { minHeight: 46, color: colors.ink, borderColor: year === "invalid" ? colors.red : colors.line, backgroundColor: colors.paper, textAlign: isRTL() ? "right" : "left" }]} />
+    <View style={[styles.calendar, { borderColor: colors.line, backgroundColor: colors.paper }]}>
+      <View style={styles.monthRow}>
+        <Pressable accessibilityRole="button" accessibilityLabel={t("bday.prevMonth")} hitSlop={8} onPress={() => { const m = stepMonth(month, -1); setMonth(m); setDay((d) => clampDay(d, m, typeof year === "number" ? year : null)); }} style={styles.monthNav}>
+          <Ionicons name={dirIcon("chevron-back")} size={20} color={colors.ink} />
+        </Pressable>
+        <Text accessibilityRole="header" style={[styles.monthTitle, { color: colors.ink }]}>{monthName(month, locale)}{typeof year === "number" ? " " + year : ""}</Text>
+        <Pressable accessibilityRole="button" accessibilityLabel={t("bday.nextMonth")} hitSlop={8} onPress={() => { const m = stepMonth(month, 1); setMonth(m); setDay((d) => clampDay(d, m, typeof year === "number" ? year : null)); }} style={styles.monthNav}>
+          <Ionicons name={dirIcon("chevron-forward")} size={20} color={colors.ink} />
+        </Pressable>
+      </View>
+      <View style={[styles.dayGrid, styles.ltrGrid]}>
+        {weekdays.map((w, i) => <Text key={"w" + i} style={[styles.weekday, { color: colors.faint }]}>{w}</Text>)}
+        {cells.map((d, i) => d === null ? <View key={"p" + i} style={styles.dayCell} /> : <Pressable key={d} accessibilityRole="button" accessibilityLabel={formatBirthday(month, d, locale)} accessibilityState={{ selected: day === d }} onPress={() => setDay(d)} style={styles.dayCell}>
+          <View style={[styles.dayDot, { backgroundColor: day === d ? colors.purple : "transparent" }]}>
+            <Text style={{ color: day === d ? "#fff" : colors.ink, fontWeight: day === d ? "800" : "500" }}>{d}</Text>
+          </View>
+        </Pressable>)}
+      </View>
+      <Text style={[styles.picked, { color: colors.muted }]}>{formatBirthday(month, Math.min(day, 31), locale)}{typeof year === "number" ? " " + year : ""}</Text>
+    </View>
     {typeof year === "number" ? <Chip label={(showYear ? "✓ " : "") + t("bday.showAge")} active={showYear} onPress={() => setShowYear((v) => !v)} colors={colors} /> : null}
     <Text style={[styles.label, { color: colors.muted }]}>{t("bday.whoSees")}</Text>
     <View style={styles.chips}>
@@ -290,7 +319,15 @@ const styles = StyleSheet.create({
   chips: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
   chip: { paddingHorizontal: 13, paddingVertical: 8, borderRadius: 16, borderWidth: 1, alignSelf: "flex-start" },
   dayGrid: { flexDirection: "row", flexWrap: "wrap" },
-  dayCell: { width: "14.28%", height: 38, alignItems: "center", justifyContent: "center", borderRadius: 19 },
+  ltrGrid: { direction: "ltr" },
+  dayCell: { width: "14.2857%", height: 42, alignItems: "center", justifyContent: "center" },
+  dayDot: { width: 36, height: 36, borderRadius: 18, alignItems: "center", justifyContent: "center" },
+  weekday: { width: "14.2857%", textAlign: "center", fontSize: 11, fontWeight: "700", paddingVertical: 4 },
+  calendar: { borderWidth: 1, borderRadius: 18, padding: 8 },
+  monthRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 4 },
+  monthNav: { width: 40, height: 40, alignItems: "center", justifyContent: "center" },
+  monthTitle: { fontSize: 15, fontWeight: "800" },
+  picked: { textAlign: "center", fontSize: 12, marginTop: 4 },
   person: { flexDirection: "row", alignItems: "center", gap: 6, paddingStart: 4, paddingEnd: 10, paddingVertical: 4, borderRadius: 16, borderWidth: 1 },
   privacy: { flexDirection: "row", gap: 6, alignItems: "flex-start" },
 });

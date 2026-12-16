@@ -66,12 +66,13 @@ export function isPublicIp(ip: string): boolean {
 }
 
 /** Parses and checks a URL's syntax. Returns null when it may not be fetched. */
-export function safeRemoteUrl(value: string): URL | null {
+export function safeRemoteUrl(value: string, options: { allowHttp?: boolean } = {}): URL | null {
   try {
     const url = new URL(value);
-    if (url.protocol !== "https:") return null;
+    const http = url.protocol === "http:" && options.allowHttp === true;
+    if (url.protocol !== "https:" && !http) return null;
     if (url.username || url.password) return null;
-    if (url.port && url.port !== "443") return null;
+    if (url.port && url.port !== (http ? "80" : "443")) return null;
     const host = url.hostname.replace(/^\[|\]$/g, "").toLowerCase();
     if (!host || host === "localhost" || host.endsWith(".localhost") || host.endsWith(".local") || host.endsWith(".internal") || host.endsWith(".lan") || host.endsWith(".home.arpa")) return null;
     if (isIP(host) && !isPublicIp(host)) return null;
@@ -106,9 +107,12 @@ export async function guardedGet(input: {
   fetchImpl?: NetFetch;
   lookupImpl?: LookupLike;
   maxRedirects?: number;
+  /** Link previews may open plain http pages (still public addresses only). */
+  allowHttp?: boolean;
 }): Promise<GuardedResponse | null> {
   const fetchImpl = input.fetchImpl ?? (fetch as unknown as NetFetch);
-  let current = safeRemoteUrl(input.url);
+  const check = (value: string) => safeRemoteUrl(value, { allowHttp: input.allowHttp });
+  let current = check(input.url);
   // Some publishers (Nature) bounce first-time readers through a cookie check before the article.
   const cookies = new Map<string, string>();
   for (let hop = 0; current && hop <= (input.maxRedirects ?? 5); hop += 1) {
@@ -138,7 +142,7 @@ export async function guardedGet(input: {
       void response.body?.cancel().catch(() => undefined);
       if (!location) return null;
       try {
-        current = safeRemoteUrl(new URL(location, current).toString());
+        current = check(new URL(location, current).toString());
       } catch {
         return null;
       }

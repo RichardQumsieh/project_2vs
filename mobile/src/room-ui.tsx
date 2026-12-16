@@ -21,6 +21,7 @@ import { useColors } from "./theme";
 import { markQuest } from "./quest-store";
 import { threadHandle } from "./thread-bridge";
 import { cardFitStyle } from "./bubble-fit";
+import { InScreenOverlay, useInlineConfirm } from "./inline-overlay";
 import { t as tx } from "./i18n";
 
 const NEON = "#67E8F9";
@@ -256,6 +257,8 @@ export function RoomScreen({ roomId, visible, onClose }: { roomId: string; visib
   const [findingOpen, setFindingOpen] = useState(false);
   const [review, setReview] = useState<Finding | null>(null);
   const [shareOpen, setShareOpen] = useState(false);
+  const confirm = useInlineConfirm();
+  const askShareRef = useRef<(items: readonly KnowledgeItem[]) => Promise<ShareDecision>>(async () => "none");
   const [tab, setTab] = useState<"room" | "brief">("room");
   const autoRan = useRef(false);
   const now = Date.now();
@@ -280,7 +283,7 @@ export function RoomScreen({ roomId, visible, onClose }: { roomId: string; visib
       const identity = await myIdentity(room);
       const result = await runResearchRound({
         room, me: identity, kv: nativeLivingKv, now: Date.now(), auto,
-        askShare: (items) => askShare(items, "this room"),
+        askShare: (items) => askShareRef.current(items),
         research: (request) => api.dealRoomResearch(request),
         send: (message, knowledge) => send(message, knowledge),
       });
@@ -312,26 +315,34 @@ export function RoomScreen({ roomId, visible, onClose }: { roomId: string; visib
 
   function consent(granted: boolean) {
     if (!room) return;
-    Alert.alert(granted ? tx("roomUi.consentToResearch") : tx("roomUi.declineResearch"), granted
-      ? "Agents in this room may search the web about you for: " + room.open.goal + ". You can add your own evidence and dispute findings."
-      : tx("roomUi.agentsWonTSearch"), [
-      { text: tx("app.cancel"), style: "cancel" },
-      { text: granted ? tx("roomUi.iConsent") : tx("callScreen.decline"), onPress: () => void act("consent", async () => send(roomMessage(await myIdentity(room), room.id, { kind: "consent", granted, approval: { by: "human", at: new Date().toISOString() } }))) },
-    ]);
+    void confirm.ask({
+      title: granted ? tx("roomUi.consentToResearch") : tx("roomUi.declineResearch"),
+      message: granted ? "Agents in this room may search the web about you for: " + room.open.goal + ". You can add your own evidence and dispute findings." : tx("roomUi.agentsWonTSearch"),
+      actions: [{ id: "go", label: granted ? tx("roomUi.iConsent") : tx("callScreen.decline"), tone: "primary" }, { id: "cancel", label: tx("app.cancel"), tone: "cancel" }],
+    }).then((choice) => { if (choice === "go") void act("consent", async () => send(roomMessage(await myIdentity(room), room.id, { kind: "consent", granted, approval: { by: "human", at: new Date().toISOString() } }))); });
   }
 
   function complete() {
     if (!room) return;
-    Alert.alert(tx("roomUi.markComplete"), tx("roomUi.whenEveryAgentHas"), [
-      { text: tx("groupPlanUi.notYet"), style: "cancel" },
-      { text: tx("roomUi.markComplete2"), onPress: () => void act("complete", async () => send(roomMessage(await myIdentity(room), room.id, { kind: "complete" }))) },
-    ]);
+    void confirm.ask({
+      title: tx("roomUi.markComplete"),
+      message: tx("roomUi.whenEveryAgentHas"),
+      actions: [{ id: "complete", label: tx("roomUi.markComplete2"), tone: "primary" }, { id: "cancel", label: tx("groupPlanUi.notYet"), tone: "cancel" }],
+    }).then((choice) => { if (choice === "complete") void act("complete", async () => send(roomMessage(await myIdentity(room), room.id, { kind: "complete" }))); });
   }
 
+  /** The share question, drawn inside the room so it is never hidden behind it. */
+  const askShareHere = (items: readonly KnowledgeItem[]): Promise<ShareDecision> => confirm.ask({
+    title: "Share with this room?",
+    message: "Your agent wants to use:\n" + items.map((item) => "• " + item.title).join("\n") + "\n\nPrivate items are never shared.",
+    actions: [{ id: "once", label: tx("roomUi.shareOnce"), tone: "primary" }, { id: "always", label: tx("roomUi.alwaysInThisRoom") }, { id: "none", label: tx("roomUi.donTShare"), tone: "cancel" }],
+  }).then((choice) => (choice === "once" || choice === "always" ? choice : "none"));
+
+  askShareRef.current = askShareHere;
   const brief = useMemo(() => room ? buildBrief(room, now) : null, [room, now]);
   const plan = room && agentId ? planResearchRound(room, agentId, now) : null;
 
-  return <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
+  return <Modal visible={visible} animationType="slide" onRequestClose={() => { if (confirm.open) confirm.dismiss(); else if (review) setReview(null); else if (findingOpen) setFindingOpen(false); else if (shareOpen) setShareOpen(false); else onClose(); }}>
     <View style={[styles.page, { backgroundColor: colors.scheme === "dark" ? "#070914" : colors.bg }]}>
       <View style={styles.header}>
         <Pressable accessibilityRole="button" accessibilityLabel={tx("roomUi.closeRoom")} onPress={onClose} hitSlop={12}><Ionicons name="chevron-down" size={24} color={colors.ink} /></Pressable>
@@ -405,10 +416,11 @@ export function RoomScreen({ roomId, visible, onClose }: { roomId: string; visib
       await send(roomMessage(await myIdentity(room), room.id, { kind: "review", review: { findingId: review.id, verdict, ...(note ? { note } : {}), ...(url ? { sourceUrl: url } : {}) } }));
     }} /> : null}
     {room && me ? <ShareKnowledgeSheet open={shareOpen} onClose={() => setShareOpen(false)} onShare={async (item) => {
-      const decision: ShareDecision = item.tier === "public" ? "once" : await askShare([item], "this room");
+      const decision: ShareDecision = item.tier === "public" ? "once" : await askShareHere([item]);
       const sent = await shareKnowledgeItem({ room, me: await myIdentity(room), kv: nativeLivingKv, item, decision, now: Date.now(), send: (m, k) => send(m, k) });
       if (sent) setShareOpen(false);
     }} /> : null}
+  {confirm.node}
   </Modal>;
 }
 
@@ -430,7 +442,7 @@ function FindingSheet({ open, room, subject, onClose, onSend }: { open: boolean;
       onClose();
     } catch (cause) { setError(errorText(cause)); }
   };
-  return <Modal visible={open} transparent animationType="slide" onRequestClose={onClose}>
+  return <InScreenOverlay visible={open} onRequestClose={onClose}>
     <Pressable style={[StyleSheet.absoluteFill, { backgroundColor: colors.scrim }]} onPress={onClose} accessibilityLabel={tx("app.close")} />
     <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={styles.sheetWrap}>
       <View style={[styles.sheet, { backgroundColor: colors.scheme === "dark" ? "#0B1022" : colors.paper }]}>
@@ -446,7 +458,7 @@ function FindingSheet({ open, room, subject, onClose, onSend }: { open: boolean;
         </ScrollView>
       </View>
     </KeyboardAvoidingView>
-  </Modal>;
+  </InScreenOverlay>;
 }
 
 function ReviewSheet({ finding, subject, onClose, onSend }: { finding: Finding | null; subject: boolean; onClose: () => void; onSend: (verdict: Verdict, note: string, url: string | null) => Promise<void> }) {
@@ -460,7 +472,7 @@ function ReviewSheet({ finding, subject, onClose, onSend }: { finding: Finding |
     if (url.trim() && !source) { setError(tx("roomUi.sourcesMustBeHttps")); return; }
     try { await onSend(verdict, note.trim(), source); onClose(); } catch (cause) { setError(errorText(cause)); }
   };
-  return <Modal visible={Boolean(finding)} transparent animationType="slide" onRequestClose={onClose}>
+  return <InScreenOverlay visible={Boolean(finding)} onRequestClose={onClose}>
     <Pressable style={[StyleSheet.absoluteFill, { backgroundColor: colors.scrim }]} onPress={onClose} accessibilityLabel={tx("app.close")} />
     <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={styles.sheetWrap}>
       <View style={[styles.sheet, { backgroundColor: colors.scheme === "dark" ? "#0B1022" : colors.paper, gap: 10 }]}>
@@ -475,7 +487,7 @@ function ReviewSheet({ finding, subject, onClose, onSend }: { finding: Finding |
         </View>
       </View>
     </KeyboardAvoidingView>
-  </Modal>;
+  </InScreenOverlay>;
 }
 
 function ShareKnowledgeSheet({ open, onClose, onShare }: { open: boolean; onClose: () => void; onShare: (item: KnowledgeItem) => Promise<void> }) {
@@ -485,7 +497,7 @@ function ShareKnowledgeSheet({ open, onClose, onShare }: { open: boolean; onClos
   useEffect(() => { if (open) { setError(""); void loadKnowledge(nativeLivingKv).then(setItems); } }, [open]);
   const usable = items.filter((item) => item.tier !== "private");
   const hidden = items.length - usable.length;
-  return <Modal visible={open} transparent animationType="slide" onRequestClose={onClose}>
+  return <InScreenOverlay visible={open} onRequestClose={onClose}>
     <Pressable style={[StyleSheet.absoluteFill, { backgroundColor: colors.scrim }]} onPress={onClose} accessibilityLabel={tx("app.close")} />
     <View style={styles.sheetWrap}>
       <View style={[styles.sheet, { backgroundColor: colors.scheme === "dark" ? "#0B1022" : colors.paper }]}>
@@ -501,7 +513,7 @@ function ShareKnowledgeSheet({ open, onClose, onShare }: { open: boolean; onClos
         </ScrollView>
       </View>
     </View>
-  </Modal>;
+  </InScreenOverlay>;
 }
 
 export function BriefView({ brief }: { brief: ReturnType<typeof buildBrief> }) {

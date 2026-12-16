@@ -551,24 +551,40 @@ export async function conversationRoutes(app: FastifyInstance) {
   app.post("/conversations/:id/messages", async (request, reply) => {
     const session = await requireUser(request, reply);
     if (!session) return;
-
     const { id } = request.params as { id: string };
-    const parsed = sendMessageSchema.safeParse(request.body);
-    if (!parsed.success) return reply.code(400).send({ error: "Invalid message" });
+    const result = await deliverDirectMessage(session.sub, id, request.body);
+    if (result.status !== 200) return reply.code(result.status).send(result.body);
+    return result.body;
+  });
+}
+
+export type DeliverResult = { status: number; body: any };
+const fail = (status: number, body: unknown): DeliverResult => ({ status, body });
+const ok = (body: unknown): DeliverResult => ({ status: 200, body });
+
+/**
+ * Stores and fans out a pairwise end-to-end encrypted message from one of the sender's devices.
+ * Used by POST /conversations/:id/messages and by the scheduled-message sender, which delivers
+ * ciphertext the sender's phone encrypted ahead of time (the server never sees plaintext).
+ */
+export async function deliverDirectMessage(senderUserId: string, id: string, input: unknown): Promise<DeliverResult> {
+    const session = { sub: senderUserId };
+    const parsed = sendMessageSchema.safeParse(input);
+    if (!parsed.success) return fail(400, { error: "Invalid message" });
     const archiveEnvelopes =
       "archiveEnvelopes" in parsed.data ? parsed.data.archiveEnvelopes ?? null : null;
 
     const member = await prisma.conversationMember.findUnique({
       where: { conversationId_userId: { conversationId: id, userId: session.sub } },
     });
-    if (!member) return reply.code(404).send({ error: "Conversation not found" });
+    if (!member) return fail(404, { error: "Conversation not found" });
 
     const target = await prisma.conversation.findUnique({
       where: { id },
       select: { type: true },
     });
     if (target?.type === "GROUP") {
-      return reply.code(409).send({
+      return fail(409, {
         error: "Group conversations accept MLS blobs, not pairwise envelopes.",
       });
     }
@@ -580,7 +596,7 @@ export async function conversationRoutes(app: FastifyInstance) {
         revokedAt: null,
       },
     });
-    if (!device) return reply.code(403).send({ error: "Unknown sender device" });
+    if (!device) return fail(403, { error: "Unknown sender device" });
 
     // A mobile sender keeps the exact encrypted payload in its local outbox until
     // the server acknowledges it. If the response is lost, retrying the same
@@ -599,19 +615,19 @@ export async function conversationRoutes(app: FastifyInstance) {
     });
     if (existing.length > 0) {
       if (existing.some((message: any) => message.senderDeviceId !== device.id)) {
-        return reply.code(409).send({ error: "Message ID is already in use." });
+        return fail(409, { error: "Message ID is already in use." });
       }
       const wasDeleted = await prisma.messageDeletion.findUnique({
         where: { conversationId_logicalMessageId: { conversationId: id, logicalMessageId } },
         select: { logicalMessageId: true },
       });
-      if (wasDeleted) return reply.code(409).send({ error: "This message has already been deleted." });
-      return {
+      if (wasDeleted) return fail(409, { error: "This message has already been deleted." });
+      return ok({
         logicalMessageId,
         createdAt: existing[0]!.createdAt.toISOString(),
         message: serializeMessage(existing[0]!),
         messages: existing.map(serializeMessage),
-      };
+      });
     }
 
     let envelopes: {
@@ -654,7 +670,7 @@ export async function conversationRoutes(app: FastifyInstance) {
               ?.recipientPublicKey,
         )
       ) {
-        return reply.code(409).send({
+        return fail(409, {
           error: "Account archive keys changed or are unavailable. Refresh and retry sending.",
         });
       }
@@ -689,7 +705,7 @@ export async function conversationRoutes(app: FastifyInstance) {
           .map((target: { userId: string }) => target.userId),
       );
       if (peerMembers.some((peer: { userId: string }) => !activePeerUsers.has(peer.userId))) {
-        return reply.code(409).send({
+        return fail(409, {
           error: "Every other conversation member needs an active messaging device.",
         });
       }
@@ -704,7 +720,7 @@ export async function conversationRoutes(app: FastifyInstance) {
         expectedIds.size !== providedIds.size ||
         [...expectedIds].some((targetId) => !providedIds.has(targetId))
       ) {
-        return reply.code(409).send({
+        return fail(409, {
           error: "The active device list changed. Refresh and retry sending.",
         });
       }
@@ -714,7 +730,7 @@ export async function conversationRoutes(app: FastifyInstance) {
           headerRecipientDeviceId(envelope.ratchetHeader) !==
           envelope.recipientDeviceId
         ) {
-          return reply.code(400).send({
+          return fail(400, {
             error: "Envelope recipient does not match its encrypted header",
           });
         }
@@ -780,7 +796,7 @@ export async function conversationRoutes(app: FastifyInstance) {
       return created;
     });
     if (!messages) {
-      return reply.code(409).send({ error: "This message has already been deleted." });
+      return fail(409, { error: "This message has already been deleted." });
     }
 
     const legacyMembers = messages.some(
@@ -839,13 +855,12 @@ export async function conversationRoutes(app: FastifyInstance) {
       recipientUserIds: [...recipientIds],
     });
 
-    return {
+    return ok({
       logicalMessageId,
       createdAt: createdAt.toISOString(),
       message: serializeMessage(messages[0]!),
       messages: messages.map(serializeMessage),
-    };
-  });
+    });
 }
 
 function headerRecipientDeviceId(header: unknown): string | undefined {

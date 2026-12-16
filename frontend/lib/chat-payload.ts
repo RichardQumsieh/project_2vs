@@ -1,3 +1,4 @@
+import { splitLinkPreview, type LinkPreview } from "./link-preview";
 import { z } from "zod";
 import { chatPreviewPromise, parsePromisePayload } from "./agents/promises";
 import { chatPreviewSealed, parseSealedPayload } from "./agents/sealed-bid";
@@ -213,7 +214,7 @@ export type WaitingChatPayload = z.infer<typeof waitingPayloadSchema> & {
 };
 
 export type ChatPayload =
-  | { type: "text"; text: string }
+  | { type: "text"; text: string; preview?: LinkPreview }
   | ImageChatPayload
   | VideoChatPayload
   | VoiceChatPayload
@@ -317,6 +318,11 @@ export function systemMessageText(payload: Omit<SystemChatPayload, "type">) {
 }
 
 export function parseChatPayload(plaintext: string): ChatPayload {
+  // A text message may carry an invisible link preview after its text (see link-preview.ts).
+  if (plaintext.includes("\u{E0001}")) {
+    const split = splitLinkPreview(plaintext);
+    if (split.text !== plaintext) return split.preview ? { type: "text", text: split.text, preview: split.preview } : { type: "text", text: split.text };
+  }
   if (
     !plaintext.startsWith(imagePayloadPrefix) &&
     !plaintext.startsWith(videoPayloadPrefix) &&

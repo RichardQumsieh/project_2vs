@@ -1,3 +1,7 @@
+import { getDraft, saveDraft } from "./draft-store";
+import { attachLinkPreview, firstLink } from "../../frontend/lib/link-preview";
+import { ComposerLinkPreview, loadLinkPreview, type ComposerPreviewState } from "./link-preview-ui";
+import { ScheduleSheet, ScheduledTray } from "./schedule-ui";
 import { Ionicons } from "@expo/vector-icons";
 import { requestRecordingPermissionsAsync } from "expo-audio";
 import { BlurView } from "expo-blur";
@@ -115,6 +119,44 @@ export function NativeMediaComposer({
   useEffect(() => {
     if (seed) setDraft(seed);
   }, [seed]);
+  // Drafts: the unsent text is kept on this phone when you leave the chat and comes back when
+  // you return. Sending clears the field, which clears the saved draft too.
+  const draftLoaded = useRef(false);
+  useEffect(() => {
+    let live = true;
+    draftLoaded.current = false;
+    void getDraft(conversationId).then((text) => {
+      if (live && text && !draftRef.current) { draftRef.current = text; setDraft(text); }
+    }).finally(() => { if (live) draftLoaded.current = true; });
+    return () => { live = false; void saveDraft(conversationId, draftRef.current); };
+  }, [conversationId]);
+  // Scheduled messages (one-to-one chats): long-press Send.
+  const [scheduleOpen, setScheduleOpen] = useState(false);
+  const [scheduleEditing, setScheduleEditing] = useState<React.ComponentProps<typeof ScheduleSheet>["editing"]>(null);
+  const [scheduleText, setScheduleText] = useState("");
+  const [scheduledRefresh, setScheduledRefresh] = useState(0);
+  // Link previews: fetched only by the sender, shortly after a link is typed.
+  const [linkPreview, setLinkPreview] = useState<ComposerPreviewState | null>(null);
+  const dismissedLinks = useRef(new Set<string>());
+  const typedLink = useMemo(() => firstLink(draft), [draft]);
+  useEffect(() => {
+    if (!typedLink || dismissedLinks.current.has(typedLink)) { setLinkPreview(null); return; }
+    if (linkPreview?.url === typedLink) return;
+    let live = true;
+    const timer = setTimeout(() => {
+      setLinkPreview({ url: typedLink, status: "loading", preview: null });
+      loadLinkPreview(typedLink)
+        .then((preview) => { if (live) setLinkPreview({ url: typedLink, status: "ready", preview }); })
+        .catch(() => { if (live) setLinkPreview({ url: typedLink, status: "ready", preview: null }); });
+    }, 700);
+    return () => { live = false; clearTimeout(timer); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [typedLink]);
+  useEffect(() => {
+    if (!draftLoaded.current) return;
+    const timer = setTimeout(() => { void saveDraft(conversationId, draft); }, 400);
+    return () => clearTimeout(timer);
+  }, [conversationId, draft]);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState("");
   const [menuOpen, setMenuOpen] = useState(false);
@@ -432,7 +474,8 @@ export function NativeMediaComposer({
       } else {
         if (!caption) return;
         await assertOutgoingLinksSafe(caption);
-        plaintext = caption;
+        const ready = linkPreview?.status === "ready" && linkPreview.preview && linkPreview.url === firstLink(caption) ? linkPreview.preview : null;
+        plaintext = ready ? attachLinkPreview(caption, ready) : caption;
       }
       await onSendPlaintext(plaintext);
       setDraft("");
@@ -658,6 +701,14 @@ export function NativeMediaComposer({
         if (mention) applyEdit(insertMention(draftRef.current, mention, selectionRef.current.start, member.username));
       }} />
       {recordingPreview ? <VoiceRecordingBar preview={recordingPreview} /> : null}
+      {conversationType !== "GROUP" ? <ScheduledTray conversationId={conversationId} refreshKey={scheduledRefresh} onEdit={(row) => { setScheduleEditing(row); setScheduleText(row.plaintext ?? ""); setScheduleOpen(true); }} /> : null}
+      <ScheduleSheet open={scheduleOpen} conversationId={conversationId} initialText={scheduleText} editing={scheduleEditing} onClose={() => setScheduleOpen(false)} onDone={() => {
+        setScheduleOpen(false);
+        if (!scheduleEditing) { setDraft(""); draftRef.current = ""; setLinkPreview(null); }
+        setScheduleEditing(null);
+        setScheduledRefresh((n) => n + 1);
+      }} />
+      {!hasAttachment && !selectedReplyIds.length ? <ComposerLinkPreview state={linkPreview} onRemove={() => { if (linkPreview) dismissedLinks.current.add(linkPreview.url); setLinkPreview(null); }} /> : null}
       <View style={styles.composer}>
         <Pressable
           accessibilityRole="button"
@@ -743,6 +794,15 @@ export function NativeMediaComposer({
                 playUi("send");
                 void submit();
               }}
+              delayLongPress={350}
+              onLongPress={conversationType !== "GROUP" && !hasAttachment && !selectedReplyIds.length && draft.trim() ? () => {
+                void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => undefined);
+                const caption = draft.trim();
+                const ready = linkPreview?.status === "ready" && linkPreview.preview && linkPreview.url === firstLink(caption) ? linkPreview.preview : null;
+                setScheduleText(ready ? attachLinkPreview(caption, ready) : caption);
+                setScheduleEditing(null);
+                setScheduleOpen(true);
+              } : undefined}
               style={[styles.sendButton, busy && styles.sendDisabled]}
             >
               {sending ? <ActivityIndicator color={sendInk} size="small" /> : <Ionicons name="arrow-up" size={20} color={sendInk} />}
