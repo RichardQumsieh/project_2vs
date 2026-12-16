@@ -1,21 +1,22 @@
 {
   "android": {
     "version": "1.0.0",
-    "build": 54,
+    "build": 55,
     "notes": [
-      "Glow captions stay where you put them (no more jumping to the top)",
-      "Glow videos stream and play reliably",
-      "New \"Glow your day\" card and a cleaner Synthwave template (no grid lines)",
-      "Glows row shows story-style preview cards",
-      "Journey photos: swipe between photos full screen",
-      "Journey maps: satellite view with Arabic labels",
-      "Memory sheet opens above the map",
-      "Emoji picker: tabs fit and a few emoji are blocked",
-      "Groups: delete for everyone works"
+      "Glow captions drag smoothly and pinch anywhere to resize",
+      "Birthday calendar saves the day you tap",
+      "Deal room prompts appear on top",
+      "Drafts are saved per chat",
+      "Link previews, including YouTube",
+      "Scheduled messages in one-to-one chats",
+      "Forward messages to other chats and groups",
+      "Read receipts in one-to-one chats",
+      "New messages divider inside chats",
+      "Unread message counters in the Inbox"
     ],
-    "downloadUrl": "https://github.com/RichardQumsieh/project_2vs/releases/download/build-50/Sophia-build-50.apk",
+    "downloadUrl": "https://github.com/RichardQumsieh/project_2vs/releases/download/build-51/Sophia-build-51.apk",
     "minSupportedBuild": 0,
-    "publishedAt": "2026-12-15T18:35:14.279Z"
+    "publishedAt": "2026-12-16T06:49:44.356Z"
   },
   "ios": {
     "version": "1.0.0",
