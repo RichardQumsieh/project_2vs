@@ -54,6 +54,8 @@ import { appLocale, dirIcon, restartForLanguage, saveAppLanguage, syncLayoutDire
 import { APP_LANGUAGES, languageLabel, type AppLanguage } from "./src/i18n-core";
 import { wipeDecryptedCache } from "./src/media-cache";
 import { NativeThread } from "./src/native-thread";
+import { useDrafts } from "./src/draft-store";
+import { draftPreview } from "./src/draft-model";
 import { NotificationSettings } from "./src/notification-settings";
 import { UsageScreen } from "./src/usage-screen";
 import { EmailSecurityRow } from "./src/account-recovery";
@@ -679,6 +681,7 @@ function Inbox({ cookie, profile, onOpen, onQuest, onQuests, onSeeAllGlows }: { 
   const colors = useColors();
   const [rows, setRows] = useState<Conversation[]>([]);
   const [previews, setPreviews] = useState<Record<string, string>>({});
+  const drafts = useDrafts();
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState("");
@@ -720,7 +723,7 @@ function Inbox({ cookie, profile, onOpen, onQuest, onQuests, onSeeAllGlows }: { 
       <QuestCard onGo={onQuest} onOpenAll={onQuests} />
       <FadeIn><Heading title={t("app.yourPeople")} subtitle={t("app.aQuieterPlaceFor")} right={<View style={{ flexDirection: "row", gap: 8 }}><RoundAction icon="qr-code-outline" accessibilityLabel={t("app.myQrCode")} onPress={() => setQrView("mine")} /><RoundAction icon="create-outline" accessibilityLabel={t("app.startAConversation")} active onPress={() => setShowPeople(true)} /></View>} />
         <View style={styles.encryptionCallout}><Ionicons name="lock-closed" size={16} color={C.green} /><Text style={styles.encryptionCopy}>{t("app.privateConversationsAreEnd")}</Text></View>
-        {loading ? <InboxSkeleton /> : error ? <Notice text={error} /> : rows.length ? <View style={[styles.conversationList, { backgroundColor: colors.paper, borderColor: colors.line }]}>{rows.map((row) => <ConversationRow key={row.id} onDelete={() => confirmDeleteChat(row, () => { setRows((current) => current.filter((item) => item.id !== row.id)); })} conversation={row} preview={previews[row.id]} onPress={(origin) => onOpen(row, origin)} />)}</View> : <Card><EmptyState icon="chatbubbles-outline" title={t("app.yourInboxStartsHere")} detail={t("app.findSomeoneYouTrust")} action={<Pressable accessibilityRole="button" style={styles.emptyAction} onPress={() => setShowPeople(true)}><Text style={styles.emptyActionText}>{t("app.findSomeone")}</Text></Pressable>} /></Card>}
+        {loading ? <InboxSkeleton /> : error ? <Notice text={error} /> : rows.length ? <View style={[styles.conversationList, { backgroundColor: colors.paper, borderColor: colors.line }]}>{rows.map((row) => <ConversationRow key={row.id} onDelete={() => confirmDeleteChat(row, () => { setRows((current) => current.filter((item) => item.id !== row.id)); })} conversation={row} preview={previews[row.id]} draft={drafts[row.id]?.text} onPress={(origin) => onOpen(row, origin)} />)}</View> : <Card><EmptyState icon="chatbubbles-outline" title={t("app.yourInboxStartsHere")} detail={t("app.findSomeoneYouTrust")} action={<Pressable accessibilityRole="button" style={styles.emptyAction} onPress={() => setShowPeople(true)}><Text style={styles.emptyActionText}>{t("app.findSomeone")}</Text></Pressable>} /></Card>}
         <Text style={styles.inboxFootnote}>{t("app.messagesAreEncryptedOn")}</Text>
       </FadeIn>
     </ScrollPage>
@@ -760,7 +763,7 @@ function confirmDeleteChat(conversation: Conversation, done: () => void) {
   );
 }
 
-function ConversationRow({ conversation, preview, onPress, onDelete }: { conversation: Conversation; preview?: string; onPress: (origin?: DiveOrigin) => void; onDelete?: () => void }) {
+function ConversationRow({ conversation, preview, draft, onPress, onDelete }: { conversation: Conversation; preview?: string; draft?: string; onPress: (origin?: DiveOrigin) => void; onDelete?: () => void }) {
   const colors = useColors();
   const rowRef = useRef<React.ComponentRef<typeof View>>(null);
   // Measure the row so the conversation can swell out of exactly where it was tapped.
@@ -786,7 +789,7 @@ function ConversationRow({ conversation, preview, onPress, onDelete }: { convers
   return <View ref={rowRef} collapsable={false}><PressableScale accessibilityRole="button" accessibilityLabel={name} accessibilityHint={t("app.longPressToDelete")} haptic sound="open" pressedScale={0.97} onPress={open} onLongPress={onDelete} style={({ pressed }) => [styles.conversationRow, pressed && styles.rowPressed]}>
     {group ? <Avatar title={name} group size={52} /> : <PersonBadge person={conversation.peer} title={name} size={52} />}
     <View style={styles.conversationCopy}><View style={styles.conversationTitleRow}><View style={styles.conversationNameRow}><Text numberOfLines={1} style={[styles.conversationTitle, styles.conversationTitleShrink, { color: colors.ink }]}>{name}</Text>{!group ? <StatusLine status={conversation.peer?.status} max={28} size={12} color={colors.faint} style={styles.conversationStatus} /> : null}</View><Text style={[styles.conversationTime, { color: colors.faint }]}>{conversation.lastMessageAt ? prettyTime(conversation.lastMessageAt) : ""}</Text></View>
-      <View style={styles.conversationSubRow}><Text style={[styles.conversationSubtitle, { color: colors.muted }]} numberOfLines={1}>{subtitle}</Text>{!!conversation.unreadCount && <View style={styles.unreadBadge}><Text style={styles.unreadText}>{conversation.unreadCount > 99 ? "99+" : conversation.unreadCount}</Text></View>}</View>
+      <View style={styles.conversationSubRow}><Text style={[styles.conversationSubtitle, { color: colors.muted }]} numberOfLines={1}>{draft ? <><Text style={{ color: colors.red, fontWeight: "700" }}>{t("drafts.label")}: </Text>{draftPreview(draft)}</> : subtitle}</Text>{!!conversation.unreadCount && <View style={styles.unreadBadge}><Text style={styles.unreadText}>{conversation.unreadCount > 99 ? "99+" : conversation.unreadCount}</Text></View>}</View>
     </View>
   </PressableScale></View>;
 }

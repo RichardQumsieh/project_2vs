@@ -1,3 +1,4 @@
+import { getDraft, saveDraft } from "./draft-store";
 import { Ionicons } from "@expo/vector-icons";
 import { requestRecordingPermissionsAsync } from "expo-audio";
 import { BlurView } from "expo-blur";
@@ -115,6 +116,22 @@ export function NativeMediaComposer({
   useEffect(() => {
     if (seed) setDraft(seed);
   }, [seed]);
+  // Drafts: the unsent text is kept on this phone when you leave the chat and comes back when
+  // you return. Sending clears the field, which clears the saved draft too.
+  const draftLoaded = useRef(false);
+  useEffect(() => {
+    let live = true;
+    draftLoaded.current = false;
+    void getDraft(conversationId).then((text) => {
+      if (live && text && !draftRef.current) { draftRef.current = text; setDraft(text); }
+    }).finally(() => { if (live) draftLoaded.current = true; });
+    return () => { live = false; void saveDraft(conversationId, draftRef.current); };
+  }, [conversationId]);
+  useEffect(() => {
+    if (!draftLoaded.current) return;
+    const timer = setTimeout(() => { void saveDraft(conversationId, draft); }, 400);
+    return () => clearTimeout(timer);
+  }, [conversationId, draft]);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState("");
   const [menuOpen, setMenuOpen] = useState(false);
