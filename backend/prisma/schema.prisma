@@ -1481,3 +1481,23 @@ model PulseSpark {
 
   @@index([userId, createdAt])
 }
+
+/// One-to-one messages the sender's phone encrypted ahead of time; delivered when due.
+/// payload is the exact encrypted send body (never plaintext); cleared once sent or cancelled.
+model ScheduledMessage {
+  id               String    @id
+  senderUserId     String
+  conversationId   String
+  logicalMessageId String
+  payload          Json
+  sendAt           DateTime
+  status           String    @default("pending") @db.VarChar(16)
+  attempts         Int       @default(0)
+  error            String?   @db.VarChar(200)
+  sentAt           DateTime?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  @@index([status, sendAt])
+  @@index([senderUserId, conversationId])
+}
