@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { Platform, StyleSheet, Text, View, type StyleProp, type TextStyle } from "react-native";
 import Animated, { Easing, cancelAnimation, useAnimatedStyle, useSharedValue, withDelay, withRepeat, withTiming, type SharedValue } from "react-native-reanimated";
-import { layerBand, richSegments } from "./glow-layout";
+import { layerBand, richSegments, safeRichRuns } from "./glow-layout";
 import { GLOW_FONT_PRESETS, captionChars, type GlowCaptionAnimation, type GlowFont, type GlowSticker, type GlowTransform } from "./glows-model";
 import { isRTL } from "./i18n";
 
@@ -106,7 +106,7 @@ function MarqueeCaption({ text, style, playing }: { text: string; style: TextSty
  * by the viewer's link chips, so this stays a plain Text that never steals the tap-to-advance.
  */
 export function RichText({ text, style, numberOfLines }: { text: string; style: StyleProp<TextStyle>; numberOfLines?: number }) {
-  const segments = useMemo(() => richSegments(text), [text]);
+  const segments = useMemo(() => safeRichRuns(richSegments(text)), [text]);
   if (segments.length === 1 && segments[0]!.kind === "text") return <Text style={style} numberOfLines={numberOfLines}>{text}</Text>;
   return <Text style={style} numberOfLines={numberOfLines}>
     {segments.map((segment, index) => segment.kind === "text" ? segment.text : <Text key={index} style={segment.kind === "link" ? styles.link : styles.mention}>{segment.text}</Text>)}
@@ -181,5 +181,7 @@ const styles = StyleSheet.create({
   marqueeRow: { flexDirection: "row", position: "absolute", left: 0 },
   sticker: { fontSize: 44, lineHeight: 54, textAlign: "center" },
   link: { textDecorationLine: "underline", fontWeight: "700" },
-  mention: { fontWeight: "800", backgroundColor: "rgba(255,255,255,0.16)" },
+  // No backgroundColor: on Android a background span inside glow/outline text (text shadows,
+  // stacked outline copies) painted the whole caption in its colour and hid the letters.
+  mention: { fontWeight: "800" },
 });

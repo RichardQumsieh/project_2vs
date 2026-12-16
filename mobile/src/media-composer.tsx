@@ -1,5 +1,6 @@
 import { getDraft, saveDraft } from "./draft-store";
 import { attachLinkPreview, firstLink } from "../../frontend/lib/link-preview";
+import { nextDismissed, shouldPreview } from "./link-preview-gate";
 import { ComposerLinkPreview, loadLinkPreview, type ComposerPreviewState } from "./link-preview-ui";
 import { ScheduleSheet, ScheduledTray } from "./schedule-ui";
 import { Ionicons } from "@expo/vector-icons";
@@ -137,11 +138,12 @@ export function NativeMediaComposer({
   const [scheduledRefresh, setScheduledRefresh] = useState(0);
   // Link previews: fetched only by the sender, shortly after a link is typed.
   const [linkPreview, setLinkPreview] = useState<ComposerPreviewState | null>(null);
-  const dismissedLinks = useRef(new Set<string>());
+  // The URL whose preview was closed with x; cleared as soon as the detected link changes.
+  const dismissedLink = useRef<string | null>(null);
   const typedLink = useMemo(() => firstLink(draft), [draft]);
   useEffect(() => {
-    if (!typedLink || dismissedLinks.current.has(typedLink)) { setLinkPreview(null); return; }
-    if (linkPreview?.url === typedLink) return;
+    dismissedLink.current = nextDismissed(dismissedLink.current, typedLink);
+    if (!typedLink || !shouldPreview(typedLink, dismissedLink.current)) { setLinkPreview(null); return; }
     let live = true;
     const timer = setTimeout(() => {
       setLinkPreview({ url: typedLink, status: "loading", preview: null });
@@ -708,7 +710,7 @@ export function NativeMediaComposer({
         setScheduleEditing(null);
         setScheduledRefresh((n) => n + 1);
       }} />
-      {!hasAttachment && !selectedReplyIds.length ? <ComposerLinkPreview state={linkPreview} onRemove={() => { if (linkPreview) dismissedLinks.current.add(linkPreview.url); setLinkPreview(null); }} /> : null}
+      {!hasAttachment && !selectedReplyIds.length ? <ComposerLinkPreview state={linkPreview} onRemove={() => { if (linkPreview) dismissedLink.current = linkPreview.url; setLinkPreview(null); }} /> : null}
       <View style={styles.composer}>
         <Pressable
           accessibilityRole="button"

@@ -222,6 +222,17 @@ export function richSegments(text: string): RichSegment[] {
   return out;
 }
 
+/**
+ * Runs safe to render as nested Text: never starts with a styled span. On Android a nested Text
+ * as the very first child of a Text gives its span style to the whole paragraph, so a caption
+ * starting with "@name" turned entirely into the mention style (and with a glow or outline font
+ * its colour covered the letters). A zero-width space as the first run keeps the base style.
+ */
+export function safeRichRuns(segments: RichSegment[]): RichSegment[] {
+  if (!segments.length || segments[0]!.kind === "text") return segments;
+  return [{ kind: "text", text: "\u200B" }, ...segments];
+}
+
 /** Unique links in one or more texts, in order. */
 export function linksIn(...texts: string[]) {
   const seen = new Set<string>();
