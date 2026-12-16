@@ -30,12 +30,26 @@ export function whenLabel(inDays: number): WhenKey {
   return { key: "bday.inDays", count: inDays };
 }
 
+/**
+ * A calendar day as a Date that names the same day in every time zone reading: noon UTC, always
+ * formatted with timeZone "UTC". Building it at local midnight (new Date(2000, 1, 1)) and letting
+ * the formatter pick a zone shifted it a day: Hermes on Android formats in UTC, so local midnight
+ * on 1 February in Amman (UTC+3) is 21:00 on 31 January UTC and showed as "January 31".
+ */
+export function calendarDate(month: number, day: number, year = 2000) {
+  return new Date(Date.UTC(year, month - 1, day, 12));
+}
+
+function formatDay(locale: "en" | "ar", options: Intl.DateTimeFormatOptions, date: Date) {
+  return new Intl.DateTimeFormat(locale === "ar" ? "ar" : "en", { ...options, timeZone: "UTC" }).format(date);
+}
+
 export function monthName(month: number, locale: "en" | "ar") {
-  try { return new Intl.DateTimeFormat(locale === "ar" ? "ar" : "en", { month: "long" }).format(new Date(2000, month - 1, 1)); } catch { return String(month); }
+  try { return formatDay(locale, { month: "long" }, calendarDate(month, 1)); } catch { return String(month); }
 }
 
 export function formatBirthday(month: number, day: number, locale: "en" | "ar") {
-  try { return new Intl.DateTimeFormat(locale === "ar" ? "ar" : "en", { month: "long", day: "numeric" }).format(new Date(2000, month - 1, day)); } catch { return day + "/" + month; }
+  try { return formatDay(locale, { month: "long", day: "numeric" }, calendarDate(month, day)); } catch { return day + "/" + month; }
 }
 
 /**
@@ -67,6 +81,7 @@ export function stepMonth(month: number, delta: number) {
 export function weekdayInitials(locale: "en" | "ar", weekStart = 0) {
   return Array.from({ length: 7 }, (_, i) => {
     const weekday = (i + weekStart) % 7;
-    try { return new Intl.DateTimeFormat(locale === "ar" ? "ar" : "en", { weekday: "narrow" }).format(new Date(2000, 0, 2 + weekday)); } catch { return "SMTWTFS"[weekday]!; }
+    // 2 January 2000 was a Sunday.
+    try { return formatDay(locale, { weekday: "narrow" }, calendarDate(1, 2 + weekday)); } catch { return "SMTWTFS"[weekday]!; }
   });
 }
