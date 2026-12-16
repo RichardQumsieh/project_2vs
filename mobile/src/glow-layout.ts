@@ -114,6 +114,32 @@ export function layerBand(y: number, canvas: Size) {
   return { top: y * canvas.height - canvas.height, height: canvas.height * 2 };
 }
 
+/**
+ * Where a layer moves while it is dragged: a translation of a fixed band (laid out once at the
+ * canvas centre), so motion is transform-only. Changing top/height every frame made Yoga re-lay
+ * out and re-measure the text on every touch move, and the caption's own onLayout handlers then
+ * set state every frame, which froze the composer.
+ */
+export function layerOffset(x: number, y: number, canvas: Size) {
+  "worklet";
+  return { translateX: (x - 0.5) * canvas.width, translateY: (y - 0.5) * canvas.height };
+}
+
+/**
+ * Two-finger pinch and turn applied to a layer from where it was when the fingers landed.
+ * scale is the pinch factor and rotation the turn in radians (Gesture Handler units). Snaps to
+ * level within ROTATE_SNAP_DEG.
+ */
+export function pinchLayer(base: { scale: number; rotate: number }, scale: number, rotation: number) {
+  "worklet";
+  const factor = Number.isFinite(scale) && scale > 0 ? scale : 1;
+  const turn = Number.isFinite(rotation) ? (rotation * 180) / Math.PI : 0;
+  const nextScale = Math.min(TRANSFORM_LIMITS.maxScale, Math.max(TRANSFORM_LIMITS.minScale, base.scale * factor));
+  const nextRotate = normalizeAngle(base.rotate + turn);
+  const level = Math.abs(nextRotate) <= ROTATE_SNAP_DEG;
+  return { scale: nextScale, rotate: level ? 0 : nextRotate, level };
+}
+
 export function captionBaseSize(canvasWidth: number) {
   return Math.round(20 * Math.min(1.25, Math.max(0.8, canvasWidth / 400)));
 }

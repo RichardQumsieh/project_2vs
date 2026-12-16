@@ -1,11 +1,11 @@
 import { Ionicons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
 import * as ImagePicker from "expo-image-picker";
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from "react-native";
-import { Gesture, GestureDetector, GestureHandlerRootView } from "react-native-gesture-handler";
+import { Gesture, GestureDetector, GestureHandlerRootView, type GestureType } from "react-native-gesture-handler";
 import { KeyboardAvoidingView } from "react-native-keyboard-controller";
-import Animated, { Easing, FadeIn, FadeInDown, FadeOut, LinearTransition, SlideInDown, SlideOutDown, runOnJS, useAnimatedStyle, useSharedValue, withTiming, type SharedValue } from "react-native-reanimated";
+import Animated, { Easing, FadeIn, FadeInDown, FadeOut, LinearTransition, SlideInDown, SlideOutDown, runOnJS, useAnimatedReaction, useAnimatedStyle, useSharedValue, withTiming, type SharedValue } from "react-native-reanimated";
 import Svg, { Polyline } from "react-native-svg";
 import { withExternalActivity } from "./app-lock";
 import { TemplateSwatch } from "./glow-backdrops";
@@ -20,6 +20,8 @@ import {
   inTrashZone,
   insertMention,
   layerBand,
+  layerOffset,
+  pinchLayer,
   limitStrokes,
   mentionMatches,
   mentionsFromText,
@@ -82,6 +84,11 @@ const BRUSHES = [10, 22, 44];
 const SMOOTH = LinearTransition.duration(240).easing(Easing.out(Easing.cubic));
 const EASE = { duration: 180, easing: Easing.out(Easing.cubic) };
 
+/** Layer ids for the canvas-wide pinch (the last layer touched is selected). */
+const LAYER_TEXT = 1;
+const LAYER_CAPTION = 2;
+const LAYER_STICKER = 10;
+
 function tick() {
   void Haptics.selectionAsync().catch(() => undefined);
 }
@@ -90,85 +97,119 @@ function freshDesign(): GlowDesign {
   return { ...DEFAULT_GLOW_DESIGN, textTransform: defaultTextTransform(DEFAULT_GLOW_DESIGN.background), captionTransform: defaultCaptionTransform() };
 }
 
-/** Shared drag feedback: centre guides and the trash target (0 hidden, 1 shown, 2 finger over it). */
-type DragUi = { guideX: SharedValue<number>; guideY: SharedValue<number>; trash: SharedValue<number> };
+/**
+ * Shared drag feedback: centre guides and the trash target (0 hidden, 1 shown, 2 finger over it),
+ * plus the canvas-wide pinch: which layer is selected and the live pinch factor and turn.
+ */
+type DragUi = {
+  guideX: SharedValue<number>; guideY: SharedValue<number>; trash: SharedValue<number>;
+  focus: SharedValue<number>; pinching: SharedValue<number>; pinchScale: SharedValue<number>; pinchTurn: SharedValue<number>;
+};
 
 /**
- * A layer you move with a finger, pinch to size and turn with two fingers, all at once
- * (Instagram-style), on the UI thread. It snaps to the centre lines and to level with a light
- * tick, and dropping it on the trash target removes it. Tap edits it.
+ * A layer you move with a finger; pinch and turn with two fingers anywhere on the canvas size and
+ * rotate the selected layer (the last one touched). Everything runs on the UI thread as
+ * transforms only, and the result is saved to the design when the fingers lift. It snaps to the
+ * centre lines and to level with a light tick, and dropping it on the trash target removes it.
+ * Tap edits it.
  */
-function EditableLayer({ value, canvas, ui, onCommit, onDelete, onTap, children }: {
-  value: GlowTransform; canvas: Size; ui: DragUi; onCommit: (next: GlowTransform) => void; onDelete: () => void; onTap?: () => void; children: React.ReactNode;
+function EditableLayer({ id, value, canvas, ui, simultaneous, onCommit, onDelete, onTap, children }: {
+  id: number; value: GlowTransform; canvas: Size; ui: DragUi; simultaneous: GestureType[]; onCommit: (next: GlowTransform) => void; onDelete: () => void; onTap?: () => void; children: React.ReactNode;
 }) {
   const x = useSharedValue(value.x);
   const y = useSharedValue(value.y);
   const s = useSharedValue(value.scale);
   const r = useSharedValue(value.rotate);
-  const start = useSharedValue({ x: value.x, y: value.y, scale: value.scale, rotate: value.rotate });
-  const active = useSharedValue(0);
+  const start = useSharedValue({ x: value.x, y: value.y });
+  const base = useSharedValue({ scale: value.scale, rotate: value.rotate });
+  const dragging = useSharedValue(0);
   const over = useSharedValue(0);
+  const dim = useSharedValue(1);
   const snapped = useSharedValue({ x: false, y: false, r: false });
-  useEffect(() => { x.value = value.x; y.value = value.y; s.value = value.scale; r.value = value.rotate; }, [r, s, value, x, y]);
+  // Callbacks live in a ref so the gestures are built once and never swapped mid-gesture.
+  const handlers = useRef({ onCommit, onDelete, onTap });
+  handlers.current = { onCommit, onDelete, onTap };
+  const commit = useCallback((nx: number, ny: number, ns: number, nr: number) => handlers.current.onCommit(clampTransform({ x: nx, y: ny, scale: ns, rotate: nr })), []);
+  const remove = useCallback(() => handlers.current.onDelete(), []);
+  const tapped = useCallback(() => handlers.current.onTap?.(), []);
+  useEffect(() => {
+    if (dragging.value || (ui.pinching.value > 0 && ui.focus.value === id)) return;
+    x.value = value.x; y.value = value.y; s.value = value.scale; r.value = value.rotate;
+  }, [value.x, value.y, value.scale, value.rotate, dragging, id, r, s, ui.focus, ui.pinching, x, y]);
 
-  const commit = (nx: number, ny: number, ns: number, nr: number) => onCommit(clampTransform({ x: nx, y: ny, scale: ns, rotate: nr }));
-  const begin = () => {
-    "worklet";
-    if (active.value === 0) start.value = { x: x.value, y: y.value, scale: s.value, rotate: r.value };
-    active.value += 1;
-  };
-  const finish = () => {
-    "worklet";
-    active.value = Math.max(0, active.value - 1);
-    if (active.value > 0) return;
-    ui.guideX.value = withTiming(0, EASE);
-    ui.guideY.value = withTiming(0, EASE);
-    ui.trash.value = withTiming(0, EASE);
-    if (over.value) { over.value = 0; runOnJS(onDelete)(); return; }
-    runOnJS(commit)(x.value, y.value, s.value, r.value);
-  };
+  // Canvas pinch: follow the shared pinch while this layer is the selected one, save on release.
+  useAnimatedReaction(
+    () => (ui.pinching.value > 0 && ui.focus.value === id ? ui.pinchScale.value * 1000 + ui.pinchTurn.value : null),
+    (now, previous) => {
+      if (now === null) {
+        if (previous !== null && previous !== undefined) {
+          snapped.value = { x: snapped.value.x, y: snapped.value.y, r: false };
+          if (!dragging.value) runOnJS(commit)(x.value, y.value, s.value, r.value);
+        }
+        return;
+      }
+      if (previous === null || previous === undefined) base.value = { scale: s.value, rotate: r.value };
+      const next = pinchLayer(base.value, ui.pinchScale.value, ui.pinchTurn.value);
+      if (next.level && !snapped.value.r && base.value.rotate !== 0) runOnJS(tick)();
+      snapped.value = { x: snapped.value.x, y: snapped.value.y, r: next.level };
+      s.value = next.scale;
+      r.value = next.rotate;
+    },
+  );
 
-  const pan = Gesture.Pan().minDistance(2).averageTouches(true)
-    .onStart(begin)
-    .onUpdate((event) => {
-      const moved = applyGesture({ x: start.value.x, y: start.value.y, scale: 1, rotate: 0 }, { dx: event.translationX, dy: event.translationY, scale: 1, rotation: 0 }, canvas);
-      const snap = snapTransform({ x: moved.x, y: moved.y, scale: s.value, rotate: 1e3 }, canvas);
-      if ((snap.snapX && !snapped.value.x) || (snap.snapY && !snapped.value.y)) runOnJS(tick)();
-      snapped.value = { x: snap.snapX, y: snap.snapY, r: snapped.value.r };
-      x.value = snap.transform.x;
-      y.value = snap.transform.y;
-      ui.guideX.value = withTiming(snap.snapX ? 1 : 0, EASE);
-      ui.guideY.value = withTiming(snap.snapY ? 1 : 0, EASE);
-      const onTrash = inTrashZone({ x: event.absoluteX, y: event.absoluteY }, canvas);
-      if (onTrash && !over.value) runOnJS(tick)();
-      over.value = onTrash ? 1 : 0;
-      ui.trash.value = withTiming(onTrash ? 2 : 1, EASE);
-    })
-    .onFinalize(finish);
-  const pinch = Gesture.Pinch()
-    .onStart(begin)
-    .onUpdate((event) => {
-      s.value = Math.min(TRANSFORM_LIMITS.maxScale, Math.max(TRANSFORM_LIMITS.minScale, start.value.scale * event.scale));
-    })
-    .onFinalize(finish);
-  const rotation = Gesture.Rotation()
-    .onStart(begin)
-    .onUpdate((event) => {
-      const next = normalizeAngle(start.value.rotate + (event.rotation * 180) / Math.PI);
-      const level = Math.abs(next) <= ROTATE_SNAP_DEG;
-      if (level && !snapped.value.r) runOnJS(tick)();
-      snapped.value = { x: snapped.value.x, y: snapped.value.y, r: level };
-      r.value = level ? 0 : next;
-    })
-    .onFinalize(finish);
-  const tap = Gesture.Tap().maxDuration(250).onEnd((_event, success) => { if (success && onTap) runOnJS(onTap)(); });
-  const gesture = Gesture.Exclusive(Gesture.Simultaneous(pan, pinch, rotation), tap);
+  const gesture = useMemo(() => {
+    const pan = Gesture.Pan().minDistance(2).maxPointers(1).hitSlop(20)
+      .onBegin(() => { ui.focus.value = id; })
+      .onStart(() => {
+        start.value = { x: x.value, y: y.value };
+        dragging.value = 1;
+        ui.trash.value = withTiming(1, EASE);
+      })
+      .onUpdate((event) => {
+        const moved = applyGesture({ x: start.value.x, y: start.value.y, scale: 1, rotate: 0 }, { dx: event.translationX, dy: event.translationY, scale: 1, rotation: 0 }, canvas);
+        const snap = snapTransform({ x: moved.x, y: moved.y, scale: 1, rotate: 1e3 }, canvas);
+        const was = snapped.value;
+        if ((snap.snapX && !was.x) || (snap.snapY && !was.y)) runOnJS(tick)();
+        if (snap.snapX !== was.x) ui.guideX.value = withTiming(snap.snapX ? 1 : 0, EASE);
+        if (snap.snapY !== was.y) ui.guideY.value = withTiming(snap.snapY ? 1 : 0, EASE);
+        if (snap.snapX !== was.x || snap.snapY !== was.y) snapped.value = { x: snap.snapX, y: snap.snapY, r: was.r };
+        x.value = snap.transform.x;
+        y.value = snap.transform.y;
+        const onTrash = inTrashZone({ x: event.absoluteX, y: event.absoluteY }, canvas) ? 1 : 0;
+        if (onTrash !== over.value) {
+          if (onTrash) runOnJS(tick)();
+          over.value = onTrash;
+          ui.trash.value = withTiming(onTrash ? 2 : 1, EASE);
+          dim.value = withTiming(onTrash ? 0.45 : 1, EASE);
+        }
+      })
+      .onFinalize(() => {
+        if (!dragging.value) return;
+        dragging.value = 0;
+        ui.guideX.value = withTiming(0, EASE);
+        ui.guideY.value = withTiming(0, EASE);
+        ui.trash.value = withTiming(0, EASE);
+        snapped.value = { x: false, y: false, r: snapped.value.r };
+        if (over.value) { over.value = 0; dim.value = 1; runOnJS(remove)(); return; }
+        runOnJS(commit)(x.value, y.value, s.value, r.value);
+      });
+    if (simultaneous.length) pan.simultaneousWithExternalGesture(...simultaneous);
+    const tap = Gesture.Tap().maxDuration(250).hitSlop(20)
+      .onBegin(() => { ui.focus.value = id; })
+      .onEnd((_event, success) => { if (success) runOnJS(tapped)(); });
+    return Gesture.Exclusive(pan, tap);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [canvas.width, canvas.height, id, simultaneous]);
 
-  const rowStyle = useAnimatedStyle(() => ({ ...layerBand(y.value, canvas), transform: [{ translateX: (x.value - 0.5) * canvas.width }] }));
-  const innerStyle = useAnimatedStyle(() => ({ transform: [{ scale: s.value }, { rotate: r.value + "deg" }], opacity: withTiming(over.value ? 0.45 : 1, EASE) }));
-  return <Animated.View pointerEvents="box-none" style={[styles.layerRow, { width: canvas.width }, rowStyle]}>
+  const rowStyle = useAnimatedStyle(() => {
+    const offset = layerOffset(x.value, y.value, canvas);
+    return { transform: [{ translateX: offset.translateX }, { translateY: offset.translateY }] };
+  });
+  const innerStyle = useAnimatedStyle(() => ({ transform: [{ scale: s.value }, { rotate: r.value + "deg" }], opacity: dim.value }));
+  // The band is laid out once (centred on the canvas) and only ever translated.
+  return <Animated.View pointerEvents="box-none" style={[styles.layerRow, { width: canvas.width, ...layerBand(0.5, canvas) }, rowStyle]}>
     <GestureDetector gesture={gesture}>
-      <Animated.View hitSlop={24} style={innerStyle}>{children}</Animated.View>
+      <Animated.View collapsable={false} style={innerStyle}>{children}</Animated.View>
     </GestureDetector>
   </Animated.View>;
 }
@@ -243,7 +284,31 @@ export function GlowComposer({ visible, cookie: _cookie, onClose }: { visible: b
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const ui: DragUi = { guideX: useSharedValue(0), guideY: useSharedValue(0), trash: useSharedValue(0) };
+  const guideX = useSharedValue(0);
+  const guideY = useSharedValue(0);
+  const trash = useSharedValue(0);
+  const focus = useSharedValue(LAYER_CAPTION);
+  const pinching = useSharedValue(0);
+  const pinchScale = useSharedValue(1);
+  const pinchTurn = useSharedValue(0);
+  const ui: DragUi = useMemo(() => ({ guideX, guideY, trash, focus, pinching, pinchScale, pinchTurn }), [focus, guideX, guideY, pinchScale, pinchTurn, pinching, trash]);
+  // Pinch and turn anywhere on the canvas size and rotate the selected layer.
+  const canvasGestures = useMemo(() => {
+    const begin = () => {
+      "worklet";
+      if (pinching.value === 0) { pinchScale.value = 1; pinchTurn.value = 0; }
+      pinching.value += 1;
+    };
+    const end = () => {
+      "worklet";
+      pinching.value = Math.max(0, pinching.value - 1);
+    };
+    const pinch = Gesture.Pinch().onStart(begin).onUpdate((event) => { pinchScale.value = event.scale; }).onEnd(end);
+    const turn = Gesture.Rotation().onStart(begin).onUpdate((event) => { pinchTurn.value = event.rotation; }).onEnd(end);
+    return { pinch, turn, both: Gesture.Simultaneous(pinch, turn), list: [pinch, turn] as GestureType[] };
+  }, [pinchScale, pinchTurn, pinching]);
+  // With nothing touched yet, a pinch sizes the main text (text Glows) or the caption.
+  useEffect(() => { focus.value = kind === "text" ? LAYER_TEXT : LAYER_CAPTION; }, [focus, kind]);
 
   useEffect(() => {
     if (!visible) return;
@@ -436,23 +501,23 @@ export function GlowComposer({ visible, cookie: _cookie, onClose }: { visible: b
       <GlowCanvas design={design} kind={kind} mediaUri={media?.uri ?? null} size={size} calm={reduceMotion} hideLayers muted />
 
       {/* Placed layers: text (text Glows), caption (photo and video), stickers. */}
-      {!editing ? <View pointerEvents={drawing ? "none" : "box-none"} style={[StyleSheet.absoluteFill, styles.ltr]}>
+      {!editing ? <GestureDetector gesture={canvasGestures.both}><Animated.View collapsable={false} pointerEvents={drawing ? "none" : "auto"} style={[StyleSheet.absoluteFill, styles.ltr]}>
         {kind === "text" ? (design.text.trim()
-          ? <EditableLayer value={textTransform} canvas={size} ui={ui} onCommit={(next) => patch({ textTransform: next })} onDelete={() => patch({ text: "" })} onTap={() => startEditing("text")}>
+          ? <EditableLayer id={LAYER_TEXT} simultaneous={canvasGestures.list} value={textTransform} canvas={size} ui={ui} onCommit={(next) => patch({ textTransform: next })} onDelete={() => patch({ text: "" })} onTap={() => startEditing("text")}>
             <GlowAnimatedText text={design.text} animation={design.textAnimation} font={design.font} color={design.textColor} size={textBaseSize(design.text, size.width)} align={design.align} maxWidth={maxWidth} playing={!reduceMotion} />
           </EditableLayer>
           : <Pressable accessibilityRole="button" onPress={() => startEditing("text")} style={[styles.placeholder, { top: textTransform.y * size.height - 30 }]}>
             <Text style={[fontStyle(design.font, "rgba(255,255,255,0.7)", 30), { textAlign: "center" }]}>{t("glows.tapToType")}</Text>
           </Pressable>) : null}
-        {kind !== "text" && design.caption.trim() ? <EditableLayer value={captionTransform} canvas={size} ui={ui} onCommit={(next) => patch({ captionTransform: next })} onDelete={() => patch({ caption: "" })} onTap={() => startEditing("caption")}>
+        {kind !== "text" && design.caption.trim() ? <EditableLayer id={LAYER_CAPTION} simultaneous={canvasGestures.list} value={captionTransform} canvas={size} ui={ui} onCommit={(next) => patch({ captionTransform: next })} onDelete={() => patch({ caption: "" })} onTap={() => startEditing("caption")}>
           <GlowAnimatedText text={design.caption} animation={design.captionAnimation} font={design.font} color={design.captionColor} size={captionBaseSize(size.width)} pill maxWidth={maxWidth} playing={!reduceMotion} />
         </EditableLayer> : null}
-        {design.stickers.map((sticker, index) => <EditableLayer key={index + sticker.emoji} value={{ x: sticker.x, y: sticker.y, scale: sticker.scale, rotate: sticker.rotate }} canvas={size} ui={ui}
+        {design.stickers.map((sticker, index) => <EditableLayer key={index + sticker.emoji} id={LAYER_STICKER + index} simultaneous={canvasGestures.list} value={{ x: sticker.x, y: sticker.y, scale: sticker.scale, rotate: sticker.rotate }} canvas={size} ui={ui}
           onCommit={(next) => patch({ stickers: design.stickers.map((s, j) => (j === index ? { ...s, x: next.x, y: next.y, scale: next.scale, rotate: next.rotate } : s)) })}
           onDelete={() => patch({ stickers: design.stickers.filter((_, j) => j !== index) })}>
           <Text style={styles.sticker}>{sticker.emoji}</Text>
         </EditableLayer>)}
-      </View> : null}
+      </Animated.View></GestureDetector> : null}
       <DragFeedback ui={ui} canvas={size} />
 
       {drawing ? <DrawLayer canvas={size} ink={ink} brush={brush} onStroke={(points) => {
