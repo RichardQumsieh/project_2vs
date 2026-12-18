@@ -1,5 +1,6 @@
 import { decryptMemoryText, encryptMemoryText } from "./sophia-memory.js";
-import { EMPTY_STATE, isCategory, type InterviewState, type ProfileFact, type ProfileShare, type ProfileSource } from "./sophia-interview.js";
+import { extractDiscoveryTags } from "./discovery-privacy.js";
+import { EMPTY_STATE, isCategory, type InterviewState, type ProfileCategory, type ProfileFact, type ProfileShare, type ProfileSource } from "./sophia-interview.js";
 
 /**
  * What Sophia learned about you by asking. Values and questions are AES-256-GCM encrypted at rest
@@ -8,19 +9,20 @@ import { EMPTY_STATE, isCategory, type InterviewState, type ProfileFact, type Pr
  */
 export const PROFILE_CAP = 150;
 
-export type FactPatch = { value?: string; share?: ProfileShare };
+export type FactPatch = { value?: string; share?: ProfileShare; shareForDiscovery?: boolean };
 
 export interface ProfileStore {
   listFacts(userId: string): Promise<ProfileFact[]>;
   upsertFacts(userId: string, facts: ProfileFact[]): Promise<ProfileFact[]>;
   updateFact(userId: string, id: string, patch: FactPatch): Promise<ProfileFact | null>;
+  setCategoryDiscovery(userId: string, category: ProfileCategory, shareForDiscovery: boolean): Promise<number>;
   deleteFact(userId: string, id: string): Promise<boolean>;
   deleteAll(userId: string): Promise<number>;
   getState(userId: string): Promise<InterviewState>;
   saveState(userId: string, state: InterviewState): Promise<void>;
 }
 
-type FactRow = { id: string; key: string; category: string; valueCiphertext: string; questionCiphertext: string | null; confidence: number; source: string; share: string; createdAt: Date; updatedAt: Date };
+type FactRow = { id: string; key: string; category: string; valueCiphertext: string; questionCiphertext: string | null; confidence: number; source: string; share: string; shareForDiscovery?: boolean; createdAt: Date; updatedAt: Date };
 
 function fromRow(row: FactRow, keyHex: string): ProfileFact | null {
   if (!isCategory(row.category)) return null;
@@ -34,6 +36,7 @@ function fromRow(row: FactRow, keyHex: string): ProfileFact | null {
       confidence: row.confidence,
       source: (["interview", "edit", "chat"].includes(row.source) ? row.source : "interview") as ProfileSource,
       share: row.share === "deals" ? "deals" : "private",
+      shareForDiscovery: Boolean(row.shareForDiscovery),
       createdAt: row.createdAt.toISOString(),
       updatedAt: row.updatedAt.toISOString(),
     };
@@ -53,6 +56,7 @@ export function prismaProfileStore(keyHex: string): ProfileStore {
       const prisma = await db();
       const saved: ProfileFact[] = [];
       for (const fact of facts) {
+        const shareForDiscovery = Boolean(fact.shareForDiscovery);
         const data = {
           category: fact.category,
           valueCiphertext: encryptMemoryText(fact.value, keyHex),
@@ -60,6 +64,8 @@ export function prismaProfileStore(keyHex: string): ProfileStore {
           confidence: fact.confidence,
           source: fact.source,
           share: fact.share,
+          shareForDiscovery,
+          discoveryTags: shareForDiscovery ? extractDiscoveryTags(fact.category, fact.value) : [],
         };
         const row = await prisma.sophiaProfileFact.upsert({ where: { userId_key: { userId, key: fact.key } }, create: { userId, key: fact.key, ...data }, update: data });
         const back = fromRow(row, keyHex);
@@ -73,14 +79,36 @@ export function prismaProfileStore(keyHex: string): ProfileStore {
       const prisma = await db();
       const existing = await prisma.sophiaProfileFact.findFirst({ where: { id, userId } });
       if (!existing) return null;
+      const nextShareForDiscovery = patch.shareForDiscovery !== undefined ? patch.shareForDiscovery : Boolean(existing.shareForDiscovery);
+      const effectiveValue = patch.value !== undefined ? patch.value : decryptMemoryText(existing.valueCiphertext, keyHex);
       const row = await prisma.sophiaProfileFact.update({
         where: { id },
         data: {
           ...(patch.value !== undefined ? { valueCiphertext: encryptMemoryText(patch.value, keyHex), source: "edit", confidence: 1 } : {}),
           ...(patch.share ? { share: patch.share } : {}),
+          ...(patch.shareForDiscovery !== undefined || patch.value !== undefined ? {
+            shareForDiscovery: nextShareForDiscovery,
+            discoveryTags: nextShareForDiscovery ? extractDiscoveryTags(existing.category, effectiveValue) : [],
+          } : {}),
         },
       });
       return fromRow(row, keyHex);
+    },
+    async setCategoryDiscovery(userId, category, shareForDiscovery) {
+      const prisma = await db();
+      const rows = await prisma.sophiaProfileFact.findMany({ where: { userId, category } });
+      if (!rows.length) return 0;
+      await Promise.all(rows.map((row) => {
+        let tags: string[] = [];
+        if (shareForDiscovery) {
+          try { tags = extractDiscoveryTags(row.category, decryptMemoryText(row.valueCiphertext, keyHex)); } catch { tags = []; }
+        }
+        return prisma.sophiaProfileFact.update({
+          where: { id: row.id },
+          data: { shareForDiscovery, discoveryTags: tags },
+        });
+      }));
+      return rows.length;
     },
     async deleteFact(userId, id) {
       const result = await (await db()).sophiaProfileFact.deleteMany({ where: { id, userId } });
@@ -149,8 +177,20 @@ export function memoryProfileStore(): ProfileStore {
       if (!fact) return null;
       if (patch.value !== undefined) { fact.value = patch.value; fact.source = "edit"; fact.confidence = 1; }
       if (patch.share) fact.share = patch.share;
+      if (patch.shareForDiscovery !== undefined) fact.shareForDiscovery = patch.shareForDiscovery;
       fact.updatedAt = new Date().toISOString();
       return { ...fact };
+    },
+    async setCategoryDiscovery(userId, category, shareForDiscovery) {
+      let count = 0;
+      for (const fact of list(userId)) {
+        if (fact.category === category) {
+          fact.shareForDiscovery = shareForDiscovery;
+          fact.updatedAt = new Date().toISOString();
+          count += 1;
+        }
+      }
+      return count;
     },
     async deleteFact(userId, id) {
       const current = list(userId);

@@ -4,7 +4,7 @@
  */
 export type ProfileCategory = "identity" | "family" | "work" | "life" | "preferences" | "goals" | "negotiation" | "money" | "values" | "boundaries";
 export type ProfileShare = "private" | "deals";
-export type ProfileFactView = { id: string; key: string; label: string; category: ProfileCategory; value: string; confidence: number; source: "interview" | "edit" | "chat"; question?: string | null; share: ProfileShare; updatedAt?: string };
+export type ProfileFactView = { id: string; key: string; label: string; category: ProfileCategory; value: string; confidence: number; source: "interview" | "edit" | "chat"; question?: string | null; share: ProfileShare; shareForDiscovery?: boolean; updatedAt?: string };
 export type InterviewProgress = { known: number; total: number; percent: number; facts: number; byCategory: { category: ProfileCategory; known: number; total: number }[] };
 export type InterviewStateView = { status: string; asked: number; answered: number; skipped: number; snoozeUntil: string | null; firstRunDone: boolean; due: boolean; firstRun: boolean; hasMore: boolean; progress: InterviewProgress };
 export type InterviewQuestion = { key: string; category: ProfileCategory; label: string; text: string; why: string | null; followUp: boolean };

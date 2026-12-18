@@ -1,6 +1,7 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { requireUser } from "../auth.js";
 import { prisma } from "../db.js";
+import { isBlockedBetween } from "../blocks-store.js";
 import { directKeyFor, publicUser } from "../util.js";
 import {
   contactInviteLinks,
@@ -143,6 +144,9 @@ export async function contactInviteRoutes(app: FastifyInstance, options: Contact
     if (!found) return;
     if (found.self) return reply.code(400).send({ error: "That's your own QR code.", reason: "self" });
 
+    if (!options.store && await isBlockedBetween(session.sub, found.owner.id)) {
+      return reply.code(403).send({ error: "You cannot add this person." });
+    }
     const conversation = await openDirect(session.sub, found.owner.id);
     reply.header("Cache-Control", "no-store");
     return { conversation, user: publicUser(found.owner) };

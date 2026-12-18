@@ -95,6 +95,8 @@ import { emitTabReselect, setTabBadge, subscribeTabReselect } from "./src/tab-ev
 import { unreadTotal } from "./src/receipts-model";
 import { subscribeChatRead, subscribeInboxRefresh } from "./src/chat-events";
 import { ContactLinkPreview, MyQrSheet, QrScanner } from "./src/contact-qr-ui";
+import { AddPeopleSheet } from "./src/add-people-screen";
+import { MessageRequestsBanner, MessageRequestsSheet } from "./src/message-requests-sheet";
 import { parseContactLink } from "./src/contact-qr";
 import { ConnectedAppsScreen } from "./src/connected-apps-screen";
 import { LoadingExperience } from "./src/loading-experience";
@@ -687,13 +689,23 @@ function Inbox({ cookie, profile, onOpen, onQuest, onQuests, onSeeAllGlows }: { 
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState("");
+  const [requests, setRequests] = useState<Conversation[]>([]);
+  const [showRequests, setShowRequests] = useState(false);
+  const [showAddPeople, setShowAddPeople] = useState(false);
   const [showPeople, setShowPeople] = useState(false);
   const [qrView, setQrView] = useState<"mine" | "scan" | null>(null);
   // Bumped on pull-to-refresh so the Daily brief card reloads with the conversations.
   const [briefRefresh, setBriefRefresh] = useState(0);
   const load = useCallback(async () => {
     setError("");
-    try { setRows((await api.conversations(cookie)).conversations); }
+    try {
+      const [convos, reqs] = await Promise.all([
+        api.conversations(cookie),
+        api.messageRequests(cookie).catch(() => ({ requests: [] })),
+      ]);
+      setRows(convos.conversations);
+      setRequests(reqs.requests);
+    }
     catch (e) { setError(message(e)); }
     finally { setLoading(false); setRefreshing(false); }
   }, [cookie]);
@@ -734,11 +746,14 @@ function Inbox({ cookie, profile, onOpen, onQuest, onQuests, onSeeAllGlows }: { 
       <QuestCard onGo={onQuest} onOpenAll={onQuests} />
       <FadeIn><Heading title={t("app.yourPeople")} subtitle={t("app.aQuieterPlaceFor")} right={<View style={{ flexDirection: "row", gap: 8 }}><RoundAction icon="qr-code-outline" accessibilityLabel={t("app.myQrCode")} onPress={() => setQrView("mine")} /><RoundAction icon="create-outline" accessibilityLabel={t("app.startAConversation")} active onPress={() => setShowPeople(true)} /></View>} />
         <View style={styles.encryptionCallout}><Ionicons name="lock-closed" size={16} color={C.green} /><Text style={styles.encryptionCopy}>{t("app.privateConversationsAreEnd")}</Text></View>
+        <MessageRequestsBanner count={requests.length} onPress={() => setShowRequests(true)} />
         {loading ? <InboxSkeleton /> : error ? <View style={{ gap: 8 }}><Notice text={error} /><ActionButton title="Try again" icon="refresh-outline" onPress={() => { setLoading(true); void load(); }} secondary /></View> : rows.length ? <View style={[styles.conversationList, { backgroundColor: colors.paper, borderColor: colors.line }]}>{rows.map((row) => <ConversationRow key={row.id} onDelete={() => confirmDeleteChat(row, () => { setRows((current) => current.filter((item) => item.id !== row.id)); })} conversation={row} preview={previews[row.id]} draft={drafts[row.id]?.text} onPress={(origin) => { setRows((current) => current.map((item) => item.id === row.id ? { ...item, unreadCount: 0 } : item)); onOpen(row, origin); }} />)}</View> : <Card><EmptyState icon="chatbubbles-outline" title={t("app.yourInboxStartsHere")} detail={t("app.findSomeoneYouTrust")} action={<Pressable accessibilityRole="button" accessibilityLabel={t("app.findSomeone")} hitSlop={8} style={({ pressed }) => [styles.emptyAction, pressed && { opacity: 0.82 }]} onPress={() => setShowPeople(true)}><Text style={styles.emptyActionText}>{t("app.findSomeone")}</Text></Pressable>} /></Card>}
         <Text style={styles.inboxFootnote}>{t("app.messagesAreEncryptedOn")}</Text>
       </FadeIn>
     </ScrollPage>
-    <PeopleSheet visible={showPeople} cookie={cookie} onClose={() => setShowPeople(false)} onOpen={(row) => { setShowPeople(false); onOpen(row); void load(); }} onQr={(view) => { setShowPeople(false); setTimeout(() => setQrView(view), 350); }} />
+    <PeopleSheet visible={showPeople} cookie={cookie} onClose={() => setShowPeople(false)} onOpen={(row) => { setShowPeople(false); onOpen(row); void load(); }} onQr={(view) => { setShowPeople(false); setTimeout(() => setQrView(view), 350); }} onAddPeople={() => { setShowPeople(false); setTimeout(() => setShowAddPeople(true), 280); }} />
+    <AddPeopleSheet visible={showAddPeople} cookie={cookie} profile={profile} onClose={() => setShowAddPeople(false)} onOpenConversation={(row) => { setShowAddPeople(false); onOpen(row); void load(); }} />
+    <MessageRequestsSheet visible={showRequests} cookie={cookie} requests={requests} onClose={() => setShowRequests(false)} onAccepted={(row) => { setShowRequests(false); onOpen(row); void load(); }} onChanged={() => { void load(); }} />
     <MyQrSheet visible={qrView === "mine"} profile={profile} onClose={() => setQrView(null)} onScan={() => { setQrView(null); setTimeout(() => setQrView("scan"), 350); }} />
     <QrScanner visible={qrView === "scan"} cookie={cookie} onClose={() => setQrView(null)} onShowMyCode={() => { setQrView(null); setTimeout(() => setQrView("mine"), 350); }} onOpenConversation={(row) => { setQrView(null); onOpen(row); void load(); }} />
   </View>;
@@ -813,7 +828,7 @@ function ConversationRow({ conversation, preview, draft, onPress, onDelete }: { 
   </PressableScale></View>;
 }
 
-function PeopleSheet({ visible, cookie, onClose, onOpen, onQr }: { visible: boolean; cookie: string; onClose: () => void; onOpen: (conversation: Conversation) => void; onQr: (view: "mine" | "scan") => void }) {
+function PeopleSheet({ visible, cookie, onClose, onOpen, onQr, onAddPeople }: { visible: boolean; cookie: string; onClose: () => void; onOpen: (conversation: Conversation) => void; onQr: (view: "mine" | "scan") => void; onAddPeople?: () => void }) {
   const [mode, setMode] = useState<"direct" | "group">("direct");
   const [query, setQuery] = useState("");
   const [people, setPeople] = useState<User[]>([]);
@@ -861,7 +876,7 @@ function PeopleSheet({ visible, cookie, onClose, onOpen, onQr }: { visible: bool
       <View style={styles.groupModeRow}>{(["direct", "group"] as const).map((choice) => <Pressable key={choice} onPress={() => { setMode(choice); setError(""); }} style={[styles.groupModeButton, mode === choice && styles.groupModeButtonActive]}><Ionicons name={choice === "direct" ? "person-outline" : "people-outline"} size={15} color={mode === choice ? C.purple : C.muted} /><Text style={[styles.groupModeText, mode === choice && styles.groupModeTextActive]}>{choice === "direct" ? t("app.oneToOne") : t("app.groupChat")}</Text></Pressable>)}</View>
       {mode === "group" && <View style={{ flexDirection: "row", gap: 8, marginBottom: 10 }}>{[{ name: "Family 🏡", label: t("app.family"), icon: "home-outline" }, { name: "Work 💼", label: t("app.work"), icon: "briefcase-outline" }].map((idea) => <PressableScale key={idea.label} accessibilityRole="button" accessibilityLabel={`Create a ${idea.label} group`} pressedScale={0.94} onPress={() => setGroupTitle(idea.name)} style={[styles.groupModeButton, groupTitle === idea.name && styles.groupModeButtonActive, { flex: 1, flexDirection: "row", gap: 6, justifyContent: "center" }]}><Ionicons name={idea.icon as keyof typeof Ionicons.glyphMap} size={16} color={C.purple} /><Text style={{ color: C.purple, fontWeight: "700" }}>{idea.label}</Text></PressableScale>)}</View>}
       {mode === "group" && <Input value={groupTitle} onChangeText={setGroupTitle} placeholder={t("app.groupNameOptional")} maxLength={80} />}
-      <View style={{ flexDirection: "row", gap: 8, marginBottom: 10 }}><Pressable accessibilityRole="button" accessibilityLabel={t("app.scanAQrCode")} onPress={() => onQr("scan")} style={styles.qrEntry}><Ionicons name="scan-outline" size={17} color={C.purple} /><Text style={styles.qrEntryText}>{t("app.scanQrCode")}</Text></Pressable><Pressable accessibilityRole="button" accessibilityLabel={t("app.myQrCode")} onPress={() => onQr("mine")} style={styles.qrEntry}><Ionicons name="qr-code-outline" size={17} color={C.purple} /><Text style={styles.qrEntryText}>{t("app.myQrCode")}</Text></Pressable></View>
+      <View style={{ flexDirection: "row", gap: 8, marginBottom: 10 }}><Pressable accessibilityRole="button" accessibilityLabel={t("app.scanAQrCode")} onPress={() => onQr("scan")} style={styles.qrEntry}><Ionicons name="scan-outline" size={17} color={C.purple} /><Text style={styles.qrEntryText}>{t("app.scanQrCode")}</Text></Pressable><Pressable accessibilityRole="button" accessibilityLabel={t("app.myQrCode")} onPress={() => onQr("mine")} style={styles.qrEntry}><Ionicons name="qr-code-outline" size={17} color={C.purple} /><Text style={styles.qrEntryText}>{t("app.myQrCode")}</Text></Pressable>{onAddPeople ? <Pressable accessibilityRole="button" accessibilityLabel="Add people" onPress={onAddPeople} style={styles.qrEntry}><Ionicons name="sparkles-outline" size={17} color={C.purple} /><Text style={styles.qrEntryText}>Discover</Text></Pressable> : null}</View>
       <Input autoFocus value={query} onChangeText={setQuery} placeholder={t("app.searchByNameOr")} autoCapitalize="none" returnKeyType="search" />
       <View style={{ minHeight: 210, marginTop: 16 }}>
         {busy ? <LoadingLine label={t("app.findingPeople")} /> : error ? <Notice text={error} /> : query.trim().length < 2 ? <Text style={styles.searchHint}>{mode === "group" ? t("app.chooseAtLeastTwo") : t("app.enterAtLeastTwo")}</Text> : people.length ? people.map((person) => {

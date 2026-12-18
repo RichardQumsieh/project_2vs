@@ -19,7 +19,8 @@ import {
 import { b64ToBytes, bytesToB64, directKeyFor, publicUser } from "../util.js";
 import type { StatusFields } from "../profile.js";
 import { redis } from "../redis.js";
-import { canListConversation } from "../conversation-visibility.js";
+import { canListConversation, isIncomingMessageRequest } from "../conversation-visibility.js";
+import { getBlockedUserIds, isBlockedBetween } from "../blocks-store.js";
 import {
   canDeleteMessages,
   deletableGroupBlob,
@@ -45,13 +46,18 @@ export async function conversationRoutes(app: FastifyInstance) {
       return reply.code(400).send({ error: "You cannot message yourself" });
     }
 
+    if (await isBlockedBetween(session.sub, peer.id)) {
+      return reply.code(403).send({ error: "You cannot message this person." });
+    }
+
     const key = directKeyFor(session.sub, peer.id);
-    const conversation = await prisma.conversation.upsert({
+    let conversation = await prisma.conversation.upsert({
       where: { directKey: key },
       create: {
         type: "DIRECT",
         directKey: key,
         initiatedByUserId: session.sub,
+        requestStatus: "pending",
         members: {
           create: [{ userId: session.sub }, { userId: peer.id }],
         },
@@ -61,6 +67,17 @@ export async function conversationRoutes(app: FastifyInstance) {
         members: { include: { user: true } },
       },
     });
+
+    if (conversation.requestStatus === "declined") {
+      if (conversation.initiatedByUserId === session.sub) {
+        return reply.code(403).send({ error: "This message request was declined." });
+      }
+      conversation = await prisma.conversation.update({
+        where: { id: conversation.id },
+        data: { requestStatus: "accepted" },
+        include: { members: { include: { user: true } } },
+      });
+    }
 
     if (!conversation.initiatedByUserId) {
       await prisma.conversation.updateMany({
@@ -89,12 +106,17 @@ export async function conversationRoutes(app: FastifyInstance) {
       orderBy: { updatedAt: "desc" },
     });
 
+    const myBlocks = new Set((await prisma.userBlock.findMany({
+      where: { blockerUserId: session.sub },
+      select: { blockedUserId: true },
+    })).map((row) => row.blockedUserId));
     const visible = conversations.filter((conversation: any) =>
       canListConversation({
         type: conversation.type,
         initiatedByUserId: conversation.initiatedByUserId,
         hasMessages: conversation.messages.length > 0,
         userId: session.sub,
+        requestStatus: conversation.requestStatus,
       }),
     );
     const groupIds = visible
@@ -130,9 +152,93 @@ export async function conversationRoutes(app: FastifyInstance) {
           directUnread.get(conversation.id)?.count ?? 0,
           undefined,
           viewer ? receiptView(memberState(viewer), peer ? memberState(peer) : undefined) : undefined,
+          peer ? myBlocks.has(peer.userId) : false,
         );
       }),
     };
+  });
+
+  app.get("/conversations/requests", async (request, reply) => {
+    const session = await requireUser(request, reply);
+    if (!session) return;
+
+    const [conversations, blockedIds] = await Promise.all([
+      prisma.conversation.findMany({
+        where: {
+          type: "DIRECT",
+          requestStatus: "pending",
+          members: { some: { userId: session.sub } },
+        },
+        include: {
+          members: { include: { user: true } },
+          messages: { orderBy: { createdAt: "desc" }, take: 1 },
+        },
+        orderBy: { updatedAt: "desc" },
+      }),
+      getBlockedUserIds(session.sub),
+    ]);
+
+    const requests = conversations.filter((conversation: any) => {
+      if (!isIncomingMessageRequest({
+        type: conversation.type,
+        requestStatus: conversation.requestStatus,
+        initiatedByUserId: conversation.initiatedByUserId,
+        hasMessages: conversation.messages.length > 0,
+        userId: session.sub,
+      })) return false;
+      const peer = conversation.members.find((member: any) => member.userId !== session.sub);
+      return peer ? !blockedIds.has(peer.userId) : false;
+    });
+
+    reply.header("Cache-Control", "no-store");
+    return {
+      requests: requests.map((conversation: any) =>
+        serializeConversation(conversation, session.sub, conversation.messages.length > 0 ? 1 : 0),
+      ),
+    };
+  });
+
+  app.post("/conversations/:id/accept", async (request, reply) => {
+    const session = await requireUser(request, reply);
+    if (!session) return;
+    const { id } = request.params as { id: string };
+    const conversation = await prisma.conversation.findFirst({
+      where: { id, type: "DIRECT", members: { some: { userId: session.sub } } },
+      include: { members: { include: { user: true } }, messages: { orderBy: { createdAt: "desc" }, take: 1 } },
+    });
+    if (!conversation) return reply.code(404).send({ error: "Conversation not found" });
+    if (conversation.initiatedByUserId === session.sub && conversation.requestStatus === "pending") {
+      return reply.code(403).send({ error: "Only the recipient can accept a message request." });
+    }
+    const peer = conversation.members.find((member: any) => member.userId !== session.sub);
+    if (peer && await isBlockedBetween(session.sub, peer.userId)) {
+      return reply.code(403).send({ error: "Unblock this person before accepting." });
+    }
+    const updated = await prisma.conversation.update({
+      where: { id },
+      data: { requestStatus: "accepted" },
+      include: { members: { include: { user: true } }, messages: { orderBy: { createdAt: "desc" }, take: 1 } },
+    });
+    return { conversation: serializeConversation(updated, session.sub) };
+  });
+
+  app.post("/conversations/:id/decline", async (request, reply) => {
+    const session = await requireUser(request, reply);
+    if (!session) return;
+    const { id } = request.params as { id: string };
+    const conversation = await prisma.conversation.findFirst({
+      where: { id, type: "DIRECT", members: { some: { userId: session.sub } } },
+      select: { id: true, initiatedByUserId: true },
+    });
+    if (!conversation) return reply.code(404).send({ error: "Conversation not found" });
+    if (conversation.initiatedByUserId === session.sub) {
+      return reply.code(403).send({ error: "Only the recipient can decline a message request." });
+    }
+    await prisma.conversation.update({
+      where: { id },
+      data: { requestStatus: "declined" },
+    });
+    return { declined: true, id };
   });
 
   app.get("/conversations/:id/messages", async (request, reply) => {
@@ -614,12 +720,24 @@ export async function deliverDirectMessage(senderUserId: string, id: string, inp
 
     const target = await prisma.conversation.findUnique({
       where: { id },
-      select: { type: true },
+      select: { type: true, requestStatus: true, initiatedByUserId: true, members: { select: { userId: true } } },
     });
     if (target?.type === "GROUP") {
       return fail(409, {
         error: "Group conversations accept MLS blobs, not pairwise envelopes.",
       });
+    }
+    if (target?.type === "DIRECT") {
+      const peerMember = target.members.find((m) => m.userId !== session.sub);
+      if (peerMember && await isBlockedBetween(session.sub, peerMember.userId)) {
+        return fail(403, { error: "You cannot message this person." });
+      }
+      if (target.requestStatus === "declined") {
+        return fail(403, { error: "This message request was declined." });
+      }
+      if (target.requestStatus === "pending" && target.initiatedByUserId && target.initiatedByUserId !== session.sub) {
+        await prisma.conversation.update({ where: { id }, data: { requestStatus: "accepted" } });
+      }
     }
 
     const device = await prisma.device.findFirst({
@@ -941,6 +1059,8 @@ export function serializeConversation(
     id: string;
     type: "DIRECT" | "GROUP";
     title?: string | null;
+    initiatedByUserId?: string | null;
+    requestStatus?: string | null;
     createdAt?: Date;
     updatedAt: Date;
     members: {
@@ -964,6 +1084,7 @@ export function serializeConversation(
   unreadCount = 0,
   readCursors?: ReadonlyMap<string, { blobId: string; createdAt: string }>,
   receipts?: ReceiptView,
+  blockedByMe?: boolean,
 ) {
   const now = new Date();
   const peer = conversation.members.find(
@@ -1000,6 +1121,7 @@ export function serializeConversation(
     lastMessageAt: conversation.messages?.[0]?.createdAt.toISOString() ?? null,
     unreadCount,
     ...(conversation.type === "DIRECT" && receipts ? { receipts } : {}),
+    ...(conversation.type === "DIRECT" ? { requestStatus: conversation.requestStatus ?? "accepted", initiatedByUserId: conversation.initiatedByUserId ?? null, ...(blockedByMe !== undefined ? { blockedByMe } : {}) } : {}),
     ...(conversation.createdAt ? { createdAt: conversation.createdAt.toISOString() } : {}),
   };
 }

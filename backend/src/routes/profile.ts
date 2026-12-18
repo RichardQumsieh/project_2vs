@@ -2,6 +2,7 @@ import type { FastifyInstance, FastifyRequest } from "fastify";
 import { randomUUID } from "node:crypto";
 import { requireUser } from "../auth.js";
 import { prisma } from "../db.js";
+import { hasBlocked } from "../blocks-store.js";
 import { b2Configured, env } from "../env.js";
 import { createMediaDownloadUrl, deleteMediaObject, putMediaObject } from "../media-storage.js";
 import {
@@ -104,8 +105,13 @@ export async function profileRoutes(app: FastifyInstance) {
     if (!user) return reply.code(404).send({ error: "User not found" });
     reply.header("Cache-Control", "no-store");
     if (user.id === session.sub) return { profile: selfProfile(user) };
-    const relation: ProfileRelation = (await areContacts(session.sub, user.id)) ? "contact" : "stranger";
-    return { profile: publicUser(user, { relation }), relation };
+    const [blockedByMe, blockedByPeer] = await Promise.all([
+      hasBlocked(session.sub, user.id),
+      hasBlocked(user.id, session.sub),
+    ]);
+    if (blockedByPeer) return reply.code(404).send({ error: "User not found" });
+    const relation: ProfileRelation = !blockedByMe && (await areContacts(session.sub, user.id)) ? "contact" : "stranger";
+    return { profile: publicUser(user, { relation }), relation, blockedByMe };
   });
 
   app.put("/me/status", { bodyLimit: 2 * 1024, config: { rateLimit: { max: 30, timeWindow: "1 minute" } } }, async (request, reply) => {

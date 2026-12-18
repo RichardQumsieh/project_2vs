@@ -1,3 +1,4 @@
+import { BlockUserAction } from "./block-button";
 import { Ionicons } from "@expo/vector-icons";
 import React, { useEffect, useMemo, useState } from "react";
 import { Alert, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from "react-native";
@@ -247,6 +248,7 @@ export function ChatInfoScreen({
                 }}
               />
             </View>
+            {!group && conversation.peer ? <BlockUserAction userId={conversation.peer.id} label={conversation.peer.displayName || "@" + conversation.peer.username} onChanged={() => onChanged?.()} /> : null}
             {stats.firstAt ? <Text style={{ color: colors.muted }}>{t("chatInfo.talkingSince")}{" "}{new Date(stats.firstAt).toLocaleDateString()}{stats.lastAt ? " · last message " + new Date(stats.lastAt).toLocaleDateString() : ""}</Text> : null}
             {group ? <>
               <Text style={[styles.section, { color: colors.muted }]}>{t("chatInfo.admins")}</Text>

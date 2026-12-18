@@ -5,6 +5,7 @@ import type { WebSocket } from "@fastify/websocket";
 import { z } from "zod";
 import { requireUser } from "./auth.js";
 import { prisma } from "./db.js";
+import { isBlockedBetween } from "./blocks-store.js";
 import { env } from "./env.js";
 import { redis } from "./redis.js";
 import { callSignalSchema } from "./schemas.js";
@@ -248,6 +249,7 @@ export async function relayCallSignal(
         members: { some: { userId } },
       },
       select: {
+        requestStatus: true,
         members: {
           select: {
             userId: true,
@@ -282,6 +284,12 @@ export async function relayCallSignal(
 
     if (!caller || !callee) {
       throw new Error("Conversation participants could not be verified.");
+    }
+    if (conversation.requestStatus !== "accepted") {
+      throw new Error("Calls are available after the message request is accepted.");
+    }
+    if (await isBlockedBetween(caller.userId, callee.userId)) {
+      throw new Error("You cannot call this person.");
     }
 
     const state: DirectCallState = {

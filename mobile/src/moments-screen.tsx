@@ -9,6 +9,7 @@ import type { JourneyPerson, JourneySummary } from "./journey-model";
 import { journeysApi } from "./journeys-api";
 import { JourneyRow, openJourneys, openMemories, useJourneysChanged } from "./journeys-ui";
 import { BirthdaysCard } from "./birthdays-ui";
+import { AddPeopleSheet } from "./add-people-screen";
 import { MemoriesEntry, OnThisDayCard } from "./memories-ui";
 import { PressableScale } from "./motion";
 import { subscribeTabReselect } from "./tab-events";
@@ -92,6 +93,7 @@ export function MomentsScreen({ cookie, profile }: { cookie: string; profile: Se
   const [refreshing, setRefreshing] = useState(false);
   const [journeys, setJourneys] = useState<JourneyList | null>(null);
   const [failed, setFailed] = useState(false);
+  const [addPeopleOpen, setAddPeopleOpen] = useState(false);
 
   const loadJourneys = useCallback(async () => {
     try { setJourneys(await journeysApi.list()); setFailed(false); }
@@ -111,6 +113,14 @@ export function MomentsScreen({ cookie, profile }: { cookie: string; profile: Se
     refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); setRefreshKey((value) => value + 1); }} tintColor={colors.purple} colors={[colors.purple]} />}
   >
     <Heading title={t("tabs.moments")} subtitle={t("moments.subtitle")} />
+    <PressableScale accessibilityRole="button" accessibilityLabel="Add people" haptic pressedScale={0.98} onPress={() => setAddPeopleOpen(true)} style={[styles.sophia, { backgroundColor: colors.paper, borderColor: colors.line }]}>
+      <View style={[styles.sophiaIcon, { backgroundColor: colors.lilac }]}><Ionicons name="person-add-outline" size={18} color={colors.purple} /></View>
+      <View style={{ flex: 1 }}>
+        <Text style={[styles.sophiaTitle, { color: colors.ink }]}>Add people</Text>
+        <Text style={[styles.sophiaCopy, { color: colors.muted }]}>Search @usernames, share QR/link, suggestions, or Add nearby.</Text>
+      </View>
+      <Ionicons name={dirIcon("chevron-forward")} size={16} color={colors.faint} />
+    </PressableScale>
     <GlowHero />
     <GlowsRow cookie={cookie} profile={profile} refreshKey={refreshKey} grid gridWidth={width - PAD * 2 - 8} />
 
@@ -138,6 +148,7 @@ export function MomentsScreen({ cookie, profile }: { cookie: string; profile: Se
     {nothing ? <EmptyState icon="trail-sign-outline" title={t("journeys.emptyTitle")} detail={t("journeys.emptyCopy")} action={<PressableScale accessibilityRole="button" haptic pressedScale={0.96} onPress={() => openJourneys()} style={[styles.newJourney, { backgroundColor: colors.purple }]}>
       <Ionicons name="add" size={16} color="#FFFFFF" /><Text style={styles.newJourneyText}>{t("journeys.newJourney")}</Text>
     </PressableScale>} /> : null}
+    <AddPeopleSheet visible={addPeopleOpen} cookie={cookie} profile={profile} onClose={() => setAddPeopleOpen(false)} />
   </ScrollView>;
 }
 
