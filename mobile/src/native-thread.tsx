@@ -78,9 +78,9 @@ import { NativeMediaComposer } from "./media-composer";
 import { screenColors } from "./theme-surface";
 import { useMobileTheme } from "./theme-provider";
 import { ThemeWallpaper } from "./theme-wallpaper";
-import { ChatLiveBackground } from "./chat-live-bg";
-import type { ChatLiveBgId } from "./chat-live-bg-model";
-import { getChatLiveBg, loadChatLiveBg, subscribeChatLiveBg } from "./chat-live-bg-store";
+import { ChatWallpaperView } from "./chat-live-bg";
+import type { ChatWallpaperChoice } from "./chat-live-bg-model";
+import { getResolvedChatWallpaper, loadResolvedChatWallpaper, subscribeResolvedChatWallpaper } from "./chat-live-bg-store";
 import { deleteScopes, type DeleteScope } from "./message-actions";
 import { encodeSystemPayload, encodeWaitingPayload, isSystemPlaintext, isWaitingPlaintext, messagePreviewText, parseChatPayload } from "../../frontend/lib/chat-payload";
 import { isStaleRoutingError } from "../../frontend/lib/conversation-routing";
@@ -159,7 +159,7 @@ export function NativeThread({ conversation, cookie, embedded = false }: Props) 
   const mobileTheme = useMobileTheme();
   const screen = screenColors(mobileTheme.theme, mobileTheme.scheme);
   const wallpaper = mobileTheme.wallpaperFor(conversation.id);
-  const [liveBg, setLiveBg] = useState<ChatLiveBgId | null>(() => getChatLiveBg(conversation.id));
+  const [liveBg, setLiveBg] = useState<ChatWallpaperChoice | null>(() => getResolvedChatWallpaper(conversation.id));
   const [replySeed, setReplySeed] = useState<string | null>(null);
   const initiallyOpen = isUnlocked();
   const hasSession = useRef(initiallyOpen);
@@ -223,9 +223,9 @@ export function NativeThread({ conversation, cookie, embedded = false }: Props) 
   const [infoOpen, setInfoOpen] = useState(false);
   useEffect(() => {
     let alive = true;
-    setLiveBg(getChatLiveBg(conversation.id));
-    void loadChatLiveBg(conversation.id).then((id) => { if (alive) setLiveBg(id); });
-    const unsub = subscribeChatLiveBg(conversation.id, (id) => { if (alive) setLiveBg(id); });
+    setLiveBg(getResolvedChatWallpaper(conversation.id));
+    void loadResolvedChatWallpaper(conversation.id).then((choice) => { if (alive) setLiveBg(choice); });
+    const unsub = subscribeResolvedChatWallpaper(conversation.id, (choice) => { if (alive) setLiveBg(choice); });
     return () => { alive = false; unsub(); };
   }, [conversation.id]);
   const [infoTab, setInfoTab] = useState<InfoTab>("board");
@@ -1192,7 +1192,7 @@ if (locked && !hasSession.current) return unlockView;
     : false;
 
   return <View style={[styles.root, { backgroundColor: screen?.backgroundColor ?? colors.bg }]}>
-    {liveBg ? <ChatLiveBackground templateId={liveBg} dark={colors.scheme === "dark"} active={!infoOpen} /> : wallpaper ? <ThemeWallpaper wallpaper={wallpaper} scrim={screen?.backgroundColor ?? colors.bg} /> : null}
+    {liveBg ? <ChatWallpaperView choice={liveBg} dark={colors.scheme === "dark"} active={!infoOpen} /> : wallpaper ? <ThemeWallpaper wallpaper={wallpaper} scrim={screen?.backgroundColor ?? colors.bg} /> : null}
     {!!recoveryCode && <View style={styles.recoveryCard}>
       <View style={styles.recoveryTitleRow}><Ionicons name="key-outline" size={17} color={colors.amber} /><Text style={styles.recoveryTitle}>{t("nativeThread.saveYourHistoryRecovery")}</Text></View>
       <Text style={styles.recoveryCopy}>{t("nativeThread.keepThisCodeSomewhere")}</Text>

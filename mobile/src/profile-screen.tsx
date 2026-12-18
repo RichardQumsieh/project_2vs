@@ -1,3 +1,4 @@
+import { BlockUserAction } from "./block-button";
 import { Ionicons } from "@expo/vector-icons";
 import { ReadReceiptsRow } from "./read-receipts-row";
 import * as Haptics from "expo-haptics";
@@ -198,6 +199,7 @@ export function ProfileSheet({ self, person, onClose }: { self?: ProfileView; pe
             </View> : null}
             {editable ? <ReadReceiptsRow /> : null}
             {editable ? <BirthdayRow mine={birthday} onPress={() => setBirthdayOpen(true)} /> : null}
+            {!editable && profile ? <BlockUserAction userId={profile.id} label={name} /> : null}
             {live.error ? <Text style={[styles.error, { color: colors.red }]}>{live.error}</Text> : null}
           </Animated.View> : <ProfileSkeleton colors={colors} />}
         </View>

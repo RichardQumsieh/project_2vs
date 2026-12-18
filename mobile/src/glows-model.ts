@@ -13,6 +13,9 @@ export type GlowBackgroundId = (typeof GLOW_BACKGROUND_IDS)[number];
 export const GLOW_REACTIONS = ["❤️", "🔥", "😂", "😮", "😢", "👏", "✨", "🙌"] as const;
 export const GLOW_STICKERS = ["✨", "🔥", "💜", "🌙", "☀️", "🎉", "😎", "🥳", "🌊", "🌴", "🎧", "📍", "☕", "🚀", "🌸", "💫", "🏀", "🎬", "📚", "🍕"] as const;
 export const GLOW_TEXT_COLORS = ["#FFFFFF", "#FF2D95", "#22D3EE", "#A855F7", "#FDE047", "#34D399", "#FB923C", "#111827"] as const;
+export const GLOW_TEXT_BOX_STYLES = ["none", "pill", "highlight", "outline"] as const;
+export type GlowTextBoxStyle = (typeof GLOW_TEXT_BOX_STYLES)[number];
+export const MAX_GLOW_TEXT_LAYERS = 10;
 
 export type GlowKind = "text" | "photo" | "video" | "sketch";
 export type GlowAudience = "contacts" | "close" | "custom";
@@ -24,6 +27,20 @@ export type GlowTransform = { x: number; y: number; scale: number; rotate: numbe
 /** A drawn stroke: colour, width in thousandths of the canvas width, flattened x,y pairs on a 0..1000 grid. */
 export type GlowStroke = { color: string; width: number; points: number[] };
 export type GlowMention = { userId: string; username: string };
+/** One independent Canva-style text layer with its own font, colour, alignment, box style, animation and transform. */
+export type GlowTextItem = {
+  id: string;
+  text: string;
+  font: GlowFont;
+  color: string;
+  align: "start" | "center" | "end";
+  animation: GlowCaptionAnimation;
+  style: GlowTextBoxStyle;
+  x: number;
+  y: number;
+  scale: number;
+  rotate: number;
+};
 
 export type GlowDesign = {
   text: string;
@@ -51,6 +68,8 @@ export type GlowDesign = {
   strokes: GlowStroke[];
   /** People mentioned inline with @username (filtered to contacts by the server). */
   mentions: GlowMention[];
+  /** Independent text layers (Canva-style multi-text). Empty on older Glows (use text + caption). */
+  textLayers: GlowTextItem[];
 };
 
 export const DEFAULT_GLOW_DESIGN: GlowDesign = {
@@ -72,6 +91,7 @@ export const DEFAULT_GLOW_DESIGN: GlowDesign = {
   textAnimation: "none",
   strokes: [],
   mentions: [],
+  textLayers: [],
 };
 
 /**
@@ -87,6 +107,7 @@ export function withDesignDefaults(design: Partial<GlowDesign> | null | undefine
     stickers: Array.isArray(value.stickers) ? value.stickers : [],
     strokes: Array.isArray(value.strokes) ? value.strokes : [],
     mentions: Array.isArray(value.mentions) ? value.mentions : [],
+    textLayers: Array.isArray(value.textLayers) ? value.textLayers : [],
     textTransform: value.textTransform ?? null,
     captionTransform: value.captionTransform ?? null,
     textAnimation: value.textAnimation ?? "none",

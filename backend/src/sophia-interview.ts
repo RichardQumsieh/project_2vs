@@ -20,6 +20,7 @@ export type ProfileFact = {
   source: ProfileSource;
   question?: string | null;
   share: ProfileShare;
+  shareForDiscovery?: boolean;
   createdAt?: string;
   updatedAt?: string;
 };

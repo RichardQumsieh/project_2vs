@@ -226,8 +226,15 @@ export function SophiaKnowsSection({ cookie }: { cookie: string }) {
       <View style={[styles.bar, { backgroundColor: colors.scheme === "dark" ? "#1E2340" : "#ECE8F7", marginHorizontal: 0 }]}><View style={[styles.barFill, { width: Math.max(4, progress?.percent ?? 0) + "%" as `${number}%` }]} /></View>
       <PressableScale accessibilityRole="button" onPress={() => setInterview(true)} style={styles.primary}><Text style={styles.primaryText}>{facts.length ? t("interviewScreen.letSophiaAskA") : t("interviewScreen.letSophiaGetTo")}</Text></PressableScale>
     </View>
-    {groupFacts(facts).map((group) => <View key={group.category} style={{ gap: 6 }}>
-      <Text style={[styles.eyebrow, { color: ACCENT }]}>{group.label.toUpperCase()}</Text>
+    {groupFacts(facts).map((group) => {
+      const allForDiscovery = group.facts.length > 0 && group.facts.every((item) => Boolean(item.shareForDiscovery));
+      return <View key={group.category} style={{ gap: 6 }}>
+      <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+        <Text style={[styles.eyebrow, { color: ACCENT }]}>{group.label.toUpperCase()}</Text>
+        <Pressable accessibilityRole="switch" accessibilityState={{ checked: allForDiscovery }} onPress={() => void run(() => api.updateSophiaCategoryDiscovery(cookie, group.category, !allForDiscovery))}>
+          <Text style={{ color: allForDiscovery ? "#0EA5A4" : colors.muted, fontSize: 11, fontWeight: "700" }}>{allForDiscovery ? "Category used for suggestions" : "Use category for suggestions"}</Text>
+        </Pressable>
+      </View>
       {group.facts.map((fact) => <View key={fact.id} style={[styles.fact, { borderColor: colors.line }]}>
         <View style={{ flex: 1, gap: 3 }}>
           <Text style={{ color: colors.muted, fontSize: 12 }}>{fact.label}</Text>
@@ -237,11 +244,14 @@ export function SophiaKnowsSection({ cookie }: { cookie: string }) {
           <Pressable accessibilityRole="switch" accessibilityState={{ checked: fact.share === "deals" }} onPress={() => void run(() => api.updateSophiaProfileFact(cookie, fact.id, { share: fact.share === "deals" ? "private" : "deals" }))}>
             <Text style={{ color: fact.share === "deals" ? "#0EA5A4" : colors.muted, fontSize: 12, fontWeight: "600" }}>{fact.share === "deals" ? t("interviewScreen.useInDealsAnd") : t("interviewScreen.privateToYourSophia")}</Text>
           </Pressable>
+          <Pressable accessibilityRole="switch" accessibilityState={{ checked: Boolean(fact.shareForDiscovery) }} onPress={() => void run(() => api.updateSophiaProfileFact(cookie, fact.id, { shareForDiscovery: !fact.shareForDiscovery }))}>
+            <Text style={{ color: fact.shareForDiscovery ? "#0EA5A4" : colors.muted, fontSize: 12, fontWeight: "600" }}>{fact.shareForDiscovery ? "Use for suggestions: On" : "Use for suggestions: Off (private)"}</Text>
+          </Pressable>
         </View>
         <Pressable accessibilityRole="button" accessibilityLabel={"Edit " + fact.label} hitSlop={8} onPress={() => setEditing(editing?.id === fact.id ? null : { id: fact.id, value: fact.value })}><Ionicons name="create-outline" size={18} color={colors.muted} /></Pressable>
         <Pressable accessibilityRole="button" accessibilityLabel={"Delete " + fact.label} hitSlop={8} onPress={() => void run(() => api.deleteSophiaProfile(cookie, fact.id))}><Ionicons name="trash-outline" size={18} color="#E5484D" /></Pressable>
       </View>)}
-    </View>)}
+    </View>; })}
     {facts.length ? <Pressable accessibilityRole="button" onPress={() => Alert.alert(t("interviewScreen.forgetEverything"), t("interviewScreen.sophiaForgetsWhatShe"), [{ text: t("app.cancel"), style: "cancel" }, { text: t("interviewScreen.forget"), style: "destructive", onPress: () => void run(() => api.deleteSophiaProfile(cookie)) }])}>
       <Text style={{ color: "#E5484D", fontWeight: "700" }}>{t("interviewScreen.forgetEverythingSophiaLearned")}</Text>
     </Pressable> : null}

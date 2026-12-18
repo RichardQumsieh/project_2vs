@@ -50,10 +50,11 @@ export function applyGesture(start: GlowTransform, delta: { dx: number; dy: numb
 }
 
 /** Snaps to the vertical and horizontal centre lines and to level, and says which snapped. */
-export function snapTransform(value: GlowTransform, canvas: Size, px = SNAP_PX) {
+export function snapTransform(value: GlowTransform, canvas: Size, px?: number) {
   "worklet";
-  const snapX = Math.abs(value.x - 0.5) * canvas.width <= px;
-  const snapY = Math.abs(value.y - 0.5) * canvas.height <= px;
+  const threshold = px === undefined ? SNAP_PX : px;
+  const snapX = Math.abs(value.x - 0.5) * canvas.width <= threshold;
+  const snapY = Math.abs(value.y - 0.5) * canvas.height <= threshold;
   const snapRotate = value.rotate !== 0 && Math.abs(value.rotate) <= ROTATE_SNAP_DEG;
   return {
     transform: { x: snapX ? 0.5 : value.x, y: snapY ? 0.5 : value.y, scale: value.scale, rotate: snapRotate || Math.abs(value.rotate) <= ROTATE_SNAP_DEG ? 0 : value.rotate },
@@ -472,3 +473,16 @@ export function afterGlowRemoved(rows: GlowPersonRow[], person: number, glowId: 
 
 /** Composer modes. Sketch is no longer a mode: drawing is a tool inside every mode. */
 export const COMPOSER_KINDS: Exclude<GlowKind, "sketch">[] = ["text", "photo", "video"];
+
+/** All text strings in a Glow design (multi-text layers plus legacy text and caption). */
+export function allDesignTexts(design: Pick<GlowDesign, "text" | "caption" | "textLayers">): string[] {
+  const out: string[] = [];
+  if (Array.isArray(design.textLayers)) {
+    for (const layer of design.textLayers) {
+      if (layer.text && layer.text.trim()) out.push(layer.text);
+    }
+  }
+  if (design.text && design.text.trim()) out.push(design.text);
+  if (design.caption && design.caption.trim()) out.push(design.caption);
+  return out;
+}

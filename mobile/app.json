@@ -90,7 +90,7 @@
         {
           "android": {
             "minSdkVersion": 33,
-            "extraProguardRules": "-keep class org.webrtc.** { *; }\n-dontwarn org.webrtc.**\n-keep class expo.modules.gl.** { *; }\n-keep class expo.modules.speech.** { *; }\n-keep class com.sophia.messenger.call.** { *; }\n-keep class com.facebook.react.bridge.** { *; }"
+            "extraProguardRules": "-keep class org.webrtc.** { *; }\n-dontwarn org.webrtc.**\n-keep class expo.modules.gl.** { *; }\n-keep class expo.modules.speech.** { *; }\n-keep class com.sophia.messenger.call.** { *; }\n-keep class com.facebook.react.bridge.** { *; }\n-keep class com.sophia.messenger.icons.** { *; }"
           }
         }
       ],
@@ -141,7 +141,8 @@
           "calendarPermission": "Sophia reads and adds calendar events only when you ask her to plan or schedule something."
         }
       ],
-      "./plugins/with-app-queries.js"
+      "./plugins/with-app-queries.js",
+      "./plugins/with-alternate-app-icons.js"
     ],
     "locales": {
       "en": "./locales/en.json",

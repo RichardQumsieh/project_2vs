@@ -16,6 +16,7 @@ import { z } from "zod";
 import { tryRecordAccountActivity } from "../account-activity-store.js";
 import { requireUser } from "../auth.js";
 import { prisma } from "../db.js";
+import { isSchemaMissing } from "../sophia-errors.js";
 import { env } from "../env.js";
 import {
   APP_RETURN_URL,
@@ -27,7 +28,7 @@ import {
   disconnect,
   exchangeCode,
   isProvider,
-  listAccounts,
+  listAccountsWithStatus,
   listEvents,
   parseConnectState,
   pkcePair,
@@ -92,7 +93,7 @@ const mailSchema = z.object({
 
 function connectorFailure(reply: FastifyReply, error: unknown) {
   if (error instanceof ConnectorError) {
-    const status = error.code === "invalid" ? 400 : error.code === "not_connected" || error.code === "reconnect" ? 409 : error.code === "not_configured" ? 503 : 502;
+    const status = error.code === "invalid" ? 400 : error.code === "not_connected" || error.code === "reconnect" ? 409 : error.code === "not_configured" || error.code === "schema_missing" ? 503 : 502;
     return reply.code(status).send({ error: error.message, code: error.code });
   }
   throw error;
@@ -108,11 +109,13 @@ export async function sophiaConnectionsRoutes(app: FastifyInstance, opts: Sophia
     const session = await authenticate(request, reply);
     if (!session) return;
     reply.header("Cache-Control", "no-store");
-    const accounts = await listAccounts(deps(), session.sub);
+    const { accounts, schemaReady } = await listAccountsWithStatus(deps(), session.sub);
     const cfg = config();
     const ready = connectable(cfg);
     return {
       enabled: cfg.enabled,
+      schemaReady,
+      redirectUri: cfg.redirectUri,
       providers: CONNECTOR_PROVIDERS.map((provider) => {
         const account = accounts.find((entry) => entry.provider === provider) ?? null;
         return {
@@ -154,7 +157,15 @@ export async function sophiaConnectionsRoutes(app: FastifyInstance, opts: Sophia
     };
     const state = typeof query.state === "string" ? parseConnectState(query.state, deps().key) : null;
     if (!state) return back({ status: "error", reason: "expired" });
-    if (query.error || typeof query.code !== "string" || !query.code) return back({ provider: state.provider, status: "error", reason: query.error === "access_denied" ? "denied" : "failed" });
+    if (query.error || typeof query.code !== "string" || !query.code) {
+      const safeDetail = typeof query.error === "string" ? query.error.replace(/[^A-Za-z0-9_.-]/g, "").slice(0, 48) : "missing_code";
+      return back({
+        provider: state.provider,
+        status: "error",
+        reason: query.error === "access_denied" ? "denied" : "provider_error",
+        ...(safeDetail ? { detail: safeDetail } : {}),
+      });
+    }
     try {
       const tokens = await exchangeCode(state.provider, config(), query.code.slice(0, 2_000), state.verifier, opts.fetch);
       const account = await saveAccount(deps(), state.userId, state.provider, tokens);
@@ -169,8 +180,21 @@ export async function sophiaConnectionsRoutes(app: FastifyInstance, opts: Sophia
       }).catch(() => undefined);
       return back({ provider: state.provider, status: "connected" });
     } catch (error) {
-      request.log.warn({ provider: state.provider, code: error instanceof ConnectorError ? error.code : "error" }, "[sophia] connect failed");
-      return back({ provider: state.provider, status: "error", reason: error instanceof ConnectorError ? error.code : "failed" });
+      const reason = error instanceof ConnectorError
+        ? error.code
+        : isSchemaMissing(error)
+          ? "schema_missing"
+          : "failed";
+      const safeDetail = error instanceof ConnectorError && error.detail
+        ? error.detail.replace(/[^A-Za-z0-9_.-]/g, "").slice(0, 48)
+        : undefined;
+      request.log.warn({ provider: state.provider, code: reason, detail: safeDetail }, "[sophia] connect failed");
+      return back({
+        provider: state.provider,
+        status: "error",
+        reason,
+        ...(safeDetail ? { detail: safeDetail } : {}),
+      });
     }
   });
 

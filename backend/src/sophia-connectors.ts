@@ -46,7 +46,11 @@ export type ConnectorConfig = {
 };
 
 export class ConnectorError extends Error {
-  constructor(public code: "not_connected" | "not_configured" | "reconnect" | "provider_error" | "invalid", message: string) {
+  constructor(
+    public code: "not_connected" | "not_configured" | "reconnect" | "provider_error" | "invalid" | "schema_missing",
+    message: string,
+    public detail?: string,
+  ) {
     super(message);
     this.name = "ConnectorError";
   }
@@ -150,8 +154,9 @@ async function tokenRequest(provider: ConnectorProvider, config: ConnectorConfig
   });
   const json = await response.json().catch(() => ({})) as Record<string, unknown>;
   if (!response.ok || typeof json.access_token !== "string") {
-    if (json.error === "invalid_grant") throw new ConnectorError("reconnect", `${providerLabel(provider)} access expired or was removed. Reconnect it in Settings > Connected apps.`);
-    throw new ConnectorError("provider_error", `${providerLabel(provider)} sign-in failed (${typeof json.error === "string" ? json.error.slice(0, 60) : response.status}).`);
+    const providerCode = typeof json.error === "string" ? json.error.trim().slice(0, 60) : String(response.status);
+    if (json.error === "invalid_grant") throw new ConnectorError("reconnect", `${providerLabel(provider)} access expired or was removed. Reconnect it in Settings > Connected apps.`, "invalid_grant");
+    throw new ConnectorError("provider_error", `${providerLabel(provider)} sign-in failed (${providerCode}).`, providerCode);
   }
   const expiresIn = typeof json.expires_in === "number" ? json.expires_in : Number(json.expires_in ?? 3600) || 3600;
   return {
@@ -219,29 +224,59 @@ function viewOf(row: AccountRow): AccountView {
   };
 }
 
-/** Connected accounts; [] when the table doesn't exist yet (never throws for that). */
-export async function listAccounts(deps: ConnectorDeps, userId: string): Promise<AccountView[]> {
+/** Connected accounts plus whether the SophiaConnectedAccount table exists. */
+export async function listAccountsWithStatus(deps: ConnectorDeps, userId: string): Promise<{ accounts: AccountView[]; schemaReady: boolean }> {
   try {
     const table = deps.db.sophiaConnectedAccount;
-    if (!table) return [];
-    return (await table.findMany({ where: { userId }, orderBy: { createdAt: "asc" } })).map(viewOf);
+    if (!table) return { accounts: [], schemaReady: false };
+    const rows = await table.findMany({ where: { userId }, orderBy: { createdAt: "asc" } });
+    return { accounts: rows.map(viewOf), schemaReady: true };
   } catch (error) {
-    if (isSchemaMissing(error)) return [];
+    if (isSchemaMissing(error)) return { accounts: [], schemaReady: false };
     throw error;
   }
 }
 
+/** Connected accounts; [] when the table doesn't exist yet (never throws for that). */
+export async function listAccounts(deps: ConnectorDeps, userId: string): Promise<AccountView[]> {
+  return (await listAccountsWithStatus(deps, userId)).accounts;
+}
+
 export async function saveAccount(deps: ConnectorDeps, userId: string, provider: ConnectorProvider, tokens: TokenSet) {
-  if (!tokens.refreshToken) throw new ConnectorError("provider_error", `${providerLabel(provider)} didn't return offline access. Remove Sophia from your account permissions and connect again.`);
-  const data = {
-    accountEmail: tokens.email,
-    scopes: tokens.scopes,
-    refreshCiphertext: encryptMemoryText(tokens.refreshToken, deps.key),
-    accessCiphertext: encryptMemoryText(tokens.accessToken, deps.key),
-    accessExpiresAt: tokens.expiresAt,
-    status: "connected",
-  };
-  return viewOf(await delegate(deps).upsert({ where: { userId_provider: { userId, provider } }, create: { userId, provider, ...data }, update: data }));
+  const table = delegate(deps);
+  try {
+    let refreshCiphertext = tokens.refreshToken ? encryptMemoryText(tokens.refreshToken, deps.key) : null;
+    if (!refreshCiphertext) {
+      const existing = await table.findFirst({ where: { userId, provider } });
+      refreshCiphertext = existing?.refreshCiphertext ?? null;
+    }
+    if (!refreshCiphertext) {
+      throw new ConnectorError(
+        "provider_error",
+        `${providerLabel(provider)} didn't return offline access. Remove Sophia from your account permissions and connect again.`,
+        "no_refresh_token",
+      );
+    }
+    const data = {
+      accountEmail: tokens.email,
+      scopes: tokens.scopes,
+      refreshCiphertext,
+      accessCiphertext: encryptMemoryText(tokens.accessToken, deps.key),
+      accessExpiresAt: tokens.expiresAt,
+      status: "connected",
+    };
+    return viewOf(await table.upsert({ where: { userId_provider: { userId, provider } }, create: { userId, provider, ...data }, update: data }));
+  } catch (error) {
+    if (error instanceof ConnectorError) throw error;
+    if (isSchemaMissing(error)) {
+      throw new ConnectorError(
+        "schema_missing",
+        "Connected apps need a database update on the server (run npx prisma db push).",
+        "schema_missing",
+      );
+    }
+    throw error;
+  }
 }
 
 export async function disconnect(deps: ConnectorDeps, userId: string, provider: ConnectorProvider) {

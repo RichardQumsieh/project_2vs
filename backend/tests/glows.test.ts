@@ -423,3 +423,51 @@ describe("glow routes", () => {
     assert.equal((await t.app.inject({ method: "POST", url: "/glows", payload: { kind: "text", design: { text: "too many" } } })).statusCode, 429);
   });
 });
+
+describe("multi-text Glow layers", () => {
+  it("accepts multiple styled & animated text layers on a text Glow without legacy text", () => {
+    const parsed = createGlowSchema.safeParse({
+      kind: "text",
+      audience: "contacts",
+      design: {
+        textLayers: [
+          { id: "t1", text: "Hello Amman", font: "neon", color: "#FFFFFF", align: "center", animation: "pulse", style: "highlight", x: 0.5, y: 0.35, scale: 1.2, rotate: -6 },
+          { id: "t2", text: "@sara see you soon", font: "typewriter", color: "#FDE047", align: "start", animation: "typewriter", style: "pill", x: 0.45, y: 0.65, scale: 0.9, rotate: 4 },
+        ],
+      },
+    });
+    assert.equal(parsed.success, true);
+    if (parsed.success) {
+      assert.equal(parsed.data.design.textLayers.length, 2);
+      assert.equal(parsed.data.design.textLayers[0]!.style, "highlight");
+      assert.equal(parsed.data.design.textLayers[1]!.animation, "typewriter");
+    }
+  });
+
+  it("stays backwards compatible when textLayers is omitted", () => {
+    const parsed = createGlowSchema.safeParse({
+      kind: "text",
+      audience: "contacts",
+      design: { text: "Legacy glow" },
+    });
+    assert.equal(parsed.success, true);
+    if (parsed.success) {
+      assert.deepEqual(parsed.data.design.textLayers, []);
+    }
+  });
+
+  it("enforces the 10-layer cap on textLayers", () => {
+    const layers = Array.from({ length: 11 }, (_, i) => ({
+      id: "t" + i,
+      text: "Layer " + i,
+      x: 0.5,
+      y: 0.5,
+    }));
+    const parsed = createGlowSchema.safeParse({
+      kind: "text",
+      audience: "contacts",
+      design: { textLayers: layers },
+    });
+    assert.equal(parsed.success, false);
+  });
+});

@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import { Platform, StyleSheet, Text, View, type StyleProp, type TextStyle } from "react-native";
 import Animated, { Easing, cancelAnimation, useAnimatedStyle, useSharedValue, withDelay, withRepeat, withTiming, type SharedValue } from "react-native-reanimated";
 import { layerBand, richSegments, safeRichRuns } from "./glow-layout";
-import { GLOW_FONT_PRESETS, captionChars, type GlowCaptionAnimation, type GlowFont, type GlowSticker, type GlowTransform } from "./glows-model";
+import { GLOW_FONT_PRESETS, captionChars, type GlowCaptionAnimation, type GlowFont, type GlowSticker, type GlowTextBoxStyle, type GlowTransform } from "./glows-model";
 import { isRTL } from "./i18n";
 
 const ARABIC = /\p{Script=Arabic}/u;
@@ -118,8 +118,18 @@ export function RichText({ text, style, numberOfLines }: { text: string; style: 
  * Smooth sine easing throughout (no springs or bounce). Arabic waves word by word so letters stay
  * joined. Used for the main text of a text Glow and for captions (with a soft pill behind).
  */
-export function GlowAnimatedText({ text, animation, color, font, size, align = "center", playing = true, pill = false, maxWidth }: {
-  text: string; animation: GlowCaptionAnimation; color: string; font: GlowFont; size: number; align?: "start" | "center" | "end"; playing?: boolean; pill?: boolean; maxWidth: number;
+function contrastOn(hex: string): string {
+  const clean = hex.replace("#", "");
+  if (clean.length !== 6) return "#0B0820";
+  const r = parseInt(clean.slice(0, 2), 16);
+  const g = parseInt(clean.slice(2, 4), 16);
+  const b = parseInt(clean.slice(4, 6), 16);
+  const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+  return lum > 0.58 ? "#0B0820" : "#FFFFFF";
+}
+
+export function GlowAnimatedText({ text, animation, color, font, size, align = "center", playing = true, pill = false, boxStyle, maxWidth }: {
+  text: string; animation: GlowCaptionAnimation; color: string; font: GlowFont; size: number; align?: "start" | "center" | "end"; playing?: boolean; pill?: boolean; boxStyle?: GlowTextBoxStyle; maxWidth: number;
 }) {
   const enter = useSharedValue(0);
   const loop = useRepeat(animation === "wave" ? 2200 : 2600, playing && (animation === "wave" || animation === "pulse" || animation === "fade"), animation !== "wave");
@@ -127,8 +137,10 @@ export function GlowAnimatedText({ text, animation, color, font, size, align = "
     enter.value = 0;
     enter.value = withDelay(120, withTiming(1, { duration: 650, easing: Easing.out(Easing.cubic) }));
   }, [animation, enter, text]);
+  const resolvedBox: GlowTextBoxStyle = boxStyle ?? (pill ? "pill" : "none");
+  const fgColor = resolvedBox === "highlight" ? contrastOn(color) : color;
   const textAlign = align === "start" ? (isRTL() ? "right" : "left") : align === "end" ? (isRTL() ? "left" : "right") : "center";
-  const style: TextStyle = { ...fontStyle(font, color, size), textAlign };
+  const style: TextStyle = { ...fontStyle(font, fgColor, size), textAlign };
   const container = useAnimatedStyle(() => {
     if (animation === "slide") return { opacity: enter.value, transform: [{ translateY: (1 - enter.value) * 26 }] };
     if (animation === "fade") return { opacity: enter.value * (0.72 + loop.value * 0.28) };
@@ -137,17 +149,25 @@ export function GlowAnimatedText({ text, animation, color, font, size, align = "
   });
   const pulseGlow = useAnimatedStyle(() => ({ opacity: animation === "pulse" ? 0.25 + loop.value * 0.55 : 0 }));
   if (!text.trim()) return null;
-  const inner = maxWidth - (pill ? 28 : 0);
+  const hasBox = resolvedBox !== "none";
+  const inner = maxWidth - (hasBox ? 28 : 0);
   let body: React.ReactNode;
   if (animation === "typewriter") body = <TypewriterCaption text={text} style={style} playing={playing} />;
   else if (animation === "marquee") body = <View style={{ width: inner }}><MarqueeCaption text={text} style={style} playing={playing} /></View>;
   else if (animation === "wave") {
     const units = ARABIC.test(text) ? text.split(/(\s+)/) : captionChars(text);
     body = <View style={[styles.waveRow, { maxWidth: inner }]}>{units.map((unit, index) => <WaveUnit key={index} unit={unit} index={index} clock={loop} style={style} />)}</View>;
-  } else body = <GlowStyledText text={text} font={font} color={color} size={size} align={align} rich />;
+  } else body = <GlowStyledText text={text} font={font} color={fgColor} size={size} align={align} rich />;
+  const boxViewStyle = resolvedBox === "pill"
+    ? styles.captionPill
+    : resolvedBox === "highlight"
+      ? [styles.highlightBox, { backgroundColor: color }]
+      : resolvedBox === "outline"
+        ? [styles.outlineBox, { borderColor: color }]
+        : null;
   return <Animated.View pointerEvents="none" style={[styles.animatedWrap, container]}>
     {animation === "pulse" ? <Animated.View style={[styles.pulseHalo, { borderColor: color, shadowColor: color }, pulseGlow]} /> : null}
-    <View style={[pill ? styles.captionPill : null, { maxWidth }]}>{body}</View>
+    <View style={[boxViewStyle, { maxWidth }]}>{body}</View>
   </Animated.View>;
 }
 
@@ -174,7 +194,9 @@ export function GlowStickerLayer({ stickers, size }: { stickers: GlowSticker[]; 
 const styles = StyleSheet.create({
   animatedWrap: { alignItems: "center" },
   layerRow: { position: "absolute", left: 0, alignItems: "center", justifyContent: "center", overflow: "visible" },
-  captionPill: { paddingHorizontal: 14, paddingVertical: 8, borderRadius: 16, backgroundColor: "rgba(8,6,20,0.32)" },
+  captionPill: { paddingHorizontal: 14, paddingVertical: 8, borderRadius: 16, backgroundColor: "rgba(8,6,20,0.42)" },
+  highlightBox: { paddingHorizontal: 14, paddingVertical: 8, borderRadius: 14 },
+  outlineBox: { paddingHorizontal: 14, paddingVertical: 8, borderRadius: 14, borderWidth: 1.5, backgroundColor: "rgba(8,6,20,0.28)" },
   pulseHalo: { position: "absolute", top: -4, bottom: -4, left: -4, right: -4, borderRadius: 20, borderWidth: 1.5, shadowOpacity: 0.9, shadowRadius: 16, shadowOffset: { width: 0, height: 0 } },
   waveRow: { flexDirection: "row", flexWrap: "wrap", justifyContent: "center" },
   marquee: { width: "100%", overflow: "hidden", height: 30, justifyContent: "center" },

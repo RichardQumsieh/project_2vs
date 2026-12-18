@@ -149,6 +149,10 @@ model User {
   statusPrivacy   String    @default("everyone") @db.VarChar(16)
   // Off: this person neither shares nor sees read status in one-to-one chats.
   readReceipts    Boolean   @default(true)
+  // everyone | exact | nobody: who can find this user in username/name search.
+  discoverability   String  @default("everyone") @db.VarChar(16)
+  // Opt-in: whether this user appears in mutual, interest, and Sophia suggestions.
+  showInSuggestions Boolean @default(false)
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -209,6 +213,9 @@ model User {
   notificationPreference NotificationPreference?
   conversationMutes      ConversationMute[]
   notificationState      NotificationState?
+  blocksInitiated        UserBlock[] @relation("UserBlockBlocker")
+  blocksReceived         UserBlock[] @relation("UserBlockBlocked")
+  nearbyPresence         NearbyPresence?
 
   @@index([interests], type: Gin)
 }
@@ -416,6 +423,8 @@ model Conversation {
 
   directKey         String? @unique
   initiatedByUserId String?
+  /// DIRECT message request status: accepted | pending | declined. Existing chats default to accepted.
+  requestStatus     String  @default("accepted") @db.VarChar(16)
   /// Display label for a GROUP. Not message contents.
   title             String?
 
@@ -1206,6 +1215,10 @@ model SophiaProfileFact {
   source             String   @default("interview")
   /// private (only your own Sophia) | deals (your agents may use it with others)
   share              String   @default("private")
+  /// Opt-in: whether this fact may be used for friend suggestions. Default off.
+  shareForDiscovery  Boolean  @default(false)
+  /// Normalized topic tags derived only while shareForDiscovery is true; cleared when off.
+  discoveryTags      String[] @default([])
   createdAt          DateTime @default(now())
   updatedAt          DateTime @updatedAt
 
@@ -1213,6 +1226,7 @@ model SophiaProfileFact {
 
   @@unique([userId, key])
   @@index([userId, updatedAt])
+  @@index([discoveryTags], type: Gin)
 }
 
 /// Where the getting-to-know-you interview is for one person (cadence, skips, first run).
@@ -1534,4 +1548,32 @@ model HorizonSave {
 
   @@id([userId, itemId])
   @@index([userId, createdAt])
+}
+
+model UserBlock {
+  blockerUserId String
+  blockedUserId String
+  createdAt     DateTime @default(now())
+
+  blocker User @relation("UserBlockBlocker", fields: [blockerUserId], references: [id], onDelete: Cascade)
+  blocked User @relation("UserBlockBlocked", fields: [blockedUserId], references: [id], onDelete: Cascade)
+
+  @@id([blockerUserId, blockedUserId])
+  @@index([blockedUserId])
+}
+
+/// Ephemeral opt-in "Add nearby" session. Never stores exact coordinates; only a coarse
+/// geohash cell (~1 km) and/or a 4-digit room code, purged on expiry (~15 min).
+model NearbyPresence {
+  userId    String   @id
+  cell      String?  @db.VarChar(12)
+  roomCode  String?  @db.VarChar(8)
+  createdAt DateTime @default(now())
+  expiresAt DateTime
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([cell, expiresAt])
+  @@index([roomCode, expiresAt])
+  @@index([expiresAt])
 }
