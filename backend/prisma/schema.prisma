@@ -1508,3 +1508,30 @@ model ScheduledMessage {
   @@index([status, sendAt])
   @@index([senderUserId, conversationId])
 }
+
+/// Horizon: one shared, AI-curated daily events & activities edition per city per day.
+/// Cached by (cityKey, date) so generation runs once per city per day for all users there.
+model HorizonEdition {
+  cityKey     String   @db.VarChar(80)
+  date        String   @db.VarChar(10)
+  mode        String   @db.VarChar(16)
+  aiCalls     Int      @default(0)
+  document    Json
+  generatedAt DateTime @default(now())
+
+  @@id([cityKey, date])
+  @@index([date])
+}
+
+/// A bookmarked Horizon activity or event (snapshot survives after the daily edition rotates).
+model HorizonSave {
+  userId      String
+  itemId      String   @db.VarChar(60)
+  cityKey     String   @db.VarChar(80)
+  editionDate String   @db.VarChar(10)
+  item        Json
+  createdAt   DateTime @default(now())
+
+  @@id([userId, itemId])
+  @@index([userId, createdAt])
+}

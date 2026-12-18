@@ -8,7 +8,7 @@
  * daily innovation magazine Sophia curates. You stays last, where people expect their own page.
  */
 
-export type Tab = "inbox" | "moments" | "pulse" | "you";
+export type Tab = "inbox" | "moments" | "horizon" | "pulse" | "you";
 export type Page =
   | Tab
   | "chat"
@@ -25,7 +25,7 @@ export type Page =
   | "quests"
   | "usage";
 
-export const TABS: readonly Tab[] = ["inbox", "moments", "pulse", "you"];
+export const TABS: readonly Tab[] = ["inbox", "moments", "horizon", "pulse", "you"];
 
 export function tabIndex(tab: Tab): number {
   return TABS.indexOf(tab);
@@ -73,6 +73,7 @@ export function pageForNavTarget(to: string): Page | "avatar" {
   if (to === "avatar") return "avatar";
   if (to === "today" || to === "plan" || to === "inbox") return "inbox";
   if (to === "moments" || to === "glows" || to === "journeys") return "moments";
+  if (to === "horizon" || to === "places" || to === "explore" || to === "activities") return "horizon";
   if (to === "pulse" || to === "magazine") return "pulse";
   if (to === "you" || to === "themes" || to === "notifications" || to === "agent" || to === "negotiations") return to;
   // "library" and anything unknown opened the Living canvas before; keep that.

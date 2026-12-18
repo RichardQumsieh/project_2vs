@@ -68,6 +68,8 @@ import { accountMailRoutes } from "./routes/account-mail.js";
 import { glowRoutes, startGlowCleanup } from "./routes/glows.js";
 import { startEngagementScheduler } from "./engagement-runtime.js";
 import { pulseRoutes, startPulseScheduler } from "./routes/pulse.js";
+import { placesRoutes } from "./routes/places.js";
+import { horizonRoutes, startHorizonScheduler } from "./routes/horizon.js";
 
 const app = Fastify({
   logger: createLoggerOptions(),
@@ -287,6 +289,11 @@ startEngagementScheduler((fields) => {
 });
 startPulseScheduler((fields) => {
   app.log.info(fields, "pulse scheduler");
+});
+await app.register(placesRoutes);
+await app.register(horizonRoutes);
+startHorizonScheduler((fields) => {
+  app.log.info(fields, "horizon scheduler");
 });
 await registerCallIceServerRoute(app);
 await registerRealtime(app);

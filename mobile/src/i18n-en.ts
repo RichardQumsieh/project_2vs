@@ -9,10 +9,12 @@ import { journeysExtraEn } from "./i18n-journeys-extra";
 import { chatExtrasEn } from "./i18n-chat-extras";
 import { emojiEn } from "./i18n-emoji";
 import { build51En } from "./i18n-build51";
+import { exploreEn } from "./i18n-explore";
 
 export const en = {
   ...chatExtrasEn,
   ...build51En,
+  ...exploreEn,
   ...emojiEn,
   ...glowsEn,
   ...momentsEn,

@@ -7,10 +7,12 @@ import { journeysExtraAr } from "./i18n-journeys-extra";
 import { chatExtrasAr } from "./i18n-chat-extras";
 import { emojiAr } from "./i18n-emoji";
 import { build51Ar } from "./i18n-build51";
+import { exploreAr } from "./i18n-explore";
 
 export const ar: Record<CopyKey, string> = {
   ...chatExtrasAr,
   ...build51Ar,
+  ...exploreAr,
   ...emojiAr,
   ...glowsAr,
   ...momentsAr,
