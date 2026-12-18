@@ -89,7 +89,7 @@ function registerPackage(config) {
     }
     next.modResults.contents = contents.replace(
       anchor,
-      "add(com.sophia.messenger.icons.SophiaAppIconPackage())",
+      "add(com.sophia.messenger.icons.SophiaAppIconPackage())\n              " + anchor,
     );
     return next;
   });
