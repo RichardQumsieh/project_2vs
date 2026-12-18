@@ -152,6 +152,52 @@ export function pinchLayer(base: { scale: number; rotate: number }, scale: numbe
   return { scale: nextScale, rotate: level ? 0 : nextRotate, level };
 }
 
+
+export type HitLayer = {
+  id: number;
+  x: number;
+  y: number;
+  scale: number;
+  rotate: number;
+  /** Unscaled half-width in pixels (0 if not yet measured). */
+  halfW: number;
+  /** Unscaled half-height in pixels (0 if not yet measured). */
+  halfH: number;
+};
+
+/**
+ * Picks the topmost layer touched by a point in canvas pixels. Layers are ordered bottom-to-top
+ * (paint order), so the last matching layer wins. Uses each layer's inverse rotation and scale
+ * with generous grab padding so small emojis and short captions are effortless to drag.
+ */
+export function hitTestLayer(
+  point: { x: number; y: number },
+  layers: readonly HitLayer[],
+  canvas: Size,
+  padPx = 28,
+  minHalfPx = 44,
+): number | null {
+  "worklet";
+  if (!Number.isFinite(point.x) || !Number.isFinite(point.y) || canvas.width <= 0 || canvas.height <= 0) return null;
+  for (let i = layers.length - 1; i >= 0; i -= 1) {
+    const layer = layers[i]!;
+    const cx = layer.x * canvas.width;
+    const cy = layer.y * canvas.height;
+    const dx = point.x - cx;
+    const dy = point.y - cy;
+    const rad = (-layer.rotate * Math.PI) / 180;
+    const cos = Math.cos(rad);
+    const sin = Math.sin(rad);
+    const localX = dx * cos - dy * sin;
+    const localY = dx * sin + dy * cos;
+    const scale = Math.max(TRANSFORM_LIMITS.minScale, layer.scale || 1);
+    const hw = Math.max(minHalfPx, (layer.halfW > 0 ? layer.halfW : 40) * scale + padPx);
+    const hh = Math.max(minHalfPx, (layer.halfH > 0 ? layer.halfH : 28) * scale + padPx);
+    if (Math.abs(localX) <= hw && Math.abs(localY) <= hh) return layer.id;
+  }
+  return null;
+}
+
 export function captionBaseSize(canvasWidth: number) {
   return Math.round(20 * Math.min(1.25, Math.max(0.8, canvasWidth / 400)));
 }

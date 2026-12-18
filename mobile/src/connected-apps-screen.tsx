@@ -1,17 +1,29 @@
 import { Ionicons } from "@expo/vector-icons";
 import * as WebBrowser from "expo-web-browser";
 import React, { useCallback, useEffect, useState } from "react";
-import { ActivityIndicator, Alert, Pressable, ScrollView, Switch, Text, View } from "react-native";
+import { ActivityIndicator, Alert, Pressable, RefreshControl, ScrollView, StyleSheet, Switch, Text, View } from "react-native";
+import { withExternalActivity } from "./app-lock";
 import { deviceCalendarEnabled, setDeviceCalendarEnabled } from "./device-calendar";
-import { sophiaAgentApi, type ConnectionProvider } from "./sophia-agent-api";
-import { C } from "./ui";
 import { t } from "./i18n";
+import { PressableScale } from "./motion";
+import { sophiaAgentApi, type ConnectionProvider } from "./sophia-agent-api";
+import { useColors } from "./theme";
+
+WebBrowser.maybeCompleteAuthSession();
 
 const RETURN_URL = "com.sophia.messenger://connected-apps";
 
-const ABOUT: Record<string, { icon: keyof typeof Ionicons.glyphMap; what: string }> = {
-  google: { icon: "logo-google", what: "Gmail and Google Calendar" },
-  microsoft: { icon: "logo-microsoft", what: "Outlook mail and calendar" },
+const ABOUT: Record<string, { icon: keyof typeof Ionicons.glyphMap; what: string; envHint: string }> = {
+  google: {
+    icon: "logo-google",
+    what: "Gmail and Google Calendar",
+    envHint: "GOOGLE_OAUTH_CLIENT_ID and GOOGLE_OAUTH_CLIENT_SECRET",
+  },
+  microsoft: {
+    icon: "logo-microsoft",
+    what: "Outlook mail and calendar",
+    envHint: "MS_OAUTH_CLIENT_ID and MS_OAUTH_CLIENT_SECRET",
+  },
 };
 
 /** Reads the status the server callback put on the deep link. */
@@ -28,14 +40,18 @@ export function connectOutcome(url: string | null | undefined) {
 }
 
 export function ConnectedAppsScreen({ cookie }: { cookie: string }) {
+  const colors = useColors();
   const [enabled, setEnabled] = useState(true);
   const [providers, setProviders] = useState<ConnectionProvider[] | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [setupHint, setSetupHint] = useState("");
   const [device, setDevice] = useState(false);
 
   const load = useCallback(async () => {
+    setError("");
     const result = await sophiaAgentApi.connections(cookie);
     setEnabled(result.enabled);
     setProviders(result.providers);
@@ -46,26 +62,53 @@ export function ConnectedAppsScreen({ cookie }: { cookie: string }) {
     void deviceCalendarEnabled().then(setDevice);
   }, [load]);
 
+  const onRefresh = useCallback(async () => {
+    setRefreshing(true);
+    try {
+      await load();
+      setDevice(await deviceCalendarEnabled());
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : t("connectedAppsScreen.connectedAppsCouldNot"));
+    } finally {
+      setRefreshing(false);
+    }
+  }, [load]);
+
   async function connect(provider: ConnectionProvider) {
+    setSetupHint("");
+    if (!enabled) {
+      setSetupHint(t("connectedAppsScreen.connectedAppsAreTurned"));
+      return;
+    }
+    if (!provider.configured) {
+      const hint = ABOUT[provider.id]?.envHint;
+      setSetupHint(
+        hint
+          ? provider.label + " needs " + hint + " configured on your Sophia server before signing in. You can still use \"This phone's calendar\" below right now."
+          : t("connectedAppsScreen.notSetUpOn"),
+      );
+      return;
+    }
     setBusy(provider.id);
     setError("");
     setNotice("");
     try {
-      const { url } = await sophiaAgentApi.startConnection(cookie, provider.id);
-      const result = await WebBrowser.openAuthSessionAsync(url, RETURN_URL);
+      const { url, returnUrl } = await sophiaAgentApi.startConnection(cookie, provider.id);
+      const targetReturn = returnUrl || RETURN_URL;
+      const result = await withExternalActivity(() => WebBrowser.openAuthSessionAsync(url, targetReturn));
       const outcome = result.type === "success" ? connectOutcome(result.url) : null;
-      if (outcome && !outcome.ok) setError(`${provider.label} did not connect${outcome.reason ? ` (${outcome.reason})` : ""}.`);
-      else if (outcome?.ok) setNotice(`${provider.label} is connected. Sophia can now read your mail and calendar there.`);
+      if (outcome && !outcome.ok) setError(provider.label + " did not connect" + (outcome.reason ? " (" + outcome.reason + ")" : "") + ".");
+      else if (outcome?.ok) setNotice(provider.label + " is connected. Sophia can now read your mail and calendar there.");
       await load();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : `${provider.label} could not be connected.`);
+      setError(cause instanceof Error ? cause.message : provider.label + " could not be connected.");
     } finally {
       setBusy(null);
     }
   }
 
   function disconnect(provider: ConnectionProvider) {
-    Alert.alert(`Disconnect ${provider.label}?`, t("connectedAppsScreen.sophiaWillStopReading"), [
+    Alert.alert("Disconnect " + provider.label + "?", t("connectedAppsScreen.sophiaWillStopReading"), [
       { text: t("app.cancel"), style: "cancel" },
       {
         text: t("connectedAppsScreen.disconnect"),
@@ -76,8 +119,8 @@ export function ConnectedAppsScreen({ cookie }: { cookie: string }) {
           void sophiaAgentApi.disconnect(cookie, provider.id)
             .then((result) => {
               setNotice(result.revoked
-                ? `${provider.label} is disconnected and access was revoked.`
-                : `${provider.label} is disconnected. To be thorough, also remove "Sophia" from the apps with access in your ${provider.id === "microsoft" ? "Microsoft account (account.live.com/consent/Manage or myapps.microsoft.com)" : "Google account"}.`);
+                ? provider.label + " is disconnected and access was revoked."
+                : provider.label + " is disconnected. To be thorough, also remove \"Sophia\" from the apps with access in your " + (provider.id === "microsoft" ? "Microsoft account (account.live.com/consent/Manage or myapps.microsoft.com)" : "Google account") + ".");
               return load();
             })
             .catch((cause: unknown) => setError(cause instanceof Error ? cause.message : t("connectedAppsScreen.couldNotDisconnect")))
@@ -89,28 +132,54 @@ export function ConnectedAppsScreen({ cookie }: { cookie: string }) {
 
   async function toggleDevice(next: boolean) {
     setError("");
-    const on = await setDeviceCalendarEnabled(next).catch(() => false);
+    const on = await withExternalActivity(() => setDeviceCalendarEnabled(next)).catch(() => false);
     setDevice(on);
     if (next && !on) setError(t("connectedAppsScreen.calendarPermissionWasNot"));
   }
 
+  const anyUnconfigured = (providers ?? []).some((p) => !p.configured);
+
   return (
-    <ScrollView contentContainerStyle={{ padding: 18, gap: 12, paddingBottom: 32 }}>
-      <Text style={{ color: C.ink, fontFamily: "Georgia", fontSize: 26 }}>{t("app.connectedApps")}</Text>
-      <Text style={{ color: C.muted, fontSize: 13, lineHeight: 19 }}>{t("connectedAppsScreen.letSophiaReadYour")}</Text>
-      {providers === null && !error ? <ActivityIndicator color={C.purple} /> : null}
-      {!enabled ? <Text style={{ color: C.muted }}>{t("connectedAppsScreen.connectedAppsAreTurned")}</Text> : null}
+    <ScrollView
+      contentContainerStyle={styles.container}
+      refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void onRefresh()} tintColor={colors.purple} />}
+    >
+      <Text style={[styles.heading, { color: colors.ink }]}>{t("app.connectedApps")}</Text>
+      <Text style={[styles.subtitle, { color: colors.muted }]}>{t("connectedAppsScreen.letSophiaReadYour")}</Text>
+
+      {providers === null && !error ? (
+        <View style={styles.skeletonGroup} accessibilityLabel="Loading connected apps">
+          {[0, 1].map((idx) => (
+            <View key={idx} style={[styles.card, { backgroundColor: colors.paper, borderColor: colors.line }]}>
+              <View style={[styles.iconBox, { backgroundColor: colors.lilac, opacity: 0.6 }]} />
+              <View style={{ flex: 1, gap: 6 }}>
+                <View style={[styles.skelLine, { width: "58%", backgroundColor: colors.line }]} />
+                <View style={[styles.skelLine, { width: "82%", height: 10, backgroundColor: colors.line }]} />
+              </View>
+            </View>
+          ))}
+        </View>
+      ) : null}
+
+      {!enabled ? (
+        <View style={[styles.banner, { backgroundColor: colors.lilac, borderColor: colors.line }]}>
+          <Ionicons name="information-circle-outline" size={18} color={colors.purple} />
+          <Text style={[styles.bannerText, { color: colors.ink }]}>{t("connectedAppsScreen.connectedAppsAreTurned")}</Text>
+        </View>
+      ) : null}
+
       {(providers ?? []).map((provider) => {
         const about = ABOUT[provider.id];
-        const needsReconnect = provider.connected && provider.status !== "connected";
+        const needsReconnect = provider.connected && (provider.status ?? "").toLowerCase() !== "connected";
+        const ready = provider.configured && enabled;
         return (
-          <View key={provider.id} style={{ flexDirection: "row", gap: 12, alignItems: "center", paddingVertical: 10 }}>
-            <View style={{ width: 38, height: 38, borderRadius: 12, alignItems: "center", justifyContent: "center", backgroundColor: C.lilac }}>
-              <Ionicons name={about?.icon ?? "apps-outline"} size={18} color={C.purple} />
+          <View key={provider.id} style={[styles.card, { backgroundColor: colors.paper, borderColor: colors.line }]}>
+            <View style={[styles.iconBox, { backgroundColor: colors.lilac }]}>
+              <Ionicons name={about?.icon ?? "apps-outline"} size={19} color={colors.purple} />
             </View>
             <View style={{ flex: 1 }}>
-              <Text style={{ color: C.ink, fontSize: 15, fontWeight: "700" }}>{provider.label}</Text>
-              <Text style={{ color: C.muted, fontSize: 12, marginTop: 2 }}>
+              <Text style={[styles.rowTitle, { color: colors.ink }]}>{provider.label}</Text>
+              <Text style={[styles.rowSub, { color: needsReconnect ? colors.amber : colors.muted }]}>
                 {!provider.configured
                   ? t("connectedAppsScreen.notSetUpOn")
                   : needsReconnect
@@ -121,38 +190,134 @@ export function ConnectedAppsScreen({ cookie }: { cookie: string }) {
               </Text>
             </View>
             {busy === provider.id ? (
-              <ActivityIndicator color={C.purple} />
+              <ActivityIndicator color={colors.purple} />
             ) : provider.connected && !needsReconnect ? (
-              <Pressable accessibilityRole="button" accessibilityLabel={`Disconnect ${provider.label}`} onPress={() => disconnect(provider)} hitSlop={8}>
-                <Text style={{ color: C.red, fontWeight: "700" }}>{t("connectedAppsScreen.disconnect")}</Text>
-              </Pressable>
-            ) : (
-              <Pressable
+              <PressableScale
                 accessibilityRole="button"
-                accessibilityLabel={`${needsReconnect ? "Reconnect" : "Connect"} ${provider.label}`}
-                disabled={!provider.configured || !enabled || busy !== null}
-                onPress={() => void connect(provider)}
-                hitSlop={8}
-                style={{ opacity: !provider.configured || !enabled ? 0.4 : 1 }}
+                accessibilityLabel={"Disconnect " + provider.label}
+                onPress={() => disconnect(provider)}
+                hitSlop={10}
+                style={[styles.pillBtn, { borderColor: colors.red }]}
               >
-                <Text style={{ color: C.purple, fontWeight: "700" }}>{needsReconnect ? t("connectedAppsScreen.reconnect") : t("connectedAppsScreen.connect")}</Text>
-              </Pressable>
+                <Text style={[styles.pillBtnText, { color: colors.red }]}>{t("connectedAppsScreen.disconnect")}</Text>
+              </PressableScale>
+            ) : (
+              <PressableScale
+                accessibilityRole="button"
+                accessibilityLabel={(needsReconnect ? "Reconnect " : "Connect ") + provider.label}
+                disabled={busy !== null}
+                onPress={() => void connect(provider)}
+                hitSlop={10}
+                style={[
+                  styles.pillBtn,
+                  ready
+                    ? { backgroundColor: colors.purple, borderColor: colors.purple }
+                    : { backgroundColor: "transparent", borderColor: colors.line },
+                ]}
+              >
+                <Text style={[styles.pillBtnText, { color: ready ? "#FFFFFF" : colors.muted }]}>
+                  {!provider.configured
+                    ? "Setup info"
+                    : needsReconnect
+                      ? t("connectedAppsScreen.reconnect")
+                      : t("connectedAppsScreen.connect")}
+                </Text>
+              </PressableScale>
             )}
           </View>
         );
       })}
-      <View style={{ flexDirection: "row", gap: 12, alignItems: "center", paddingVertical: 10 }}>
-        <View style={{ width: 38, height: 38, borderRadius: 12, alignItems: "center", justifyContent: "center", backgroundColor: C.lilac }}>
-          <Ionicons name="calendar-outline" size={18} color={C.purple} />
+
+      <View style={[styles.card, { backgroundColor: colors.paper, borderColor: colors.line }]}>
+        <View style={[styles.iconBox, { backgroundColor: colors.lilac }]}>
+          <Ionicons name="calendar-outline" size={19} color={colors.purple} />
         </View>
         <View style={{ flex: 1 }}>
-          <Text style={{ color: C.ink, fontSize: 15, fontWeight: "700" }}>{t("connectedAppsScreen.thisPhoneSCalendar")}</Text>
-          <Text style={{ color: C.muted, fontSize: 12, marginTop: 2 }}>{t("connectedAppsScreen.readAndAddEvents")}</Text>
+          <Text style={[styles.rowTitle, { color: colors.ink }]}>{t("connectedAppsScreen.thisPhoneSCalendar")}</Text>
+          <Text style={[styles.rowSub, { color: colors.muted }]}>{t("connectedAppsScreen.readAndAddEvents")}</Text>
         </View>
-        <Switch accessibilityLabel={t("connectedAppsScreen.useThisPhoneS")} value={device} onValueChange={(next) => void toggleDevice(next)} />
+        <Switch
+          accessibilityLabel={t("connectedAppsScreen.useThisPhoneS")}
+          value={device}
+          trackColor={{ false: colors.line, true: colors.purple }}
+          onValueChange={(next) => void toggleDevice(next)}
+        />
       </View>
-      {notice ? <Text style={{ color: C.green }}>{notice}</Text> : null}
-      {error ? <Text style={{ color: C.red }}>{error}</Text> : null}
+
+      {setupHint ? (
+        <View style={[styles.banner, { backgroundColor: colors.lilac, borderColor: colors.line }]}>
+          <Ionicons name="construct-outline" size={18} color={colors.purple} />
+          <Text style={[styles.bannerText, { color: colors.ink }]}>{setupHint}</Text>
+        </View>
+      ) : anyUnconfigured && enabled ? (
+        <View style={[styles.banner, { backgroundColor: colors.paper, borderColor: colors.line }]}>
+          <Ionicons name="shield-checkmark-outline" size={17} color={colors.muted} />
+          <Text style={[styles.bannerText, { color: colors.muted }]}>
+            Cloud mail and calendar connections require OAuth credentials on the server. Tap "Setup info" for details, or enable your phone's calendar above for instant on-device scheduling.
+          </Text>
+        </View>
+      ) : null}
+
+      {notice ? (
+        <View style={[styles.banner, { backgroundColor: colors.paper, borderColor: colors.green }]}>
+          <Ionicons name="checkmark-circle-outline" size={18} color={colors.green} />
+          <Text style={[styles.bannerText, { color: colors.green }]}>{notice}</Text>
+        </View>
+      ) : null}
+
+      {error ? (
+        <View style={[styles.banner, { backgroundColor: colors.paper, borderColor: colors.red }]}>
+          <Ionicons name="alert-circle-outline" size={18} color={colors.red} />
+          <View style={{ flex: 1, gap: 6 }}>
+            <Text style={[styles.bannerText, { color: colors.red }]}>{error}</Text>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Retry loading connected apps"
+              hitSlop={8}
+              onPress={() => void onRefresh()}
+            >
+              <Text style={{ color: colors.purple, fontWeight: "700", fontSize: 13 }}>Try again</Text>
+            </Pressable>
+          </View>
+        </View>
+      ) : null}
     </ScrollView>
   );
 }
+
+const styles = StyleSheet.create({
+  container: { padding: 18, gap: 12, paddingBottom: 36 },
+  heading: { fontFamily: "Georgia", fontSize: 26, letterSpacing: -0.3 },
+  subtitle: { fontSize: 13, lineHeight: 19, marginBottom: 4 },
+  skeletonGroup: { gap: 10 },
+  skelLine: { height: 13, borderRadius: 6, opacity: 0.65 },
+  card: {
+    flexDirection: "row",
+    gap: 12,
+    alignItems: "center",
+    padding: 14,
+    borderRadius: 16,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  iconBox: { width: 40, height: 40, borderRadius: 12, alignItems: "center", justifyContent: "center" },
+  rowTitle: { fontSize: 15, fontWeight: "700" },
+  rowSub: { fontSize: 12, lineHeight: 17, marginTop: 2 },
+  pillBtn: {
+    paddingHorizontal: 13,
+    paddingVertical: 7,
+    borderRadius: 999,
+    borderWidth: 1,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  pillBtnText: { fontSize: 13, fontWeight: "700" },
+  banner: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: 10,
+    padding: 13,
+    borderRadius: 14,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  bannerText: { flex: 1, fontSize: 12.5, lineHeight: 18 },
+});
