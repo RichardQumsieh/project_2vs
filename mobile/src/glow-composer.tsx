@@ -1,7 +1,7 @@
 import { Ionicons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
 import * as ImagePicker from "expo-image-picker";
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { Component, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from "react-native";
 import { Gesture, GestureDetector, GestureHandlerRootView } from "react-native-gesture-handler";
 import { KeyboardAvoidingView } from "react-native-keyboard-controller";
@@ -13,28 +13,26 @@ import { TemplateSwatch } from "./glow-backdrops";
 import { GlowCanvas } from "./glow-canvas";
 import {
   activeMentionQuery,
+  allDesignTexts,
   applyGesture,
   captionBaseSize,
   clampTransform,
   defaultCaptionTransform,
   defaultTextTransform,
   hitTestLayer,
-  trashArmed,
   insertMention,
   layerBand,
   layerOffset,
-  pinchLayer,
   limitStrokes,
   mentionMatches,
   mentionsFromText,
-  normalizeAngle,
+  pinchLayer,
   quantizeStroke,
   snapTransform,
   textBaseSize,
+  trashArmed,
   COMPOSER_KINDS,
-  ROTATE_SNAP_DEG,
   STROKE_GRID,
-  TRANSFORM_LIMITS,
   TRASH_OFFSET,
   TRASH_RADIUS,
   type HitLayer,
@@ -48,15 +46,20 @@ import {
   GLOW_BACKGROUND_IDS,
   GLOW_CAPTION_ANIMATIONS,
   GLOW_FONTS,
+  GLOW_TEXT_BOX_STYLES,
   GLOW_TEXT_COLORS,
   MAX_GLOW_PHOTO_BYTES,
+  MAX_GLOW_TEXT_LAYERS,
   MAX_GLOW_VIDEO_SECONDS,
   pickerSeconds,
   videoProblem,
   type GlowAudience,
+  type GlowBackgroundId,
   type GlowDesign,
   type GlowKind,
   type GlowPerson,
+  type GlowTextBoxStyle,
+  type GlowTextItem,
   type GlowTransform,
 } from "./glows-model";
 import { notifyGlowsChanged, startGlowUpload, startGlowVideoShare } from "./glows-store";
@@ -69,7 +72,13 @@ type Media = { uri: string; width: number; height: number; mime: string; duratio
 type Panel = null | "background";
 type Sheet = null | "audience" | "close" | "custom" | "mention";
 type Size = { width: number; height: number };
-type EditTarget = "text" | "caption";
+
+export type GlowComposerPrefill = {
+  kind?: GlowKind;
+  photo?: { uri: string; width: number; height: number; mime: string; size: number } | null;
+  background?: GlowBackgroundId;
+  textLayers?: Omit<GlowTextItem, "id">[];
+};
 
 const MODES: { id: GlowKind; icon: keyof typeof Ionicons.glyphMap; label: CopyKey }[] = COMPOSER_KINDS.map((id) => ({
   id,
@@ -91,17 +100,78 @@ function ease(to: number) {
   return withTiming(to, { duration: 180, easing: Easing.out(Easing.cubic) });
 }
 
-/** Layer ids for the canvas-wide pinch (the last layer touched is selected). */
-const LAYER_TEXT = 1;
-const LAYER_CAPTION = 2;
-const LAYER_STICKER = 10;
+/** Layer ids for the canvas-wide gesture detector (text layers: 100..109, stickers: 200..211). */
+const LAYER_TEXT_BASE = 100;
+const LAYER_STICKER_BASE = 200;
+
+let nextLayerSeq = 1;
+function makeLayerId() {
+  nextLayerSeq += 1;
+  return "t" + Date.now().toString(36) + "_" + nextLayerSeq;
+}
 
 function tick() {
   void Haptics.selectionAsync().catch(() => undefined);
 }
 
 function freshDesign(): GlowDesign {
-  return { ...DEFAULT_GLOW_DESIGN, textTransform: defaultTextTransform(DEFAULT_GLOW_DESIGN.background), captionTransform: defaultCaptionTransform() };
+  return {
+    ...DEFAULT_GLOW_DESIGN,
+    textTransform: defaultTextTransform(DEFAULT_GLOW_DESIGN.background),
+    captionTransform: defaultCaptionTransform(),
+    textLayers: [],
+  };
+}
+
+function newTextLayer(index: number, kind: GlowKind, background: GlowBackgroundId): GlowTextItem {
+  const baseY = kind === "text" ? defaultTextTransform(background).y : 0.72;
+  const offsets = [0, -0.14, 0.14, -0.24, 0.22, -0.07, 0.07, -0.19, 0.18, 0];
+  const y = Math.min(0.84, Math.max(0.18, baseY + (offsets[index % offsets.length] ?? 0)));
+  return {
+    id: makeLayerId(),
+    text: "",
+    font: kind === "text" ? "neon" : "classic",
+    color: "#FFFFFF",
+    align: "center",
+    animation: kind === "text" ? "none" : "fade",
+    style: kind === "text" ? "none" : "pill",
+    x: 0.5,
+    y,
+    scale: 1,
+    rotate: 0,
+  };
+}
+
+/** ErrorBoundary so a render or runtime fault inside the composer never kills the app. */
+class GlowComposerErrorBoundary extends Component<
+  { onClose: () => void; children: React.ReactNode },
+  { hasError: boolean }
+> {
+  state = { hasError: false };
+  static getDerivedStateFromError() {
+    return { hasError: true };
+  }
+  componentDidCatch() {
+    // Contained by fallback UI.
+  }
+  render() {
+    if (this.state.hasError) {
+      return <View style={styles.fallbackWrap}>
+        <Ionicons name="alert-circle-outline" size={44} color="#F0ABFC" />
+        <Text style={styles.fallbackTitle}>{t("glows.composerErrorTitle")}</Text>
+        <Text style={styles.fallbackCopy}>{t("glows.composerErrorCopy")}</Text>
+        <View style={styles.fallbackActions}>
+          <Pressable accessibilityRole="button" onPress={() => this.setState({ hasError: false })} style={styles.fallbackPrimary}>
+            <Text style={styles.fallbackPrimaryText}>{t("glows.retry")}</Text>
+          </Pressable>
+          <Pressable accessibilityRole="button" onPress={this.props.onClose} style={styles.fallbackSecondary}>
+            <Text style={styles.fallbackSecondaryText}>{t("glows.close")}</Text>
+          </Pressable>
+        </View>
+      </View>;
+    }
+    return this.props.children;
+  }
 }
 
 /** Shared drag feedback: centre guides and the trash target (0 hidden, 1 shown, 2 finger over it). */
@@ -116,9 +186,10 @@ type DragUi = {
  * pinch, rotate) on the full-screen canvas view avoids nested GestureDetectors inside translated
  * box-none rows on Android Fabric and prevents unmount crashes when a layer is dropped on trash.
  */
-function PlacedLayer({ id, fallback, layersSV, trashDimId, trashDim, canvas, onMeasure, children }: {
+function PlacedLayer({ id, fallback, selected, layersSV, trashDimId, trashDim, canvas, onMeasure, children }: {
   id: number;
   fallback: GlowTransform;
+  selected: boolean;
   layersSV: SharedValue<HitLayer[]>;
   trashDimId: SharedValue<number | null>;
   trashDim: SharedValue<number>;
@@ -151,7 +222,7 @@ function PlacedLayer({ id, fallback, layersSV, trashDimId, trashDim, canvas, onM
   return <Animated.View pointerEvents="none" style={[styles.layerRow, { width: canvas.width, ...layerBand(0.5, canvas) }, rowStyle]}>
     <Animated.View
       pointerEvents="none"
-      style={innerStyle}
+      style={[innerStyle, selected && styles.selectedFrame]}
       onLayout={(event) => {
         const { width, height } = event.nativeEvent.layout;
         if (width > 0 && height > 0) onMeasure(id, width / 2, height / 2);
@@ -205,11 +276,22 @@ function DrawLayer({ canvas, ink, brush, onStroke }: { canvas: Size; ink: string
 }
 
 /**
- * Full-screen composer for a Glow: text, photo or video (up to 60 seconds). Text and captions
- * are placed by hand (drag, pinch, rotate); one Style panel holds font, motion and colour;
- * drawing, emoji and backgrounds are add-on tools; links and @mentions are typed inline.
+ * Full-screen composer for a Glow: text, photo or video (up to 60 seconds). Multiple Canva-style
+ * text layers and emoji stickers are placed by hand (drag, pinch, rotate, tap to select/edit/delete);
+ * each text layer has its own font, box style, animation, colour and alignment; drawing, emoji and
+ * backgrounds are add-on tools; links and @mentions are typed inline.
  */
-export function GlowComposer({ visible, cookie: _cookie, onClose }: { visible: boolean; cookie: string; onClose: () => void }) {
+export function GlowComposer({ visible, cookie, prefill, onClose }: { visible: boolean; cookie: string; prefill?: GlowComposerPrefill | null; onClose: () => void }) {
+  return <Modal visible={visible} animationType="fade" presentationStyle="overFullScreen" transparent statusBarTranslucent onRequestClose={onClose}>
+    <GestureHandlerRootView style={styles.root}>
+      <GlowComposerErrorBoundary onClose={onClose}>
+        <GlowComposerBody visible={visible} cookie={cookie} prefill={prefill} onClose={onClose} />
+      </GlowComposerErrorBoundary>
+    </GestureHandlerRootView>
+  </Modal>;
+}
+
+function GlowComposerBody({ visible, cookie: _cookie, prefill, onClose }: { visible: boolean; cookie: string; prefill?: GlowComposerPrefill | null; onClose: () => void }) {
   const chrome = useViewerChrome();
   const { width, height } = useWindowDimensions();
   const size = useMemo(() => ({ width, height }), [height, width]);
@@ -218,7 +300,8 @@ export function GlowComposer({ visible, cookie: _cookie, onClose }: { visible: b
   const [design, setDesign] = useState<GlowDesign>(freshDesign);
   const [media, setMedia] = useState<Media | null>(null);
   const [panel, setPanel] = useState<Panel>(null);
-  const [editing, setEditing] = useState<EditTarget | null>(null);
+  const [editingLayerId, setEditingLayerId] = useState<string | null>(null);
+  const [selectedLayerNum, setSelectedLayerNum] = useState<number | null>(null);
   const [selection, setSelection] = useState({ start: 0, end: 0 });
   const [drawing, setDrawing] = useState(false);
   const [ink, setInk] = useState(INKS[1]!);
@@ -235,7 +318,7 @@ export function GlowComposer({ visible, cookie: _cookie, onClose }: { visible: b
   const guideX = useSharedValue(0);
   const guideY = useSharedValue(0);
   const trash = useSharedValue(0);
-  const focusId = useSharedValue(LAYER_CAPTION);
+  const focusId = useSharedValue(LAYER_TEXT_BASE);
   const activeId = useSharedValue<number | null>(null);
   const dragStart = useSharedValue({ x: 0.5, y: 0.5 });
   const leftZone = useSharedValue(false);
@@ -255,22 +338,52 @@ export function GlowComposer({ visible, cookie: _cookie, onClose }: { visible: b
   designRef.current = design;
   const kindRef = useRef(kind);
   kindRef.current = kind;
+  const selectedLayerNumRef = useRef(selectedLayerNum);
+  selectedLayerNumRef.current = selectedLayerNum;
 
-  const syncLayers = useCallback((d: GlowDesign, k: GlowKind) => {
+  // Apply prefill when opened from Journeys / Memories
+  const appliedPrefillRef = useRef<GlowComposerPrefill | null>(null);
+  useEffect(() => {
+    if (!visible) {
+      appliedPrefillRef.current = null;
+      return;
+    }
+    if (!prefill || prefill === appliedPrefillRef.current) return;
+    appliedPrefillRef.current = prefill;
+    const nextKind: GlowKind = prefill.kind ?? (prefill.photo ? "photo" : "text");
+    const nextBg: GlowBackgroundId = prefill.background ?? DEFAULT_GLOW_DESIGN.background;
+    const nextLayers: GlowTextItem[] = (prefill.textLayers ?? []).slice(0, MAX_GLOW_TEXT_LAYERS).map((layer) => ({
+      ...layer,
+      id: makeLayerId(),
+    }));
+    setKind(nextKind);
+    setDesign({ ...freshDesign(), background: nextBg, textLayers: nextLayers });
+    setSelectedLayerNum(nextLayers.length ? LAYER_TEXT_BASE : null);
+    setEditingLayerId(null);
+    setDrawing(false);
+    setPanel(null);
+    setError("");
+    if (prefill.photo) {
+      setMedia(prefill.photo);
+      void paletteFromImage(prefill.photo.uri).then((palette) => {
+        setDesign((current) => ({ ...current, palette }));
+      }).catch(() => undefined);
+    } else {
+      setMedia(null);
+    }
+  }, [prefill, visible]);
+
+  const syncLayers = useCallback((d: GlowDesign) => {
     const dims = dimsRef.current;
     const next: HitLayer[] = [];
-    if (k === "text" && d.text.trim()) {
-      const tr = d.textTransform ?? defaultTextTransform(d.background);
-      const m = dims[LAYER_TEXT];
-      next.push({ id: LAYER_TEXT, x: tr.x, y: tr.y, scale: tr.scale, rotate: tr.rotate, halfW: m?.halfW ?? 0, halfH: m?.halfH ?? 0 });
-    }
-    if (k !== "text" && d.caption.trim()) {
-      const tr = d.captionTransform ?? defaultCaptionTransform();
-      const m = dims[LAYER_CAPTION];
-      next.push({ id: LAYER_CAPTION, x: tr.x, y: tr.y, scale: tr.scale, rotate: tr.rotate, halfW: m?.halfW ?? 0, halfH: m?.halfH ?? 0 });
-    }
+    d.textLayers.forEach((layer, index) => {
+      if (!layer.text.trim()) return;
+      const id = LAYER_TEXT_BASE + index;
+      const m = dims[id];
+      next.push({ id, x: layer.x, y: layer.y, scale: layer.scale, rotate: layer.rotate, halfW: m?.halfW ?? 0, halfH: m?.halfH ?? 0 });
+    });
     d.stickers.forEach((sticker, index) => {
-      const id = LAYER_STICKER + index;
+      const id = LAYER_STICKER_BASE + index;
       const m = dims[id];
       next.push({ id, x: sticker.x, y: sticker.y, scale: sticker.scale, rotate: sticker.rotate, halfW: m?.halfW ?? 0, halfH: m?.halfH ?? 0 });
     });
@@ -279,8 +392,8 @@ export function GlowComposer({ visible, cookie: _cookie, onClose }: { visible: b
 
   useEffect(() => {
     if (activeId.value !== null || pinching.value > 0) return;
-    syncLayers(design, kind);
-  }, [design, kind, activeId, pinching, syncLayers]);
+    syncLayers(design);
+  }, [design, activeId, pinching, syncLayers]);
 
   const onMeasureLayer = useCallback((id: number, halfW: number, halfH: number) => {
     const prev = dimsRef.current[id];
@@ -299,9 +412,15 @@ export function GlowComposer({ visible, cookie: _cookie, onClose }: { visible: b
   const commitLayerById = useCallback((id: number, nx: number, ny: number, ns: number, nr: number) => {
     const clamped = clampTransform({ x: nx, y: ny, scale: ns, rotate: nr });
     setDesign((current) => {
-      if (id === LAYER_TEXT) return { ...current, textTransform: clamped };
-      if (id === LAYER_CAPTION) return { ...current, captionTransform: clamped };
-      const index = id - LAYER_STICKER;
+      if (id >= LAYER_TEXT_BASE && id < LAYER_STICKER_BASE) {
+        const index = id - LAYER_TEXT_BASE;
+        if (index < 0 || index >= current.textLayers.length) return current;
+        return {
+          ...current,
+          textLayers: current.textLayers.map((l, j) => (j === index ? { ...l, x: clamped.x, y: clamped.y, scale: clamped.scale, rotate: clamped.rotate } : l)),
+        };
+      }
+      const index = id - LAYER_STICKER_BASE;
       if (index < 0 || index >= current.stickers.length) return current;
       return {
         ...current,
@@ -311,191 +430,255 @@ export function GlowComposer({ visible, cookie: _cookie, onClose }: { visible: b
   }, []);
 
   const deleteLayerById = useCallback((id: number) => {
+    setSelectedLayerNum((prev) => (prev === id ? null : prev));
     setDesign((current) => {
-      if (id === LAYER_TEXT) return { ...current, text: "" };
-      if (id === LAYER_CAPTION) return { ...current, caption: "" };
-      const index = id - LAYER_STICKER;
+      if (id >= LAYER_TEXT_BASE && id < LAYER_STICKER_BASE) {
+        const index = id - LAYER_TEXT_BASE;
+        if (index < 0 || index >= current.textLayers.length) return current;
+        return { ...current, textLayers: current.textLayers.filter((_, j) => j !== index) };
+      }
+      const index = id - LAYER_STICKER_BASE;
       if (index < 0 || index >= current.stickers.length) return current;
       return { ...current, stickers: current.stickers.filter((_, j) => j !== index) };
     });
   }, []);
 
-  const startEditingRef = useRef<(target: EditTarget) => void>(() => undefined);
+  const addTextLayerRef = useRef<() => void>(() => undefined);
+  const startEditingLayerRef = useRef<(layerId: string) => void>(() => undefined);
+
   const handleCanvasTap = useCallback((hit: number | null) => {
-    if (hit === LAYER_TEXT) { startEditingRef.current("text"); return; }
-    if (hit === LAYER_CAPTION) { startEditingRef.current("caption"); return; }
-    if (hit === null && kindRef.current === "text" && !designRef.current.text.trim()) {
-      startEditingRef.current("text");
+    if (hit === null) {
+      if (selectedLayerNumRef.current !== null) {
+        setSelectedLayerNum(null);
+        return;
+      }
+      if (kindRef.current === "text" && designRef.current.textLayers.length === 0) {
+        addTextLayerRef.current();
+      }
       return;
     }
-    if (hit !== null && hit >= LAYER_STICKER) tick();
+    if (hit >= LAYER_TEXT_BASE && hit < LAYER_STICKER_BASE) {
+      const index = hit - LAYER_TEXT_BASE;
+      const layer = designRef.current.textLayers[index];
+      if (!layer) return;
+      if (selectedLayerNumRef.current === hit) {
+        startEditingLayerRef.current(layer.id);
+      } else {
+        setSelectedLayerNum(hit);
+        tick();
+      }
+      return;
+    }
+    if (hit >= LAYER_STICKER_BASE) {
+      setSelectedLayerNum(hit);
+      tick();
+    }
   }, []);
 
   // Single full-screen canvas gesture handles 1-finger drag, 1-finger tap, and 2-finger pinch/rotate.
+  // Every worklet callback body is wrapped in try/catch so a UI-thread error can never crash the app.
   const canvasGesture = useMemo(() => {
     const pan = Gesture.Pan()
       .minDistance(3)
       .maxPointers(1)
       .onBegin((event) => {
-        const hit = hitTestLayer({ x: event.x, y: event.y }, layersSV.value, size);
-        if (hit !== null) {
-          focusId.value = hit;
-          activeId.value = hit;
-        } else {
+        try {
+          const hit = hitTestLayer({ x: event.x, y: event.y }, layersSV.value, size);
+          if (hit !== null) {
+            focusId.value = hit;
+            activeId.value = hit;
+          } else {
+            activeId.value = null;
+          }
+        } catch {
           activeId.value = null;
         }
       })
       .onStart((event) => {
-        let target = activeId.value;
-        if (target === null) {
-          target = hitTestLayer({ x: event.x, y: event.y }, layersSV.value, size);
-          if (target !== null) {
-            focusId.value = target;
-            activeId.value = target;
+        try {
+          let target = activeId.value;
+          if (target === null) {
+            target = hitTestLayer({ x: event.x, y: event.y }, layersSV.value, size);
+            if (target !== null) {
+              focusId.value = target;
+              activeId.value = target;
+            }
           }
+          if (target === null) return;
+          const list = layersSV.value;
+          let current: HitLayer | null = null;
+          for (let i = 0; i < list.length; i += 1) {
+            if (list[i]!.id === target) { current = list[i]!; break; }
+          }
+          if (!current) { activeId.value = null; return; }
+          dragStart.value = { x: current.x, y: current.y };
+          leftZone.value = !trashArmed({ x: current.x, y: current.y }, true, size);
+          overTrash.value = 0;
+          trashDimId.value = target;
+          trashDim.value = 1;
+          trash.value = ease(1);
+        } catch {
+          activeId.value = null;
         }
-        if (target === null) return;
-        const list = layersSV.value;
-        let current: HitLayer | null = null;
-        for (let i = 0; i < list.length; i += 1) {
-          if (list[i]!.id === target) { current = list[i]!; break; }
-        }
-        if (!current) { activeId.value = null; return; }
-        dragStart.value = { x: current.x, y: current.y };
-        leftZone.value = !trashArmed({ x: current.x, y: current.y }, true, size);
-        overTrash.value = 0;
-        trashDimId.value = target;
-        trashDim.value = 1;
-        trash.value = ease(1);
       })
       .onUpdate((event) => {
-        const target = activeId.value;
-        if (target === null || !Number.isFinite(event.translationX) || !Number.isFinite(event.translationY)) return;
-        const moved = applyGesture(
-          { x: dragStart.value.x, y: dragStart.value.y, scale: 1, rotate: 0 },
-          { dx: event.translationX, dy: event.translationY, scale: 1, rotation: 0 },
-          size,
-        );
-        const snap = snapTransform({ x: moved.x, y: moved.y, scale: 1, rotate: 1e3 }, size);
-        const was = snapped.value;
-        if ((snap.snapX && !was.x) || (snap.snapY && !was.y)) scheduleOnRN(tick);
-        if (snap.snapX !== was.x) guideX.value = ease(snap.snapX ? 1 : 0);
-        if (snap.snapY !== was.y) guideY.value = ease(snap.snapY ? 1 : 0);
-        if (snap.snapX !== was.x || snap.snapY !== was.y) snapped.value = { x: snap.snapX, y: snap.snapY, r: was.r };
-        const list = layersSV.value;
-        const nextList: HitLayer[] = [];
-        for (let i = 0; i < list.length; i += 1) {
-          const item = list[i]!;
-          nextList.push(item.id === target ? { ...item, x: snap.transform.x, y: snap.transform.y } : item);
-        }
-        layersSV.value = nextList;
-        const centre = { x: snap.transform.x, y: snap.transform.y };
-        if (!leftZone.value && !trashArmed(centre, true, size)) leftZone.value = true;
-        const onTrash = trashArmed(centre, leftZone.value, size) ? 1 : 0;
-        if (onTrash !== overTrash.value) {
-          if (onTrash) scheduleOnRN(tick);
-          overTrash.value = onTrash;
-          trash.value = ease(onTrash ? 2 : 1);
-          trashDim.value = ease(onTrash ? 0.45 : 1);
+        try {
+          const target = activeId.value;
+          if (target === null || !Number.isFinite(event.translationX) || !Number.isFinite(event.translationY)) return;
+          const moved = applyGesture(
+            { x: dragStart.value.x, y: dragStart.value.y, scale: 1, rotate: 0 },
+            { dx: event.translationX, dy: event.translationY, scale: 1, rotation: 0 },
+            size,
+          );
+          const snap = snapTransform({ x: moved.x, y: moved.y, scale: 1, rotate: 1e3 }, size);
+          const was = snapped.value;
+          if ((snap.snapX && !was.x) || (snap.snapY && !was.y)) scheduleOnRN(tick);
+          if (snap.snapX !== was.x) guideX.value = ease(snap.snapX ? 1 : 0);
+          if (snap.snapY !== was.y) guideY.value = ease(snap.snapY ? 1 : 0);
+          if (snap.snapX !== was.x || snap.snapY !== was.y) snapped.value = { x: snap.snapX, y: snap.snapY, r: was.r };
+          const list = layersSV.value;
+          const nextList: HitLayer[] = [];
+          for (let i = 0; i < list.length; i += 1) {
+            const item = list[i]!;
+            nextList.push(item.id === target ? { ...item, x: snap.transform.x, y: snap.transform.y } : item);
+          }
+          layersSV.value = nextList;
+          const centre = { x: snap.transform.x, y: snap.transform.y };
+          if (!leftZone.value && !trashArmed(centre, true, size)) leftZone.value = true;
+          const onTrash = trashArmed(centre, leftZone.value, size) ? 1 : 0;
+          if (onTrash !== overTrash.value) {
+            if (onTrash) scheduleOnRN(tick);
+            overTrash.value = onTrash;
+            trash.value = ease(onTrash ? 2 : 1);
+            trashDim.value = ease(onTrash ? 0.45 : 1);
+          }
+        } catch {
+          // Contained on UI thread.
         }
       })
       .onFinalize(() => {
-        const target = activeId.value;
-        if (target === null) return;
-        activeId.value = null;
-        guideX.value = ease(0);
-        guideY.value = ease(0);
-        trash.value = ease(0);
-        snapped.value = { x: false, y: false, r: snapped.value.r };
-        if (overTrash.value) {
-          overTrash.value = 0;
+        try {
+          const target = activeId.value;
+          if (target === null) return;
+          activeId.value = null;
+          guideX.value = ease(0);
+          guideY.value = ease(0);
+          trash.value = ease(0);
+          snapped.value = { x: false, y: false, r: snapped.value.r };
+          if (overTrash.value) {
+            overTrash.value = 0;
+            trashDim.value = 1;
+            trashDimId.value = null;
+            scheduleOnRN(deleteLayerById, target);
+            return;
+          }
           trashDim.value = 1;
           trashDimId.value = null;
-          scheduleOnRN(deleteLayerById, target);
-          return;
-        }
-        trashDim.value = 1;
-        trashDimId.value = null;
-        const list = layersSV.value;
-        for (let i = 0; i < list.length; i += 1) {
-          const item = list[i]!;
-          if (item.id === target) {
-            scheduleOnRN(commitLayerById, target, item.x, item.y, item.scale, item.rotate);
-            break;
+          const list = layersSV.value;
+          for (let i = 0; i < list.length; i += 1) {
+            const item = list[i]!;
+            if (item.id === target) {
+              scheduleOnRN(commitLayerById, target, item.x, item.y, item.scale, item.rotate);
+              break;
+            }
           }
+        } catch {
+          activeId.value = null;
+          trashDim.value = 1;
+          trashDimId.value = null;
         }
       });
 
     const beginPinch = () => {
       "worklet";
-      if (pinching.value === 0) {
-        const list = layersSV.value;
-        let selected: HitLayer | null = null;
-        for (let i = 0; i < list.length; i += 1) {
-          if (list[i]!.id === focusId.value) { selected = list[i]!; break; }
+      try {
+        if (pinching.value === 0) {
+          const list = layersSV.value;
+          let selected: HitLayer | null = null;
+          for (let i = 0; i < list.length; i += 1) {
+            if (list[i]!.id === focusId.value) { selected = list[i]!; break; }
+          }
+          if (!selected && list.length > 0) {
+            selected = list[list.length - 1]!;
+            focusId.value = selected.id;
+          }
+          pinchBase.value = selected ? { scale: selected.scale, rotate: selected.rotate } : { scale: 1, rotate: 0 };
+          pinchScale.value = 1;
+          pinchTurn.value = 0;
         }
-        if (!selected && list.length > 0) {
-          selected = list[list.length - 1]!;
-          focusId.value = selected.id;
-        }
-        pinchBase.value = selected ? { scale: selected.scale, rotate: selected.rotate } : { scale: 1, rotate: 0 };
-        pinchScale.value = 1;
-        pinchTurn.value = 0;
+        pinching.value += 1;
+      } catch {
+        // Contained on UI thread.
       }
-      pinching.value += 1;
     };
 
     const applyPinchUpdate = () => {
       "worklet";
-      const target = focusId.value;
-      const list = layersSV.value;
-      if (list.length === 0) return;
-      const next = pinchLayer(pinchBase.value, pinchScale.value, pinchTurn.value);
-      if (next.level && !snapped.value.r && pinchBase.value.rotate !== 0) scheduleOnRN(tick);
-      snapped.value = { x: snapped.value.x, y: snapped.value.y, r: next.level };
-      const nextList: HitLayer[] = [];
-      for (let i = 0; i < list.length; i += 1) {
-        const item = list[i]!;
-        nextList.push(item.id === target ? { ...item, scale: next.scale, rotate: next.rotate } : item);
+      try {
+        const target = focusId.value;
+        const list = layersSV.value;
+        if (list.length === 0) return;
+        const next = pinchLayer(pinchBase.value, pinchScale.value, pinchTurn.value);
+        if (next.level && !snapped.value.r && pinchBase.value.rotate !== 0) scheduleOnRN(tick);
+        snapped.value = { x: snapped.value.x, y: snapped.value.y, r: next.level };
+        const nextList: HitLayer[] = [];
+        for (let i = 0; i < list.length; i += 1) {
+          const item = list[i]!;
+          nextList.push(item.id === target ? { ...item, scale: next.scale, rotate: next.rotate } : item);
+        }
+        layersSV.value = nextList;
+      } catch {
+        // Contained on UI thread.
       }
-      layersSV.value = nextList;
     };
 
     const endPinch = () => {
       "worklet";
-      if (pinching.value <= 0) return;
-      pinching.value = Math.max(0, pinching.value - 1);
-      if (pinching.value === 0) {
-        snapped.value = { x: snapped.value.x, y: snapped.value.y, r: false };
-        const target = focusId.value;
-        const list = layersSV.value;
-        for (let i = 0; i < list.length; i += 1) {
-          const item = list[i]!;
-          if (item.id === target) {
-            scheduleOnRN(commitLayerById, target, item.x, item.y, item.scale, item.rotate);
-            break;
+      try {
+        if (pinching.value <= 0) return;
+        pinching.value = Math.max(0, pinching.value - 1);
+        if (pinching.value === 0) {
+          snapped.value = { x: snapped.value.x, y: snapped.value.y, r: false };
+          const target = focusId.value;
+          const list = layersSV.value;
+          for (let i = 0; i < list.length; i += 1) {
+            const item = list[i]!;
+            if (item.id === target) {
+              scheduleOnRN(commitLayerById, target, item.x, item.y, item.scale, item.rotate);
+              break;
+            }
           }
         }
+      } catch {
+        pinching.value = 0;
       }
     };
 
     const pinch = Gesture.Pinch()
       .onStart(beginPinch)
-      .onUpdate((event) => { pinchScale.value = event.scale; applyPinchUpdate(); })
+      .onUpdate((event) => {
+        try { pinchScale.value = event.scale; applyPinchUpdate(); } catch { /* contained */ }
+      })
       .onFinalize(endPinch);
 
     const turn = Gesture.Rotation()
       .onStart(beginPinch)
-      .onUpdate((event) => { pinchTurn.value = event.rotation; applyPinchUpdate(); })
+      .onUpdate((event) => {
+        try { pinchTurn.value = event.rotation; applyPinchUpdate(); } catch { /* contained */ }
+      })
       .onFinalize(endPinch);
 
     const tap = Gesture.Tap()
       .maxDuration(250)
       .onEnd((event, success) => {
-        if (!success) return;
-        const hit = hitTestLayer({ x: event.x, y: event.y }, layersSV.value, size);
-        if (hit !== null) focusId.value = hit;
-        scheduleOnRN(handleCanvasTap, hit);
+        try {
+          if (!success) return;
+          const hit = hitTestLayer({ x: event.x, y: event.y }, layersSV.value, size);
+          if (hit !== null) focusId.value = hit;
+          scheduleOnRN(handleCanvasTap, hit);
+        } catch {
+          // Contained on UI thread.
+        }
       });
 
     return Gesture.Simultaneous(Gesture.Exclusive(pan, tap), pinch, turn);
@@ -504,8 +687,6 @@ export function GlowComposer({ visible, cookie: _cookie, onClose }: { visible: b
     handleCanvasTap, layersSV, leftZone, overTrash, pinchBase, pinchScale, pinchTurn,
     pinching, size, snapped, trash, trashDim, trashDimId,
   ]);
-  // With nothing touched yet, a pinch sizes the main text (text Glows) or the caption.
-  useEffect(() => { focusId.value = kind === "text" ? LAYER_TEXT : LAYER_CAPTION; }, [focusId, kind]);
 
   useEffect(() => {
     if (!visible) return;
@@ -519,16 +700,33 @@ export function GlowComposer({ visible, cookie: _cookie, onClose }: { visible: b
   }, [visible]);
 
   function reset() {
-    setKind("text"); setDesign(freshDesign()); setMedia(null); setPanel(null); setEditing(null); setDrawing(false); setAudience("contacts");
-    setCustomIds([]); setError(""); setBusy(false); setSheet(null); setConfirmDiscard(false);
+    setKind("text"); setDesign(freshDesign()); setMedia(null); setPanel(null);
+    setEditingLayerId(null); setSelectedLayerNum(null); setDrawing(false);
+    setAudience("contacts"); setCustomIds([]); setError(""); setBusy(false);
+    setSheet(null); setConfirmDiscard(false);
   }
 
   const patch = (next: Partial<GlowDesign>) => setDesign((current) => ({ ...current, ...next }));
-  const dirty = !!(media || design.text.trim() || design.caption.trim() || design.stickers.length || design.strokes.length);
+  const hasAnyText = design.textLayers.some((l) => l.text.trim().length > 0);
+  const dirty = !!(media || hasAnyText || design.stickers.length || design.strokes.length);
+
+  function finishEditing() {
+    if (!editingLayerId) return;
+    const id = editingLayerId;
+    setEditingLayerId(null);
+    // Drop blank text layers when done editing so empty boxes never clutter the canvas.
+    setDesign((current) => {
+      const target = current.textLayers.find((l) => l.id === id);
+      if (target && !target.text.trim()) {
+        return { ...current, textLayers: current.textLayers.filter((l) => l.id !== id) };
+      }
+      return current;
+    });
+  }
 
   function close() {
     if (busy) return;
-    if (editing) { setEditing(null); return; }
+    if (editingLayerId) { finishEditing(); return; }
     if (drawing) { setDrawing(false); return; }
     if (!dirty) { reset(); onClose(); return; }
     // Drawn inside this Modal: the app's Alert card lives in the main window, under it.
@@ -574,12 +772,8 @@ export function GlowComposer({ visible, cookie: _cookie, onClose }: { visible: b
     const result = await withExternalActivity(async () => {
       const permission = source === "camera" ? await ImagePicker.requestCameraPermissionsAsync() : await ImagePicker.requestMediaLibraryPermissionsAsync();
       if (!permission.granted) return null;
-      // Picked as-is (no picker transcode); the share step compresses to 720p H.264 on both
-      // platforms with react-native-compressor, then checks the size limit.
       const options: ImagePicker.ImagePickerOptions = {
         mediaTypes: ["videos"],
-        // The camera stops recording at 60 s. On iOS, allowsEditing opens the system trimmer for
-        // library clips, capped at the same length; Android has no trimmer, so longer clips get a message.
         videoMaxDuration: MAX_GLOW_VIDEO_SECONDS,
         allowsEditing: Platform.OS === "ios",
         videoExportPreset: ImagePicker.VideoExportPreset.Passthrough,
@@ -605,31 +799,62 @@ export function GlowComposer({ visible, cookie: _cookie, onClose }: { visible: b
     }
   }
 
+  function addTextLayer() {
+    setError("");
+    if (design.textLayers.length >= MAX_GLOW_TEXT_LAYERS) {
+      setError(t("glows.layerLimit"));
+      return;
+    }
+    const created = newTextLayer(design.textLayers.length, kind, design.background);
+    const nextIndex = design.textLayers.length;
+    setDesign((current) => ({ ...current, textLayers: [...current.textLayers, created] }));
+    setPanel(null);
+    setDrawing(false);
+    setSelection({ start: 0, end: 0 });
+    focusId.value = LAYER_TEXT_BASE + nextIndex;
+    setSelectedLayerNum(LAYER_TEXT_BASE + nextIndex);
+    setEditingLayerId(created.id);
+    tick();
+  }
+  addTextLayerRef.current = addTextLayer;
+
+  function startEditingLayer(layerId: string) {
+    const index = design.textLayers.findIndex((l) => l.id === layerId);
+    if (index < 0) return;
+    const layer = design.textLayers[index]!;
+    setPanel(null);
+    setDrawing(false);
+    setSelection({ start: layer.text.length, end: layer.text.length });
+    focusId.value = LAYER_TEXT_BASE + index;
+    setSelectedLayerNum(LAYER_TEXT_BASE + index);
+    setEditingLayerId(layerId);
+  }
+  startEditingLayerRef.current = startEditingLayer;
+
+  function patchTextLayer(layerId: string, changes: Partial<GlowTextItem>) {
+    setDesign((current) => ({
+      ...current,
+      textLayers: current.textLayers.map((l) => (l.id === layerId ? { ...l, ...changes } : l)),
+    }));
+  }
 
   function addSticker(emoji: string) {
     const n = design.stickers.length;
+    const nextIndex = Math.min(n, 11);
     patch({ stickers: [...design.stickers, { emoji, x: 0.5 + ((n % 3) - 1) * 0.12, y: 0.42 + ((n * 0.09) % 0.2), scale: 1, rotate: 0 }].slice(0, 12) });
-    focusId.value = LAYER_STICKER + Math.min(n, 11);
+    focusId.value = LAYER_STICKER_BASE + nextIndex;
+    setSelectedLayerNum(LAYER_STICKER_BASE + nextIndex);
     tick();
   }
 
-  function startEditing(target: EditTarget) {
-    setPanel(null);
-    setDrawing(false);
-    const value = target === "text" ? design.text : design.caption;
-    setSelection({ start: value.length, end: value.length });
-    focusId.value = target === "text" ? LAYER_TEXT : LAYER_CAPTION;
-    setEditing(target);
-  }
-  startEditingRef.current = startEditing;
-
-  const editValue = editing === "text" ? design.text : design.caption;
-  const mentionQuery = editing ? activeMentionQuery(editValue, selection.end) : null;
+  const editingLayer = editingLayerId ? design.textLayers.find((l) => l.id === editingLayerId) ?? null : null;
+  const editValue = editingLayer?.text ?? "";
+  const mentionQuery = editingLayer ? activeMentionQuery(editValue, selection.end) : null;
   const suggestions = mentionQuery && contacts ? mentionMatches(contacts, mentionQuery.query, 8) : [];
 
   function setEditValue(value: string) {
-    if (editing === "text") patch({ text: value.slice(0, 700) });
-    else patch({ caption: value.slice(0, 280) });
+    if (!editingLayerId) return;
+    patchTextLayer(editingLayerId, { text: value.slice(0, 400) });
   }
 
   function pickMention(person: GlowPerson) {
@@ -640,24 +865,45 @@ export function GlowComposer({ visible, cookie: _cookie, onClose }: { visible: b
     tick();
   }
 
+  const selectedTextLayer =
+    selectedLayerNum !== null && selectedLayerNum >= LAYER_TEXT_BASE && selectedLayerNum < LAYER_STICKER_BASE
+      ? design.textLayers[selectedLayerNum - LAYER_TEXT_BASE] ?? null
+      : null;
+
   async function share() {
     setError("");
-    if (kind === "text" && !design.text.trim() && !design.caption.trim()) return;
+    const nonEmptyLayers = design.textLayers
+      .filter((l) => l.text.trim().length > 0)
+      .slice(0, MAX_GLOW_TEXT_LAYERS)
+      .map((l) => {
+        const clamped = clampTransform({ x: l.x, y: l.y, scale: l.scale, rotate: l.rotate });
+        return { ...l, x: clamped.x, y: clamped.y, scale: clamped.scale, rotate: clamped.rotate };
+      });
+    if (kind === "text" && nonEmptyLayers.length === 0) return;
     if (kind !== "text" && !media) return;
     setBusy(true);
-    // Links and @mentions live in the text itself now; the old single link and mention are cleared.
+    const primary = nonEmptyLayers[0] ?? null;
+    // Populate legacy text/caption from the primary text layer for backwards compatibility with older builds.
     const finalDesign: GlowDesign = {
       ...design,
+      textLayers: nonEmptyLayers,
+      text: kind === "text" && primary ? primary.text.slice(0, 700) : "",
+      font: primary?.font ?? design.font,
+      textColor: primary?.color ?? design.textColor,
+      align: primary?.align ?? design.align,
+      textAnimation: kind === "text" && primary ? primary.animation : "none",
+      textTransform: kind === "text" && primary ? { x: primary.x, y: primary.y, scale: primary.scale, rotate: primary.rotate } : null,
+      caption: kind !== "text" && primary ? primary.text.slice(0, 280) : "",
+      captionColor: kind !== "text" && primary ? primary.color : design.captionColor,
+      captionAnimation: kind !== "text" && primary ? primary.animation : design.captionAnimation,
+      captionTransform: kind !== "text" && primary ? { x: primary.x, y: primary.y, scale: primary.scale, rotate: primary.rotate } : null,
       link: null,
       mentionUserId: null,
-      mentions: mentionsFromText([design.text, design.caption], contacts ?? []),
+      mentions: mentionsFromText(allDesignTexts({ text: "", caption: "", textLayers: nonEmptyLayers }), contacts ?? []),
       strokes: limitStrokes(design.strokes),
-      textTransform: kind === "text" ? design.textTransform : null,
-      text: kind === "text" ? design.text : "",
     };
     try {
       if (kind === "video" && media) {
-        // Compress (with progress in the Glows row), then create and upload, all after the composer closes.
         void startGlowVideoShare({
           sourceUri: media.uri,
           previewColor: design.palette[0] ?? "#A855F7",
@@ -687,195 +933,277 @@ export function GlowComposer({ visible, cookie: _cookie, onClose }: { visible: b
     }
   }
 
-  const canShare = !busy && (kind === "text" ? !!(design.text.trim() || design.caption.trim()) : !!media) && (audience !== "custom" || customIds.length > 0);
+  const canShare = !busy && (kind === "text" ? hasAnyText : !!media) && (audience !== "custom" || customIds.length > 0);
   const maxWidth = size.width * 0.86;
-  const textTransform = design.textTransform ?? defaultTextTransform(design.background);
-  const captionTransform = design.captionTransform ?? defaultCaptionTransform();
-  const editColor = editing === "text" ? design.textColor : design.captionColor;
-  const editAnimation = editing === "text" ? design.textAnimation : design.captionAnimation;
-  const editSize = editing === "text" ? textBaseSize(design.text, size.width) : captionBaseSize(size.width);
-  const tools = !editing && !drawing;
+  const tools = !editingLayer && !drawing;
 
-  return <Modal visible={visible} animationType="fade" presentationStyle="overFullScreen" transparent statusBarTranslucent onRequestClose={close}>
-    <GestureHandlerRootView style={styles.root}>
-      <GlowCanvas design={design} kind={kind} mediaUri={media?.uri ?? null} size={size} calm={reduceMotion} hideLayers muted />
+  return <>
+    <GlowCanvas design={design} kind={kind} mediaUri={media?.uri ?? null} size={size} calm={reduceMotion} hideLayers muted />
 
-      {/* Placed layers: text (text Glows), caption (photo and video), stickers. */}
-      {!editing ? <GestureDetector gesture={canvasGesture}><Animated.View collapsable={false} pointerEvents={drawing ? "none" : "auto"} style={[StyleSheet.absoluteFill, styles.ltr]}>
-        {kind === "text" ? (design.text.trim()
-          ? <PlacedLayer id={LAYER_TEXT} fallback={textTransform} layersSV={layersSV} trashDimId={trashDimId} trashDim={trashDim} canvas={size} onMeasure={onMeasureLayer}>
-            <GlowAnimatedText text={design.text} animation={design.textAnimation} font={design.font} color={design.textColor} size={textBaseSize(design.text, size.width)} align={design.align} maxWidth={maxWidth} playing={!reduceMotion} />
-          </PlacedLayer>
-          : <View pointerEvents="none" style={[styles.placeholder, { top: textTransform.y * size.height - 30 }]}>
-            <Text style={[fontStyle(design.font, "rgba(255,255,255,0.7)", 30), { textAlign: "center" }]}>{t("glows.tapToType")}</Text>
-          </View>) : null}
-        {kind !== "text" && design.caption.trim() ? <PlacedLayer id={LAYER_CAPTION} fallback={captionTransform} layersSV={layersSV} trashDimId={trashDimId} trashDim={trashDim} canvas={size} onMeasure={onMeasureLayer}>
-          <GlowAnimatedText text={design.caption} animation={design.captionAnimation} font={design.font} color={design.captionColor} size={captionBaseSize(size.width)} pill maxWidth={maxWidth} playing={!reduceMotion} />
-        </PlacedLayer> : null}
-        {design.stickers.map((sticker, index) => <PlacedLayer key={index + sticker.emoji} id={LAYER_STICKER + index} fallback={{ x: sticker.x, y: sticker.y, scale: sticker.scale, rotate: sticker.rotate }} layersSV={layersSV} trashDimId={trashDimId} trashDim={trashDim} canvas={size} onMeasure={onMeasureLayer}>
-          <Text style={styles.sticker}>{sticker.emoji}</Text>
-        </PlacedLayer>)}
-      </Animated.View></GestureDetector> : null}
-      <DragFeedback ui={ui} canvas={size} />
-
-      {drawing ? <DrawLayer canvas={size} ink={ink} brush={brush} onStroke={(points) => {
-        const quantized = quantizeStroke(points, size);
-        if (quantized.length >= 2) patch({ strokes: limitStrokes([...design.strokes, { color: ink, width: brush, points: quantized }]) });
-      }} /> : null}
-
-      {kind !== "text" && !media && !busy && tools ? <Animated.View entering={FadeInDown.duration(320)} style={styles.pickers} pointerEvents="box-none">
-        <View style={styles.pickerRow}>
-          {kind === "photo" ? <>
-            <BigButton icon="camera" label={t("glows.camera")} onPress={() => void pickPhoto("camera")} />
-            <BigButton icon="images" label={t("glows.gallery")} onPress={() => void pickPhoto("library")} />
-          </> : <>
-            <BigButton icon="radio-button-on" label={t("glows.recordVideo")} onPress={() => void pickVideo("camera")} />
-            <BigButton icon="film" label={t("glows.chooseVideo")} onPress={() => void pickVideo("library")} />
-          </>}
-        </View>
-        {kind === "video" ? <Text style={styles.videoHint} maxFontSizeMultiplier={1.4}>{t("glows.videoHint")}</Text> : null}
-      </Animated.View> : null}
-      {busy && !media ? <View style={styles.pickers}><ActivityIndicator color="#FFFFFF" size="large" /></View> : null}
-
-      {/* Top bar: close, modes, audience (or the drawing controls). */}
-      {drawing ? <View style={[styles.top, { paddingTop: chrome.paddingTop + 8 }]}>
-        <Pressable accessibilityRole="button" accessibilityLabel={t("glows.sketchUndo")} onPress={() => patch({ strokes: design.strokes.slice(0, -1) })} style={styles.round}><Ionicons name="arrow-undo" size={20} color="#FFFFFF" /></Pressable>
-        <Text style={styles.topTitle} numberOfLines={1}>{t("glows.draw")}</Text>
-        <Pressable accessibilityRole="button" onPress={() => setDrawing(false)} style={styles.doneButton}><Text style={styles.doneText}>{t("glows.drawDone")}</Text></Pressable>
-      </View> : !editing ? <View style={[styles.top, { paddingTop: chrome.paddingTop + 8 }]}>
-        <Pressable accessibilityRole="button" accessibilityLabel={t("glows.close")} onPress={close} style={styles.round}><Ionicons name="close" size={22} color="#FFFFFF" /></Pressable>
-        <View style={styles.modes}>
-          {MODES.map((mode) => <Pressable key={mode.id} accessibilityRole="tab" accessibilityState={{ selected: kind === mode.id }} accessibilityLabel={t(mode.label)} onPress={() => switchKind(mode.id)} style={[styles.mode, kind === mode.id && styles.modeOn]}>
-            <Ionicons name={mode.icon} size={16} color={kind === mode.id ? "#0B0820" : "#FFFFFF"} />
-          </Pressable>)}
-        </View>
-        <Pressable accessibilityRole="button" accessibilityLabel={t("glows.audience")} onPress={() => setSheet("audience")} style={styles.audienceChip}>
-          <Ionicons name={AUDIENCES.find((a) => a.id === audience)!.icon} size={14} color="#FFFFFF" />
-          <Text style={styles.audienceText} numberOfLines={1}>{audience === "custom" ? t("glows.audCustomCount", { count: customIds.length }) : t(AUDIENCES.find((a) => a.id === audience)!.label)}</Text>
-        </Pressable>
+    {/* Placed layers: Canva-style multiple text layers and stickers, driven by one full-screen canvas GestureDetector. */}
+    {!editingLayer ? <GestureDetector gesture={canvasGesture}><Animated.View collapsable={false} pointerEvents={drawing ? "none" : "auto"} style={[StyleSheet.absoluteFill, styles.ltr]}>
+      {kind === "text" && design.textLayers.length === 0 ? <View pointerEvents="none" style={[styles.placeholder, { top: defaultTextTransform(design.background).y * size.height - 30 }]}>
+        <Text style={[fontStyle(design.font, "rgba(255,255,255,0.7)", 30), { textAlign: "center" }]}>{t("glows.tapToType")}</Text>
       </View> : null}
-      {media && tools ? <View style={[styles.mediaActions, { top: chrome.paddingTop + 62 }]}>
-        <Pressable accessibilityRole="button" accessibilityLabel={t("glows.sketchClear")} onPress={() => { setMedia(null); patch({ palette: [] }); }} style={styles.round}><Ionicons name="refresh" size={18} color="#FFFFFF" /></Pressable>
-      </View> : null}
-
-      {/* Text editing: type in place over a dimmed Glow, style below, @ opens your contacts. */}
-      {editing ? <Animated.View entering={FadeIn.duration(180)} exiting={FadeOut.duration(150)} style={[StyleSheet.absoluteFill, styles.editScrim]}>
-        <View style={[styles.editTop, { paddingTop: chrome.paddingTop + 8 }]}>
-          <Pressable accessibilityRole="button" onPress={() => setEditing(null)} style={styles.doneButton}><Text style={styles.doneText}>{t("glows.done")}</Text></Pressable>
-        </View>
-        <View style={styles.editCenter}>
-          <TextInput
-            autoFocus
-            value={editValue}
-            selection={selection}
-            onSelectionChange={(event) => setSelection(event.nativeEvent.selection)}
-            onChangeText={setEditValue}
-            placeholder={editing === "text" ? t("glows.writeSomething") : t("glows.captionHint")}
-            placeholderTextColor="rgba(255,255,255,0.55)"
-            multiline
-            maxLength={editing === "text" ? 700 : 280}
-            style={[fontStyle(design.font, editColor, editSize), styles.editInput, { textAlign: editing === "text" && design.align !== "center" ? (design.align === "start" ? "left" : "right") : "center" }]}
+      {design.textLayers.map((layer, index) => {
+        if (!layer.text.trim()) return null;
+        const layerNum = LAYER_TEXT_BASE + index;
+        return <PlacedLayer
+          key={layer.id}
+          id={layerNum}
+          selected={selectedLayerNum === layerNum}
+          fallback={{ x: layer.x, y: layer.y, scale: layer.scale, rotate: layer.rotate }}
+          layersSV={layersSV}
+          trashDimId={trashDimId}
+          trashDim={trashDim}
+          canvas={size}
+          onMeasure={onMeasureLayer}
+        >
+          <GlowAnimatedText
+            text={layer.text}
+            animation={layer.animation}
+            font={layer.font}
+            color={layer.color}
+            size={kind === "text" ? textBaseSize(layer.text, size.width) : captionBaseSize(size.width)}
+            align={layer.align}
+            boxStyle={layer.style}
+            maxWidth={maxWidth}
+            playing={!reduceMotion}
           />
-        </View>
+        </PlacedLayer>;
+      })}
+      {design.stickers.map((sticker, index) => {
+        const layerNum = LAYER_STICKER_BASE + index;
+        return <PlacedLayer
+          key={index + sticker.emoji}
+          id={layerNum}
+          selected={selectedLayerNum === layerNum}
+          fallback={{ x: sticker.x, y: sticker.y, scale: sticker.scale, rotate: sticker.rotate }}
+          layersSV={layersSV}
+          trashDimId={trashDimId}
+          trashDim={trashDim}
+          canvas={size}
+          onMeasure={onMeasureLayer}
+        >
+          <Text style={styles.sticker}>{sticker.emoji}</Text>
+        </PlacedLayer>;
+      })}
+    </Animated.View></GestureDetector> : null}
+    <DragFeedback ui={ui} canvas={size} />
+
+    {drawing ? <DrawLayer canvas={size} ink={ink} brush={brush} onStroke={(points) => {
+      const quantized = quantizeStroke(points, size);
+      if (quantized.length >= 2) patch({ strokes: limitStrokes([...design.strokes, { color: ink, width: brush, points: quantized }]) });
+    }} /> : null}
+
+    {kind !== "text" && !media && !busy && tools ? <Animated.View entering={FadeInDown.duration(320)} style={styles.pickers} pointerEvents="box-none">
+      <View style={styles.pickerRow}>
+        {kind === "photo" ? <>
+          <BigButton icon="camera" label={t("glows.camera")} onPress={() => void pickPhoto("camera")} />
+          <BigButton icon="images" label={t("glows.gallery")} onPress={() => void pickPhoto("library")} />
+        </> : <>
+          <BigButton icon="radio-button-on" label={t("glows.recordVideo")} onPress={() => void pickVideo("camera")} />
+          <BigButton icon="film" label={t("glows.chooseVideo")} onPress={() => void pickVideo("library")} />
+        </>}
+      </View>
+      {kind === "video" ? <Text style={styles.videoHint} maxFontSizeMultiplier={1.4}>{t("glows.videoHint")}</Text> : null}
+    </Animated.View> : null}
+    {busy && !media ? <View style={styles.pickers}><ActivityIndicator color="#FFFFFF" size="large" /></View> : null}
+
+    {/* Top bar: close, modes, audience (or the drawing controls). */}
+    {drawing ? <View style={[styles.top, { paddingTop: chrome.paddingTop + 8 }]}>
+      <Pressable accessibilityRole="button" accessibilityLabel={t("glows.sketchUndo")} onPress={() => patch({ strokes: design.strokes.slice(0, -1) })} style={styles.round}><Ionicons name="arrow-undo" size={20} color="#FFFFFF" /></Pressable>
+      <Text style={styles.topTitle} numberOfLines={1}>{t("glows.draw")}</Text>
+      <Pressable accessibilityRole="button" onPress={() => setDrawing(false)} style={styles.doneButton}><Text style={styles.doneText}>{t("glows.drawDone")}</Text></Pressable>
+    </View> : !editingLayer ? <View style={[styles.top, { paddingTop: chrome.paddingTop + 8 }]}>
+      <Pressable accessibilityRole="button" accessibilityLabel={t("glows.close")} onPress={close} style={styles.round}><Ionicons name="close" size={22} color="#FFFFFF" /></Pressable>
+      <View style={styles.modes}>
+        {MODES.map((mode) => <Pressable key={mode.id} accessibilityRole="tab" accessibilityState={{ selected: kind === mode.id }} accessibilityLabel={t(mode.label)} onPress={() => switchKind(mode.id)} style={[styles.mode, kind === mode.id && styles.modeOn]}>
+          <Ionicons name={mode.icon} size={16} color={kind === mode.id ? "#0B0820" : "#FFFFFF"} />
+        </Pressable>)}
+      </View>
+      <Pressable accessibilityRole="button" accessibilityLabel={t("glows.audience")} onPress={() => setSheet("audience")} style={styles.audienceChip}>
+        <Ionicons name={AUDIENCES.find((a) => a.id === audience)!.icon} size={14} color="#FFFFFF" />
+        <Text style={styles.audienceText} numberOfLines={1}>{audience === "custom" ? t("glows.audCustomCount", { count: customIds.length }) : t(AUDIENCES.find((a) => a.id === audience)!.label)}</Text>
+      </Pressable>
+    </View> : null}
+    {media && tools ? <View style={[styles.mediaActions, { top: chrome.paddingTop + 62 }]}>
+      <Pressable accessibilityRole="button" accessibilityLabel={t("glows.sketchClear")} onPress={() => { setMedia(null); patch({ palette: [] }); }} style={styles.round}><Ionicons name="refresh" size={18} color="#FFFFFF" /></Pressable>
+    </View> : null}
+
+    {/* Text editing: type in place over a dimmed Glow, style below, @ opens your contacts. */}
+    {editingLayer ? <Animated.View entering={FadeIn.duration(180)} exiting={FadeOut.duration(150)} style={[StyleSheet.absoluteFill, styles.editScrim]}>
+      <View style={[styles.editTop, { paddingTop: chrome.paddingTop + 8 }]}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={t("glows.deleteLayer")}
+          onPress={() => {
+            const id = editingLayer.id;
+            setEditingLayerId(null);
+            setSelectedLayerNum(null);
+            setDesign((current) => ({ ...current, textLayers: current.textLayers.filter((l) => l.id !== id) }));
+          }}
+          style={styles.round}
+        >
+          <Ionicons name="trash-outline" size={20} color="#FDA4AF" />
+        </Pressable>
+        <Pressable accessibilityRole="button" onPress={finishEditing} style={styles.doneButton}><Text style={styles.doneText}>{t("glows.done")}</Text></Pressable>
+      </View>
+      <View style={styles.editCenter}>
+        <TextInput
+          autoFocus
+          value={editValue}
+          selection={selection}
+          onSelectionChange={(event) => setSelection(event.nativeEvent.selection)}
+          onChangeText={setEditValue}
+          placeholder={kind === "text" ? t("glows.writeSomething") : t("glows.captionHint")}
+          placeholderTextColor="rgba(255,255,255,0.55)"
+          multiline
+          maxLength={400}
+          style={[
+            styles.editInput,
+            fontStyle(editingLayer.font, editingLayer.color, kind === "text" ? textBaseSize(editValue || "Aa", size.width) : captionBaseSize(size.width)),
+            { textAlign: editingLayer.align === "start" ? "left" : editingLayer.align === "end" ? "right" : "center" },
+          ]}
+        />
+      </View>
+    </Animated.View> : null}
+
+    {confirmDiscard ? <View style={StyleSheet.absoluteFill}>
+      <Animated.View entering={FadeIn.duration(200)} exiting={FadeOut.duration(160)} style={StyleSheet.absoluteFill}>
+        <Pressable accessibilityRole="button" accessibilityLabel={t("glows.keepEditing")} style={styles.confirmScrim} onPress={() => setConfirmDiscard(false)} />
+      </Animated.View>
+      <Animated.View entering={SlideInDown.duration(260).easing(Easing.out(Easing.cubic))} exiting={SlideOutDown.duration(200).easing(Easing.in(Easing.cubic))} style={[styles.confirmSheet, { paddingBottom: chrome.paddingBottom + 16 }]} accessibilityViewIsModal>
+        <Text style={styles.confirmTitle}>{t("glows.discard")}</Text>
+        <Pressable accessibilityRole="button" onPress={() => { reset(); onClose(); }} style={({ pressed }) => [styles.confirmDanger, pressed && { opacity: 0.85 }]}>
+          <Text style={styles.confirmDangerText}>{t("glows.discardYes")}</Text>
+        </Pressable>
+        <Pressable accessibilityRole="button" onPress={() => setConfirmDiscard(false)} style={({ pressed }) => [styles.confirmCancel, pressed && { opacity: 0.7 }]}>
+          <Text style={styles.confirmCancelText}>{t("glows.keepEditing")}</Text>
+        </Pressable>
+      </Animated.View>
+    </View> : null}
+
+    {!confirmDiscard ? <KeyboardAvoidingView behavior="padding" style={styles.bottomWrap} pointerEvents="box-none">
+      {error ? <Animated.Text entering={FadeIn.duration(200)} exiting={FadeOut.duration(160)} style={styles.error}>{error}</Animated.Text> : null}
+
+      {/* Floating Canva-style selection bar for the selected text layer or sticker. */}
+      {tools && selectedLayerNum !== null ? <Animated.View entering={FadeIn.duration(180)} exiting={FadeOut.duration(140)} style={styles.selectionBar}>
+        {selectedTextLayer ? <Pressable accessibilityRole="button" onPress={() => startEditingLayer(selectedTextLayer.id)} style={styles.selectionPill}>
+          <Ionicons name="pencil" size={14} color="#FFFFFF" />
+          <Text style={styles.selectionPillText}>{t("glows.editLayer")}</Text>
+        </Pressable> : null}
+        {selectedTextLayer ? <Pressable
+          accessibilityRole="button"
+          onPress={() => {
+            const idx = GLOW_TEXT_BOX_STYLES.indexOf(selectedTextLayer.style);
+            const nextStyle: GlowTextBoxStyle = GLOW_TEXT_BOX_STYLES[(idx + 1) % GLOW_TEXT_BOX_STYLES.length]!;
+            patchTextLayer(selectedTextLayer.id, { style: nextStyle });
+            tick();
+          }}
+          style={styles.selectionPill}
+        >
+          <Ionicons name="albums-outline" size={14} color="#FFFFFF" />
+          <Text style={styles.selectionPillText}>{t(("glows.textBox." + selectedTextLayer.style) as CopyKey)}</Text>
+        </Pressable> : null}
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={t("glows.deleteLayer")}
+          onPress={() => { deleteLayerById(selectedLayerNum); tick(); }}
+          style={[styles.selectionPill, styles.selectionDelete]}
+        >
+          <Ionicons name="trash-outline" size={14} color="#FFFFFF" />
+          <Text style={styles.selectionPillText}>{t("glows.deleteLayer")}</Text>
+        </Pressable>
       </Animated.View> : null}
 
-      {confirmDiscard ? <View style={StyleSheet.absoluteFill}>
-        <Animated.View entering={FadeIn.duration(200)} exiting={FadeOut.duration(160)} style={StyleSheet.absoluteFill}>
-          <Pressable accessibilityRole="button" accessibilityLabel={t("glows.keepEditing")} style={styles.confirmScrim} onPress={() => setConfirmDiscard(false)} />
-        </Animated.View>
-        <Animated.View entering={SlideInDown.duration(260).easing(Easing.out(Easing.cubic))} exiting={SlideOutDown.duration(200).easing(Easing.in(Easing.cubic))} style={[styles.confirmSheet, { paddingBottom: chrome.paddingBottom + 16 }]} accessibilityViewIsModal>
-          <Text style={styles.confirmTitle}>{t("glows.discard")}</Text>
-          <Pressable accessibilityRole="button" onPress={() => { reset(); onClose(); }} style={({ pressed }) => [styles.confirmDanger, pressed && { opacity: 0.85 }]}>
-            <Text style={styles.confirmDangerText}>{t("glows.discardYes")}</Text>
-          </Pressable>
-          <Pressable accessibilityRole="button" onPress={() => setConfirmDiscard(false)} style={({ pressed }) => [styles.confirmCancel, pressed && { opacity: 0.7 }]}>
-            <Text style={styles.confirmCancelText}>{t("glows.keepEditing")}</Text>
-          </Pressable>
-        </Animated.View>
-      </View> : null}
+      <Animated.View layout={SMOOTH} style={[styles.panel, { paddingBottom: editingLayer ? 10 : chrome.paddingBottom + 10 }]}>
+        {editingLayer && suggestions.length ? <ScrollView horizontal keyboardShouldPersistTaps="always" showsHorizontalScrollIndicator={false} contentContainerStyle={styles.scrollRow} accessibilityLabel={t("glows.mentionList")}>
+          {suggestions.map((person) => <Pressable key={person.id} accessibilityRole="button" onPress={() => pickMention(person)} style={styles.mentionChip}>
+            <View style={styles.mentionDot}><Text style={styles.mentionInitial}>{(person.displayName || person.username).charAt(0).toUpperCase()}</Text></View>
+            <View style={{ flexShrink: 1 }}>
+              <Text style={styles.mentionName} numberOfLines={1}>{person.displayName || person.username}</Text>
+              <Text style={styles.mentionUser} numberOfLines={1}>@{person.username}</Text>
+            </View>
+          </Pressable>)}
+        </ScrollView> : null}
 
-      {!confirmDiscard ? <KeyboardAvoidingView behavior="padding" style={styles.bottomWrap} pointerEvents="box-none">
-        {error ? <Animated.Text entering={FadeIn.duration(200)} exiting={FadeOut.duration(160)} style={styles.error}>{error}</Animated.Text> : null}
-        <Animated.View layout={SMOOTH} style={[styles.panel, { paddingBottom: editing ? 10 : chrome.paddingBottom + 10 }]}>
-          {editing && suggestions.length ? <ScrollView horizontal keyboardShouldPersistTaps="always" showsHorizontalScrollIndicator={false} contentContainerStyle={styles.scrollRow} accessibilityLabel={t("glows.mentionList")}>
-            {suggestions.map((person) => <Pressable key={person.id} accessibilityRole="button" onPress={() => pickMention(person)} style={styles.mentionChip}>
-              <View style={styles.mentionDot}><Text style={styles.mentionInitial}>{(person.displayName || person.username).charAt(0).toUpperCase()}</Text></View>
-              <View style={{ flexShrink: 1 }}>
-                <Text style={styles.mentionName} numberOfLines={1}>{person.displayName || person.username}</Text>
-                <Text style={styles.mentionUser} numberOfLines={1}>@{person.username}</Text>
-              </View>
+        {editingLayer ? <Animated.View entering={FadeIn.duration(200)} style={styles.panelBody}>
+          <ScrollView horizontal keyboardShouldPersistTaps="always" showsHorizontalScrollIndicator={false} contentContainerStyle={styles.scrollRow}>
+            {GLOW_FONTS.map((font) => <Pressable key={font} accessibilityRole="button" accessibilityState={{ selected: editingLayer.font === font }} accessibilityLabel={t(("glows.font." + font) as CopyKey)} onPress={() => patchTextLayer(editingLayer.id, { font })} style={[styles.fontTile, editingLayer.font === font && styles.tileOn]}>
+              <Text style={[fontStyle(font, "#FFFFFF", 18), { lineHeight: 22 }]}>Aa</Text>
+              <Text style={styles.tileLabel} numberOfLines={1}>{t(("glows.font." + font) as CopyKey)}</Text>
+            </Pressable>)}
+          </ScrollView>
+          <ScrollView horizontal keyboardShouldPersistTaps="always" showsHorizontalScrollIndicator={false} contentContainerStyle={styles.scrollRow}>
+            {GLOW_TEXT_BOX_STYLES.map((boxStyle) => <Pressable key={boxStyle} accessibilityRole="button" accessibilityState={{ selected: editingLayer.style === boxStyle }} onPress={() => patchTextLayer(editingLayer.id, { style: boxStyle })} style={[styles.chip, editingLayer.style === boxStyle && styles.chipOn]}>
+              <Text style={[styles.chipText, editingLayer.style === boxStyle && styles.chipTextOn]} numberOfLines={1}>{t(("glows.textBox." + boxStyle) as CopyKey)}</Text>
+            </Pressable>)}
+          </ScrollView>
+          <ScrollView horizontal keyboardShouldPersistTaps="always" showsHorizontalScrollIndicator={false} contentContainerStyle={styles.scrollRow}>
+            {GLOW_CAPTION_ANIMATIONS.map((animation) => <Pressable key={animation} accessibilityRole="button" accessibilityState={{ selected: editingLayer.animation === animation }} onPress={() => patchTextLayer(editingLayer.id, { animation })} style={[styles.chip, editingLayer.animation === animation && styles.chipOn]}>
+              <Text style={[styles.chipText, editingLayer.animation === animation && styles.chipTextOn]} numberOfLines={1}>{t(("glows.anim." + animation) as CopyKey)}</Text>
+            </Pressable>)}
+          </ScrollView>
+          <View style={styles.inlineRow}>
+            {GLOW_TEXT_COLORS.map((color) => <Pressable key={color} accessibilityRole="button" accessibilityLabel={color} onPress={() => patchTextLayer(editingLayer.id, { color })} style={[styles.colorDot, { backgroundColor: color }, editingLayer.color === color && styles.colorDotOn]} />)}
+            <Pressable accessibilityRole="button" accessibilityLabel={t("glows.align")} onPress={() => patchTextLayer(editingLayer.id, { align: editingLayer.align === "center" ? "start" : editingLayer.align === "start" ? "end" : "center" })} style={styles.alignButton}>
+              <Ionicons name={editingLayer.align === "start" ? "reorder-two" : editingLayer.align === "center" ? "menu" : "reorder-three"} size={16} color="#FFFFFF" />
+            </Pressable>
+          </View>
+        </Animated.View> : null}
+
+        {drawing ? <View style={styles.panelBody}>
+          <View style={[styles.inlineRow, { justifyContent: "center" }]}>{INKS.map((color) => <Pressable key={color} accessibilityRole="button" accessibilityLabel={color} onPress={() => setInk(color)} style={[styles.colorDot, { backgroundColor: color }, ink === color && styles.colorDotOn]} />)}</View>
+          <View style={[styles.inlineRow, { justifyContent: "center" }]}>
+            {BRUSHES.map((value) => <Pressable key={value} accessibilityRole="button" accessibilityLabel={String(value)} onPress={() => setBrush(value)} style={[styles.brush, brush === value && styles.brushOn]}><View style={{ width: 4 + value / 3, height: 4 + value / 3, borderRadius: 99, backgroundColor: ink }} /></Pressable>)}
+            <Pressable accessibilityRole="button" onPress={() => patch({ strokes: [] })} style={styles.chip}><Text style={styles.chipText}>{t("glows.sketchClear")}</Text></Pressable>
+          </View>
+        </View> : null}
+
+        {tools && panel ? <Animated.View key={panel} entering={FadeIn.duration(220)} style={styles.panelBody}>
+          {panel === "background" ? <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.scrollRow}>
+            {GLOW_BACKGROUND_IDS.map((id) => <Pressable key={id} accessibilityRole="button" accessibilityLabel={t(("glows.bg." + id) as CopyKey)} onPress={() => patch({ background: id })} style={[styles.swatch, design.background === id && styles.tileOn]}>
+              <TemplateSwatch id={id} size={44} />
+              <Text style={styles.tileLabel} numberOfLines={1}>{t(("glows.bg." + id) as CopyKey)}</Text>
             </Pressable>)}
           </ScrollView> : null}
+        </Animated.View> : null}
 
-          {editing ? <Animated.View entering={FadeIn.duration(200)} style={styles.panelBody}>
-            <ScrollView horizontal keyboardShouldPersistTaps="always" showsHorizontalScrollIndicator={false} contentContainerStyle={styles.scrollRow}>
-              {GLOW_FONTS.map((font) => <Pressable key={font} accessibilityRole="button" accessibilityState={{ selected: design.font === font }} accessibilityLabel={t(("glows.font." + font) as CopyKey)} onPress={() => patch({ font })} style={[styles.fontTile, design.font === font && styles.tileOn]}>
-                <Text style={[fontStyle(font, "#FFFFFF", 18), { lineHeight: 22 }]}>Aa</Text>
-                <Text style={styles.tileLabel} numberOfLines={1}>{t(("glows.font." + font) as CopyKey)}</Text>
-              </Pressable>)}
-            </ScrollView>
-            <ScrollView horizontal keyboardShouldPersistTaps="always" showsHorizontalScrollIndicator={false} contentContainerStyle={styles.scrollRow}>
-              {GLOW_CAPTION_ANIMATIONS.map((animation) => <Pressable key={animation} accessibilityRole="button" accessibilityState={{ selected: editAnimation === animation }} onPress={() => patch(editing === "text" ? { textAnimation: animation } : { captionAnimation: animation })} style={[styles.chip, editAnimation === animation && styles.chipOn]}>
-                <Text style={[styles.chipText, editAnimation === animation && styles.chipTextOn]} numberOfLines={1}>{t(("glows.anim." + animation) as CopyKey)}</Text>
-              </Pressable>)}
-            </ScrollView>
-            <View style={styles.inlineRow}>
-              {GLOW_TEXT_COLORS.map((color) => <Pressable key={color} accessibilityRole="button" accessibilityLabel={color} onPress={() => patch(editing === "text" ? { textColor: color } : { captionColor: color })} style={[styles.colorDot, { backgroundColor: color }, editColor === color && styles.colorDotOn]} />)}
-              {editing === "text" ? <Pressable accessibilityRole="button" accessibilityLabel={t("glows.align")} onPress={() => patch({ align: design.align === "center" ? "start" : design.align === "start" ? "end" : "center" })} style={styles.alignButton}>
-                <Ionicons name={design.align === "start" ? "reorder-two" : design.align === "center" ? "menu" : "reorder-three"} size={16} color="#FFFFFF" />
-              </Pressable> : null}
-            </View>
-          </Animated.View> : null}
+        {tools ? <View style={styles.toolRow}>
+          <Pressable accessibilityRole="button" accessibilityLabel={t("glows.addTextLayer")} onPress={addTextLayer} style={styles.addTextPill}>
+            <Ionicons name="text" size={16} color="#FFFFFF" />
+            <Ionicons name="add" size={14} color="#F0ABFC" />
+          </Pressable>
+          <Tool icon="happy-outline" label={t("glows.emoji")} active={emojiSheetOpen} onPress={() => { setPanel(null); setEmojiSheetOpen(true); }} />
+          <Tool icon="brush-outline" label={t("glows.draw")} active={design.strokes.length > 0} onPress={() => { setPanel(null); setDrawing(true); }} />
+          {kind === "text" ? <Tool icon="color-palette-outline" label={t("glows.background")} active={panel === "background"} onPress={() => setPanel(panel === "background" ? null : "background")} /> : null}
+          <Pressable accessibilityRole="button" accessibilityLabel={t("glows.share")} disabled={!canShare} onPress={() => void share()} style={[styles.shareButton, !canShare && { opacity: 0.45 }]}>
+            {busy && media ? <ActivityIndicator color="#0B0820" /> : <>
+              <Text style={styles.shareText} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75} maxFontSizeMultiplier={1.2}>{t("glows.share")}</Text>
+              <Ionicons name="sparkles" size={15} color="#0B0820" />
+            </>}
+          </Pressable>
+        </View> : null}
+      </Animated.View>
+    </KeyboardAvoidingView> : null}
 
-          {drawing ? <View style={styles.panelBody}>
-            <View style={[styles.inlineRow, { justifyContent: "center" }]}>{INKS.map((color) => <Pressable key={color} accessibilityRole="button" accessibilityLabel={color} onPress={() => setInk(color)} style={[styles.colorDot, { backgroundColor: color }, ink === color && styles.colorDotOn]} />)}</View>
-            <View style={[styles.inlineRow, { justifyContent: "center" }]}>
-              {BRUSHES.map((value) => <Pressable key={value} accessibilityRole="button" accessibilityLabel={String(value)} onPress={() => setBrush(value)} style={[styles.brush, brush === value && styles.brushOn]}><View style={{ width: 4 + value / 3, height: 4 + value / 3, borderRadius: 99, backgroundColor: ink }} /></Pressable>)}
-              <Pressable accessibilityRole="button" onPress={() => patch({ strokes: [] })} style={styles.chip}><Text style={styles.chipText}>{t("glows.sketchClear")}</Text></Pressable>
-            </View>
-          </View> : null}
-
-          {tools && panel ? <Animated.View key={panel} entering={FadeIn.duration(220)} style={styles.panelBody}>
-            {panel === "background" ? <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.scrollRow}>
-              {GLOW_BACKGROUND_IDS.map((id) => <Pressable key={id} accessibilityRole="button" accessibilityLabel={t(("glows.bg." + id) as CopyKey)} onPress={() => patch({ background: id })} style={[styles.swatch, design.background === id && styles.tileOn]}>
-                <TemplateSwatch id={id} size={44} />
-                <Text style={styles.tileLabel} numberOfLines={1}>{t(("glows.bg." + id) as CopyKey)}</Text>
-              </Pressable>)}
-            </ScrollView> : null}
-          </Animated.View> : null}
-
-          {tools ? <View style={styles.toolRow}>
-            <Tool icon="text" label={t("glows.addText")} onPress={() => startEditing(kind === "text" ? "text" : "caption")} />
-            <Tool icon="happy-outline" label={t("glows.emoji")} active={emojiSheetOpen} onPress={() => { setPanel(null); setEmojiSheetOpen(true); }} />
-            <Tool icon="brush-outline" label={t("glows.draw")} active={design.strokes.length > 0} onPress={() => { setPanel(null); setDrawing(true); }} />
-            {kind === "text" ? <Tool icon="color-palette-outline" label={t("glows.background")} active={panel === "background"} onPress={() => setPanel(panel === "background" ? null : "background")} /> : null}
-            <Pressable accessibilityRole="button" accessibilityLabel={t("glows.share")} disabled={!canShare} onPress={() => void share()} style={[styles.shareButton, !canShare && { opacity: 0.45 }]}>
-              {busy && media ? <ActivityIndicator color="#0B0820" /> : <>
-                <Text style={styles.shareText} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75} maxFontSizeMultiplier={1.2}>{t("glows.share")}</Text>
-                <Ionicons name="sparkles" size={15} color="#0B0820" />
-              </>}
-            </Pressable>
-          </View> : null}
-        </Animated.View>
-      </KeyboardAvoidingView> : null}
-
-      <PeopleSheet
-        sheet={sheet}
-        contacts={contacts}
-        audience={audience}
-        selected={sheet === "close" ? closeIds : sheet === "custom" ? customIds : []}
-        onAudience={(next) => { setAudience(next); setSheet(next === "custom" ? "custom" : null); }}
-        onEditClose={() => setSheet("close")}
-        onDone={(ids) => {
-          if (sheet === "close") { setCloseIds(ids); void glowsApi.setCloseFriends(ids).then((r) => setCloseIds(r.closeFriendIds)).catch(() => undefined); setAudience("close"); }
-          if (sheet === "custom") setCustomIds(ids);
-          setSheet(null);
-        }}
-        onClose={() => setSheet(null)}
-      />
-      <EmojiPickerSheet open={emojiSheetOpen} onClose={() => setEmojiSheetOpen(false)} onPick={(emoji) => { setEmojiSheetOpen(false); addSticker(emoji); }} />
-    </GestureHandlerRootView>
-  </Modal>;
+    <PeopleSheet
+      sheet={sheet}
+      contacts={contacts}
+      audience={audience}
+      selected={sheet === "close" ? closeIds : sheet === "custom" ? customIds : []}
+      onAudience={(next) => { setAudience(next); setSheet(next === "custom" ? "custom" : null); }}
+      onEditClose={() => setSheet("close")}
+      onDone={(ids) => {
+        if (sheet === "close") { setCloseIds(ids); void glowsApi.setCloseFriends(ids).then((r) => setCloseIds(r.closeFriendIds)).catch(() => undefined); setAudience("close"); }
+        if (sheet === "custom") setCustomIds(ids);
+        setSheet(null);
+      }}
+      onClose={() => setSheet(null)}
+    />
+    <EmojiPickerSheet open={emojiSheetOpen} onClose={() => setEmojiSheetOpen(false)} onPick={(emoji) => { setEmojiSheetOpen(false); addSticker(emoji); }} />
+  </>;
 }
 
 function Tool({ icon, label, active, onPress }: { icon: keyof typeof Ionicons.glyphMap; label: string; active?: boolean; onPress: () => void }) {
@@ -920,7 +1248,7 @@ function PeopleSheet({ sheet, contacts, audience, selected, onAudience, onEditCl
             return <Animated.View key={person.id} layout={SMOOTH}><Pressable accessibilityRole="checkbox" accessibilityState={{ checked: on }} onPress={() => setPicked((current) => single ? (on ? [] : [person.id]) : on ? current.filter((id) => id !== person.id) : [...current, person.id])} style={styles.sheetRow}>
               <View style={styles.personDot}><Text style={styles.personInitial}>{(person.displayName || person.username).charAt(0).toUpperCase()}</Text></View>
               <View style={{ flex: 1 }}><Text style={styles.sheetRowText}>{person.displayName || person.username}</Text><Text style={styles.sheetSub}>@{person.username}</Text></View>
-              <Ionicons name={on ? "checkmark-circle" : "ellipse-outline"} size={22} color={on ? "#A855F7" : "rgba(17,24,39,0.3)"} />
+              <Ionicons name={on ? "checkmark-circle" : "ellipse-outline"} size={22} color={on ? "#A855F7" : "#D1D5DB"} />
             </Pressable></Animated.View>;
           })}
         </ScrollView>}
@@ -935,6 +1263,7 @@ const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: "#05060F" },
   ltr: { direction: "ltr" },
   layerRow: { position: "absolute", left: 0, alignItems: "center", justifyContent: "center", overflow: "visible" },
+  selectedFrame: { borderWidth: 1.5, borderStyle: "dashed", borderColor: "rgba(240,171,252,0.88)", borderRadius: 14, padding: 4 },
   placeholder: { position: "absolute", left: 24, right: 24, alignItems: "center", paddingVertical: 8 },
   guideV: { position: "absolute", top: 0, bottom: 0, width: 1, backgroundColor: "#F0ABFC" },
   guideH: { position: "absolute", left: 0, right: 0, height: 1, backgroundColor: "#F0ABFC" },
@@ -952,8 +1281,8 @@ const styles = StyleSheet.create({
   doneButton: { marginStart: "auto", paddingHorizontal: 18, height: 38, borderRadius: 19, backgroundColor: "#FFFFFF", alignItems: "center", justifyContent: "center" },
   doneText: { color: "#0B0820", fontWeight: "800", fontSize: 14 },
   editScrim: { backgroundColor: "rgba(4,3,14,0.55)" },
-  editTop: { flexDirection: "row", paddingHorizontal: 14 },
-  editCenter: { flex: 1, justifyContent: "center", paddingHorizontal: 24, paddingBottom: 220 },
+  editTop: { flexDirection: "row", alignItems: "center", paddingHorizontal: 14 },
+  editCenter: { flex: 1, justifyContent: "center", paddingHorizontal: 24, paddingBottom: 240 },
   editInput: { minHeight: 60, padding: 0 },
   pickers: { ...StyleSheet.absoluteFill, alignItems: "center", justifyContent: "center", gap: 14, paddingBottom: 110, paddingHorizontal: 20 },
   pickerRow: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 16 },
@@ -962,6 +1291,10 @@ const styles = StyleSheet.create({
   bigText: { color: "#FFFFFF", fontWeight: "700", fontSize: 14, textAlign: "center", paddingHorizontal: 8 },
   bottomWrap: { position: "absolute", left: 0, right: 0, bottom: 0 },
   error: { alignSelf: "center", marginBottom: 8, color: "#FFFFFF", backgroundColor: "rgba(220,38,38,0.85)", paddingHorizontal: 14, paddingVertical: 8, borderRadius: 14, overflow: "hidden", maxWidth: "90%" },
+  selectionBar: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8, marginBottom: 8, paddingHorizontal: 12 },
+  selectionPill: { flexDirection: "row", alignItems: "center", gap: 5, paddingHorizontal: 13, height: 34, borderRadius: 17, backgroundColor: "rgba(18,12,40,0.82)", borderWidth: StyleSheet.hairlineWidth, borderColor: "rgba(255,255,255,0.28)" },
+  selectionDelete: { backgroundColor: "rgba(225,29,72,0.85)", borderColor: "rgba(253,164,175,0.45)" },
+  selectionPillText: { color: "#FFFFFF", fontSize: 12.5, fontWeight: "700" },
   panel: { marginHorizontal: 10, marginBottom: 6, borderRadius: 26, backgroundColor: "rgba(10,7,26,0.72)", borderWidth: StyleSheet.hairlineWidth, borderColor: "rgba(255,255,255,0.18)", paddingTop: 8, overflow: "hidden", gap: 8 },
   panelBody: { gap: 8, paddingBottom: 2 },
   scrollRow: { gap: 8, paddingHorizontal: 10 },
@@ -985,6 +1318,7 @@ const styles = StyleSheet.create({
   mentionName: { color: "#FFFFFF", fontWeight: "700", fontSize: 13 },
   mentionUser: { color: "rgba(255,255,255,0.65)", fontSize: 11 },
   toolRow: { flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: 8 },
+  addTextPill: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 2, height: 40, paddingHorizontal: 11, borderRadius: 20, backgroundColor: "rgba(255,255,255,0.12)" },
   tool: { width: 40, height: 40, borderRadius: 20, alignItems: "center", justifyContent: "center" },
   toolOn: { backgroundColor: "#FFFFFF" },
   shareButton: { flex: 1, minWidth: 0, height: 44, borderRadius: 22, backgroundColor: "#FFFFFF", flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, marginStart: 4, paddingHorizontal: 12 },
@@ -1011,4 +1345,12 @@ const styles = StyleSheet.create({
   personInitial: { color: "#6D28D9", fontWeight: "800" },
   sheetDone: { marginTop: 12, height: 48, borderRadius: 24, backgroundColor: "#111827", alignItems: "center", justifyContent: "center" },
   sheetDoneText: { color: "#FFFFFF", fontWeight: "800", fontSize: 15 },
+  fallbackWrap: { flex: 1, backgroundColor: "#05060F", alignItems: "center", justifyContent: "center", paddingHorizontal: 28, gap: 12 },
+  fallbackTitle: { color: "#FFFFFF", fontSize: 18, fontWeight: "800", textAlign: "center" },
+  fallbackCopy: { color: "rgba(255,255,255,0.75)", fontSize: 14, textAlign: "center", lineHeight: 20 },
+  fallbackActions: { flexDirection: "row", gap: 12, marginTop: 8 },
+  fallbackPrimary: { paddingHorizontal: 22, height: 44, borderRadius: 22, backgroundColor: "#FFFFFF", alignItems: "center", justifyContent: "center" },
+  fallbackPrimaryText: { color: "#0B0820", fontWeight: "800", fontSize: 14 },
+  fallbackSecondary: { paddingHorizontal: 20, height: 44, borderRadius: 22, backgroundColor: "rgba(255,255,255,0.14)", alignItems: "center", justifyContent: "center" },
+  fallbackSecondaryText: { color: "#FFFFFF", fontWeight: "700", fontSize: 14 },
 });

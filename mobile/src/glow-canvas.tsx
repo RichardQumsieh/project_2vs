@@ -67,9 +67,27 @@ export function GlowStrokes({ strokes, size }: { strokes: GlowStroke[]; size: Si
   </Svg>;
 }
 
-/** The main text and caption at their free placement (or where older Glows had them). */
+/** Multi-text layers (Canva-style) with backwards-compatible fallback to legacy text + caption. */
 export function GlowTextLayers({ design, kind, size, playing }: { design: GlowDesign; kind: GlowKind; size: Size; playing: boolean }) {
   const maxWidth = size.width * 0.86;
+  const layers = (design.textLayers ?? []).filter((layer) => layer.text.trim().length > 0);
+  if (layers.length > 0) {
+    return <>
+      {layers.map((layer) => <GlowLayer key={layer.id} canvas={size} transform={{ x: layer.x, y: layer.y, scale: layer.scale, rotate: layer.rotate }}>
+        <GlowAnimatedText
+          text={layer.text}
+          animation={layer.animation}
+          font={layer.font}
+          color={layer.color}
+          size={kind === "text" ? textBaseSize(layer.text, size.width) : captionBaseSize(size.width)}
+          align={layer.align}
+          playing={playing}
+          boxStyle={layer.style}
+          maxWidth={maxWidth}
+        />
+      </GlowLayer>)}
+    </>;
+  }
   const hasText = kind === "text" && design.text.trim();
   return <>
     {hasText ? <GlowLayer canvas={size} transform={resolveTextTransform(design)}>

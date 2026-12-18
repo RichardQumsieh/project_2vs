@@ -11,7 +11,8 @@ import { Image } from "expo-image";
 import * as ImageManipulator from "expo-image-manipulator";
 import * as ImagePicker from "expo-image-picker";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions, type LayoutChangeEvent } from "react-native";
+import { ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, Switch as RNSwitch, Text, TextInput, View, useWindowDimensions, type LayoutChangeEvent } from "react-native";
+import { cacheDirectory, downloadAsync } from "expo-file-system/legacy";
 import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 import Animated, {
   Easing, Extrapolation, interpolate, useAnimatedScrollHandler, useAnimatedStyle, useSharedValue, withRepeat, withTiming, cancelAnimation, type SharedValue,
@@ -21,6 +22,10 @@ import { scheduleOnRN } from "react-native-worklets";
 import Svg, { Circle, Defs, LinearGradient, Path, Rect, Stop } from "react-native-svg";
 import { API_URL, api, authHeaders, type Conversation, type SessionUser } from "./api";
 import { withExternalActivity } from "./app-lock";
+import { GlowComposer, type GlowComposerPrefill } from "./glow-composer";
+import { paletteFromImage, preparePhoto } from "./glow-palette";
+import { buildJourneyGlowTextLayers, coverToGlowBackground, type GlowShareTarget } from "./glow-share-prefill";
+import { localFileSize } from "./glows-upload";
 import { appLocale, dirIcon, isRTL, t, type CopyKey } from "./i18n";
 import { currentPosition, ensureLocationPermission, isSharingLive, startLiveRunner, stopLiveRunner, subscribeLiveRunners } from "./journey-location";
 import {
@@ -267,6 +272,8 @@ export function JourneysHost({ cookie, profile }: { cookie: string; profile: Ses
   const pane = useSharedValue(0);
   const [openId, setOpenId] = useState<string | null>(null);
   const [listMounted, setListMounted] = useState(true);
+  const [glowShareTarget, setGlowShareTarget] = useState<GlowShareTarget | null>(null);
+  const [glowPrefill, setGlowPrefill] = useState<GlowComposerPrefill | null>(null);
   const toast = useToast();
   const dir = isRTL() ? -1 : 1;
 
@@ -299,11 +306,19 @@ export function JourneysHost({ cookie, profile }: { cookie: string; profile: Ses
   return <Modal visible transparent animationType="none" statusBarTranslucent navigationBarTranslucent onRequestClose={() => { if (runOverlayBack()) return; if (openId) back(); else closeJourneys(); }}>
     <Animated.View style={[StyleSheet.absoluteFill, { backgroundColor: colors.bg }, layer]}>
       {listMounted ? <Animated.View style={[StyleSheet.absoluteFill, listStyle]}>
-        <JourneyList cookie={cookie} profile={profile} onOpen={showJourney} onToast={toast.show} memoriesSeq={request.memories ? request.seq : 0} />
+        <JourneyList cookie={cookie} profile={profile} onOpen={showJourney} onToast={toast.show} onShareGlow={setGlowShareTarget} memoriesSeq={request.memories ? request.seq : 0} />
       </Animated.View> : null}
       {openId ? <Animated.View style={[StyleSheet.absoluteFill, { backgroundColor: colors.bg }, detailStyle]}>
-        <JourneyTimeline key={openId} journeyId={openId} cookie={cookie} profile={profile} onBack={back} onToast={toast.show} />
+        <JourneyTimeline key={openId} journeyId={openId} cookie={cookie} profile={profile} onBack={back} onToast={toast.show} onShareGlow={setGlowShareTarget} />
       </Animated.View> : null}
+      <ShareAsGlowSheet
+        target={glowShareTarget}
+        cookie={cookie}
+        onClose={() => setGlowShareTarget(null)}
+        onReady={(prefill) => { setGlowShareTarget(null); setGlowPrefill(prefill); }}
+        onToast={toast.show}
+      />
+      <GlowComposer visible={Boolean(glowPrefill)} prefill={glowPrefill} cookie={cookie} onClose={() => setGlowPrefill(null)} />
       <Toast message={toast.message} onClose={toast.clear} />
     </Animated.View>
   </Modal>;
@@ -311,7 +326,7 @@ export function JourneysHost({ cookie, profile }: { cookie: string; profile: Ses
 
 // ---------- List ----------
 
-function JourneyList({ cookie, profile, onOpen, onToast, memoriesSeq }: { cookie: string; profile: SessionUser; onOpen: (id: string) => void; onToast: (text: string, tone?: "error" | "info") => void; memoriesSeq: number }) {
+function JourneyList({ cookie, profile, onOpen, onToast, onShareGlow, memoriesSeq }: { cookie: string; profile: SessionUser; onOpen: (id: string) => void; onToast: (text: string, tone?: "error" | "info") => void; onShareGlow: (target: GlowShareTarget) => void; memoriesSeq: number }) {
   const colors = useColors();
   const insets = useSafeAreaInsets();
   const changed = useJourneysChanged();
@@ -384,7 +399,7 @@ function JourneyList({ cookie, profile, onOpen, onToast, memoriesSeq }: { cookie
       <View style={ui.privacyNote}><Ionicons name="lock-closed-outline" size={13} color={colors.faint} /><Text style={[ui.privacyText, { color: colors.faint }]}>{t("journeys.privacyNote")}</Text></View>
     </ScrollView>
 
-    <MemoriesOverlay open={memories} cookie={cookie} onClose={() => setMemories(false)} onOpenJourney={(id) => onOpen(id)} onAddPast={() => setComposer({ open: true, itinerary: null, past: true })} />
+    <MemoriesOverlay open={memories} cookie={cookie} viewerId={profile.id} onClose={() => setMemories(false)} onOpenJourney={(id) => onOpen(id)} onAddPast={() => setComposer({ open: true, itinerary: null, past: true })} onShareGlow={onShareGlow} />
     <Sheet open={Boolean(itinerary)} onClose={() => setItinerary(null)} title={itinerary?.title ?? ""}>
       {itinerary ? <ItineraryPreview itinerary={itinerary} colors={colors} /> : null}
       <Primary label={t("journeys.useThisPlan")} icon="checkmark" onPress={() => { const plan = itinerary; setItinerary(null); setTimeout(() => setComposer({ open: true, itinerary: plan }), 260); }} colors={colors} />
@@ -553,7 +568,7 @@ function PersonPick({ person, active, onPress, colors }: { person: JourneyPerson
 
 type Detail = { journey: JourneyDetail; people: Record<string, JourneyPerson> };
 
-function JourneyTimeline({ journeyId, cookie, profile, onBack, onToast }: { journeyId: string; cookie: string; profile: SessionUser; onBack: () => void; onToast: (text: string, tone?: "error" | "info") => void }) {
+function JourneyTimeline({ journeyId, cookie, profile, onBack, onToast, onShareGlow }: { journeyId: string; cookie: string; profile: SessionUser; onBack: () => void; onToast: (text: string, tone?: "error" | "info") => void; onShareGlow: (target: GlowShareTarget) => void }) {
   const colors = useColors();
   const insets = useSafeAreaInsets();
   const { height: screenH } = useWindowDimensions();
@@ -640,8 +655,28 @@ function JourneyTimeline({ journeyId, cookie, profile, onBack, onToast }: { jour
           {canAdd && journey.status !== "ended" ? <View style={ui.actions}>
             <ActionPill icon="sparkles-outline" label={suggesting ? t("journeys.thinking") : t("journeys.suggestNext")} busy={suggesting} onPress={() => void suggest()} colors={colors} />
             <ActionPill icon={isSharingLive(journey.id) ? "radio" : "radio-outline"} label={isSharingLive(journey.id) ? t("journeys.liveOn") : t("journeys.shareLive")} active={isSharingLive(journey.id)} onPress={() => setSheet("live")} colors={colors} />
+            {journey.role === "owner" ? <ActionPill icon="sparkles" label={t("glows.shareAsGlow")} onPress={() => onShareGlow({
+              sourceKind: "journey",
+              journeyId: journey.id,
+              title: journey.title,
+              subtitle: formatRange(journey.startsAt, journey.endsAt, locale),
+              place: journey.lastPlace ?? journey.stops.find((s) => !s.planned && s.place)?.place ?? null,
+              cover: journey.cover,
+              photoId: coverPhotoId(journey.cover) ?? photos[0]?.photoId ?? null,
+            })} colors={colors} /> : null}
             {journey.role === "owner" ? <ActionPill icon="options-outline" label={t("journeys.manage")} onPress={() => setSheet("settings")} colors={colors} /> : null}
-          </View> : journey.role === "owner" ? <View style={ui.actions}><ActionPill icon="options-outline" label={t("journeys.manage")} onPress={() => setSheet("settings")} colors={colors} /></View> : null}
+          </View> : journey.role === "owner" ? <View style={ui.actions}>
+            <ActionPill icon="sparkles" label={t("glows.shareAsGlow")} onPress={() => onShareGlow({
+              sourceKind: "journey",
+              journeyId: journey.id,
+              title: journey.title,
+              subtitle: formatRange(journey.startsAt, journey.endsAt, locale),
+              place: journey.lastPlace ?? journey.stops.find((s) => !s.planned && s.place)?.place ?? null,
+              cover: journey.cover,
+              photoId: coverPhotoId(journey.cover) ?? photos[0]?.photoId ?? null,
+            })} colors={colors} />
+            <ActionPill icon="options-outline" label={t("journeys.manage")} onPress={() => setSheet("settings")} colors={colors} />
+          </View> : null}
 
           {journey.live.length ? <LiveStrip journey={journey} people={detail!.people} viewerId={profile.id} colors={colors} /> : null}
           <JourneyMapCard journey={journey} people={detail!.people} accent={glowColor(journey.cover)} trails={trails} onOpen={() => openMap(null)}
@@ -1199,3 +1234,94 @@ const ui = StyleSheet.create({
   switch: { width: 42, height: 24, borderRadius: 12, padding: 3 },
   knob: { width: 18, height: 18, borderRadius: 9, backgroundColor: "white" },
 });
+
+/** Privacy-first confirmation sheet before opening GlowComposer from a Journey or Memory. */
+function ShareAsGlowSheet({ target, cookie, onClose, onReady, onToast }: {
+  target: GlowShareTarget | null;
+  cookie: string;
+  onClose: () => void;
+  onReady: (prefill: GlowComposerPrefill) => void;
+  onToast: (text: string, tone?: "error" | "info") => void;
+}) {
+  const colors = useColors();
+  const [hidePlace, setHidePlace] = useState(true);
+  const [preparing, setPreparing] = useState(false);
+
+  useEffect(() => {
+    if (target) {
+      setHidePlace(true);
+      setPreparing(false);
+    }
+  }, [target]);
+
+  const openEditor = async () => {
+    if (!target || preparing) return;
+    setPreparing(true);
+    try {
+      let photo: GlowComposerPrefill["photo"] = null;
+      if (target.photoId && cacheDirectory) {
+        try {
+          const url = API_URL + journeysApi.photoPath(target.journeyId, target.photoId);
+          const dest = cacheDirectory + "glow-share-" + Date.now() + ".jpg";
+          const res = await downloadAsync(url, dest, { headers: authHeaders(cookie) });
+          if (res.status >= 200 && res.status < 300) {
+            const prepared = await preparePhoto(res.uri, 0, 0);
+            const size = localFileSize(prepared.uri);
+            if (size > 0) {
+              // Warm palette check is handled by GlowComposer when prefilled.
+              void paletteFromImage(prepared.uri).catch(() => undefined);
+              photo = { ...prepared, size };
+            }
+          }
+        } catch {
+          photo = null;
+        }
+      }
+      const hasPhoto = Boolean(photo);
+      const textLayers = buildJourneyGlowTextLayers({
+        title: target.title,
+        subtitle: target.subtitle,
+        place: target.place,
+        includePlace: !hidePlace,
+        hasPhoto,
+      });
+      onReady({
+        kind: hasPhoto ? "photo" : "text",
+        photo,
+        background: coverToGlowBackground(target.cover),
+        textLayers,
+      });
+    } catch {
+      onToast(t("glows.failed"));
+    } finally {
+      setPreparing(false);
+    }
+  };
+
+  return <Sheet
+    open={Boolean(target)}
+    onClose={onClose}
+    title={target?.sourceKind === "memory" ? t("glows.shareMemoryTitle") : t("glows.shareJourneyTitle")}
+  >
+    {target ? <View style={{ gap: 14 }}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
+        <View style={{ width: 56, height: 56, borderRadius: 14, overflow: "hidden" }}>
+          <CoverArt cover={target.photoId ? "photo:" + target.photoId : (target.cover ?? null)} journeyId={target.journeyId} cookie={cookie} radius={14} style={StyleSheet.absoluteFill} />
+        </View>
+        <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+          <Text numberOfLines={1} style={{ color: colors.ink, fontSize: 15, fontWeight: "700" }}>{target.title}</Text>
+          {target.subtitle ? <Text numberOfLines={1} style={{ color: colors.muted, fontSize: 12.5 }}>{target.subtitle}</Text> : null}
+          {!hidePlace && target.place ? <Text numberOfLines={1} style={{ color: colors.purple, fontSize: 12, fontWeight: "600" }}>📍 {target.place}</Text> : null}
+        </View>
+      </View>
+      {target.place ? <View style={{ flexDirection: "row", alignItems: "center", gap: 12, paddingVertical: 8, paddingHorizontal: 12, borderRadius: 14, backgroundColor: colors.paper, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.line }}>
+        <View style={{ flex: 1, gap: 2 }}>
+          <Text style={{ color: colors.ink, fontSize: 14, fontWeight: "700" }}>{t("glows.hidePlace")}</Text>
+          <Text style={{ color: colors.muted, fontSize: 12, lineHeight: 16 }}>{t("glows.hidePlaceHelp")}</Text>
+        </View>
+        <RNSwitch value={hidePlace} onValueChange={setHidePlace} trackColor={{ false: colors.line, true: colors.purple }} thumbColor="#FFFFFF" />
+      </View> : null}
+      <Primary label={t("glows.continueToGlow")} icon="sparkles" busy={preparing} onPress={() => void openEditor()} colors={colors} tone="sophia" />
+    </View> : null}
+  </Sheet>;
+}

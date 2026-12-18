@@ -1,3 +1,4 @@
+import type { GlowShareTarget } from "./glow-share-prefill";
 /**
  * Past journeys and Memories: "On this day" and the memories reel, plus the small calendar used to pick
  * past dates. Drawn inside the Journeys host (no nested Modals); timing curves only.
@@ -78,7 +79,7 @@ export function MemoriesEntry({ onPress }: { onPress: () => void }) {
   </PressableScale>;
 }
 
-export function MemoriesOverlay({ open, cookie, onClose, onOpenJourney, onAddPast }: { open: boolean; cookie: string; onClose: () => void; onOpenJourney: (id: string) => void; onAddPast: () => void }) {
+export function MemoriesOverlay({ open, cookie, viewerId, onClose, onOpenJourney, onAddPast, onShareGlow }: { open: boolean; cookie: string; viewerId?: string; onClose: () => void; onOpenJourney: (id: string) => void; onAddPast: () => void; onShareGlow?: (target: GlowShareTarget) => void }) {
   const colors = useColors();
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
@@ -106,21 +107,65 @@ export function MemoriesOverlay({ open, cookie, onClose, onOpenJourney, onAddPas
       {data?.onThisDay.length ? <>
         <Text style={[styles.label, { color: colors.muted }]}>{t("mem.onThisDay")}</Text>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 12 }}>
-          {data.onThisDay.map((item) => <PressableScale key={item.journeyId + item.yearsAgo} accessibilityRole="button" pressedScale={0.97} onPress={() => onOpenJourney(item.journeyId)} style={[styles.otdTile, { width: Math.min(280, width * 0.72) }]}>
-            <Cover cover={item.cover} journeyId={item.journeyId} photoId={item.stop?.photoIds[0]} cookie={cookie} radius={20} />
-            <View style={[StyleSheet.absoluteFill, styles.shade]} />
-            <View style={styles.otdText}>
-              <Text style={styles.otdEyebrow}>{t(yearsAgoLabelKey(item.yearsAgo), { count: item.yearsAgo })}</Text>
-              <Text style={styles.otdTitle} numberOfLines={1}>{item.stop?.place ?? item.title}</Text>
-              <Text style={styles.otdSub} numberOfLines={1}>{item.title}</Text>
-            </View>
-          </PressableScale>)}
+          {data.onThisDay.map((item) => {
+            const reelMatch = data.reel.find((r) => r.id === item.journeyId);
+            const isOwner = reelMatch ? reelMatch.role === "owner" : (!viewerId || !item.stop || item.stop.authorId === viewerId);
+            return <PressableScale key={item.journeyId + item.yearsAgo} accessibilityRole="button" pressedScale={0.97} onPress={() => onOpenJourney(item.journeyId)} style={[styles.otdTile, { width: Math.min(280, width * 0.72) }]}>
+              <Cover cover={item.cover} journeyId={item.journeyId} photoId={item.stop?.photoIds[0]} cookie={cookie} radius={20} />
+              <View style={[StyleSheet.absoluteFill, styles.shade]} />
+              {isOwner && onShareGlow ? <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={t("glows.shareAsGlow")}
+                hitSlop={6}
+                onPress={(e) => {
+                  e.stopPropagation();
+                  onShareGlow({
+                    sourceKind: "memory",
+                    journeyId: item.journeyId,
+                    title: item.title,
+                    subtitle: t(yearsAgoLabelKey(item.yearsAgo), { count: item.yearsAgo }),
+                    place: item.stop?.place ?? null,
+                    cover: item.cover,
+                    photoId: item.stop?.photoIds[0] ?? null,
+                  });
+                }}
+                style={styles.shareGlowBadge}
+              >
+                <Ionicons name="sparkles" size={13} color="#FFFFFF" />
+              </Pressable> : null}
+              <View style={styles.otdText}>
+                <Text style={styles.otdEyebrow}>{t(yearsAgoLabelKey(item.yearsAgo), { count: item.yearsAgo })}</Text>
+                <Text style={styles.otdTitle} numberOfLines={1}>{item.stop?.place ?? item.title}</Text>
+                <Text style={styles.otdSub} numberOfLines={1}>{item.title}</Text>
+              </View>
+            </PressableScale>;
+          })}
         </ScrollView>
       </> : null}
       {data && data.reel.length ? <View style={styles.grid}>
         {data.reel.map((journey) => <PressableScale key={journey.id} accessibilityRole="button" accessibilityLabel={journey.title} pressedScale={0.97} onPress={() => onOpenJourney(journey.id)} style={{ width: tile, gap: 6 }}>
           <View style={[styles.reelArt, { height: tile * 1.2 }]}>
             <Cover cover={journey.cover} journeyId={journey.id} photoId={journey.photoIds[0]} cookie={cookie} radius={18} />
+            {journey.role === "owner" && onShareGlow ? <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={t("glows.shareAsGlow")}
+              hitSlop={6}
+              onPress={(e) => {
+                e.stopPropagation();
+                onShareGlow({
+                  sourceKind: "memory",
+                  journeyId: journey.id,
+                  title: journey.recapTitle || journey.title,
+                  subtitle: formatRange(journey.startsAt, journey.endsAt, locale),
+                  place: journey.places[0] ?? null,
+                  cover: journey.cover,
+                  photoId: journey.photoIds[0] ?? null,
+                });
+              }}
+              style={styles.shareGlowBadge}
+            >
+              <Ionicons name="sparkles" size={13} color="#FFFFFF" />
+            </Pressable> : null}
             {journey.photoIds.length > 1 ? <View style={styles.reelCount}><Ionicons name="images" size={11} color="#fff" /><Text style={styles.reelCountText}>{journey.photoIds.length}</Text></View> : null}
           </View>
           <Text numberOfLines={1} style={[styles.reelTitle, { color: colors.ink }]}>{journey.title}</Text>
@@ -188,6 +233,7 @@ const styles = StyleSheet.create({
   label: { fontSize: 12, fontWeight: "800", letterSpacing: 0.4, textTransform: "uppercase", textAlign: "left" },
   grid: { flexDirection: "row", flexWrap: "wrap", gap: 12, marginTop: 4 },
   reelArt: { borderRadius: 18, overflow: "hidden" },
+  shareGlowBadge: { position: "absolute", top: 8, start: 8, width: 28, height: 28, borderRadius: 14, backgroundColor: "rgba(18,12,40,0.68)", borderWidth: StyleSheet.hairlineWidth, borderColor: "rgba(255,255,255,0.35)", alignItems: "center", justifyContent: "center", zIndex: 2 },
   reelCount: { position: "absolute", top: 8, end: 8, flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: 7, paddingVertical: 3, borderRadius: 10, backgroundColor: "rgba(0,0,0,0.45)" },
   reelCountText: { color: "#fff", fontSize: 11, fontWeight: "700" },
   reelTitle: { fontSize: 13.5, fontWeight: "800", textAlign: "left" },

@@ -8,7 +8,7 @@ import Animated, { Easing, FadeIn, FadeOut, SlideInDown, SlideOutDown, cancelAni
 import { GlowCanvas } from "./glow-canvas";
 import { EmojiPickerSheet } from "./emoji-picker";
 import { glowsApi } from "./glows-api";
-import { afterGlowRemoved, linkLabel, linksIn } from "./glow-layout";
+import { afterGlowRemoved, allDesignTexts, linkLabel, linksIn } from "./glow-layout";
 import { GLOW_REACTIONS, firstUnseen, glowAge, glowDurationMs, hoursLeft, type GlowItem, type GlowPersonRow } from "./glows-model";
 import { notifyGlowsChanged, sendGlowReply } from "./glows-store";
 import { useReduceMotion } from "./motion";
@@ -310,7 +310,7 @@ export function GlowViewer({ rows: initialRows, startPerson, cookie, myUserId, o
 
   if (!row || !glow) return null;
   // Links typed in the text or caption, plus the link chip older Glows carried.
-  const links = linksIn(glow.design.text, glow.design.caption, glow.design.link ?? "");
+  const links = linksIn(...allDesignTexts(glow.design), glow.design.link ?? "");
   const name = isOwner ? t("glows.you") : row.person.displayName || row.person.username;
   const age = glowAge(glow.createdAt);
   const ageText = age.unit === "now" ? t("glows.justNow") : age.unit === "m" ? t("glows.minutesAgo", { n: age.n }) : t("glows.hoursAgo", { n: age.n });

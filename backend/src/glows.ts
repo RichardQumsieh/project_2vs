@@ -64,6 +64,24 @@ export const MAX_GLOW_STROKES = 40;
 export const MAX_GLOW_STROKE_NUMBERS = 600;
 export const MAX_GLOW_TOTAL_STROKE_NUMBERS = 8000;
 export const MAX_GLOW_MENTIONS = 10;
+export const MAX_GLOW_TEXT_LAYERS = 10;
+export const GLOW_TEXT_BOX_STYLES = ["none", "pill", "highlight", "outline"] as const;
+export type GlowTextBoxStyle = (typeof GLOW_TEXT_BOX_STYLES)[number];
+
+/** One independent Canva-style text layer: text, font, colour, alignment, box style, animation, and free transform. */
+export const glowTextItemSchema = z.object({
+  id: z.string().min(1).max(40),
+  text: z.string().max(400),
+  font: z.enum(GLOW_FONTS).default("neon"),
+  color: hexColor.default("#FFFFFF"),
+  align: z.enum(["start", "center", "end"]).default("center"),
+  animation: z.enum(GLOW_CAPTION_ANIMATIONS).default("none"),
+  style: z.enum(GLOW_TEXT_BOX_STYLES).default("none"),
+  x: z.number().min(0).max(1),
+  y: z.number().min(0).max(1),
+  scale: z.number().min(0.2).max(5).default(1),
+  rotate: z.number().min(-360).max(360).default(0),
+}).strip();
 
 /** Drawing over a Glow: flattened x,y pairs on a 0..1000 grid, width in thousandths of the canvas width. */
 export const glowStrokeSchema = z.object({
@@ -94,6 +112,7 @@ export const glowDesignSchema = z.object({
   textAnimation: z.enum(GLOW_CAPTION_ANIMATIONS).default("none"),
   strokes: z.array(glowStrokeSchema).max(MAX_GLOW_STROKES).default([]),
   mentions: z.array(glowMentionSchema).max(MAX_GLOW_MENTIONS).default([]),
+  textLayers: z.array(glowTextItemSchema).max(MAX_GLOW_TEXT_LAYERS).default([]),
   // Unknown fields from newer or older app builds are dropped instead of failing the whole Glow.
 }).strip().superRefine((value, ctx) => {
   const total = value.strokes.reduce((sum, stroke) => sum + stroke.points.length, 0);
@@ -128,12 +147,13 @@ export function glowCreateProblem(value: {
   kind: GlowKind;
   audience: GlowAudience;
   customUserIds: string[];
-  design: { text: string; caption: string; link: string | null };
+  design: { text: string; caption: string; link: string | null; textLayers?: { text: string }[] };
   media?: { mime: string; byteSize: number; durationSec?: number };
 }): string | null {
   if (value.kind === "text") {
     if (value.media) return "Text Glows have no media";
-    if (!value.design.text.trim() && !value.design.caption.trim()) return "Write something for a text Glow";
+    const hasLayerText = value.design.textLayers?.some((layer) => layer.text.trim().length > 0) ?? false;
+    if (!value.design.text.trim() && !value.design.caption.trim() && !hasLayerText) return "Write something for a text Glow";
   } else {
     if (!value.media) return "This Glow needs its photo or video";
     const isVideo = value.media.mime.startsWith("video/");
