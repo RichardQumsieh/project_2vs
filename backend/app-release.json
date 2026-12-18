@@ -1,16 +1,17 @@
 {
   "android": {
     "version": "1.0.0",
-    "build": 56,
+    "build": 57,
     "notes": [
-      "Birthday calendar: 1 February no longer shifts to 31 January",
-      "Glow captions: moving a caption no longer freezes the app",
-      "Glow captions starting with @ stay visible",
-      "Link preview comes back after x when the link changes"
+      "Glow captions and emoji stickers can be dragged with one finger; pinch and rotate with two",
+      "Connected apps: clearer setup info, dark mode support, refresh and retry",
+      "10 live animated chat background templates, chosen per chat in Chat Info",
+      "3D avatar starts animating right away",
+      "UI polish: smoother loading skeletons, retry actions, press feedback and safe areas"
     ],
-    "downloadUrl": "https://github.com/RichardQumsieh/project_2vs/releases/download/build-52/Sophia-build-52.apk",
+    "downloadUrl": "https://github.com/RichardQumsieh/project_2vs/releases/download/build-53/Sophia-build-53.apk",
     "minSupportedBuild": 0,
-    "publishedAt": "2026-12-16T16:54:25.296Z"
+    "publishedAt": "2026-12-18T10:59:46.149Z"
   },
   "ios": {
     "version": "1.0.0",
