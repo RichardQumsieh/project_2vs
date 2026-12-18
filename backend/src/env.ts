@@ -251,6 +251,15 @@ const envSchema = z.object({
   B2_BUCKET: optionalEnvironmentValue,
   B2_KEY_ID: optionalEnvironmentValue,
   B2_APPLICATION_KEY: optionalEnvironmentValue,
+  /** Optional Google Places API (New) key. When unset, Places search uses OpenStreetMap (Overpass + Photon/Nominatim). */
+  GOOGLE_PLACES_API_KEY: optionalEnvironmentValue,
+  /** Horizon daily events & activities feed. On unless explicitly "false". */
+  HORIZON_ENABLED: z.preprocess((value) => value === "false" ? false : true, z.boolean()),
+  /** Semicolon-separated city keys to pre-warm daily (e.g. "Amman,JO"). */
+  HORIZON_DEFAULT_CITIES: z.preprocess(
+    (value) => typeof value === "string" && value.trim() ? value.trim() : "Amman,JO",
+    z.string(),
+  ),
 }).superRefine((values, context) => {
   const gmailValues = [
     values.GMAIL_CLIENT_ID,

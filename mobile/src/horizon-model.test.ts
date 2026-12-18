@@ -1,0 +1,114 @@
+import { describe, expect, it } from "vitest";
+import {
+  budgetPresetsFor,
+  filterHorizonItems,
+  formatDistance,
+  formatHorizonItemShareText,
+  formatPlaceShareText,
+  type HorizonItem,
+  type PlaceResult,
+} from "./horizon-model";
+
+const sampleItem: HorizonItem = {
+  id: "item-1",
+  scope: "city",
+  category: "culture",
+  en: {
+    title: "The Jordan Museum",
+    summary: "Modern museum in downtown Amman.",
+    whyToday: "Great indoor pick.",
+    neighborhood: "Ras Al-Ein",
+    weatherNote: "Indoor",
+  },
+  ar: {
+    title: "متحف الأردن",
+    summary: "متحف حديث في وسط عمّان.",
+    whyToday: "خيار داخلي ممتاز.",
+    neighborhood: "رأس العين",
+    weatherNote: "داخلي",
+  },
+  indoor: true,
+  bestTimeOfDay: "afternoon",
+  costs: {
+    currency: "JOD",
+    entry: { min: 2, max: 5 },
+    meal: { min: 4, max: 8 },
+    transport: { min: 2, max: 4 },
+    totalMin: 8,
+    totalMax: 17,
+    isFree: false,
+    estimated: true,
+    labelEn: "≈ 8–17 JOD · estimated",
+    labelAr: "≈ 8–17 د.أ · تقديري",
+    sourceUrl: "https://example.com",
+    sourceName: "OpenStreetMap",
+  },
+  phone: "+962 6 462 9317",
+  website: "https://jordanmuseum.jo",
+  menuUrl: null,
+  openingHours: "09:00-17:00",
+  address: "Ras Al-Ein, Amman",
+  lat: 31.9462,
+  lng: 35.9255,
+  mapsUrl: "https://www.google.com/maps/dir/?api=1&destination=31.9462,35.9255",
+  sourceUrl: "https://example.com",
+  sourceName: "OpenStreetMap",
+  checkedAt: "2026-12-18T10:00:00.000Z",
+  tags: ["museum", "culture"],
+};
+
+describe("horizon model", () => {
+  it("picks currency-appropriate budget presets", () => {
+    expect(budgetPresetsFor("JOD")).toEqual([10, 25, 50]);
+    expect(budgetPresetsFor("AED")).toEqual([50, 150, 300]);
+    expect(budgetPresetsFor("USD")).toEqual([15, 35, 75]);
+  });
+
+  it("formats distances cleanly in EN and AR", () => {
+    expect(formatDistance(450, "en")).toBe("450 m");
+    expect(formatDistance(1500, "en")).toBe("1.5 km");
+    expect(formatDistance(450, "ar")).toBe("450 م");
+    expect(formatDistance(null, "en")).toBeNull();
+  });
+
+  it("filters by scope, category, budget and saved bookmarks", () => {
+    const saved = new Set(["item-1"]);
+    expect(filterHorizonItems([sampleItem], { scope: "city", category: "all", budget: 10, savedIds: saved })).toHaveLength(1);
+    expect(filterHorizonItems([sampleItem], { scope: "city", category: "all", budget: 5, savedIds: saved })).toHaveLength(0);
+    expect(filterHorizonItems([sampleItem], { scope: "country", category: "all", budget: "any", savedIds: saved })).toHaveLength(0);
+    expect(filterHorizonItems([sampleItem], { scope: "country", category: "saved", budget: "any", savedIds: saved })).toHaveLength(1);
+  });
+
+  it("formats share text for both Horizon items and Places", () => {
+    const text = formatHorizonItemShareText(sampleItem, "en");
+    expect(text).toContain("The Jordan Museum");
+    expect(text).toContain("≈ 8–17 JOD · estimated");
+    expect(text).toContain("+962 6 462 9317");
+
+    const place: PlaceResult = {
+      id: "osm:1",
+      name: "Rumi Cafe",
+      category: "cafe",
+      categoryLabel: "Cafe",
+      lat: 31.954,
+      lng: 35.911,
+      distanceMeters: 300,
+      address: "Weibdeh, Amman",
+      phone: "+962 6 461 0000",
+      website: "https://rumi.example.com",
+      menuUrl: null,
+      openingHours: "08:00-23:00",
+      openNow: null,
+      rating: null,
+      ratingCount: null,
+      priceLevel: null,
+      priceHint: null,
+      mapsUrl: "https://www.google.com/maps/dir/?api=1&destination=31.954,35.911",
+      source: "osm",
+      sourceUrl: null,
+    };
+    const pText = formatPlaceShareText(place, "en");
+    expect(pText).toContain("Rumi Cafe");
+    expect(pText).toContain("https://www.google.com/maps/dir/");
+  });
+});

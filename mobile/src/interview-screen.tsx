@@ -158,7 +158,7 @@ export function InterviewSheet({ visible, cookie, person, firstRun = false, onCl
 }
 
 /** First-run tutorial after sign-in, then a gentle "can I ask you something?" now and then (server decides cadence). */
-export function InterviewHost({ cookie, person }: { cookie: string; person?: Person }) {
+export function InterviewHost({ cookie, person, paused = false }: { cookie: string; person?: Person; paused?: boolean }) {
   const colors = useColors();
   const insets = useSafeAreaInsets();
   const [open, setOpen] = useState<null | "first" | "checkin">(null);
@@ -176,10 +176,11 @@ export function InterviewHost({ cookie, person }: { cookie: string; person?: Per
   }, [cookie]);
 
   useEffect(() => {
+    if (paused) return;
     const timer = setTimeout(() => void check(), 2500);
     const sub = AppState.addEventListener("change", (next) => { if (next === "active") void check(); });
     return () => { clearTimeout(timer); sub.remove(); };
-  }, [check]);
+  }, [check, paused]);
 
   return <>
     {offer && !open ? <Animated.View entering={FadeIn.duration(260)} style={[styles.offer, { bottom: insets.bottom + 86, backgroundColor: colors.scheme === "dark" ? "#141933" : "#FFFFFF", borderColor: colors.line }]}>

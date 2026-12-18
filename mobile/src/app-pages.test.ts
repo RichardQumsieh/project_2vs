@@ -3,9 +3,10 @@ import { SUBPAGE_TITLES, TABS, isSubpage, isTab, pageForNavTarget, subpageParent
 
 describe("app pages", () => {
   it("has Inbox, Moments, Pulse and You in the bottom bar, You last (Plan was removed)", () => {
-    expect(TABS).toEqual(["inbox", "moments", "pulse", "you"]);
+    expect(TABS).toEqual(["inbox", "moments", "horizon", "pulse", "you"]);
     expect(tabIndex("you")).toBe(TABS.length - 1);
     expect(isTab("moments")).toBe(true);
+    expect(isTab("horizon")).toBe(true);
     expect(isTab("pulse")).toBe(true);
     expect(isSubpage("moments")).toBe(false);
     expect(isSubpage("pulse")).toBe(false);
@@ -23,6 +24,8 @@ describe("app pages", () => {
     expect(pageForNavTarget("moments")).toBe("moments");
     expect(pageForNavTarget("glows")).toBe("moments");
     expect(pageForNavTarget("journeys")).toBe("moments");
+    expect(pageForNavTarget("horizon")).toBe("horizon");
+    expect(pageForNavTarget("places")).toBe("horizon");
     expect(pageForNavTarget("pulse")).toBe("pulse");
   });
 

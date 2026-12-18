@@ -89,6 +89,9 @@ import { InterviewHost } from "./src/interview-screen";
 import { JourneysHost } from "./src/journeys-ui";
 import { MomentsScreen } from "./src/moments-screen";
 import { PulseScreen } from "./src/pulse-screen";
+import { HorizonScreen } from "./src/horizon-screen";
+import { WelcomeTourHost } from "./src/welcome-tour";
+import { requestWelcomeTour } from "./src/welcome-tour-store";
 import { TabBar, type TabSpec } from "./src/tab-bar";
 import { TabPager } from "./src/tab-pager";
 import { emitTabReselect, setTabBadge, subscribeTabReselect } from "./src/tab-events";
@@ -137,6 +140,7 @@ const SUBPAGE_TITLE_KEYS: Partial<Record<Page, CopyKey>> = {
 const TABS: TabSpec[] = [
   { id: "inbox", title: t("app.inbox"), icon: "chatbubbles-outline", selected: "chatbubbles" },
   { id: "moments", title: t("tabs.moments"), icon: "sparkles-outline", selected: "sparkles" },
+  { id: "horizon", title: t("tab.horizon"), icon: "compass-outline", selected: "compass" },
   { id: "pulse", title: t("tabs.pulse"), icon: "pulse-outline", selected: "pulse" },
   { id: "you", title: t("app.you"), icon: "person-outline", selected: "person" },
 ];
@@ -219,6 +223,8 @@ function AppContent() {
 
   const [bootError, setBootError] = useState(false);
   const [bootAttempt, setBootAttempt] = useState(0);
+  const [pendingTour, setPendingTour] = useState(false);
+  const [tourOpen, setTourOpen] = useState(false);
 
   // Stay signed in and unlocked: restore the session and the keystore-sealed keys on every open.
   useEffect(() => {
@@ -253,7 +259,7 @@ function AppContent() {
     return () => { alive = false; };
   }, [bootAttempt]);
 
-  const signIn = useCallback(async (session: string, password?: string) => {
+  const signIn = useCallback(async (session: string, password?: string, options?: { isNewUser?: boolean }) => {
     const response = await api.me(session);
     setApiCookie(session);
     await loadAppLock().catch(() => undefined);
@@ -264,6 +270,7 @@ function AppContent() {
     }
     setCookie(session);
     setProfile(response.user);
+    setPendingTour(Boolean(options?.isNewUser));
     setPage("inbox"); setActiveTab("inbox"); setDeck("home");
   }, []);
 
@@ -500,6 +507,7 @@ const token = currentPushToken();
         <Animated.View pointerEvents={isSubpage ? "none" : "auto"} accessibilityElementsHidden={isSubpage} importantForAccessibility={isSubpage ? "no-hide-descendants" : "auto"} style={[styles.fill, tabLayerStyle]}>
           <TabPager active={activeTab} reduceMotion={reduceMotion} render={(tab) => tab === "inbox" ? <Inbox cookie={cookie} profile={profile} onOpen={openConversation} onQuest={goQuest} onQuests={() => navigate("quests")} onSeeAllGlows={() => navigate("moments")} />
             : tab === "moments" ? <MomentsScreen cookie={cookie} profile={profile} />
+            : tab === "horizon" ? <HorizonScreen />
             : tab === "pulse" ? <PulseScreen />
             : <You profile={profile} cookie={cookie} onSignOut={signOut} onThemes={() => navigate("themes")} onNotifications={() => navigate("notifications")} onAvatar={() => navigate("avatar")} onMemory={() => navigate("sophia-memory")} onConnectedApps={() => navigate("connected-apps")} onLiving={() => navigate("living")} onAgent={() => navigate("agent")} onQuests={() => navigate("quests")} onUsage={() => navigate("usage")} />} />
         </Animated.View>
@@ -564,7 +572,8 @@ const token = currentPushToken();
         <NativeChat conversation={activeConversation} cookie={cookie} />
       </ChatDive> : null}
       <SophiaBookmark visible={deck === "app"} top={insets.top + 150} onOpen={() => { setChatOpen(false); setDeck("home"); }} />
-      <InterviewHost cookie={cookie} person={profile} />
+      <WelcomeTourHost userId={profile.id} triggerOnMount={pendingTour} onVisibilityChange={setTourOpen} />
+      <InterviewHost cookie={cookie} person={profile} paused={tourOpen} />
       <JourneysHost cookie={cookie} profile={profile} />
       <ContactLinkPreview code={contactLinkCode} cookie={cookie} onClose={() => setContactLinkCode(null)} onOpenConversation={(conversation) => { setContactLinkCode(null); openConversation(conversation); }} />
       {lockGate}
@@ -965,6 +974,7 @@ function You({ profile, cookie, onSignOut, onThemes, onNotifications, onAvatar, 
       <Pressable accessibilityRole="button" hitSlop={4} style={({ pressed }) => [styles.settingRow, pressed && { opacity: 0.72 }]} onPress={onUsage}><View style={[styles.settingIcon,{backgroundColor:C.lilac}]}><Ionicons name="stats-chart-outline" size={18} color={C.purple} /></View><View style={{flex:1}}><Text style={[styles.settingTitle, colors.bg === "#070914" && { color: colors.ink }]}>{t("app.usage")}</Text><Text style={[styles.settingMeta, colors.bg === "#070914" && { color: colors.muted }]}>{t("app.howMuchYouUse")}</Text></View><Ionicons name={dirIcon("chevron-forward")} size={17} color={C.faint} /></Pressable>
       <EmailSecurityRow cookie={cookie} />
       <QuestsRow onPress={onQuests} />
+      <Pressable accessibilityRole="button" hitSlop={4} style={({ pressed }) => [styles.settingRow, pressed && { opacity: 0.72 }]} onPress={() => requestWelcomeTour()}><View style={[styles.settingIcon,{backgroundColor:C.lilac}]}><Ionicons name="play-circle-outline" size={18} color={C.purple} /></View><View style={{flex:1}}><Text style={[styles.settingTitle, colors.bg === "#070914" && { color: colors.ink }]}>{t("explore.appTour")}</Text><Text style={[styles.settingMeta, colors.bg === "#070914" && { color: colors.muted }]}>{t("explore.appTourMeta")}</Text></View><Ionicons name={dirIcon("chevron-forward")} size={17} color={C.faint} /></Pressable>
       <AppLockRow />
       <SoundsRow />
       <CheckForUpdatesRow />

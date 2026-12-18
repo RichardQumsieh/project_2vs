@@ -54,7 +54,7 @@ function errorText(error: unknown) {
 
 type Busy = null | "primary" | "google";
 
-export function AuthStory({ onSignedIn }: { onSignedIn: (cookie: string, password?: string) => Promise<void> }) {
+export function AuthStory({ onSignedIn }: { onSignedIn: (cookie: string, password?: string, options?: { isNewUser?: boolean }) => Promise<void> }) {
   const colors = useColors();
   const floating = colors.bg === "#070914";
   const calmMotion = useCalmMotion();
@@ -137,7 +137,7 @@ export function AuthStory({ onSignedIn }: { onSignedIn: (cookie: string, passwor
     try {
       const session = await restoreApiCookie();
       if (!session) throw new Error("Sophia signed you in but did not return a session. Please try again.");
-      await onSignedIn(session, vaultPassword);
+      await onSignedIn(session, vaultPassword, { isNewUser: signup });
     } catch (caught) {
       go(from, errorText(caught));
     }
