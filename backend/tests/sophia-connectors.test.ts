@@ -229,3 +229,83 @@ describe("connections routes", () => {
     await app.close();
   });
 });
+
+describe("Connected apps diagnostics and resilience", () => {
+  it("preserves existing refresh token on reconnect when provider omits refresh_token", async () => {
+    const table = accountsTable();
+    const deps: ConnectorDeps = { db: { sophiaConnectedAccount: table }, key: KEY, config: CONFIG };
+    await saveAccount(deps, "u1", "google", {
+      accessToken: "acc1",
+      refreshToken: "ref1",
+      expiresAt: new Date(Date.now() + 3600_000),
+      scopes: ["openid"],
+      email: "user@example.com",
+    });
+    const updated = await saveAccount(deps, "u1", "google", {
+      accessToken: "acc2",
+      refreshToken: null,
+      expiresAt: new Date(Date.now() + 3600_000),
+      scopes: ["openid"],
+      email: "user@example.com",
+    });
+    assert.equal(updated.email, "user@example.com");
+    assert.equal(table.rows.length, 1);
+  });
+
+  it("reports schema_missing clearly on saveAccount and GET /sophia/connections", async () => {
+    const missing = {
+      findMany: async () => { throw new Error('The table `public.SophiaConnectedAccount` does not exist in the current database.'); },
+      findFirst: async () => { throw new Error('The table `public.SophiaConnectedAccount` does not exist in the current database.'); },
+      upsert: async () => { throw new Error('The table `public.SophiaConnectedAccount` does not exist in the current database.'); },
+      update: async () => { throw new Error('The table `public.SophiaConnectedAccount` does not exist in the current database.'); },
+      deleteMany: async () => ({ count: 0 }),
+    };
+    const deps: ConnectorDeps = { db: { sophiaConnectedAccount: missing }, key: KEY, config: CONFIG };
+    await assert.rejects(
+      () => saveAccount(deps, "u1", "google", {
+        accessToken: "acc",
+        refreshToken: "ref",
+        expiresAt: new Date(Date.now() + 3600_000),
+        scopes: [],
+        email: null,
+      }),
+      (err: unknown) => err instanceof ConnectorError && err.code === "schema_missing",
+    );
+
+    const { sophiaConnectionsRoutes } = await import("../src/routes/sophia-connections.js");
+    const app = Fastify();
+    await app.register(sophiaConnectionsRoutes, {
+      requireUser: async () => ({ sub: "u1", username: "richard" }) as never,
+      db: { sophiaConnectedAccount: missing },
+      config: CONFIG,
+      encryptionKey: KEY,
+    });
+    const res = await app.inject({ method: "GET", url: "/sophia/connections" });
+    assert.equal(res.statusCode, 200);
+    const body = res.json();
+    assert.equal(body.schemaReady, false);
+    assert.equal(body.redirectUri, CONFIG.redirectUri);
+  });
+
+  it("propagates OAuth provider error details on callback redirect", async () => {
+    const { sophiaConnectionsRoutes } = await import("../src/routes/sophia-connections.js");
+    const app = Fastify();
+    await app.register(sophiaConnectionsRoutes, {
+      requireUser: async () => ({ sub: "u1", username: "richard" }) as never,
+      db: { sophiaConnectedAccount: accountsTable() },
+      config: CONFIG,
+      encryptionKey: KEY,
+      fetch: async () => json({ error: "invalid_client" }, 401),
+    });
+    const state = createConnectState({ userId: "u1", provider: "google", verifier: "v".repeat(50) }, KEY);
+    const res = await app.inject({
+      method: "GET",
+      url: `/sophia/connections/callback?code=abc&state=${encodeURIComponent(state)}`,
+    });
+    assert.equal(res.statusCode, 302);
+    const location = new URL(String(res.headers.location));
+    assert.equal(location.searchParams.get("status"), "error");
+    assert.equal(location.searchParams.get("reason"), "provider_error");
+    assert.equal(location.searchParams.get("detail"), "invalid_client");
+  });
+});

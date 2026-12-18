@@ -5,8 +5,19 @@ import { parseGroupE2eeEnabled } from "./group-e2ee-flag.js";
 import { parseSafetyNumbersEnabled } from "./safety-numbers.js";
 import { assertProductionCookieSecure, parseTrustProxy } from "./security-config.js";
 
+export function cleanEnvString(value: unknown): unknown {
+  if (typeof value !== "string") return value;
+  const trimmed = value.trim().replace(/^["'](.*)["']$/, "$1").trim();
+  return trimmed === "" ? undefined : trimmed;
+}
+
 const optionalEnvironmentValue = z.preprocess(
   (value) => value === "" ? undefined : value,
+  z.string().min(1).optional(),
+);
+
+const cleanedOptionalEnvironmentValue = z.preprocess(
+  cleanEnvString,
   z.string().min(1).optional(),
 );
 
@@ -30,7 +41,7 @@ const envSchema = z.object({
   GMAIL_CLIENT_SECRET: optionalEnvironmentValue,
   GMAIL_REFRESH_TOKEN: optionalEnvironmentValue,
   /** Public API origin used to build OAuth redirect_uri (e.g. https://api.example.com). */
-  API_PUBLIC_ORIGIN: optionalEnvironmentValue,
+  API_PUBLIC_ORIGIN: cleanedOptionalEnvironmentValue,
   GOOGLE_CALENDAR_CLIENT_ID: optionalEnvironmentValue,
   GOOGLE_CALENDAR_CLIENT_SECRET: optionalEnvironmentValue,
   MICROSOFT_CALENDAR_CLIENT_ID: optionalEnvironmentValue,
@@ -132,17 +143,17 @@ const envSchema = z.object({
    * See docs/social-sign-in.md.
    */
   GOOGLE_OAUTH_CLIENT_IDS: optionalEnvironmentValue,
-  GOOGLE_OAUTH_CLIENT_ID: optionalEnvironmentValue,
-  GOOGLE_OAUTH_CLIENT_SECRET: optionalEnvironmentValue,
-  MS_OAUTH_CLIENT_ID: optionalEnvironmentValue,
-  MS_OAUTH_CLIENT_SECRET: optionalEnvironmentValue,
+  GOOGLE_OAUTH_CLIENT_ID: cleanedOptionalEnvironmentValue,
+  GOOGLE_OAUTH_CLIENT_SECRET: cleanedOptionalEnvironmentValue,
+  MS_OAUTH_CLIENT_ID: cleanedOptionalEnvironmentValue,
+  MS_OAUTH_CLIENT_SECRET: cleanedOptionalEnvironmentValue,
   MS_OAUTH_TENANT: z.preprocess(
     (value) => typeof value !== "string" || value.trim() === "" ? "common" : value.trim(),
     z.string().regex(/^[A-Za-z0-9.-]{1,80}$/).catch("common"),
   ),
   /** Defaults to ${API_PUBLIC_ORIGIN}/sophia/connections/callback. */
   SOPHIA_OAUTH_REDIRECT_URL: z.preprocess(
-    (value) => value === "" ? undefined : value,
+    cleanEnvString,
     z.string().url().optional(),
   ),
   /**

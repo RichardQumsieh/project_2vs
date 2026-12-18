@@ -3,6 +3,8 @@ import { useColorScheme } from "react-native";
 import { api } from "./api";
 import { publishGeneratedTheme } from "./generated-theme-store";
 import { parseGeneratedTheme, type GeneratedTheme, type ThemeWallpaper } from "../../frontend/lib/themes/tokens";
+import { bubbleStyleRadius, readableTextOn } from "./chat-colors-model";
+import { useChatColors } from "./chat-colors-store";
 import { bubbleColors } from "./theme-surface";
 import { useChromeTheme } from "./theme";
 import { chromeScheme } from "./theme-preference";
@@ -92,5 +94,16 @@ export function useMobileTheme() {
 
 export function useBubbleStyle(mine: boolean) {
   const { theme, scheme } = useMobileTheme();
+  const chatColors = useChatColors();
+  if (chatColors) {
+    const bg = mine
+      ? (scheme === "dark" ? chatColors.outgoingDark : chatColors.outgoingLight)
+      : (scheme === "dark" ? chatColors.incomingDark : chatColors.incomingLight);
+    return {
+      backgroundColor: bg,
+      color: readableTextOn(bg),
+      borderRadius: bubbleStyleRadius(chatColors.bubbleStyle),
+    };
+  }
   return bubbleColors(theme, scheme, mine);
 }

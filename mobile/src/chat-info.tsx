@@ -4,8 +4,15 @@ import { Alert, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, useWi
 import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ChatLiveBgPicker } from "./chat-live-bg";
-import type { ChatLiveBgId } from "./chat-live-bg-model";
-import { getChatLiveBg, loadChatLiveBg, setChatLiveBg, subscribeChatLiveBg } from "./chat-live-bg-store";
+import type { ChatWallpaperChoice } from "./chat-live-bg-model";
+import {
+  getChatWallpaperOverride,
+  getResolvedChatWallpaper,
+  loadResolvedChatWallpaper,
+  setChatWallpaperOverride,
+  setGlobalChatWallpaper,
+  subscribeResolvedChatWallpaper,
+} from "./chat-live-bg-store";
 import { memberColor, memberInitials, memberLabel } from "../../frontend/lib/group-presentation";
 import type { LocalMessage } from "../../frontend/lib/crypto/types";
 import { api, type Conversation } from "./api";
@@ -57,7 +64,8 @@ export function ChatInfoScreen({
 }) {
   const colors = useColors();
   const insets = useSafeAreaInsets();
-  const [liveBg, setLiveBg] = useState<ChatLiveBgId | null>(() => getChatLiveBg(conversation.id));
+  const [liveBg, setLiveBg] = useState<ChatWallpaperChoice | null>(() => getResolvedChatWallpaper(conversation.id));
+  const [hasChatOverride, setHasChatOverride] = useState<boolean>(() => getChatWallpaperOverride(conversation.id) !== null);
   const group = conversation.type === "GROUP";
   const accent = colors.scheme === "dark" ? NEON : colors.purple;
   const [tab, setTab] = useState<InfoTab>(initialTab);
@@ -79,8 +87,18 @@ export function ChatInfoScreen({
   useEffect(() => { setShown(PAGE); }, [filter]);
   useEffect(() => {
     let alive = true;
-    void loadChatLiveBg(conversation.id).then((id) => { if (alive) setLiveBg(id); });
-    const unsub = subscribeChatLiveBg(conversation.id, (id) => { if (alive) setLiveBg(id); });
+    void loadResolvedChatWallpaper(conversation.id).then((choice) => {
+      if (alive) {
+        setLiveBg(choice);
+        setHasChatOverride(getChatWallpaperOverride(conversation.id) !== null);
+      }
+    });
+    const unsub = subscribeResolvedChatWallpaper(conversation.id, (choice) => {
+      if (alive) {
+        setLiveBg(choice);
+        setHasChatOverride(getChatWallpaperOverride(conversation.id) !== null);
+      }
+    });
     return () => { alive = false; unsub(); };
   }, [conversation.id]);
 
@@ -235,17 +253,36 @@ export function ChatInfoScreen({
                 <Text style={[styles.statLabel, { color: colors.muted }]}>{stat.label}</Text>
               </PressableScale>)}
             </View>
-            <Text style={[styles.section, { color: colors.muted }]}>Live background</Text>
+            <Text style={[styles.section, { color: colors.muted }]}>Chat wallpaper</Text>
             <View style={[styles.box, card]}>
-              <Text style={{ color: colors.muted, fontSize: 12, lineHeight: 17 }}>Animated wallpaper for this chat only. Pauses automatically when you leave the chat.</Text>
+              <Text style={{ color: colors.muted, fontSize: 12, lineHeight: 17 }}>Tap any live or static wallpaper to preview with sample bubbles, then apply to this chat or all chats.</Text>
               <ChatLiveBgPicker
                 current={liveBg}
                 active={visible && tab === "board"}
-                onSelect={(id) => {
-                  setLiveBg(id);
-                  void setChatLiveBg(conversation.id, id);
+                onSelectChat={(choice) => {
+                  setLiveBg(choice && choice.kind !== "none" ? choice : null);
+                  setHasChatOverride(choice !== null);
+                  void setChatWallpaperOverride(conversation.id, choice);
+                }}
+                onSelectAll={(choice) => {
+                  setLiveBg(choice && choice.kind !== "none" ? choice : null);
+                  setHasChatOverride(false);
+                  void setChatWallpaperOverride(conversation.id, null);
+                  void setGlobalChatWallpaper(choice);
                 }}
               />
+              {hasChatOverride ? (
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => {
+                    setHasChatOverride(false);
+                    void setChatWallpaperOverride(conversation.id, null);
+                  }}
+                  style={{ alignSelf: "flex-start", paddingVertical: 4 }}
+                >
+                  <Text style={{ color: accent, fontSize: 12, fontWeight: "600" }}>Use global wallpaper for this chat</Text>
+                </Pressable>
+              ) : null}
             </View>
             {stats.firstAt ? <Text style={{ color: colors.muted }}>{t("chatInfo.talkingSince")}{" "}{new Date(stats.firstAt).toLocaleDateString()}{stats.lastAt ? " · last message " + new Date(stats.lastAt).toLocaleDateString() : ""}</Text> : null}
             {group ? <>
