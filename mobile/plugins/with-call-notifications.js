@@ -73,7 +73,7 @@ function registerPackage(config) {
     }
     next.modResults.contents = contents.replace(
       anchor,
-      "add(com.sophia.messenger.call.SophiaCallPackage())",
+      "add(com.sophia.messenger.call.SophiaCallPackage())\n              " + anchor,
     );
     return next;
   });
