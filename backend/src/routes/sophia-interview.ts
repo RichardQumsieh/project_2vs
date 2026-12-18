@@ -38,7 +38,8 @@ const nextSchema = z.object({ recent: recentSchema.optional(), locale: z.string(
 const questionSchema = z.object({ key: z.string().min(3).max(48), category: z.string().max(20), text: z.string().min(3).max(400) }).strip();
 const answerSchema = z.object({ question: questionSchema, answer: z.string().trim().min(1).max(1500) }).strict();
 const skipSchema = z.object({ key: z.string().max(48).optional(), later: z.boolean().optional() }).strict();
-const patchSchema = z.object({ value: z.string().trim().min(1).max(300).optional(), share: z.enum(["private", "deals"]).optional() }).strict();
+const patchSchema = z.object({ value: z.string().trim().min(1).max(300).optional(), share: z.enum(["private", "deals"]).optional(), shareForDiscovery: z.boolean().optional() }).strict();
+const categoryDiscoverySchema = z.object({ shareForDiscovery: z.boolean() }).strict();
 const ID = /^[0-9a-f-]{36}$/i;
 
 function view(fact: ProfileFact) {
@@ -215,9 +216,19 @@ export async function sophiaInterviewRoutes(app: FastifyInstance, opts: Intervie
     if (!ID.test(id) || !parsed.success) return reply.code(400).send({ error: "That change isn't valid." });
     const value = parsed.data.value === undefined ? undefined : cleanValue(parsed.data.value);
     if (parsed.data.value !== undefined && !value) return reply.code(400).send({ error: "That can't be saved (passwords and card numbers are never stored)." });
-    const fact = await (await store()).updateFact(session.sub, id, { value: value ?? undefined, share: parsed.data.share });
+    const fact = await (await store()).updateFact(session.sub, id, { value: value ?? undefined, share: parsed.data.share, shareForDiscovery: parsed.data.shareForDiscovery });
     if (!fact) return reply.code(404).send({ error: "Not found." });
     return { fact: view(fact) };
+  });
+
+  app.patch("/sophia/profile/category/:category", async (request, reply) => {
+    const session = await authenticate(request, reply);
+    if (!session) return;
+    const category = (request.params as { category?: string }).category ?? "";
+    const parsed = categoryDiscoverySchema.safeParse(request.body);
+    if (!isCategory(category) || !parsed.success) return reply.code(400).send({ error: "That change isn't valid." });
+    const updated = await (await store()).setCategoryDiscovery(session.sub, category, parsed.data.shareForDiscovery);
+    return { category, shareForDiscovery: parsed.data.shareForDiscovery, updated };
   });
 
   app.delete("/sophia/profile/:id", async (request, reply) => {

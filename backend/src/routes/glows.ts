@@ -1,6 +1,7 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { randomUUID } from "node:crypto";
 import { requireUser } from "../auth.js";
+import { getBlockedUserIds } from "../blocks-store.js";
 import { prisma } from "../db.js";
 import { env } from "../env.js";
 import { bucketGlowStorage, type GlowStorage } from "../glow-storage.js";
@@ -89,11 +90,14 @@ const glowSelect = {
 
 export const prismaGlowStore: GlowStore = {
   async contactIds(userId) {
-    const rows = await prisma.conversationMember.findMany({
-      where: { userId: { not: userId }, conversation: { type: "DIRECT", members: { some: { userId } } } },
-      select: { userId: true },
-    });
-    return [...new Set(rows.map((row) => row.userId))];
+    const [rows, blocked] = await Promise.all([
+      prisma.conversationMember.findMany({
+        where: { userId: { not: userId }, conversation: { type: "DIRECT", requestStatus: "accepted", members: { some: { userId } } } },
+        select: { userId: true },
+      }),
+      getBlockedUserIds(userId),
+    ]);
+    return [...new Set(rows.map((row) => row.userId))].filter((id) => !blocked.has(id));
   },
   async people(ids) {
     if (!ids.length) return [];

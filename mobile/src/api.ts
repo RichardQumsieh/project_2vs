@@ -149,6 +149,9 @@ export type Conversation = {
   updatedAt: string; peer: User | null; lastMessageAt: string | null; unreadCount?: number;
   /** One-to-one chats: delivery/read cursors (peerReadAt is null unless both people share receipts). */
   receipts?: ReceiptView;
+  requestStatus?: "accepted" | "pending" | "declined";
+  initiatedByUserId?: string | null;
+  blockedByMe?: boolean;
 };
 export type ReceiptView = { enabled: boolean; myReadAt: string | null; peerDeliveredAt: string | null; peerReadAt: string | null };
 export type Task = {
@@ -199,6 +202,19 @@ export const api = {
   me: (cookie: string) => request<{ user: SessionUser; devices: { id: string; deviceName: string }[] }>("/me", {}, cookie),
   logout: (cookie: string) => request("/auth/logout", { method: "POST" }, cookie),
   conversations: (cookie: string) => request<{ conversations: Conversation[] }>("/conversations", {}, cookie),
+  messageRequests: (cookie: string) => request<{ requests: Conversation[] }>("/conversations/requests", {}, cookie),
+  acceptMessageRequest: (cookie: string, conversationId: string) => request<{ conversation: Conversation }>(`/conversations/${encodeURIComponent(conversationId)}/accept`, { method: "POST", body: JSON.stringify({}) }, cookie),
+  declineMessageRequest: (cookie: string, conversationId: string) => request<{ declined: boolean; id: string }>(`/conversations/${encodeURIComponent(conversationId)}/decline`, { method: "POST", body: JSON.stringify({}) }, cookie),
+  discoverySettings: (cookie: string) => request<{ discoverability: "everyone" | "exact" | "nobody"; showInSuggestions: boolean; interests: string[] }>("/me/discovery-settings", {}, cookie),
+  updateDiscoverySettings: (cookie: string, body: { discoverability?: "everyone" | "exact" | "nobody"; showInSuggestions?: boolean; interests?: string[] }) => request<{ discoverability: "everyone" | "exact" | "nobody"; showInSuggestions: boolean; interests: string[] }>("/me/discovery-settings", { method: "PATCH", body: JSON.stringify(body) }, cookie),
+  suggestions: (cookie: string) => request<{ suggestions: import("./discovery-model").SuggestionItem[]; showInSuggestions: boolean }>("/users/suggestions", {}, cookie),
+  blocks: (cookie: string) => request<{ blocks: { user: User; blockedAt: string }[] }>("/blocks", {}, cookie),
+  blockStatus: (userId: string) => request<{ blockedByMe: boolean }>(`/blocks/${encodeURIComponent(userId)}/status`),
+  blockUser: (userId: string) => request<{ blocked: boolean; userId: string }>(`/blocks/${encodeURIComponent(userId)}`, { method: "POST", body: JSON.stringify({}) }),
+  unblockUser: (userId: string) => request<{ blocked: boolean; userId: string }>(`/blocks/${encodeURIComponent(userId)}`, { method: "DELETE" }),
+  nearbyStatus: (cookie: string) => request<import("./discovery-model").NearbyStatus>("/nearby", {}, cookie),
+  nearbyStart: (cookie: string, body: { lat?: number; lng?: number; roomCode?: string }) => request<{ active: boolean; expiresAt: string; hasArea: boolean; roomCode: string | null }>("/nearby/start", { method: "POST", body: JSON.stringify(body) }, cookie),
+  nearbyStop: (cookie: string) => request<{ active: boolean }>("/nearby/stop", { method: "POST", body: JSON.stringify({}) }, cookie),
   lookupPeople: (cookie: string, query: string) => request<{ users: User[] }>(`/users/lookup?q=${encodeURIComponent(query)}`, {}, cookie),
   myContactInvite: () => request<{ code: string; url: string | null; appUrl: string }>("/me/contact-invite"),
   resetContactInvite: () => request<{ code: string; url: string | null; appUrl: string }>("/me/contact-invite/reset", { method: "POST" }),
@@ -410,8 +426,10 @@ export const api = {
   interviewDismiss: (cookie: string) =>
     request<{ state: import("./interview-model").InterviewStateView }>("/sophia/interview/dismiss", { method: "POST", body: JSON.stringify({}) }, cookie),
   sophiaProfile: (cookie: string) => request<{ facts: import("./interview-model").ProfileFactView[]; progress: import("./interview-model").InterviewProgress }>("/sophia/profile", {}, cookie),
-  updateSophiaProfileFact: (cookie: string, id: string, body: { value?: string; share?: "private" | "deals" }) =>
+  updateSophiaProfileFact: (cookie: string, id: string, body: { value?: string; share?: "private" | "deals"; shareForDiscovery?: boolean }) =>
     request<{ fact: import("./interview-model").ProfileFactView }>(`/sophia/profile/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify(body) }, cookie),
+  updateSophiaCategoryDiscovery: (cookie: string, category: string, shareForDiscovery: boolean) =>
+    request<{ category: string; shareForDiscovery: boolean; updated: number }>(`/sophia/profile/category/${encodeURIComponent(category)}`, { method: "PATCH", body: JSON.stringify({ shareForDiscovery }) }, cookie),
   deleteSophiaProfile: (cookie: string, id?: string) =>
     request<{ deleted: number }>(id ? `/sophia/profile/${encodeURIComponent(id)}` : "/sophia/profile", { method: "DELETE" }, cookie),
 };
