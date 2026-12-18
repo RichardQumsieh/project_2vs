@@ -7,6 +7,9 @@ import { env } from "../env.js";
 import type { ModelClientConfig } from "../model-provider.js";
 import { consumeRateLimit, pruneRateLimits, type RateBucket } from "../rate-limit.js";
 import { GALLERY_PAGE_MAX, THEMES_PER_USER_MAX, screenThemeText, themeJsonTooLarge } from "../theme-content.js";
+import { createMediaDownloadUrl } from "../media-storage.js";
+import type { MediaProvider } from "../sophia-media.js";
+import { designThemeWithAi, verifyThemeAssetToken, type ThemeAssetStorage } from "../theme-ai-designer.js";
 import { generateThemeForUser } from "../theme-generate.js";
 import { acceptTheme } from "../theme-tokens.js";
 
@@ -29,6 +32,9 @@ export type ThemeRouteOptions = {
   requireUser?: typeof requireUser;
   db?: typeof prisma;
   modelConfig?: ModelClientConfig;
+  mediaProvider?: MediaProvider | null;
+  assetStorage?: ThemeAssetStorage | null;
+  signingSecret?: string;
 };
 
 const writeBuckets = new Map<string, RateBucket>();
@@ -356,6 +362,61 @@ export async function themeRoutes(app: FastifyInstance, opts: ThemeRouteOptions 
       },
     });
     return publicTheme(saved as ThemeRow, session.sub, false);
+  });
+
+
+  const aiDesignBuckets = new Map<string, RateBucket>();
+  const aiDesignSchema = z.object({
+    prompt: z.string().trim().min(2).max(220),
+    kind: z.enum(["full", "live-wallpaper", "static-wallpaper", "icon", "colors"]).default("full"),
+    refine: z.string().trim().max(120).optional(),
+    previous: z.unknown().optional(),
+  }).strict();
+
+  app.post("/themes/ai-design", async (request, reply) => {
+    const session = await authenticate(request, reply);
+    if (!session) return;
+    const parsed = aiDesignSchema.safeParse(request.body);
+    if (!parsed.success) return reply.code(400).send({ error: "Describe the theme, wallpaper, icon, or colours you want." });
+    const promptScreen = screenThemeText(parsed.data.prompt, 220);
+    if (!promptScreen.ok) return reply.code(400).send({ error: promptScreen.error });
+    if (parsed.data.refine) {
+      const refineScreen = screenThemeText(parsed.data.refine, 120);
+      if (!refineScreen.ok) return reply.code(400).send({ error: refineScreen.error });
+    }
+    const now = Date.now();
+    pruneRateLimits(aiDesignBuckets, now, 60 * 60 * 1000);
+    const rate = consumeRateLimit(aiDesignBuckets, `theme-ai:${session.sub}`, 15, 60 * 60 * 1000, now);
+    if (!rate.ok) {
+      return reply.code(429).send({ error: "Too many AI theme designs right now. Try again in a little while." });
+    }
+    return designThemeWithAi(
+      {
+        userId: session.sub,
+        prompt: parsed.data.prompt,
+        kind: parsed.data.kind,
+        refine: parsed.data.refine,
+        previous: parsed.data.previous,
+      },
+      {
+        modelConfig: opts.modelConfig,
+        mediaProvider: opts.mediaProvider,
+        storage: opts.assetStorage,
+        signingSecret: opts.signingSecret,
+      },
+    );
+  });
+
+  app.get("/themes/assets", async (request, reply) => {
+    const { token } = request.query as { token?: string };
+    const secret = opts.signingSecret ?? env.JWT_SECRET;
+    const objectKey = typeof token === "string" ? verifyThemeAssetToken(token, secret) : null;
+    if (!objectKey) return reply.code(404).send({ error: "Theme asset not found." });
+    const url = opts.assetStorage
+      ? await opts.assetStorage.signedDownloadUrl(objectKey)
+      : await createMediaDownloadUrl(objectKey);
+    reply.header("Cache-Control", "private, max-age=240");
+    return reply.redirect(url, 302);
   });
 
   app.get("/themes/applied", async (request, reply) => {

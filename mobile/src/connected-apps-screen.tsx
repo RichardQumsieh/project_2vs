@@ -33,15 +33,51 @@ export function connectOutcome(url: string | null | undefined) {
     const parsed = new URL(url);
     const status = parsed.searchParams.get("status");
     if (!status) return null;
-    return { provider: parsed.searchParams.get("provider"), ok: status === "connected", reason: parsed.searchParams.get("reason") };
+    return {
+      provider: parsed.searchParams.get("provider"),
+      ok: status === "connected",
+      reason: parsed.searchParams.get("reason"),
+      detail: parsed.searchParams.get("detail"),
+    };
   } catch {
     return null;
   }
 }
 
+export function describeConnectError(
+  label: string,
+  reason: string | null | undefined,
+  detail: string | null | undefined,
+  redirectUri?: string | null,
+): string {
+  const cb = redirectUri || "https://api.sophia-build.com/sophia/connections/callback";
+  if (reason === "schema_missing" || detail === "schema_missing") {
+    return "Your Sophia server database needs an update before saving connected apps. Run npx prisma db push on the server, then try again.";
+  }
+  if (detail === "redirect_uri_mismatch") {
+    return label + " rejected the redirect URI. Add " + cb + " as an authorized redirect URI in your OAuth app settings.";
+  }
+  if (detail === "invalid_client" || detail === "unauthorized_client") {
+    return label + " rejected the client ID or secret. Check /opt/sophia/.env for typos, extra quotes, or spaces, then recreate the backend container.";
+  }
+  if (detail === "no_refresh_token") {
+    return label + " did not return offline access. Remove Sophia from your account permissions and connect again.";
+  }
+  if (reason === "denied" || detail === "access_denied") {
+    return label + " sign-in was cancelled or blocked. If your Google OAuth app is in Testing mode, add your Google email under Test Users.";
+  }
+  if (reason === "expired") {
+    return "Sign-in session expired before returning to Sophia. Please try connecting again.";
+  }
+  const suffix = detail ? " (" + detail + ")" : reason ? " (" + reason + ")" : "";
+  return label + " did not connect" + suffix + ".";
+}
+
 export function ConnectedAppsScreen({ cookie }: { cookie: string }) {
   const colors = useColors();
   const [enabled, setEnabled] = useState(true);
+  const [schemaReady, setSchemaReady] = useState(true);
+  const [redirectUri, setRedirectUri] = useState<string | null>(null);
   const [providers, setProviders] = useState<ConnectionProvider[] | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
@@ -54,6 +90,8 @@ export function ConnectedAppsScreen({ cookie }: { cookie: string }) {
     setError("");
     const result = await sophiaAgentApi.connections(cookie);
     setEnabled(result.enabled);
+    setSchemaReady(result.schemaReady !== false);
+    setRedirectUri(result.redirectUri ?? null);
     setProviders(result.providers);
   }, [cookie]);
 
@@ -82,9 +120,10 @@ export function ConnectedAppsScreen({ cookie }: { cookie: string }) {
     }
     if (!provider.configured) {
       const hint = ABOUT[provider.id]?.envHint;
+      const cb = redirectUri || "https://api.sophia-build.com/sophia/connections/callback";
       setSetupHint(
         hint
-          ? provider.label + " needs " + hint + " configured on your Sophia server before signing in. You can still use \"This phone's calendar\" below right now."
+          ? provider.label + " needs " + hint + " in /opt/sophia/.env (not backend/.env) plus redirect URI " + cb + " registered with " + (provider.id === "microsoft" ? "Microsoft Entra" : "Google Cloud") + ". Then recreate the backend container."
           : t("connectedAppsScreen.notSetUpOn"),
       );
       return;
@@ -97,8 +136,13 @@ export function ConnectedAppsScreen({ cookie }: { cookie: string }) {
       const targetReturn = returnUrl || RETURN_URL;
       const result = await withExternalActivity(() => WebBrowser.openAuthSessionAsync(url, targetReturn));
       const outcome = result.type === "success" ? connectOutcome(result.url) : null;
-      if (outcome && !outcome.ok) setError(provider.label + " did not connect" + (outcome.reason ? " (" + outcome.reason + ")" : "") + ".");
-      else if (outcome?.ok) setNotice(provider.label + " is connected. Sophia can now read your mail and calendar there.");
+      if (outcome && !outcome.ok) {
+        setError(describeConnectError(provider.label, outcome.reason, outcome.detail, redirectUri));
+      } else if (outcome?.ok) {
+        setNotice(provider.label + " is connected. Sophia can now read your mail and calendar there.");
+      } else if (result.type === "cancel" || result.type === "dismiss") {
+        setNotice("Sign-in window closed before finishing. Tap Connect again to retry.");
+      }
       await load();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : provider.label + " could not be connected.");
@@ -165,6 +209,15 @@ export function ConnectedAppsScreen({ cookie }: { cookie: string }) {
         <View style={[styles.banner, { backgroundColor: colors.lilac, borderColor: colors.line }]}>
           <Ionicons name="information-circle-outline" size={18} color={colors.purple} />
           <Text style={[styles.bannerText, { color: colors.ink }]}>{t("connectedAppsScreen.connectedAppsAreTurned")}</Text>
+        </View>
+      ) : null}
+
+      {!schemaReady ? (
+        <View style={[styles.banner, { backgroundColor: colors.paper, borderColor: colors.amber }]}>
+          <Ionicons name="warning-outline" size={18} color={colors.amber} />
+          <Text style={[styles.bannerText, { color: colors.ink }]}>
+            Your Sophia server database needs an update before Connected apps can save accounts. Run npx prisma db push on the server, then pull to refresh.
+          </Text>
         </View>
       ) : null}
 
