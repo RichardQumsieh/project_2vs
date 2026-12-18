@@ -352,6 +352,28 @@ export const api = {
   usageMe: (cookie?: string | null) => request<import("./usage-format").MyUsage>("/usage/me", {}, cookie),
   adminUsage: (cookie?: string | null) => request<{ asOf: string; users: import("./usage-format").RankedUser[] }>("/admin/usage", {}, cookie),
   adminUserUsage: (userId: string, cookie?: string | null) => request<import("./usage-format").UsageSummary & { userId: string; username: string | null }>("/admin/usage/" + encodeURIComponent(userId), {}, cookie),
+  aiDesignTheme: (
+    body: {
+      prompt: string;
+      kind: "full" | "live-wallpaper" | "static-wallpaper" | "icon" | "colors";
+      refine?: string;
+      previous?: unknown;
+    },
+    cookie?: string | null,
+  ) =>
+    request<{
+      name: string;
+      summary: string;
+      source: string;
+      notice?: string;
+      imageNotice?: string;
+      theme: unknown;
+      liveWallpaper: import("./chat-live-bg-model").CustomLiveBgSpec;
+      chatColors: import("./chat-colors-model").ChatColorConfig;
+      matchedLauncherIcon: import("./app-icons").AppIconId;
+      staticWallpaperPath?: string;
+      iconAssetPath?: string;
+    }>("/themes/ai-design", { method: "POST", body: JSON.stringify(body) }, cookie),
   generateTheme: (body: { prompt: string; tweak?: string; previous?: unknown }, cookie?: string | null) =>
     request<{ theme: unknown; adjustments: { path: string }[]; source: "model" | "mock" | "fallback"; notice: string | null }>("/themes/generate", { method: "POST", body: JSON.stringify(body) }, cookie),
   saveTheme: (body: { prompt: string; theme: unknown }, cookie?: string | null) =>
