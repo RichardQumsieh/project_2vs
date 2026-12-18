@@ -1,17 +1,17 @@
 {
   "android": {
     "version": "1.0.0",
-    "build": 57,
+    "build": 58,
     "notes": [
-      "Glow captions and emoji stickers can be dragged with one finger; pinch and rotate with two",
-      "Connected apps: clearer setup info, dark mode support, refresh and retry",
-      "10 live animated chat background templates, chosen per chat in Chat Info",
-      "3D avatar starts animating right away",
-      "UI polish: smoother loading skeletons, retry actions, press feedback and safe areas"
+      "Glow drag fixed + multiple texts",
+      "Themes studio with AI designer, icons, live wallpapers",
+      "Add people, requests, blocking, Nearby",
+      "Horizon: daily activities and places",
+      "Welcome tour"
     ],
-    "downloadUrl": "https://github.com/RichardQumsieh/project_2vs/releases/download/build-53/Sophia-build-53.apk",
+    "downloadUrl": "https://github.com/RichardQumsieh/project_2vs/releases/download/build-54/Sophia-build-54.apk",
     "minSupportedBuild": 0,
-    "publishedAt": "2026-12-18T10:59:46.149Z"
+    "publishedAt": "2026-12-18T17:30:38.205Z"
   },
   "ios": {
     "version": "1.0.0",
