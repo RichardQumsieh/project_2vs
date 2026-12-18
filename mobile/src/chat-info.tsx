@@ -2,6 +2,10 @@ import { Ionicons } from "@expo/vector-icons";
 import React, { useEffect, useMemo, useState } from "react";
 import { Alert, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from "react-native";
 import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { ChatLiveBgPicker } from "./chat-live-bg";
+import type { ChatLiveBgId } from "./chat-live-bg-model";
+import { getChatLiveBg, loadChatLiveBg, setChatLiveBg, subscribeChatLiveBg } from "./chat-live-bg-store";
 import { memberColor, memberInitials, memberLabel } from "../../frontend/lib/group-presentation";
 import type { LocalMessage } from "../../frontend/lib/crypto/types";
 import { api, type Conversation } from "./api";
@@ -52,6 +56,8 @@ export function ChatInfoScreen({
   deleteScopesFor: (message: LocalMessage) => DeleteScope[];
 }) {
   const colors = useColors();
+  const insets = useSafeAreaInsets();
+  const [liveBg, setLiveBg] = useState<ChatLiveBgId | null>(() => getChatLiveBg(conversation.id));
   const group = conversation.type === "GROUP";
   const accent = colors.scheme === "dark" ? NEON : colors.purple;
   const [tab, setTab] = useState<InfoTab>(initialTab);
@@ -71,6 +77,12 @@ export function ChatInfoScreen({
   }, [conversation, group, selfUserId]);
   useEffect(() => { if (visible) { setTab(initialTab); setError(""); } else { setViewerId(null); } }, [visible, initialTab]);
   useEffect(() => { setShown(PAGE); }, [filter]);
+  useEffect(() => {
+    let alive = true;
+    void loadChatLiveBg(conversation.id).then((id) => { if (alive) setLiveBg(id); });
+    const unsub = subscribeChatLiveBg(conversation.id, (id) => { if (alive) setLiveBg(id); });
+    return () => { alive = false; unsub(); };
+  }, [conversation.id]);
 
   const me = members.find((member) => member.userId === selfUserId);
   const admin = group && me?.role === "ADMIN";
@@ -177,8 +189,8 @@ export function ChatInfoScreen({
   return (
     <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
       <View style={[styles.root, { backgroundColor: colors.bg }]}>
-        <View style={styles.header}>
-          <Pressable accessibilityRole="button" accessibilityLabel={t("cancel")} onPress={onClose} style={styles.back}>
+        <View style={[styles.header, { paddingTop: Math.max(insets.top, 14) + 6 }]}>
+          <Pressable accessibilityRole="button" accessibilityLabel={t("cancel")} hitSlop={10} onPress={onClose} style={styles.back}>
             <Ionicons name={dirIcon("chevron-back")} size={22} color={colors.ink} />
           </Pressable>
           <Text style={[styles.title, { color: colors.ink }]} numberOfLines={1}>{group ? t("groupInfo") : heading}</Text>
@@ -193,7 +205,7 @@ export function ChatInfoScreen({
           })}
         </View>
 
-        <KeyboardAwareScrollView bottomOffset={24} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+        <KeyboardAwareScrollView bottomOffset={24} contentContainerStyle={[styles.content, { paddingBottom: Math.max(insets.bottom, 16) + 24 }]} keyboardShouldPersistTaps="handled">
           {tab === "find" ? <ChatFindPanel conversationId={conversation.id} messages={messages} nameOf={(message) => nameOf(message.senderUserId, Boolean(message.fromMe))} onShowInChat={onShowInChat} /> : null}
           {tab === "board" ? <>
             <View style={styles.hero}>
@@ -222,6 +234,18 @@ export function ChatInfoScreen({
                 <Text style={[styles.statValue, { color: colors.ink }]}>{stat.value}</Text>
                 <Text style={[styles.statLabel, { color: colors.muted }]}>{stat.label}</Text>
               </PressableScale>)}
+            </View>
+            <Text style={[styles.section, { color: colors.muted }]}>Live background</Text>
+            <View style={[styles.box, card]}>
+              <Text style={{ color: colors.muted, fontSize: 12, lineHeight: 17 }}>Animated wallpaper for this chat only. Pauses automatically when you leave the chat.</Text>
+              <ChatLiveBgPicker
+                current={liveBg}
+                active={visible && tab === "board"}
+                onSelect={(id) => {
+                  setLiveBg(id);
+                  void setChatLiveBg(conversation.id, id);
+                }}
+              />
             </View>
             {stats.firstAt ? <Text style={{ color: colors.muted }}>{t("chatInfo.talkingSince")}{" "}{new Date(stats.firstAt).toLocaleDateString()}{stats.lastAt ? " · last message " + new Date(stats.lastAt).toLocaleDateString() : ""}</Text> : null}
             {group ? <>

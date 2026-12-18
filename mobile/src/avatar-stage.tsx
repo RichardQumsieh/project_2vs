@@ -58,6 +58,7 @@ type PreparedModel = { glb: Uint8Array; plan: SkinPlan };
 
 let cachedModel: Promise<PreparedModel> | null = null;
 const cachedImages = new Map<string, Promise<DecodedImage>>();
+const decodedImages = new Map<string, DecodedImage>();
 
 /** Lets the JS thread breathe between multi-second decodes so the loader keeps animating. */
 const breathe = () => new Promise<void>((resolve) => setTimeout(resolve, 16));
@@ -106,17 +107,20 @@ function loadSkinImage(model: PreparedModel, image: SkinImage) {
   if (!pending) {
     pending = (async () => {
       const sidecar = AVATAR_SKIN_SIDECARS[image.key];
+      let decoded: DecodedImage;
       if (sidecar) {
         const bytes = await readBundledBytes(sidecar.module);
         await breathe();
-        return decodeAvatarImage(sidecar.sidecar, bytes, image.colorSpace);
-      }
-      if (image.embedded) {
+        decoded = decodeAvatarImage(sidecar.sidecar, bytes, image.colorSpace);
+      } else if (image.embedded) {
         console.warn(`[avatar] No baked sidecar for ${image.key}; decoding the embedded image (run scripts/bake-avatar-skins.mjs).`);
         const bytes = model.glb.subarray(image.embedded.start, image.embedded.start + image.embedded.length);
-        return decodeAvatarImage(image.key, bytes, image.colorSpace);
+        decoded = decodeAvatarImage(image.key, bytes, image.colorSpace);
+      } else {
+        throw new Error(`The avatar texture ${image.uri ?? image.key} has no bundled sidecar.`);
       }
-      throw new Error(`The avatar texture ${image.uri ?? image.key} has no bundled sidecar.`);
+      decodedImages.set(cacheKey, decoded);
+      return decoded;
     })().catch((error: unknown) => {
       cachedImages.delete(cacheKey);
       throw error;
@@ -147,9 +151,27 @@ function toTextures(plan: SkinPlan, decoded: Map<number, DecodedImage>, into: Sk
   return into;
 }
 
-/** Warm the model and skin while the boot screen is up so the Avatar Room opens fast. */
+function cachedSkinIfReady(model: PreparedModel, slots: readonly TextureSlot[]): Map<number, DecodedImage> | null {
+  const ready = new Map<number, DecodedImage>();
+  for (const image of skinImagesFor(model.plan, slots)) {
+    const hit = decodedImages.get(image.key + "|" + image.colorSpace);
+    if (!hit) return null;
+    ready.set(image.index, hit);
+  }
+  return ready;
+}
+
+/** Warm the model, colour skin, and detail maps while the boot screen is up so the Avatar Room opens without stalling. */
 export function preloadAvatar() {
-  void loadModel().then((model) => loadSkin(model, COLOUR_SLOTS)).catch(() => undefined);
+  void loadModel()
+    .then(async (model) => {
+      await loadSkin(model, COLOUR_SLOTS);
+      for (const image of skinImagesFor(model.plan, DETAIL_SLOTS)) {
+        await new Promise<void>((resolve) => setTimeout(resolve, 60));
+        await loadSkinImage(model, image);
+      }
+    })
+    .catch(() => undefined);
 }
 
 function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
@@ -561,14 +583,31 @@ export function AvatarStage({
                   fail("Rendering", error);
                 }
               };
-              frameId = requestAnimationFrame(draw);
+              const preloadedDetail = mode !== "compact" ? cachedSkinIfReady(prepared, DETAIL_SLOTS) : null;
+              if (preloadedDetail) {
+                applySkin(avatar, prepared.plan, toTextures(prepared.plan, preloadedDetail, textures));
+              }
 
-              void loadSkin(prepared, DETAIL_SLOTS).then((detail) => {
-                if (!alive) return;
-                applySkin(avatar, prepared.plan, toTextures(prepared.plan, detail, textures));
-              }).catch((error: unknown) => {
-                console.warn("[avatar] Detail maps are unavailable; keeping the colour-only look.", error);
-              });
+              clock.getDelta();
+              draw();
+
+              if (mode !== "compact" && !preloadedDetail) {
+                void (async () => {
+                  try {
+                    await new Promise<void>((resolve) => setTimeout(resolve, 1400));
+                    for (const image of skinImagesFor(prepared.plan, DETAIL_SLOTS)) {
+                      if (!alive) return;
+                      const decoded = await loadSkinImage(prepared, image);
+                      if (!alive) return;
+                      const single = new Map<number, DecodedImage>([[image.index, decoded]]);
+                      applySkin(avatar, prepared.plan, toTextures(prepared.plan, single, textures));
+                      await new Promise<void>((resolve) => setTimeout(resolve, 160));
+                    }
+                  } catch (error) {
+                    console.warn("[avatar] Detail maps are unavailable; keeping the colour-only look.", error);
+                  }
+                })();
+              }
             } catch (error) {
               fail("Loading", error);
             }
