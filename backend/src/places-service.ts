@@ -5,10 +5,11 @@
  * - Default (free, keyless): OpenStreetMap Overpass API (with multi-mirror failover) for
  *   nearby POIs, Photon (with Nominatim fallback) for worldwide geocoding & POI fallback,
  *   and Wikimedia Commons / Wikidata / Wikipedia for keyless place photos.
- * - Optional upgrade: when GOOGLE_PLACES_API_KEY is configured, uses Google Places API (New)
- *   for richer metadata (ratings, opening hours, phone, price level, proxied photos),
- *   automatically falling back to OSM if Google fails or is rate-limited.
- * - Server-side TTL caching and polite per-host throttling protect upstream usage policies.
+ * - Optional upgrade: when GOOGLE_PLACES_API_KEY is configured, tries Google Places API (New)
+ *   first, automatically falls back to Legacy Google Places API (for keys that only have
+ *   legacy "Places API" enabled), and falls back to OSM if both Google APIs fail.
+ * - Photos from Google Places are proxied through /places/photo with an HMAC signature so
+ *   GOOGLE_PLACES_API_KEY never reaches any client.
  */
 
 import { createHmac, timingSafeEqual } from "node:crypto";
@@ -44,6 +45,7 @@ export const PLACE_CATEGORIES: readonly PlaceCategory[] = [
 
 export type PlaceResult = {
   id: string;
+  googlePlaceId: string | null;
   name: string;
   category: PlaceCategory;
   categoryLabel: string;
@@ -87,10 +89,13 @@ export type PlacesSearchInput = {
   sort?: PlacesSortMode;
   lang?: "en" | "ar";
   limit?: number;
+  /** Public API origin (e.g. https://api.sophia-build.com) so photo proxy URLs are absolute. */
+  publicOrigin?: string | null;
 };
 
 export type PlacesSearchResponse = {
   provider: "google" | "osm";
+  googleApiVariant?: "new" | "legacy";
   fallbackUsed: boolean;
   cached: boolean;
   center: { lat: number; lng: number } | null;
@@ -106,6 +111,8 @@ export type PlacesServiceDeps = {
   googleApiKey?: string | null;
   /** Secret used to HMAC-sign /places/photo proxy URLs so the Google API key stays server-side. */
   photoSigningSecret?: string | null;
+  /** Default public API origin (e.g. https://api.sophia-build.com) for absolute photo proxy URLs. */
+  publicOrigin?: string | null;
   fetchImpl?: FetchLike;
   now?: () => Date;
   cacheTtlMs?: number;
@@ -125,11 +132,16 @@ export const DEFAULT_OVERPASS_MIRRORS: readonly string[] = [
   "https://lz4.overpass-api.de/api/interpreter",
 ];
 
+const CACHE_VERSION = "v3";
 const DEFAULT_RADIUS = 3000;
 const MAX_RADIUS = 25_000;
 const DEFAULT_LIMIT = 24;
 const MAX_CACHE_ENTRIES = 256;
-const GOOGLE_PHOTO_REF_RE = /^places\/[A-Za-z0-9_-]+\/photos\/[A-Za-z0-9_-]+$/;
+
+// Real Google Places API (New) photo names can exceed 400 chars and include dots/equals/hyphens.
+const GOOGLE_NEW_PHOTO_REF_RE = /^places\/[A-Za-z0-9_.-]+\/photos\/[A-Za-z0-9_.=-]+$/;
+// Legacy Places API photo references prefixed with "legacy:".
+const GOOGLE_LEGACY_PHOTO_REF_RE = /^legacy:[A-Za-z0-9_.=-]{10,1150}$/;
 
 const CATEGORY_LABELS: Record<PlaceCategory, { en: string; ar: string }> = {
   all: { en: "Place", ar: "مكان" },
@@ -157,6 +169,20 @@ const GOOGLE_TYPES: Record<PlaceCategory, string[]> = {
   pharmacy: ["pharmacy", "drugstore"],
   culture: ["museum", "art_gallery", "historical_landmark", "cultural_center"],
   shopping: ["shopping_mall", "market", "book_store"],
+};
+
+const GOOGLE_LEGACY_TYPE: Record<PlaceCategory, string | null> = {
+  all: null,
+  restaurant: "restaurant",
+  cafe: "cafe",
+  bar: "bar",
+  coworking: "library",
+  events: "movie_theater",
+  gym: "gym",
+  park: "park",
+  pharmacy: "pharmacy",
+  culture: "museum",
+  shopping: "shopping_mall",
 };
 
 const OVERPASS_FILTERS: Record<PlaceCategory, string[]> = {
@@ -232,19 +258,46 @@ export function haversineMeters(aLat: number, aLng: number, bLat: number, bLng: 
   return Math.round(2 * R * Math.asin(Math.min(1, Math.sqrt(h))));
 }
 
+export type DirectionsUrlOptions = {
+  name?: string | null;
+  address?: string | null;
+  googlePlaceId?: string | null;
+};
+
 /**
- * Builds a universal directions URL pinned to the exact coordinates of a place.
- * Always embeds exact lat,lng so every place routes to its own real spot rather
- * than a generic city center or ambiguous name search.
+ * Builds a Google Maps directions URL that opens the actual Place Card (with photos,
+ * name, and reviews) rather than an unnamed dropped pin:
+ * - When googlePlaceId is present: sets destination=<name, address> AND destination_place_id=<id>.
+ * - When OSM (no googlePlaceId): sets destination=<name, address> when both exist, or lat,lng.
  */
-export function buildDirectionsUrl(lat: number, lng: number, _name?: string): string {
-  const dest = `${lat.toFixed(6)},${lng.toFixed(6)}`;
-  const params = new URLSearchParams({ api: "1", destination: dest });
+export function buildDirectionsUrl(
+  lat: number,
+  lng: number,
+  nameOrOpts?: string | DirectionsUrlOptions,
+): string {
+  const opts: DirectionsUrlOptions =
+    typeof nameOrOpts === "string" ? { name: nameOrOpts } : (nameOrOpts ?? {});
+  const coords = `${lat.toFixed(6)},${lng.toFixed(6)}`;
+  const cleanName = (opts.name ?? "").trim();
+  const cleanAddr = (opts.address ?? "").trim();
+  const placeId = (opts.googlePlaceId ?? "").trim();
+
+  const params = new URLSearchParams({ api: "1" });
+  if (placeId) {
+    const destLabel = [cleanName, cleanAddr].filter(Boolean).join(", ") || coords;
+    params.set("destination", destLabel);
+    params.set("destination_place_id", placeId);
+  } else if (cleanName && cleanAddr) {
+    params.set("destination", `${cleanName}, ${cleanAddr}`);
+  } else {
+    params.set("destination", coords);
+  }
   return `https://www.google.com/maps/dir/?${params.toString()}`;
 }
 
 export function isValidGooglePhotoRef(ref: string): boolean {
-  return GOOGLE_PHOTO_REF_RE.test(ref);
+  if (!ref || ref.length < 10 || ref.length > 1200) return false;
+  return GOOGLE_NEW_PHOTO_REF_RE.test(ref) || GOOGLE_LEGACY_PHOTO_REF_RE.test(ref);
 }
 
 export function signGooglePhotoRef(ref: string, maxWidth: number, secret: string): string {
@@ -262,12 +315,19 @@ export function verifyGooglePhotoSignature(ref: string, maxWidth: number, sig: s
   }
 }
 
-export function buildGooglePhotoProxyUrl(ref: string, maxWidth: number, secret?: string | null): string | null {
+export function buildGooglePhotoProxyUrl(
+  ref: string,
+  maxWidth: number,
+  secret?: string | null,
+  publicOrigin?: string | null,
+): string | null {
   if (!isValidGooglePhotoRef(ref)) return null;
   const w = Math.min(1200, Math.max(200, Math.round(maxWidth)));
   const qs = new URLSearchParams({ ref, w: String(w) });
   if (secret) qs.set("sig", signGooglePhotoRef(ref, w, secret));
-  return `/places/photo?${qs.toString()}`;
+  const path = `/places/photo?${qs.toString()}`;
+  const origin = (publicOrigin ?? "").trim().replace(/\/$/, "");
+  return origin && /^https?:\/\//i.test(origin) ? `${origin}${path}` : path;
 }
 
 export function sanitizeHttpUrl(value: unknown): string | null {
@@ -313,7 +373,6 @@ export function extractOsmDirectPhotoUrls(tags: Record<string, string>): string[
     }
     const url = sanitizeHttpUrl(raw);
     if (url && (url.startsWith("https://") || url.startsWith("http://"))) {
-      // Accept direct image URLs or Wikimedia Commons Special:FilePath / upload.wikimedia.org
       if (
         /\.(jpe?g|png|webp)(\?.*)?$/i.test(url) ||
         url.includes("upload.wikimedia.org/") ||
@@ -336,6 +395,7 @@ export function priceHintFromLevel(level: number | null, lang: "en" | "ar" = "en
 }
 
 function googlePriceLevelToNumber(value: unknown): number | null {
+  if (typeof value === "number" && value >= 0 && value <= 4) return Math.round(value);
   switch (value) {
     case "PRICE_LEVEL_FREE": return 0;
     case "PRICE_LEVEL_INEXPENSIVE": return 1;
@@ -375,7 +435,7 @@ function inferCategoryFromGoogleTypes(types: string[], requested: PlaceCategory)
   if (set.has("pharmacy") || set.has("drugstore")) return "pharmacy";
   if (set.has("gym") || set.has("fitness_center")) return "gym";
   if (set.has("park") || set.has("garden")) return "park";
-  if (set.has("event_venue") || set.has("performing_arts_theater") || set.has("concert_hall")) return "events";
+  if (set.has("event_venue") || set.has("performing_arts_theater") || set.has("concert_hall") || set.has("movie_theater")) return "events";
   if (set.has("museum") || set.has("art_gallery") || set.has("cultural_center")) return "culture";
   if (set.has("corporate_office") || set.has("library") || set.has("convention_center")) return "coworking";
   if (set.has("shopping_mall") || set.has("market")) return "shopping";
@@ -499,9 +559,8 @@ function rankPlaces(
       if (bR !== aR) return bR - aR;
       return (a.place.distanceMeters ?? 999_999) - (b.place.distanceMeters ?? 999_999);
     }
-    // Relevance: text match score + rating + photo/metadata richness + proximity
     const richness = (p: PlaceResult) =>
-      (p.photoUrl ? 2.0 : 0) +
+      (p.photoUrl ? 2.5 : 0) +
       (p.rating ? p.rating * 0.45 : 0) +
       (p.phone ? 0.6 : 0) +
       (p.website ? 0.6 : 0) +
@@ -549,6 +608,7 @@ export function createPlacesService(deps: PlacesServiceDeps = {}) {
   const politeIntervalMs = deps.politeIntervalMs ?? 550;
   const userAgent = deps.userAgent ?? SOPHIA_USER_AGENT;
   const overpassMirrors = deps.overpassMirrors ?? DEFAULT_OVERPASS_MIRRORS;
+  const defaultPublicOrigin = (deps.publicOrigin ?? "").trim().replace(/\/$/, "") || null;
 
   const searchCache = new TtlCache<Omit<PlacesSearchResponse, "cached">>();
   const geocodeCache = new TtlCache<GeocodeHit[]>();
@@ -597,7 +657,6 @@ export function createPlacesService(deps: PlacesServiceDeps = {}) {
     const cached = geocodeCache.get(cacheKey, now().getTime());
     if (cached) return cached;
 
-    // 1. Try Photon (fast, free, OSM-backed worldwide geocoder)
     try {
       const params = new URLSearchParams({ q: clean, limit: "8", lang: "en" });
       const data = await fetchJson(`https://photon.komoot.io/api?${params.toString()}`, {}, 7_000) as {
@@ -648,7 +707,6 @@ export function createPlacesService(deps: PlacesServiceDeps = {}) {
       // Fall through to Nominatim
     }
 
-    // 2. Fallback: Nominatim (respects 1 req/sec policy via throttleHost)
     try {
       const params = new URLSearchParams({
         q: clean,
@@ -696,7 +754,6 @@ export function createPlacesService(deps: PlacesServiceDeps = {}) {
     }
   }
 
-  /** Batch-resolves Wikidata Q-IDs to Wikimedia Commons image URLs via P18 claim. */
   async function resolveWikidataPhotos(qids: string[]): Promise<Map<string, string>> {
     const out = new Map<string, string>();
     const nowMs = now().getTime();
@@ -735,12 +792,11 @@ export function createPlacesService(deps: PlacesServiceDeps = {}) {
         if (url) out.set(qid, url);
       }
     } catch {
-      // Non-fatal: photos are best-effort enrichment
+      // Non-fatal
     }
     return out;
   }
 
-  /** Resolves a Wikipedia page title (e.g. "en:Jabal al-Weibdeh" or plain title) to its thumbnail URL. */
   async function lookupWikipediaThumbnail(wikiRef: string): Promise<string | null> {
     const clean = wikiRef.trim();
     if (!clean) return null;
@@ -769,7 +825,7 @@ export function createPlacesService(deps: PlacesServiceDeps = {}) {
     }
   }
 
-  async function searchGooglePlaces(
+  async function searchGooglePlacesNew(
     center: { lat: number; lng: number },
     category: PlaceCategory,
     query: string,
@@ -777,6 +833,7 @@ export function createPlacesService(deps: PlacesServiceDeps = {}) {
     sort: PlacesSortMode,
     lang: "en" | "ar",
     limit: number,
+    publicOrigin: string | null,
   ): Promise<PlaceResult[]> {
     const apiKey = (deps.googleApiKey ?? "").trim();
     if (!apiKey) throw new Error("google_places_unconfigured");
@@ -870,26 +927,31 @@ export function createPlacesService(deps: PlacesServiceDeps = {}) {
       const lat = p.location?.latitude;
       const lng = p.location?.longitude;
       if (!name || typeof lat !== "number" || typeof lng !== "number") continue;
+      const googlePlaceId = typeof p.id === "string" && p.id.trim() ? p.id.trim() : null;
       const resolvedCat = inferCategoryFromGoogleTypes(p.types ?? [], category);
       const priceLevel = googlePriceLevelToNumber(p.priceLevel);
       const website = sanitizeHttpUrl(p.websiteUri);
       const hoursList = p.regularOpeningHours?.weekdayDescriptions;
+      const address = p.formattedAddress ?? null;
       const photos = (p.photos ?? [])
-        .map((ph) => (ph.name ? buildGooglePhotoProxyUrl(ph.name, 800, deps.photoSigningSecret) : null))
+        .map((ph) =>
+          ph.name ? buildGooglePhotoProxyUrl(ph.name, 800, deps.photoSigningSecret, publicOrigin) : null,
+        )
         .filter((u): u is string => Boolean(u))
         .slice(0, 4);
 
       scored.push({
         textScore: 1,
         place: {
-          id: `g:${p.id ?? `${lat.toFixed(4)},${lng.toFixed(4)}`}`,
+          id: `g:${googlePlaceId ?? `${lat.toFixed(4)},${lng.toFixed(4)}`}`,
+          googlePlaceId,
           name,
           category: resolvedCat,
           categoryLabel: CATEGORY_LABELS[resolvedCat][lang],
           lat,
           lng,
           distanceMeters: haversineMeters(center.lat, center.lng, lat, lng),
-          address: p.formattedAddress ?? null,
+          address,
           phone: p.internationalPhoneNumber ?? p.nationalPhoneNumber ?? null,
           website,
           menuUrl: null,
@@ -901,9 +963,123 @@ export function createPlacesService(deps: PlacesServiceDeps = {}) {
           priceHint: priceHintFromLevel(priceLevel, lang),
           photoUrl: photos[0] ?? null,
           photos,
-          mapsUrl: buildDirectionsUrl(lat, lng, name),
+          mapsUrl: buildDirectionsUrl(lat, lng, { name, address, googlePlaceId }),
           source: "google",
           sourceUrl: sanitizeHttpUrl(p.googleMapsUri),
+        },
+      });
+    }
+    return rankPlaces(scored, sort, limit);
+  }
+
+  /**
+   * Fallback for Google API keys that only have the Legacy "Places API" enabled
+   * (instead of "Places API (New)"). Returns real ratings, place_id, and proxied photos.
+   */
+  async function searchGooglePlacesLegacy(
+    center: { lat: number; lng: number },
+    category: PlaceCategory,
+    query: string,
+    radiusMeters: number,
+    sort: PlacesSortMode,
+    lang: "en" | "ar",
+    limit: number,
+    publicOrigin: string | null,
+  ): Promise<PlaceResult[]> {
+    const apiKey = (deps.googleApiKey ?? "").trim();
+    if (!apiKey) throw new Error("google_places_unconfigured");
+
+    const useTextSearch = Boolean(query.trim()) || category === "coworking" || category === "events";
+    const qs = new URLSearchParams({
+      location: `${center.lat.toFixed(6)},${center.lng.toFixed(6)}`,
+      radius: String(Math.min(50_000, radiusMeters)),
+      language: lang,
+      key: apiKey,
+    });
+
+    let endpoint: string;
+    if (useTextSearch) {
+      qs.set(
+        "query",
+        query.trim() || (category === "coworking" ? "coworking space meeting room" : CATEGORY_LABELS[category].en),
+      );
+      endpoint = `https://maps.googleapis.com/maps/api/place/textsearch/json?${qs.toString()}`;
+    } else {
+      const legacyType = GOOGLE_LEGACY_TYPE[category];
+      if (legacyType) qs.set("type", legacyType);
+      else qs.set("keyword", "restaurant cafe park museum");
+      endpoint = `https://maps.googleapis.com/maps/api/place/nearbysearch/json?${qs.toString()}`;
+    }
+
+    const data = await fetchJson(endpoint, {}, 10_000) as {
+      status?: string;
+      error_message?: string;
+      results?: Array<{
+        place_id?: string;
+        name?: string;
+        formatted_address?: string;
+        vicinity?: string;
+        geometry?: { location?: { lat?: number; lng?: number } };
+        types?: string[];
+        rating?: number;
+        user_ratings_total?: number;
+        price_level?: number;
+        opening_hours?: { open_now?: boolean };
+        photos?: Array<{ photo_reference?: string }>;
+      }>;
+    };
+
+    if (data.status !== "OK" && data.status !== "ZERO_RESULTS") {
+      throw new Error(`google_legacy_${data.status}`);
+    }
+
+    const scored: Array<{ place: PlaceResult; textScore: number }> = [];
+    for (const p of data.results ?? []) {
+      const name = p.name?.trim();
+      const lat = p.geometry?.location?.lat;
+      const lng = p.geometry?.location?.lng;
+      if (!name || typeof lat !== "number" || typeof lng !== "number") continue;
+      const googlePlaceId = typeof p.place_id === "string" && p.place_id.trim() ? p.place_id.trim() : null;
+      const resolvedCat = inferCategoryFromGoogleTypes(p.types ?? [], category);
+      const priceLevel = googlePriceLevelToNumber(p.price_level);
+      const address = p.formatted_address ?? p.vicinity ?? null;
+      const photos = (p.photos ?? [])
+        .map((ph) =>
+          ph.photo_reference
+            ? buildGooglePhotoProxyUrl(`legacy:${ph.photo_reference}`, 800, deps.photoSigningSecret, publicOrigin)
+            : null,
+        )
+        .filter((u): u is string => Boolean(u))
+        .slice(0, 4);
+
+      scored.push({
+        textScore: 1,
+        place: {
+          id: `g:${googlePlaceId ?? `${lat.toFixed(4)},${lng.toFixed(4)}`}`,
+          googlePlaceId,
+          name,
+          category: resolvedCat,
+          categoryLabel: CATEGORY_LABELS[resolvedCat][lang],
+          lat,
+          lng,
+          distanceMeters: haversineMeters(center.lat, center.lng, lat, lng),
+          address,
+          phone: null,
+          website: null,
+          menuUrl: null,
+          openingHours: null,
+          openNow: typeof p.opening_hours?.open_now === "boolean" ? p.opening_hours.open_now : null,
+          rating: typeof p.rating === "number" ? Math.round(p.rating * 10) / 10 : null,
+          ratingCount: typeof p.user_ratings_total === "number" ? p.user_ratings_total : null,
+          priceLevel,
+          priceHint: priceHintFromLevel(priceLevel, lang),
+          photoUrl: photos[0] ?? null,
+          photos,
+          mapsUrl: buildDirectionsUrl(lat, lng, { name, address, googlePlaceId }),
+          source: "google",
+          sourceUrl: googlePlaceId
+            ? `https://www.google.com/maps/place/?q=place_id:${encodeURIComponent(googlePlaceId)}`
+            : null,
         },
       });
     }
@@ -1002,6 +1178,7 @@ export function createPlacesService(deps: PlacesServiceDeps = {}) {
           textScore: 2,
           place: {
             id: `osm:p:${p.osm_id ?? `${lat.toFixed(4)},${lng.toFixed(4)}`}`,
+            googlePlaceId: null,
             name: p.name,
             category: resolvedCat,
             categoryLabel: CATEGORY_LABELS[resolvedCat][lang],
@@ -1020,7 +1197,7 @@ export function createPlacesService(deps: PlacesServiceDeps = {}) {
             priceHint: null,
             photoUrl: null,
             photos: [],
-            mapsUrl: buildDirectionsUrl(lat, lng, p.name),
+            mapsUrl: buildDirectionsUrl(lat, lng, { name: p.name, address }),
             source: "osm",
             sourceUrl: p.osm_id ? `https://www.openstreetmap.org/node/${p.osm_id}` : null,
           },
@@ -1058,15 +1235,12 @@ export function createPlacesService(deps: PlacesServiceDeps = {}) {
       scored.push(item);
     };
 
-    // 1. When user typed a specific text query, query Photon biased around center
     if (cleanQuery) {
       const photonHits = await queryPhotonPois(center, cleanQuery, radiusMeters, effectiveCategory, lang, limit);
       for (const h of photonHits) addCandidate(h);
     }
 
-    // 2. Overpass API query (with multi-mirror failover) for rich tagged POIs
     const filters = OVERPASS_FILTERS[effectiveCategory];
-    // Keep Overpass radius compact for broad "all" queries so dense US/EU cities don't time out
     const maxOverpassRadius = effectiveCategory === "all" ? 3000 : 10_000;
     const clampedRadius = Math.min(radiusMeters, maxOverpassRadius);
     const clauses = filters
@@ -1094,6 +1268,7 @@ export function createPlacesService(deps: PlacesServiceDeps = {}) {
       const phone = (tags.phone || tags["contact:phone"] || tags["contact:mobile"] || "").trim() || null;
       const osmType = el.type === "way" ? "way" : "node";
       const directPhotos = extractOsmDirectPhotoUrls(tags);
+      const address = formatOsmAddress(tags);
 
       addCandidate({
         textScore,
@@ -1101,13 +1276,14 @@ export function createPlacesService(deps: PlacesServiceDeps = {}) {
         wikipedia: tags.wikipedia,
         place: {
           id: `osm:${osmType}:${el.id ?? `${lat.toFixed(4)},${lng.toFixed(4)}`}`,
+          googlePlaceId: null,
           name,
           category: resolvedCat,
           categoryLabel: CATEGORY_LABELS[resolvedCat][lang],
           lat,
           lng,
           distanceMeters: haversineMeters(center.lat, center.lng, lat, lng),
-          address: formatOsmAddress(tags),
+          address,
           phone,
           website,
           menuUrl,
@@ -1119,14 +1295,13 @@ export function createPlacesService(deps: PlacesServiceDeps = {}) {
           priceHint: null,
           photoUrl: directPhotos[0] ?? null,
           photos: directPhotos,
-          mapsUrl: buildDirectionsUrl(lat, lng, name),
+          mapsUrl: buildDirectionsUrl(lat, lng, { name, address }),
           source: "osm",
           sourceUrl: el.id ? `https://www.openstreetmap.org/${osmType}/${el.id}` : null,
         },
       });
     }
 
-    // 3. Fallback to Photon category POI search if Overpass returned too few hits (e.g., all mirrors busy)
     if (scored.length < 4) {
       const fbQueries = PHOTON_FALLBACK_QUERIES[effectiveCategory] ?? PHOTON_FALLBACK_QUERIES.all;
       const fallbackBatches = await Promise.all(
@@ -1139,7 +1314,6 @@ export function createPlacesService(deps: PlacesServiceDeps = {}) {
       }
     }
 
-    // 4. Rank first, then enrich top results with keyless Wikidata / Wikipedia photos
     const topRanked = rankPlaces(scored, sort, limit);
     const metaById = new Map(scored.map((s) => [s.place.id, s]));
 
@@ -1181,26 +1355,57 @@ export function createPlacesService(deps: PlacesServiceDeps = {}) {
     return topRanked;
   }
 
+  /**
+   * Fetches Google Places photo bytes server-side (supports both New API "places/.../photos/..."
+   * and Legacy API "legacy:<photo_reference>"), following 302 redirects cleanly so clients
+   * receive ready-to-render image bytes without ever seeing GOOGLE_PLACES_API_KEY.
+   */
   async function fetchGooglePhoto(ref: string, maxWidthPx = 800): Promise<{ contentType: string; body: Buffer }> {
     const apiKey = (deps.googleApiKey ?? "").trim();
     if (!apiKey) throw new Error("google_places_unconfigured");
     if (!isValidGooglePhotoRef(ref)) throw new Error("invalid_photo_ref");
     const w = Math.min(1200, Math.max(200, Math.round(maxWidthPx)));
-    const url = `https://places.googleapis.com/v1/${ref}/media?maxWidthPx=${w}&key=${encodeURIComponent(apiKey)}`;
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 10_000);
-    try {
-      const res = await fetchImpl(url, {
-        headers: { "User-Agent": userAgent },
-        signal: controller.signal,
-      });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const contentType = res.headers.get("content-type") || "image/jpeg";
-      const arr = await res.arrayBuffer();
-      return { contentType, body: Buffer.from(arr) };
-    } finally {
-      clearTimeout(timer);
+
+    const fetchImageBytes = async (url: string): Promise<{ contentType: string; body: Buffer }> => {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 12_000);
+      try {
+        const res = await fetchImpl(url, {
+          headers: { "User-Agent": userAgent },
+          redirect: "follow",
+          signal: controller.signal,
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const contentType = res.headers.get("content-type") || "image/jpeg";
+        if (contentType.includes("application/json") || contentType.includes("text/html")) {
+          throw new Error(`unexpected_content_type:${contentType}`);
+        }
+        const arr = await res.arrayBuffer();
+        return { contentType, body: Buffer.from(arr) };
+      } finally {
+        clearTimeout(timer);
+      }
+    };
+
+    if (ref.startsWith("legacy:")) {
+      const photoRef = ref.slice("legacy:".length);
+      const legacyUrl = `https://maps.googleapis.com/maps/api/place/photo?maxwidth=${w}&photoreference=${encodeURIComponent(photoRef)}&key=${encodeURIComponent(apiKey)}`;
+      return await fetchImageBytes(legacyUrl);
     }
+
+    // New Places API: try skipHttpRedirect=true -> photoUri first (handles proxies/CDNs reliably),
+    // then fall back to direct /media with redirect: "follow".
+    const directMediaUrl = `https://places.googleapis.com/v1/${ref}/media?maxWidthPx=${w}&key=${encodeURIComponent(apiKey)}`;
+    try {
+      const metaUrl = `${directMediaUrl}&skipHttpRedirect=true`;
+      const meta = await fetchJson(metaUrl, {}, 8_000) as { photoUri?: string };
+      if (meta?.photoUri && /^https:\/\//i.test(meta.photoUri)) {
+        return await fetchImageBytes(meta.photoUri);
+      }
+    } catch {
+      // Fall through to direct media fetch
+    }
+    return await fetchImageBytes(directMediaUrl);
   }
 
   async function search(input: PlacesSearchInput): Promise<PlacesSearchResponse> {
@@ -1209,11 +1414,11 @@ export function createPlacesService(deps: PlacesServiceDeps = {}) {
     const lang: "en" | "ar" = input.lang === "ar" ? "ar" : "en";
     const radiusMeters = Math.min(MAX_RADIUS, Math.max(300, Math.round(input.radiusMeters ?? DEFAULT_RADIUS)));
     const limit = Math.min(40, Math.max(1, Math.round(input.limit ?? DEFAULT_LIMIT)));
+    const publicOrigin = (input.publicOrigin ?? defaultPublicOrigin ?? "").trim().replace(/\/$/, "") || null;
 
     let query = (input.query ?? "").trim();
     let area = (input.area ?? "").trim();
 
-    // Extract "rooftop sushi in Brooklyn, NY" when area wasn't explicitly set
     if (!area && query) {
       const split = splitQueryAndArea(query);
       if (split.extractedArea) {
@@ -1225,7 +1430,6 @@ export function createPlacesService(deps: PlacesServiceDeps = {}) {
     let center: { lat: number; lng: number } | null = null;
     let areaLabel: string | null = area || null;
 
-    // Area always takes precedence over stale coordinates when provided
     if (area) {
       const hits = await geocode(area, lang);
       if (hits[0]) {
@@ -1253,13 +1457,14 @@ export function createPlacesService(deps: PlacesServiceDeps = {}) {
     }
 
     if (!center) {
-      // Default to Amman, Jordan only when neither coordinates nor area were given
       center = { lat: 31.9539, lng: 35.9106 };
       areaLabel = areaLabel || (lang === "ar" ? "عمّان، الأردن" : "Amman, Jordan");
     }
 
     const cacheKey = [
+      CACHE_VERSION,
       Boolean(deps.googleApiKey?.trim()) ? "g" : "o",
+      publicOrigin ?? "",
       center.lat.toFixed(3),
       center.lng.toFixed(3),
       category,
@@ -1277,19 +1482,30 @@ export function createPlacesService(deps: PlacesServiceDeps = {}) {
     }
 
     let provider: "google" | "osm" = "osm";
+    let googleApiVariant: "new" | "legacy" | undefined;
     let fallbackUsed = false;
     let places: PlaceResult[] = [];
 
     const runProvider = async (c: { lat: number; lng: number }, q: string) => {
       if (deps.googleApiKey?.trim()) {
         try {
-          const list = await searchGooglePlaces(c, category, q, radiusMeters, sort, lang, limit);
+          const list = await searchGooglePlacesNew(c, category, q, radiusMeters, sort, lang, limit, publicOrigin);
           provider = "google";
+          googleApiVariant = "new";
           return list;
         } catch {
-          fallbackUsed = true;
-          provider = "osm";
-          return await searchOsmPlaces(c, category, q, radiusMeters, sort, lang, limit);
+          // Try Legacy Google Places API before falling back to OSM
+          try {
+            const legacyList = await searchGooglePlacesLegacy(c, category, q, radiusMeters, sort, lang, limit, publicOrigin);
+            provider = "google";
+            googleApiVariant = "legacy";
+            return legacyList;
+          } catch {
+            fallbackUsed = true;
+            provider = "osm";
+            googleApiVariant = undefined;
+            return await searchOsmPlaces(c, category, q, radiusMeters, sort, lang, limit);
+          }
         }
       }
       provider = "osm";
@@ -1298,8 +1514,6 @@ export function createPlacesService(deps: PlacesServiceDeps = {}) {
 
     places = await runProvider(center, query);
 
-    // If user typed a city/place name into the main search bar (e.g. "Lisbon" or "Brooklyn, NY")
-    // without using the Area bar and got no local hits, geocode it and search there!
     if (places.length === 0 && !area && query && !CATEGORY_ONLY_WORDS.has(query.toLowerCase())) {
       const geoHits = await geocode(query, lang);
       const top = geoHits[0];
@@ -1312,6 +1526,7 @@ export function createPlacesService(deps: PlacesServiceDeps = {}) {
 
     const payload: Omit<PlacesSearchResponse, "cached"> = {
       provider,
+      ...(googleApiVariant ? { googleApiVariant } : {}),
       fallbackUsed,
       center,
       areaLabel,

@@ -227,9 +227,13 @@ export function FadeInImage({
   onError?: () => void;
 }) {
   const reduce = useReduceMotion();
+  const needsWikiUa = /wikimedia\.org|wikipedia\.org/i.test(uri);
+  const source = needsWikiUa
+    ? { uri, headers: { "User-Agent": "SophiaHorizon/1.0 (https://sophia-build.com)" } }
+    : { uri };
   return (
     <ExpoImage
-      source={{ uri }}
+      source={source}
       style={style}
       contentFit="cover"
       transition={reduce ? 0 : { duration: 320, effect: "cross-dissolve", timing: "ease-out" }}

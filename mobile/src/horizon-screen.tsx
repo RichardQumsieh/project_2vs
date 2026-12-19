@@ -26,6 +26,7 @@ import {
   resolveMediaUrl,
   filterHorizonItems,
   formatCheckedTime,
+  formatDistance,
   formatHorizonItemShareText,
   type BudgetFilter,
   type GeocodeHit,
@@ -33,6 +34,7 @@ import {
   type HorizonCity,
   type HorizonEditionResponse,
   type HorizonItem,
+  type HorizonNeeds,
   type HorizonScope,
   type HorizonWeather,
   type SmartPlanResult,
@@ -48,6 +50,7 @@ import {
   PlanSkeleton,
 } from "./horizon-loading";
 import { PlacesPanel } from "./places-panel";
+import { CompanyModeModal, LittleWinsModal } from "./companion-modal";
 import { useColors } from "./theme";
 
 const DEFAULT_CITY: HorizonCity = {
@@ -86,7 +89,10 @@ export function HorizonScreen() {
   const [scope, setScope] = useState<HorizonScope>("city");
   const [category, setCategory] = useState<HorizonCategory | "all" | "saved">("all");
   const [budget, setBudget] = useState<BudgetFilter>("any");
-  const [personalise, setPersonalise] = useState(false);
+  const [personalise, setPersonalise] = useState(true);
+  const [needs, setNeeds] = useState<HorizonNeeds>({});
+  const [companyOpen, setCompanyOpen] = useState(false);
+  const [littleWinsOpen, setLittleWinsOpen] = useState(false);
 
   const [edition, setEdition] = useState<HorizonEditionResponse | null>(null);
   const [savedIds, setSavedIds] = useState<Set<string>>(new Set());
@@ -112,7 +118,7 @@ export function HorizonScreen() {
   const [planResult, setPlanResult] = useState<SmartPlanResult | null>(null);
 
   const loadEdition = useCallback(
-    async (opts?: { city?: string; lat?: number; lng?: number; personal?: boolean; isRefresh?: boolean }) => {
+    async (opts?: { city?: string; lat?: number; lng?: number; personal?: boolean; nextNeeds?: HorizonNeeds; isRefresh?: boolean }) => {
       const seq = ++loadSeq.current;
       // Keep the current edition on screen while refreshing or switching city; skeleton only on first load.
       if (opts?.isRefresh) setRefreshing(true);
@@ -142,7 +148,7 @@ export function HorizonScreen() {
         }
       }
     },
-    [cityQuery, coords, personalise],
+    [cityQuery, coords, personalise, needs],
   );
 
   useEffect(() => {
@@ -252,7 +258,7 @@ export function HorizonScreen() {
   function openItemDirections(item: HorizonItem, title: string) {
     if (typeof item.lat === "number" && typeof item.lng === "number" && Number.isFinite(item.lat) && Number.isFinite(item.lng)) {
       const plat = Platform.OS === "ios" ? "ios" : Platform.OS === "android" ? "android" : "web";
-      const { primary, fallback } = buildDirectionsTargets(item.lat, item.lng, title, plat);
+      const { primary, fallback } = buildDirectionsTargets(item.lat, item.lng, title, plat, { address: item.address ?? (lang === "ar" ? item.ar.neighborhood : item.en.neighborhood), googlePlaceId: item.googlePlaceId });
       void Linking.openURL(primary).catch(() => Linking.openURL(fallback).catch(() => undefined));
       return;
     }
@@ -497,6 +503,72 @@ export function HorizonScreen() {
                 ))}
               </ScrollView>
 
+              {/* Companion Relief Bar: Sit with me + Little Wins */}
+              <View style={{ flexDirection: "row", gap: 8, marginTop: 2 }}>
+                <Pressable
+                  onPress={() => setCompanyOpen(true)}
+                  style={[styles.budgetChip, { flex: 1, justifyContent: "center", flexDirection: "row", alignItems: "center", gap: 6, backgroundColor: colors.lilac, borderColor: colors.line, paddingVertical: 9 }]}
+                >
+                  <Ionicons name="heart-outline" size={14} color={colors.purple} />
+                  <Text style={[styles.budgetText, { color: colors.purple, fontWeight: "700" }]}>
+                    {lang === "ar" ? "اجلسي معي · رفقة" : "Sit with me"}
+                  </Text>
+                </Pressable>
+                <Pressable
+                  onPress={() => setLittleWinsOpen(true)}
+                  style={[styles.budgetChip, { flex: 1, justifyContent: "center", flexDirection: "row", alignItems: "center", gap: 6, backgroundColor: colors.paper, borderColor: colors.line, paddingVertical: 9 }]}
+                >
+                  <Ionicons name="sparkles-outline" size={14} color={colors.purple} />
+                  <Text style={[styles.budgetText, { color: colors.ink, fontWeight: "600" }]}>
+                    {lang === "ar" ? "إنجازات صغيرة" : "Little Wins"}
+                  </Text>
+                </Pressable>
+              </View>
+
+              {/* 5 CX Needs quick filter row */}
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6, paddingVertical: 2 }}>
+                {([
+                  { key: "mood", value: "calm", labelEn: "Calm", labelAr: "هادئ" },
+                  { key: "mood", value: "cozy", labelEn: "Cozy", labelAr: "دافئ" },
+                  { key: "mood", value: "lively", labelEn: "Lively", labelAr: "حيوي" },
+                  { key: "mood", value: "outdoors", labelEn: "Outdoors", labelAr: "خارجي" },
+                  { key: "social", value: "solo", labelEn: "Solo", labelAr: "بمفردي" },
+                  { key: "social", value: "friends", labelEn: "With friends", labelAr: "مع أصدقاء" },
+                  { key: "social", value: "date", labelEn: "Date", labelAr: "موعد" },
+                  { key: "time", value: "quick", labelEn: "Quick & close", labelAr: "قريب وسريع" },
+                  { key: "budget", value: "budget", labelEn: "Budget-friendly", labelAr: "اقتصادي" },
+                  { key: "preference", value: "quiet_wifi", labelEn: "Quiet Wi-Fi", labelAr: "واي فاي هادئ" },
+                  { key: "preference", value: "halal", labelEn: "Halal", labelAr: "حلال" },
+                  { key: "preference", value: "vegetarian", labelEn: "Vegetarian", labelAr: "نباتي" },
+                ] as const).map((chip) => {
+                  const active = needs[chip.key] === chip.value;
+                  return (
+                    <Pressable
+                      key={`${chip.key}:${chip.value}`}
+                      onPress={() => {
+                        const nextNeeds: HorizonNeeds = {
+                          ...needs,
+                          [chip.key]: active ? "any" : chip.value,
+                        };
+                        setNeeds(nextNeeds);
+                        void loadEdition({ nextNeeds });
+                      }}
+                      style={[
+                        styles.budgetChip,
+                        {
+                          backgroundColor: active ? colors.purple : colors.paper,
+                          borderColor: active ? colors.purple : colors.line,
+                        },
+                      ]}
+                    >
+                      <Text style={[styles.budgetText, { color: active ? "#FFFFFF" : colors.muted }]}>
+                        {lang === "ar" ? chip.labelAr : chip.labelEn}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </ScrollView>
+
               {/* Feed Cards */}
               {filteredItems.length === 0 ? (
                 <View style={[styles.emptyCard, { backgroundColor: colors.paper, borderColor: colors.line }]}>
@@ -561,11 +633,26 @@ export function HorizonScreen() {
                         {copy.title}
                       </Text>
                       <Text style={[styles.cardNeighborhood, { color: colors.muted }]}>
-                        {copy.neighborhood} · {t(`horizon.time.${item.bestTimeOfDay}` as CopyKey)}
+                        {[
+                          copy.neighborhood,
+                          item.distanceMeters != null ? formatDistance(item.distanceMeters, lang) : null,
+                          item.rating != null ? `★ ${item.rating.toFixed(1)}` : null,
+                          item.openNow === true ? (lang === "ar" ? "مفتوح الآن" : "Open now") : null,
+                        ].filter(Boolean).join(" · ")}
                       </Text>
                       <Text numberOfLines={isHero ? 3 : 2} style={[styles.cardSummary, { color: colors.ink }]}>
                         {copy.summary}
                       </Text>
+                      {item.whyForYou ? (
+                        <Text numberOfLines={2} style={[styles.cardNeighborhood, { color: colors.purple, marginTop: 2 }]}>
+                          {lang === "ar" ? item.whyForYou.ar : item.whyForYou.en}
+                        </Text>
+                      ) : null}
+                      {item.firstStep ? (
+                        <Text numberOfLines={1} style={[styles.cardNeighborhood, { color: colors.muted, marginTop: 2 }]}>
+                          → {lang === "ar" ? item.firstStep.ar : item.firstStep.en}
+                        </Text>
+                      ) : null}
 
                       <View style={styles.cardFooter}>
                         <View style={[styles.costPill, { backgroundColor: item.costs.isFree ? colors.greenWash : colors.lilac }]}>
@@ -574,9 +661,18 @@ export function HorizonScreen() {
                             {costLabel}
                           </Text>
                         </View>
-                        <Text style={[styles.checkedText, { color: colors.faint }]}>
-                          {t("horizon.lastChecked", { time: formatCheckedTime(item.checkedAt, lang) })}
-                        </Text>
+                        <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+                          {item.lat != null && item.lng != null ? (
+                            <Pressable hitSlop={8} onPress={() => void openItemDirections(item, copy.title)} style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+                              <Ionicons name="navigate-outline" size={14} color={colors.purple} />
+                              <Text style={[styles.costText, { color: colors.purple }]}>{lang === "ar" ? "اتجاهات" : "Go"}</Text>
+                            </Pressable>
+                          ) : null}
+                          <Pressable hitSlop={8} onPress={() => setShareText(formatHorizonItemShareText(item, lang))} style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+                            <Ionicons name="person-add-outline" size={14} color={colors.muted} />
+                            <Text style={[styles.checkedText, { color: colors.muted }]}>{lang === "ar" ? "دعوة" : "Invite"}</Text>
+                          </Pressable>
+                        </View>
                       </View>
                     </PressableScale>
                   );
@@ -881,6 +977,8 @@ export function HorizonScreen() {
       </Modal>
 
       <HorizonShareSheet text={shareText} onClose={() => setShareText(null)} />
+      <CompanyModeModal visible={companyOpen} onClose={() => setCompanyOpen(false)} />
+      <LittleWinsModal visible={littleWinsOpen} userId="me" onClose={() => setLittleWinsOpen(false)} />
     </ScrollView>
   );
 }

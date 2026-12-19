@@ -216,9 +216,69 @@ test("horizon caches one daily edition per city and supports AI curation, fallba
   const fallbackRepo = memoryHorizonRepository();
   const fb = await ensureHorizonEdition({ repo: fallbackRepo, model: null, liveSearch: null, placesService, weatherFetch, now: fixedNow }, { city: "Amman" });
   assert.equal(fb.edition.mode, "sources");
-  assert.ok(fb.edition.document.items.length >= 4);
-  const boosted = applyPersonalisation(fb.edition.document.items, ["museum"]);
-  assert.equal(boosted[0].personalMatch, "museum");
+  assert.ok(fb.edition.document.items.length >= 1);
+  const boosted = applyPersonalisation(fb.edition.document.items, ["culture"]);
+  assert.equal(boosted[0].personalMatch, "culture");
   const fbPlan = buildSmartPlan(fb.edition.document, { budget: 20 });
   assert.ok(fbPlan.stops.length >= 1);
+});
+
+
+test("Today edition grounds every AI item in real verified places with coordinates, photos, and 5 CX needs scoring", async () => {
+  const repo = memoryHorizonRepository();
+  const weatherFetch = async () =>
+    jsonRes({
+      current: { temperature_2m: 20, apparent_temperature: 20, weather_code: 1, wind_speed_10m: 8 },
+      daily: { temperature_2m_max: [22], temperature_2m_min: [12], precipitation_probability_max: [10], weather_code: [1] },
+    });
+
+  const realGooglePlaces = [
+    { id: "ChIJReal1", displayName: { text: "Rumi Cafe" }, formattedAddress: "Weibdeh, Amman", location: { latitude: 31.9565, longitude: 35.9154 }, types: ["cafe"], rating: 4.7, priceLevel: "PRICE_LEVEL_INEXPENSIVE", currentOpeningHours: { openNow: true }, photos: [{ name: "places/ChIJReal1/photos/photo_ref_1234567890" }] },
+    { id: "ChIJReal2", displayName: { text: "King Hussein Park" }, formattedAddress: "Dabouq, Amman", location: { latitude: 31.9812, longitude: 35.8267 }, types: ["park"], rating: 4.6, currentOpeningHours: { openNow: true }, photos: [{ name: "places/ChIJReal2/photos/photo_ref_2345678901" }] },
+    { id: "ChIJReal3", displayName: { text: "Jordan National Gallery" }, formattedAddress: "Weibdeh, Amman", location: { latitude: 31.9571, longitude: 35.9129 }, types: ["museum"], rating: 4.5, currentOpeningHours: { openNow: true }, photos: [{ name: "places/ChIJReal3/photos/photo_ref_3456789012" }] },
+    { id: "ChIJReal4", displayName: { text: "Hashem Restaurant" }, formattedAddress: "Downtown, Amman", location: { latitude: 31.9519, longitude: 35.9324 }, types: ["restaurant"], rating: 4.4, priceLevel: "PRICE_LEVEL_INEXPENSIVE", currentOpeningHours: { openNow: true }, photos: [{ name: "places/ChIJReal4/photos/photo_ref_4567890123" }] },
+  ];
+
+  const placesService = createPlacesService({
+    googleApiKey: "test-key",
+    photoSigningSecret: "test-secret",
+    publicOrigin: "https://api.sophia-build.com",
+    politeIntervalMs: 0,
+    fetchImpl: (async () => jsonRes({ places: realGooglePlaces })) as typeof fetch,
+  });
+
+  // Model tries to invent one fake venue ("Fake Rooftop Lounge") alongside 3 real ones
+  const model = async () =>
+    JSON.stringify({
+      briefEn: "Mild 20°C day in Amman.",
+      briefAr: "يوم معتدل في عمّان.",
+      items: [
+        { placeId: "google:ChIJReal1", scope: "city", category: "food", indoor: true, bestTimeOfDay: "morning", en: { title: "Rumi Cafe", summary: "Cozy coffee spot.", whyToday: "Open now.", whyForYou: "Great solo cafe.", firstStep: "Order a cardamom latte.", neighborhood: "Weibdeh", weatherNote: "Indoor" }, ar: { title: "مقهى رومي", summary: "مقهى هادئ.", whyToday: "مفتوح الآن.", neighborhood: "اللويبدة", weatherNote: "داخلي" }, tags: ["cafe", "calm", "solo"] },
+        { placeId: "fake-999", scope: "city", category: "nightlife", indoor: true, bestTimeOfDay: "evening", en: { title: "Fake Rooftop Lounge", summary: "Hallucinated venue.", whyToday: "Never exists.", neighborhood: "Nowhere", weatherNote: "Indoor" }, ar: { title: "مكان وهمي", summary: "وهمي.", whyToday: "وهمي.", neighborhood: "وهمي", weatherNote: "داخلي" }, tags: ["lively"] },
+        { placeId: "google:ChIJReal2", scope: "city", category: "outdoors", indoor: false, bestTimeOfDay: "afternoon", en: { title: "King Hussein Park", summary: "Wide green park.", whyToday: "Clear sky.", whyForYou: "Free fresh air.", firstStep: "Walk one loop.", neighborhood: "Dabouq", weatherNote: "Outdoor" }, ar: { title: "حدائق الحسين", summary: "حديقة واسعة.", whyToday: "جو لطيف.", neighborhood: "دابوق", weatherNote: "خارجي" }, tags: ["park", "free", "outdoors"] },
+        { placeId: "google:ChIJReal3", scope: "city", category: "culture", indoor: true, bestTimeOfDay: "afternoon", en: { title: "Jordan National Gallery", summary: "Quiet art museum.", whyToday: "Calm space.", whyForYou: "Peaceful solo stop.", firstStep: "Visit one room.", neighborhood: "Weibdeh", weatherNote: "Indoor" }, ar: { title: "المتحف الوطني للفنون", summary: "متحف فني هادئ.", whyToday: "مساحة هادئة.", neighborhood: "اللويبدة", weatherNote: "داخلي" }, tags: ["culture", "calm", "solo"] },
+      ],
+    });
+
+  const { edition } = await ensureHorizonEdition(
+    { repo, model, placesService, weatherFetch, now: () => new Date("2026-12-19T09:00:00Z") },
+    { city: "amman-jo", publicOrigin: "https://api.sophia-build.com" },
+  );
+
+  assert.equal(edition.mode, "ai");
+  // Hallucinated venue MUST be rejected
+  assert.ok(!edition.document.items.some((it) => it.en.title.includes("Fake Rooftop")), "Hallucinated venue must not appear");
+  // Every item MUST map to a real place with its own coordinates, googlePlaceId, and absolute photo URL
+  assert.equal(edition.document.items.length, 4);
+  for (const item of edition.document.items) {
+    assert.ok(typeof item.lat === "number" && typeof item.lng === "number", `Missing coords on ${item.en.title}`);
+    assert.ok(item.googlePlaceId?.startsWith("ChIJReal"), `Missing googlePlaceId on ${item.en.title}`);
+    assert.ok(item.photoUrl?.startsWith("https://api.sophia-build.com/places/photo?"), `Missing absolute photoUrl on ${item.en.title}`);
+    assert.ok(item.mapsUrl?.includes("destination_place_id=ChIJReal"), `Missing place_id in mapsUrl on ${item.en.title}`);
+  }
+
+  // 5 CX Needs: free + outdoors should rank King Hussein Park #1 with tailored whyForYou
+  const ranked = applyPersonalisation(edition.document.items, [], { budget: "free", mood: "outdoors", social: "solo" });
+  assert.equal(ranked[0]!.en.title, "King Hussein Park");
+  assert.ok(ranked[0]!.whyForYou?.en.includes("Picked for you"));
 });

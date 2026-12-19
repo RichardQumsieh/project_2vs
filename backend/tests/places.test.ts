@@ -334,7 +334,7 @@ test("Google Places photos are proxied via signed /places/photo route without ex
   assert.equal(body.provider, "google");
   assert.equal(body.places[0].photos.length, 2);
   const photoUrl: string = body.places[0].photoUrl;
-  assert.ok(photoUrl.startsWith("/places/photo?"));
+  assert.ok(photoUrl.includes("/places/photo?"));
   assert.ok(!photoUrl.includes("super-secret-google-key"));
 
   // Proxy route serves image when signature is valid (without needing auth header for <Image>)
@@ -348,4 +348,121 @@ test("Google Places photos are proxied via signed /places/photo route without ex
   assert.equal(badRef.statusCode, 400);
 
   await app.close();
+});
+
+
+test("Google Places API (New) supports >350-char photo refs, returns absolute proxy URLs, and serves photo bytes via skipHttpRedirect without auth", async () => {
+  const longPhotoToken = "A".repeat(420) + "_photo.v1=xyz";
+  const longPhotoName = `places/ChIJAmmanCafe001/photos/${longPhotoToken}`;
+  const jpegBytes = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]);
+
+  const mockFetch = async (input: string | URL | Request) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+    if (url.includes("places.googleapis.com/v1/places:searchText")) {
+      return jsonRes({
+        places: [
+          {
+            id: "ChIJAmmanCafe001",
+            displayName: { text: "Rumi Cafe" },
+            formattedAddress: "Jabal Al Weibdeh, Amman",
+            location: { latitude: 31.9565, longitude: 35.9154 },
+            types: ["cafe"],
+            rating: 4.7,
+            userRatingCount: 820,
+            priceLevel: "PRICE_LEVEL_MODERATE",
+            currentOpeningHours: { openNow: true, weekdayDescriptions: ["Monday: 8:00 AM - 11:00 PM"] },
+            photos: [{ name: longPhotoName }],
+          },
+        ],
+      });
+    }
+    if (url.includes("skipHttpRedirect=true")) {
+      return jsonRes({ photoUri: "https://lh3.googleusercontent.com/mock-rumi-photo" });
+    }
+    if (url === "https://lh3.googleusercontent.com/mock-rumi-photo") {
+      return new Response(jpegBytes, { status: 200, headers: { "Content-Type": "image/jpeg" } });
+    }
+    return new Response("not found", { status: 404 });
+  };
+
+  const service = createPlacesService({
+    fetchImpl: mockFetch as typeof fetch,
+    googleApiKey: "test-google-key",
+    photoSigningSecret: process.env.JWT_SECRET,
+    publicOrigin: "https://api.sophia-build.com",
+    politeIntervalMs: 0,
+  });
+
+  const res = await service.search({ query: "Rumi cafe", lat: 31.9539, lng: 35.9106 });
+  assert.equal(res.places.length, 1);
+  const rumi = res.places[0]!;
+  assert.equal(rumi.source, "google");
+  assert.equal(rumi.googlePlaceId, "ChIJAmmanCafe001");
+  assert.ok(rumi.photoUrl?.startsWith("https://api.sophia-build.com/places/photo?"), `Expected absolute photo URL, got: ${rumi.photoUrl}`);
+  assert.ok(rumi.mapsUrl.includes("destination_place_id=ChIJAmmanCafe001"), `Expected place_id in mapsUrl: ${rumi.mapsUrl}`);
+  assert.ok(rumi.mapsUrl.includes("Rumi"), `Expected place name in mapsUrl: ${rumi.mapsUrl}`);
+
+  // Verify GET /places/photo serves the >350-char ref with NO Authorization header
+  const app = Fastify();
+  await app.register(placesRoutes, { deps: { fetchImpl: mockFetch as typeof fetch, googleApiKey: "test-google-key", photoSigningSecret: process.env.JWT_SECRET, publicOrigin: "https://api.sophia-build.com", politeIntervalMs: 0 } });
+  const parsedUrl = new URL(rumi.photoUrl!);
+  const photoRes = await app.inject({ method: "GET", url: parsedUrl.pathname + parsedUrl.search });
+  assert.equal(photoRes.statusCode, 200);
+  assert.equal(photoRes.headers["content-type"], "image/jpeg");
+  assert.equal(photoRes.headers["cross-origin-resource-policy"], "cross-origin");
+  assert.ok(photoRes.rawPayload.length === jpegBytes.length);
+  await app.close();
+});
+
+test("Google Places falls back to Legacy Places API when Places API (New) returns 403", async () => {
+  const legacyRef = "AXCi2Q7_legacy_photo_ref_1234567890";
+  const pngBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47]);
+
+  const mockFetch = async (input: string | URL | Request) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+    if (url.includes("places.googleapis.com/v1/")) {
+      return jsonRes({ error: { code: 403, message: "Places API (New) has not been used" } }, 403);
+    }
+    if (url.includes("maps.googleapis.com/maps/api/place/textsearch/json")) {
+      return jsonRes({
+        status: "OK",
+        results: [
+          {
+            place_id: "ChIJLegacyAmman99",
+            name: "Almond Coffee House",
+            formatted_address: "Abdoun, Amman",
+            geometry: { location: { lat: 31.9461, lng: 35.8879 } },
+            types: ["cafe"],
+            rating: 4.5,
+            user_ratings_total: 410,
+            price_level: 2,
+            opening_hours: { open_now: true },
+            photos: [{ photo_reference: legacyRef }],
+          },
+        ],
+      });
+    }
+    if (url.includes("maps.googleapis.com/maps/api/place/photo")) {
+      return new Response(pngBytes, { status: 200, headers: { "Content-Type": "image/png" } });
+    }
+    return new Response("not found", { status: 404 });
+  };
+
+  const service = createPlacesService({
+    fetchImpl: mockFetch as typeof fetch,
+    googleApiKey: "test-legacy-only-key",
+    photoSigningSecret: process.env.JWT_SECRET,
+    publicOrigin: "https://api.sophia-build.com",
+    politeIntervalMs: 0,
+  });
+
+  const res = await service.search({ query: "coffee", lat: 31.9539, lng: 35.9106 });
+  assert.equal(res.places.length, 1);
+  assert.equal(res.places[0]!.googlePlaceId, "ChIJLegacyAmman99");
+  assert.ok(res.places[0]!.photoUrl?.startsWith("https://api.sophia-build.com/places/photo?"));
+
+  const photo = await service.fetchGooglePhoto(`legacy:${legacyRef}`, 800);
+  assert.ok(photo);
+  assert.equal(photo!.contentType, "image/png");
+  assert.equal(photo!.body.length, pngBytes.length);
 });

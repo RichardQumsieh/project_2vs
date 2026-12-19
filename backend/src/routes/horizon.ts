@@ -14,6 +14,7 @@ import {
   KNOWN_CITIES,
   type HorizonDeps,
   type HorizonModel,
+  type HorizonNeeds,
   type HorizonRepository,
   type LiveSearchFn,
 } from "../horizon-service.js";
@@ -98,6 +99,12 @@ const editionQuerySchema = z.object({
   lat: z.coerce.number().min(-90).max(90).optional(),
   lng: z.coerce.number().min(-180).max(180).optional(),
   personalise: z.enum(["0", "1", "true", "false"]).optional(),
+  mood: z.enum(["any", "calm", "lively", "cozy", "outdoors"]).optional(),
+  social: z.enum(["any", "solo", "date", "friends", "meet_people"]).optional(),
+  time: z.enum(["any", "quick", "half_day", "explore"]).optional(),
+  preference: z.enum(["any", "halal", "vegetarian", "quiet_wifi", "accessible"]).optional(),
+  budget: z.enum(["any", "free", "budget", "moderate"]).optional(),
+  refresh: z.enum(["0", "1", "true", "false"]).optional(),
 });
 
 const planBodySchema = z.object({
@@ -187,15 +194,28 @@ export async function horizonRoutes(app: FastifyInstance, options: HorizonRouteO
       if (!parsed.success) return reply.code(400).send({ error: "Invalid query" });
 
       const deps = await getDeps();
+      const host = (request.headers["x-forwarded-host"] ?? request.headers.host ?? "") as string;
+      const firstHost = host.split(",")[0]?.trim();
+      const proto = ((request.headers["x-forwarded-proto"] ?? "") as string).split(",")[0]?.trim() || "https";
+      const publicOrigin = env.API_PUBLIC_ORIGIN || (firstHost ? `${proto}://${firstHost}` : null);
       const { edition, cached } = await ensureHorizonEdition(deps, {
         city: parsed.data.city,
         lat: parsed.data.lat,
         lng: parsed.data.lng,
+        forceRefresh: parsed.data.refresh === "1" || parsed.data.refresh === "true",
+        publicOrigin,
       });
 
       const wantPersonal = parsed.data.personalise === "1" || parsed.data.personalise === "true";
       const interests = wantPersonal ? await loadInterests(session.sub) : [];
-      const items = wantPersonal ? applyPersonalisation(edition.document.items, interests) : edition.document.items;
+      const needs: HorizonNeeds = {
+        mood: parsed.data.mood,
+        social: parsed.data.social,
+        time: parsed.data.time,
+        preference: parsed.data.preference,
+        budget: parsed.data.budget,
+      };
+      const items = applyPersonalisation(edition.document.items, interests, needs);
       const saved = await deps.repo.listSaved(session.sub);
 
       return {

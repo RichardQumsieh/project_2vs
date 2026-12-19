@@ -2,6 +2,7 @@ import { request } from "./api";
 import type {
   GeocodeHit,
   HorizonEditionResponse,
+  HorizonNeeds,
   HorizonScope,
   PlaceCategory,
   PlacesSearchResponse,
@@ -10,7 +11,7 @@ import type {
 } from "./horizon-model";
 
 export const horizonApi = {
-  edition: (params: { city?: string; lat?: number; lng?: number; personalise?: boolean }) => {
+  edition: (params: { city?: string; lat?: number; lng?: number; personalise?: boolean; needs?: HorizonNeeds; refresh?: boolean }) => {
     const qs = new URLSearchParams();
     if (params.city) qs.set("city", params.city);
     if (typeof params.lat === "number" && typeof params.lng === "number") {
@@ -18,6 +19,12 @@ export const horizonApi = {
       qs.set("lng", String(params.lng));
     }
     if (params.personalise) qs.set("personalise", "1");
+    if (params.refresh) qs.set("refresh", "1");
+    if (params.needs?.mood && params.needs.mood !== "any") qs.set("mood", params.needs.mood);
+    if (params.needs?.social && params.needs.social !== "any") qs.set("social", params.needs.social);
+    if (params.needs?.time && params.needs.time !== "any") qs.set("time", params.needs.time);
+    if (params.needs?.preference && params.needs.preference !== "any") qs.set("preference", params.needs.preference);
+    if (params.needs?.budget && params.needs.budget !== "any") qs.set("budget", params.needs.budget);
     return request<HorizonEditionResponse>("/horizon/edition?" + qs.toString());
   },
 
