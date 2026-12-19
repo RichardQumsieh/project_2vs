@@ -1,17 +1,15 @@
 {
   "android": {
     "version": "1.0.0",
-    "build": 58,
+    "build": 59,
     "notes": [
-      "Glow drag fixed + multiple texts",
-      "Themes studio with AI designer, icons, live wallpapers",
-      "Add people, requests, blocking, Nearby",
-      "Horizon: daily activities and places",
-      "Welcome tour"
+      "Horizon photos and exact directions",
+      "Worldwide place search",
+      "Smoother loading"
     ],
-    "downloadUrl": "https://github.com/RichardQumsieh/project_2vs/releases/download/build-54/Sophia-build-54.apk",
+    "downloadUrl": "https://github.com/RichardQumsieh/project_2vs/releases/download/build-55/Sophia-build-55.apk",
     "minSupportedBuild": 0,
-    "publishedAt": "2026-12-18T17:30:38.205Z"
+    "publishedAt": "2026-12-19T05:12:27.648Z"
   },
   "ios": {
     "version": "1.0.0",
