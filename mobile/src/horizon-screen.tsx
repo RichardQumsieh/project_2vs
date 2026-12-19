@@ -1,11 +1,9 @@
 import { Ionicons } from "@expo/vector-icons";
 import * as Location from "expo-location";
 import * as WebBrowser from "expo-web-browser";
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  ActivityIndicator,
   Alert,
-  Image,
   Linking,
   Modal,
   Platform,
@@ -17,15 +15,7 @@ import {
   TextInput,
   View,
 } from "react-native";
-import Animated, {
-  Easing,
-  FadeIn,
-  cancelAnimation,
-  useAnimatedStyle,
-  useSharedValue,
-  withRepeat,
-  withTiming,
-} from "react-native-reanimated";
+import Animated, { FadeIn } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { API_URL } from "./api";
 import { horizonApi } from "./horizon-api";
@@ -49,7 +39,14 @@ import {
 } from "./horizon-model";
 import { HorizonShareSheet } from "./horizon-share-sheet";
 import { appLocale, dirIcon, t, type CopyKey } from "./i18n";
-import { PressableScale, useReduceMotion } from "./motion";
+import { PressableScale } from "./motion";
+import {
+  ContentFade,
+  FadeInImage,
+  HorizonTodaySkeleton,
+  InlineUpdating,
+  PlanSkeleton,
+} from "./horizon-loading";
 import { PlacesPanel } from "./places-panel";
 import { useColors } from "./theme";
 
@@ -78,29 +75,6 @@ function weatherIcon(condition: HorizonWeather["condition"]): keyof typeof Ionic
   }
 }
 
-function HorizonSkeleton() {
-  const colors = useColors();
-  const reduceMotion = useReduceMotion();
-  const pulse = useSharedValue(0.5);
-
-  useEffect(() => {
-    if (reduceMotion) { pulse.value = 0.75; return; }
-    pulse.value = withRepeat(withTiming(1, { duration: 900, easing: Easing.inOut(Easing.sin) }), -1, true);
-    return () => cancelAnimation(pulse);
-  }, [pulse, reduceMotion]);
-
-  const anim = useAnimatedStyle(() => ({ opacity: pulse.value }));
-
-  return (
-    <Animated.View style={[{ gap: 12 }, anim]}>
-      <View style={[styles.skelWeather, { backgroundColor: colors.paper, borderColor: colors.line }]} />
-      <View style={[styles.skelHero, { backgroundColor: colors.paper, borderColor: colors.line }]} />
-      <View style={[styles.skelCard, { backgroundColor: colors.paper, borderColor: colors.line }]} />
-      <View style={[styles.skelCard, { backgroundColor: colors.paper, borderColor: colors.line }]} />
-    </Animated.View>
-  );
-}
-
 export function HorizonScreen() {
   const colors = useColors();
   const insets = useSafeAreaInsets();
@@ -118,7 +92,10 @@ export function HorizonScreen() {
   const [savedIds, setSavedIds] = useState<Set<string>>(new Set());
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [updating, setUpdating] = useState(false);
   const [error, setError] = useState("");
+  const hasEditionRef = useRef(false);
+  const loadSeq = useRef(0);
 
   // Modals
   const [cityModal, setCityModal] = useState(false);
@@ -136,7 +113,10 @@ export function HorizonScreen() {
 
   const loadEdition = useCallback(
     async (opts?: { city?: string; lat?: number; lng?: number; personal?: boolean; isRefresh?: boolean }) => {
+      const seq = ++loadSeq.current;
+      // Keep the current edition on screen while refreshing or switching city; skeleton only on first load.
       if (opts?.isRefresh) setRefreshing(true);
+      else if (hasEditionRef.current) setUpdating(true);
       else setLoading(true);
       setError("");
       try {
@@ -146,13 +126,20 @@ export function HorizonScreen() {
           lng: opts?.lng ?? (opts?.city ? undefined : coords?.lng),
           personalise: opts?.personal ?? personalise,
         });
+        if (seq !== loadSeq.current) return;
+        hasEditionRef.current = true;
         setEdition(res);
         setSavedIds(new Set(res.savedIds));
       } catch {
-        setError(t("horizon.loadFailed"));
+        if (seq !== loadSeq.current) return;
+        // Keep showing the previous edition if a refresh/city switch fails.
+        if (!hasEditionRef.current) setError(t("horizon.loadFailed"));
       } finally {
-        setLoading(false);
-        setRefreshing(false);
+        if (seq === loadSeq.current) {
+          setLoading(false);
+          setRefreshing(false);
+          setUpdating(false);
+        }
       }
     },
     [cityQuery, coords, personalise],
@@ -333,9 +320,10 @@ export function HorizonScreen() {
         </Pressable>
       </View>
 
-      {segment === "places" ? (
+      <View style={segment === "places" ? undefined : { display: "none" }}>
         <PlacesPanel city={currentCity} />
-      ) : (
+      </View>
+      {segment === "places" ? null : (
         <View style={{ gap: 14 }}>
           {/* Scope switcher (City / Country) + Optional Personalise toggle */}
           <View style={styles.scopeRow}>
@@ -380,8 +368,10 @@ export function HorizonScreen() {
             </PressableScale>
           </View>
 
+          <InlineUpdating visible={updating} />
+
           {loading ? (
-            <HorizonSkeleton />
+            <HorizonTodaySkeleton />
           ) : error ? (
             <PressableScale
               onPress={() => void loadEdition()}
@@ -391,7 +381,7 @@ export function HorizonScreen() {
               <Text style={[styles.errorText, { color: colors.ink }]}>{error}</Text>
             </PressableScale>
           ) : (
-            <>
+            <ContentFade key={edition?.cityKey ?? "today"} style={{ gap: 14 }}>
               {/* Weather Strip */}
               {weather ? (
                 <Animated.View entering={FadeIn.duration(260)} style={[styles.weatherCard, { backgroundColor: colors.paper, borderColor: colors.line }]}>
@@ -533,10 +523,9 @@ export function HorizonScreen() {
                       ]}
                     >
                       {photoUri ? (
-                        <Image
-                          source={{ uri: photoUri }}
+                        <FadeInImage
+                          uri={photoUri}
                           style={[isHero ? styles.heroPhoto : styles.cardPhoto, { backgroundColor: colors.lilac }]}
-                          resizeMode="cover"
                         />
                       ) : null}
                       <View style={styles.cardHeader}>
@@ -593,7 +582,7 @@ export function HorizonScreen() {
                   );
                 })
               )}
-            </>
+            </ContentFade>
           )}
         </View>
       )}
@@ -615,10 +604,9 @@ export function HorizonScreen() {
               >
                 <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ gap: 12 }}>
                   {resolveMediaUrl(selectedItem.photoUrl, API_URL) ? (
-                    <Image
-                      source={{ uri: resolveMediaUrl(selectedItem.photoUrl, API_URL)! }}
+                    <FadeInImage
+                      uri={resolveMediaUrl(selectedItem.photoUrl, API_URL)!}
                       style={[styles.detailPhoto, { backgroundColor: colors.lilac }]}
-                      resizeMode="cover"
                     />
                   ) : null}
                   <View style={styles.sheetTop}>
@@ -774,9 +762,9 @@ export function HorizonScreen() {
             </ScrollView>
 
             {planBusy ? (
-              <View style={{ alignItems: "center", paddingVertical: 28, gap: 8 }}>
-                <ActivityIndicator color={colors.purple} />
-                <Text style={{ color: colors.muted, fontSize: 13 }}>{t("horizon.smartPlanBuilding")}</Text>
+              <View style={{ paddingVertical: 6, gap: 10 }}>
+                <PlanSkeleton />
+                <Text style={{ color: colors.muted, fontSize: 13, textAlign: "center" }}>{t("horizon.smartPlanBuilding")}</Text>
               </View>
             ) : !planResult || planResult.stops.length === 0 ? (
               <Text style={[styles.emptyBody, { color: colors.muted, paddingVertical: 20 }]}>{t("horizon.smartPlanEmpty")}</Text>

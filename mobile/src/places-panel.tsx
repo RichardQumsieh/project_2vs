@@ -6,7 +6,6 @@ import {
   ActivityIndicator,
   Alert,
   Dimensions,
-  Image,
   Linking,
   Modal,
   Platform,
@@ -19,6 +18,13 @@ import {
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { API_URL } from "./api";
+import {
+  ContentFade,
+  FadeInImage,
+  InlineUpdating,
+  MapSkeleton,
+  PlacesListSkeleton,
+} from "./horizon-loading";
 import { horizonApi } from "./horizon-api";
 import {
   PLACE_CATEGORIES,
@@ -85,12 +91,7 @@ function PlaceThumb({
   return (
     <View style={[styles.thumbBox, { backgroundColor: colors.lilac, borderColor: colors.line }]}>
       {resolved ? (
-        <Image
-          source={{ uri: resolved }}
-          style={styles.thumbImg}
-          resizeMode="cover"
-          onError={() => setFailed(true)}
-        />
+        <FadeInImage uri={resolved} style={styles.thumbImg} onError={() => setFailed(true)} />
       ) : (
         <Ionicons name={CAT_ICONS[category] ?? "location-outline"} size={24} color={colors.purple} />
       )}
@@ -138,14 +139,14 @@ function PlacePhotoGallery({
         contentContainerStyle={{ gap: validPhotos.length > 1 ? 8 : 0 }}
       >
         {validPhotos.map((uri) => (
-          <Image
+          <FadeInImage
             key={uri}
-            source={{ uri }}
+            uri={uri}
             style={[
               styles.galleryImg,
               { width: validPhotos.length > 1 ? GALLERY_WIDTH - 24 : GALLERY_WIDTH, backgroundColor: colors.lilac },
             ]}
-            resizeMode="cover"
+
             onError={() =>
               setFailedSet((prev) => {
                 const next = new Set(prev);
@@ -188,7 +189,9 @@ export function PlacesPanel({
   const [areaLabel, setAreaLabel] = useState<string>(lang === "ar" ? city.cityAr : city.cityEn);
   const [places, setPlaces] = useState<PlaceResult[]>([]);
   const [provider, setProvider] = useState<"google" | "osm">("osm");
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [hasLoaded, setHasLoaded] = useState(false);
+  const searchSeq = useRef(0);
   const [locating, setLocating] = useState(false);
   const [searchError, setSearchError] = useState<string | null>(null);
   const [areaNotFound, setAreaNotFound] = useState(false);
@@ -197,6 +200,7 @@ export function PlacesPanel({
 
   const geocodeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastAppliedAreaRef = useRef<string>("");
+  const hasLoadedRef = useRef(false);
 
   const runSearch = useCallback(
     async (opts?: {
@@ -208,6 +212,7 @@ export function PlacesPanel({
       sort?: PlacesSortMode;
       radius?: number;
     }) => {
+      const seq = ++searchSeq.current;
       setLoading(true);
       setSearchError(null);
       setAreaNotFound(false);
@@ -231,6 +236,7 @@ export function PlacesPanel({
           radius: opts?.radius ?? radius,
           lang,
         });
+        if (seq !== searchSeq.current) return;
         if (pendingArea) lastAppliedAreaRef.current = pendingArea;
         setPlaces(res.places);
         setProvider(res.provider);
@@ -238,10 +244,16 @@ export function PlacesPanel({
         if (res.center) setCenter(res.center);
         if (res.areaLabel) setAreaLabel(res.areaLabel);
       } catch {
-        setPlaces([]);
+        if (seq !== searchSeq.current) return;
+        // Keep previous results visible on a failed refresh; only blank when nothing is shown yet.
+        if (!hasLoadedRef.current) setPlaces([]);
         setSearchError(t("places.searchError"));
       } finally {
-        setLoading(false);
+        if (seq === searchSeq.current) {
+          hasLoadedRef.current = true;
+          setHasLoaded(true);
+          setLoading(false);
+        }
       }
     },
     [areaText, center.lat, center.lng, query, category, sort, radius, lang],
@@ -510,7 +522,10 @@ export function PlacesPanel({
       </View>
 
       {/* Interactive MapLibre Map */}
-      {viewMode !== "list" ? (
+      {viewMode !== "list" && !hasLoaded && loading ? (
+        <MapSkeleton height={viewMode === "map" ? 390 : 225} />
+      ) : viewMode !== "list" ? (
+        <ContentFade>
         <PlacesMap
           center={center}
           places={places}
@@ -518,14 +533,17 @@ export function PlacesPanel({
           onSelectPlace={(p) => setSelected(p)}
           height={viewMode === "map" ? 390 : 225}
         />
+        </ContentFade>
       ) : null}
+
+      <InlineUpdating visible={loading && hasLoaded} />
 
       {/* Results list */}
       {viewMode !== "map" ? (
         <View style={{ gap: 10 }}>
-          {loading ? (
-            <ActivityIndicator color={colors.purple} style={{ marginVertical: 20 }} />
-          ) : searchError ? (
+          {loading && (!hasLoaded || places.length === 0) ? (
+            <PlacesListSkeleton />
+          ) : searchError && places.length === 0 ? (
             <View style={[styles.emptyCard, { backgroundColor: colors.paper, borderColor: colors.line }]}>
               <Ionicons name="cloud-offline-outline" size={26} color={colors.faint} />
               <Text style={[styles.emptyText, { color: colors.muted }]}>{searchError}</Text>
@@ -573,7 +591,8 @@ export function PlacesPanel({
               </View>
             </View>
           ) : (
-            places.map((place, idx) => {
+            <ContentFade key={places.map((p) => p.id).join("|").slice(0, 400)} style={{ gap: 10 }}>
+            {places.map((place, idx) => {
               const dist = formatDistance(place.distanceMeters, lang);
               return (
                 <PressableScale
@@ -619,7 +638,8 @@ export function PlacesPanel({
                   </View>
                 </PressableScale>
               );
-            })
+            })}
+            </ContentFade>
           )}
         </View>
       ) : null}

@@ -3,7 +3,7 @@
  * (journey-map-html.ts + map-libs.generated.ts) with zero API keys and full Arabic RTL labels.
  */
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, StyleSheet, Text, View } from "react-native";
+import { StyleSheet, Text, View } from "react-native";
 import { WebView } from "react-native-webview";
 import { appLocale } from "./i18n";
 import {
@@ -20,6 +20,7 @@ import {
   type MapState,
 } from "./journey-map-html";
 import { MAPLIBRE_CSS, MAPLIBRE_JS, MAP_RTL_PLUGIN_JS } from "./map-libs.generated";
+import { MapSkeletonFill } from "./horizon-loading";
 import { useColors } from "./theme";
 import type { PlaceResult } from "./horizon-model";
 
@@ -133,8 +134,8 @@ export function PlacesMap({
         style={styles.web}
       />
       {!ready ? (
-        <View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.loading]}>
-          <ActivityIndicator color={colors.purple} />
+        <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+          <MapSkeletonFill />
         </View>
       ) : null}
       <View pointerEvents="none" style={[styles.attrib, { backgroundColor: colors.scheme === "dark" ? "rgba(12,14,26,0.72)" : "rgba(255,255,255,0.82)" }]}>
