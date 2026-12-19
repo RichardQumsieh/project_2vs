@@ -1,15 +1,15 @@
 {
   "android": {
     "version": "1.0.0",
-    "build": 59,
+    "build": 60,
     "notes": [
-      "Horizon photos and exact directions",
-      "Worldwide place search",
-      "Smoother loading"
+      "Horizon photos and Place Card directions",
+      "AI Today around you",
+      "Welcome-back, Company mode, Little Wins"
     ],
-    "downloadUrl": "https://github.com/RichardQumsieh/project_2vs/releases/download/build-55/Sophia-build-55.apk",
+    "downloadUrl": "https://github.com/RichardQumsieh/project_2vs/releases/download/build-56/Sophia-build-56.apk",
     "minSupportedBuild": 0,
-    "publishedAt": "2026-12-19T05:12:27.648Z"
+    "publishedAt": "2026-12-19T07:18:33.404Z"
   },
   "ios": {
     "version": "1.0.0",
