@@ -5,6 +5,7 @@ import type {
   HorizonScope,
   PlaceCategory,
   PlacesSearchResponse,
+  PlacesSortMode,
   SmartPlanResult,
 } from "./horizon-model";
 
@@ -51,6 +52,7 @@ export const horizonApi = {
     q?: string;
     area?: string;
     category?: PlaceCategory;
+    sort?: PlacesSortMode;
     radius?: number;
     lang?: "en" | "ar";
   }) => {
@@ -62,6 +64,7 @@ export const horizonApi = {
     if (params.q?.trim()) qs.set("q", params.q.trim());
     if (params.area?.trim()) qs.set("area", params.area.trim());
     if (params.category) qs.set("category", params.category);
+    if (params.sort) qs.set("sort", params.sort);
     if (params.radius) qs.set("radius", String(params.radius));
     if (params.lang) qs.set("lang", params.lang);
     return request<PlacesSearchResponse>("/places/search?" + qs.toString());

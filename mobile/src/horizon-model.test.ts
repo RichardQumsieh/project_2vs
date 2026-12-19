@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
   budgetPresetsFor,
+  buildDirectionsTargets,
   filterHorizonItems,
+  resolveMediaUrl,
   formatDistance,
   formatHorizonItemShareText,
   formatPlaceShareText,
@@ -110,5 +112,33 @@ describe("horizon model", () => {
     const pText = formatPlaceShareText(place, "en");
     expect(pText).toContain("Rumi Cafe");
     expect(pText).toContain("https://www.google.com/maps/dir/");
+  });
+
+  it("builds distinct platform directions URLs using each place's own exact lat/lng and name", () => {
+    const placeA = buildDirectionsTargets(40.714512, -73.957123, "Nami Rooftop Sushi", "android");
+    const placeB = buildDirectionsTargets(38.715501, -9.141234, "Fabrica Coffee Roasters", "android");
+
+    expect(placeA.primary).not.toBe(placeB.primary);
+    expect(placeA.primary).toContain("geo:40.714512,-73.957123");
+    expect(placeA.primary).toContain("40.714512,-73.957123(Nami%20Rooftop%20Sushi)");
+    expect(placeA.fallback).toBe("https://www.google.com/maps/dir/?api=1&destination=40.714512,-73.957123");
+
+    expect(placeB.primary).toContain("geo:38.715501,-9.141234");
+    expect(placeB.primary).toContain("Fabrica%20Coffee%20Roasters");
+
+    const iosA = buildDirectionsTargets(40.714512, -73.957123, "Nami Rooftop Sushi", "ios");
+    expect(iosA.primary).toContain("http://maps.apple.com/");
+    expect(iosA.primary).toContain("daddr=40.714512%2C-73.957123");
+    expect(iosA.primary).toContain("q=Nami+Rooftop+Sushi");
+  });
+
+  it("resolves relative backend photo proxy URLs and preserves https URLs", () => {
+    expect(resolveMediaUrl("/places/photo?ref=places/1/photos/2&w=800", "https://api.sophia-build.com")).toBe(
+      "https://api.sophia-build.com/places/photo?ref=places/1/photos/2&w=800",
+    );
+    expect(resolveMediaUrl("https://commons.wikimedia.org/wiki/Special:FilePath/Test.jpg", "https://api.sophia-build.com")).toBe(
+      "https://commons.wikimedia.org/wiki/Special:FilePath/Test.jpg",
+    );
+    expect(resolveMediaUrl(null, "https://api.sophia-build.com")).toBeNull();
   });
 });

@@ -11,6 +11,7 @@ export type PlaceCategory =
   | "all"
   | "restaurant"
   | "cafe"
+  | "bar"
   | "coworking"
   | "events"
   | "gym"
@@ -23,6 +24,7 @@ export const PLACE_CATEGORIES: readonly PlaceCategory[] = [
   "all",
   "restaurant",
   "cafe",
+  "bar",
   "coworking",
   "events",
   "gym",
@@ -101,6 +103,7 @@ export type HorizonItem = {
   lat: number | null;
   lng: number | null;
   mapsUrl: string | null;
+  photoUrl?: string | null;
   sourceUrl: string | null;
   sourceName: string | null;
   checkedAt: string;
@@ -180,6 +183,8 @@ export type PlaceResult = {
   ratingCount: number | null;
   priceLevel: number | null;
   priceHint: string | null;
+  photoUrl?: string | null;
+  photos?: string[];
   mapsUrl: string;
   source: "google" | "osm";
   sourceUrl: string | null;
@@ -191,6 +196,7 @@ export type PlacesSearchResponse = {
   cached: boolean;
   center: { lat: number; lng: number } | null;
   areaLabel: string | null;
+  areaNotFound?: boolean;
   places: PlaceResult[];
   fetchedAt: string;
 };
@@ -280,4 +286,41 @@ export function formatPlaceShareText(place: PlaceResult, lang: "en" | "ar"): str
     place.mapsUrl,
   ].filter(Boolean);
   return lines.join("\n");
+}
+
+export type PlacesSortMode = "relevance" | "distance" | "rating";
+
+/**
+ * Builds platform-specific directions URLs pinned to the exact coordinates and
+ * place label so every place opens its real location on Android, iOS, and web.
+ */
+export function buildDirectionsTargets(
+  lat: number,
+  lng: number,
+  name?: string | null,
+  platform: "android" | "ios" | "web" = "android",
+): { primary: string; fallback: string } {
+  const latStr = lat.toFixed(6);
+  const lngStr = lng.toFixed(6);
+  const label = (name ?? "").trim().replace(/[()]/g, "");
+  const fallback = `https://www.google.com/maps/dir/?api=1&destination=${latStr},${lngStr}`;
+  if (platform === "android") {
+    const q = label ? `${latStr},${lngStr}(${encodeURIComponent(label)})` : `${latStr},${lngStr}`;
+    return { primary: `geo:${latStr},${lngStr}?q=${q}`, fallback };
+  }
+  if (platform === "ios") {
+    const params = new URLSearchParams({ daddr: `${latStr},${lngStr}` });
+    if (label) params.set("q", label);
+    return { primary: `http://maps.apple.com/?${params.toString()}`, fallback };
+  }
+  return { primary: fallback, fallback };
+}
+
+export function resolveMediaUrl(url: string | null | undefined, apiBase: string): string | null {
+  if (!url) return null;
+  const trimmed = url.trim();
+  if (!trimmed) return null;
+  if (/^https?:\/\//i.test(trimmed)) return trimmed;
+  if (trimmed.startsWith("/")) return `${apiBase.replace(/\/$/, "")}${trimmed}`;
+  return null;
 }

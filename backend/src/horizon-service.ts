@@ -9,7 +9,7 @@
 
 import { buildCostBreakdown, currencyForCountry, formatEstimatedRange, matchesBudgetFilter, type HorizonCostBreakdown } from "./horizon-costs.js";
 import { fetchHorizonWeather, type BestTimeOfDay, type HorizonWeather, type WeatherFetchLike } from "./horizon-weather.js";
-import { buildDirectionsUrl, createPlacesService, sanitizeHttpUrl, type FetchLike, type PlaceResult } from "./places-service.js";
+import { buildDirectionsUrl, createPlacesService, haversineMeters, sanitizeHttpUrl, type FetchLike, type PlaceResult } from "./places-service.js";
 import type { SearchItem } from "./sophia-search.js";
 
 export type HorizonCategory = "events" | "activities" | "food" | "day_trip" | "free" | "culture";
@@ -49,6 +49,7 @@ export type HorizonItem = {
   lat: number | null;
   lng: number | null;
   mapsUrl: string | null;
+  photoUrl?: string | null;
   sourceUrl: string | null;
   sourceName: string | null;
   checkedAt: string;
@@ -157,6 +158,12 @@ export const KNOWN_CITIES: readonly HorizonCity[] = [
   { cityKey: "riyadh,sa", cityEn: "Riyadh", cityAr: "الرياض", countryEn: "Saudi Arabia", countryAr: "السعودية", countryCode: "SA", currency: "SAR", lat: 24.7136, lng: 46.6753 },
   { cityKey: "cairo,eg", cityEn: "Cairo", cityAr: "القاهرة", countryEn: "Egypt", countryAr: "مصر", countryCode: "EG", currency: "EGP", lat: 30.0444, lng: 31.2357 },
   { cityKey: "london,gb", cityEn: "London", cityAr: "لندن", countryEn: "United Kingdom", countryAr: "المملكة المتحدة", countryCode: "GB", currency: "GBP", lat: 51.5072, lng: -0.1276 },
+  { cityKey: "new-york,us", cityEn: "New York", cityAr: "نيويورك", countryEn: "United States", countryAr: "الولايات المتحدة", countryCode: "US", currency: "USD", lat: 40.7128, lng: -74.0060 },
+  { cityKey: "san-francisco,us", cityEn: "San Francisco", cityAr: "سان فرانسيسكو", countryEn: "United States", countryAr: "الولايات المتحدة", countryCode: "US", currency: "USD", lat: 37.7749, lng: -122.4194 },
+  { cityKey: "paris,fr", cityEn: "Paris", cityAr: "باريس", countryEn: "France", countryAr: "فرنسا", countryCode: "FR", currency: "EUR", lat: 48.8566, lng: 2.3522 },
+  { cityKey: "lisbon,pt", cityEn: "Lisbon", cityAr: "لشبونة", countryEn: "Portugal", countryAr: "البرتغال", countryCode: "PT", currency: "EUR", lat: 38.7223, lng: -9.1393 },
+  { cityKey: "rome,it", cityEn: "Rome", cityAr: "روما", countryEn: "Italy", countryAr: "إيطاليا", countryCode: "IT", currency: "EUR", lat: 41.9028, lng: 12.4964 },
+  { cityKey: "berlin,de", cityEn: "Berlin", cityAr: "برلين", countryEn: "Germany", countryAr: "ألمانيا", countryCode: "DE", currency: "EUR", lat: 52.5200, lng: 13.4050 },
 ];
 
 export function horizonDateKey(date: Date = new Date()): string {
@@ -185,8 +192,14 @@ export async function resolveHorizonCity(
     const hits = await placesService.geocode(input.city.trim(), "en");
     if (hits[0]) {
       const h = hits[0];
-      const cc = h.countryCode || "JO";
+      const cc = h.countryCode || "US";
       const cityKey = normalizeCityKey(`${h.city},${cc}`);
+      const useInputCoords =
+        typeof input.lat === "number" &&
+        typeof input.lng === "number" &&
+        Number.isFinite(input.lat) &&
+        Number.isFinite(input.lng) &&
+        haversineMeters(input.lat, input.lng, h.lat, h.lng) < 50_000;
       return {
         cityKey,
         cityEn: h.city,
@@ -195,8 +208,22 @@ export async function resolveHorizonCity(
         countryAr: h.country || "المنطقة",
         countryCode: cc,
         currency: currencyForCountry(cc),
-        lat: h.lat,
-        lng: h.lng,
+        lat: useInputCoords ? input.lat! : h.lat,
+        lng: useInputCoords ? input.lng! : h.lng,
+      };
+    }
+    if (typeof input.lat === "number" && typeof input.lng === "number" && Number.isFinite(input.lat) && Number.isFinite(input.lng)) {
+      const cleanName = input.city.trim().split(",")[0].trim() || "Local area";
+      return {
+        cityKey: normalizeCityKey(`${cleanName},${input.lat.toFixed(1)},${input.lng.toFixed(1)}`),
+        cityEn: cleanName,
+        cityAr: cleanName,
+        countryEn: "Local area",
+        countryAr: "المنطقة",
+        countryCode: "US",
+        currency: "USD",
+        lat: input.lat,
+        lng: input.lng,
       };
     }
   }
@@ -324,6 +351,7 @@ function buildFallbackItems(
       lat: place.lat,
       lng: place.lng,
       mapsUrl: place.mapsUrl,
+      photoUrl: place.photoUrl ?? null,
       sourceUrl: place.sourceUrl,
       sourceName: place.source === "google" ? "Google Places" : "OpenStreetMap",
       checkedAt,
@@ -364,6 +392,7 @@ function buildFallbackItems(
       lat: city.lat,
       lng: city.lng,
       mapsUrl: buildDirectionsUrl(city.lat, city.lng, hit.title),
+      photoUrl: null,
       sourceUrl: hit.url,
       sourceName: hit.source,
       checkedAt,
@@ -523,6 +552,7 @@ function buildFallbackItems(
         lat: ex.lat,
         lng: ex.lng,
         mapsUrl: buildDirectionsUrl(ex.lat, ex.lng, ex.en.title),
+        photoUrl: null,
         sourceUrl: "https://www.visitjordan.com",
         sourceName: "Visit Jordan",
         checkedAt,
@@ -551,7 +581,32 @@ function parseAiItems(
   const rawList = (parsed as { items?: unknown })?.items;
   if (!Array.isArray(rawList)) return [];
 
-  const placeByName = new Map(places.map((p) => [p.name.toLowerCase(), p]));
+  const findMatchingPlace = (title: string, neighborhood: string): PlaceResult | undefined => {
+    const tLower = title.toLowerCase().trim();
+    const exact = places.find((p) => p.name.toLowerCase().trim() === tLower);
+    if (exact) return exact;
+    const sub = places.find((p) => {
+      const n = p.name.toLowerCase().trim();
+      return n.length >= 4 && (tLower.includes(n) || n.includes(tLower));
+    });
+    if (sub) return sub;
+    const nLower = neighborhood.toLowerCase().trim();
+    const titleTokens = new Set(tLower.split(/[^a-z0-9\u0600-\u06ff]+/i).filter((w) => w.length >= 3));
+    let best: PlaceResult | undefined;
+    let bestScore = 0;
+    for (const p of places) {
+      const pTokens = p.name.toLowerCase().split(/[^a-z0-9\u0600-\u06ff]+/i).filter((w) => w.length >= 3);
+      let overlap = 0;
+      for (const tok of pTokens) if (titleTokens.has(tok)) overlap++;
+      if (overlap >= 2 || (overlap === 1 && pTokens.length === 1 && nLower && p.address?.toLowerCase().includes(nLower))) {
+        if (overlap > bestScore) {
+          bestScore = overlap;
+          best = p;
+        }
+      }
+    }
+    return best;
+  };
   const items: HorizonItem[] = [];
 
   for (let i = 0; i < rawList.length && items.length < 14; i++) {
@@ -572,7 +627,8 @@ function parseAiItems(
       ? (bestRaw as BestTimeOfDay)
       : weather.bestTimeOfDay;
 
-    const matchedPlace = placeByName.get(titleEn.toLowerCase());
+    const neighborhoodEn = typeof enObj.neighborhood === "string" ? enObj.neighborhood.trim() : "";
+    const matchedPlace = findMatchingPlace(titleEn, neighborhoodEn);
     const costObj = (row.costs as Record<string, unknown>) ?? {};
     const rangeOf = (val: unknown) => {
       if (!val || typeof val !== "object") return null;
@@ -597,8 +653,14 @@ function parseAiItems(
       sourceName,
     });
 
-    const lat = typeof row.lat === "number" ? row.lat : matchedPlace?.lat ?? city.lat;
-    const lng = typeof row.lng === "number" ? row.lng : matchedPlace?.lng ?? city.lng;
+    const rowHasValidCoords =
+      typeof row.lat === "number" &&
+      typeof row.lng === "number" &&
+      Number.isFinite(row.lat) &&
+      Number.isFinite(row.lng) &&
+      haversineMeters(city.lat, city.lng, row.lat, row.lng) < 200_000;
+    const lat = matchedPlace?.lat ?? (rowHasValidCoords ? (row.lat as number) : city.lat);
+    const lng = matchedPlace?.lng ?? (rowHasValidCoords ? (row.lng as number) : city.lng);
 
     items.push({
       id: `ai-${i + 1}-${titleEn.toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 10) || i}`,
@@ -629,6 +691,7 @@ function parseAiItems(
       lat,
       lng,
       mapsUrl: buildDirectionsUrl(lat, lng, titleEn),
+      photoUrl: matchedPlace?.photoUrl ?? null,
       sourceUrl,
       sourceName,
       checkedAt,
@@ -696,7 +759,7 @@ export async function ensureHorizonEdition(
           "Adapt to the live weather: emphasize indoor ideas when hot, cold, rainy, or stormy.",
           "Every item must include en and ar (Modern Standard Arabic) copy: title, summary, whyToday, neighborhood, weatherNote.",
           "Costs: provide realistic rough local-currency ranges { entry: {min,max}, meal: {min,max}, transport: {min,max} } — they will be labeled estimated.",
-          "Prefer real venues from the provided OSM/Places list and real events from the web search hits; preserve their phone, website, openingHours, sourceUrl when present.",
+          "Prefer real venues from the provided OSM/Places list and real events from the web search hits; preserve their exact name, lat, lng, phone, website, openingHours, sourceUrl when present.",
           "Never include religious holiday references. Keep copy crisp, vivid, and practical.",
         ].join(" ");
 
@@ -748,6 +811,52 @@ export async function ensureHorizonEdition(
 
     if (items.length === 0) {
       items = buildFallbackItems(city, weather, placesRes.places, searchHits, checkedAt);
+    }
+
+    // Resolve real coordinates for any item that fell back to generic city-center coords
+    const needsCoords = items
+      .filter(
+        (it) =>
+          typeof it.lat === "number" &&
+          typeof it.lng === "number" &&
+          haversineMeters(city.lat, city.lng, it.lat, it.lng) < 40,
+      )
+      .slice(0, 6);
+    if (needsCoords.length > 0) {
+      await Promise.all(
+        needsCoords.map(async (it) => {
+          try {
+            const q = `${it.en.title}, ${city.cityEn}`;
+            const hits = await placesService.geocode(q, "en");
+            const hit = hits.find((h) => haversineMeters(city.lat, city.lng, h.lat, h.lng) < 60_000 && haversineMeters(city.lat, city.lng, h.lat, h.lng) > 40);
+            if (hit) {
+              it.lat = hit.lat;
+              it.lng = hit.lng;
+              it.mapsUrl = buildDirectionsUrl(hit.lat, hit.lng, it.en.title);
+            }
+          } catch {
+            // Keep existing coords
+          }
+        }),
+      );
+    }
+
+    // Enrich items without photos using keyless Wikipedia/Wikimedia thumbnails
+    if (typeof placesService.lookupWikipediaThumbnail === "function") {
+      const needsPhoto = items.filter((it) => !it.photoUrl).slice(0, 6);
+      if (needsPhoto.length > 0) {
+        await Promise.all(
+          needsPhoto.map(async (it) => {
+            try {
+              const titleClean = it.en.title.split("·")[0].trim();
+              const thumb = await placesService.lookupWikipediaThumbnail(titleClean);
+              if (thumb) it.photoUrl = thumb;
+            } catch {
+              // Non-fatal
+            }
+          }),
+        );
+      }
     }
 
     const stored: StoredHorizonEdition = {

@@ -33,56 +33,31 @@ services:
       SAFETY_NUMBERS_ENABLED: ${SAFETY_NUMBERS_ENABLED:-true}
       # Daily brief stays on unless this is exactly false. Writes stay off above.
       DAILY_BRIEF_ENABLED: ${DAILY_BRIEF_ENABLED:-true}
-      INTEGRATIONS_WRITE_ALLOWLIST: ${INTEGRATIONS_WRITE_ALLOWLIST:-}
-      GMAIL_CLIENT_ID: ${GMAIL_CLIENT_ID-}
-      GMAIL_CLIENT_SECRET: ${GMAIL_CLIENT_SECRET-}
-      GMAIL_REFRESH_TOKEN: ${GMAIL_REFRESH_TOKEN-}
-      GMAIL_SENDER: ${GMAIL_SENDER-}
-      BRAVE_SEARCH_API_KEY: ${BRAVE_SEARCH_API_KEY-}
       SOPHIA_SEARCH_PROVIDER: ${SOPHIA_SEARCH_PROVIDER:-auto}
-      SOPHIA_SEARCH_MODEL: ${SOPHIA_SEARCH_MODEL-}
       SOPHIA_CONNECTED_APPS_ENABLED: ${SOPHIA_CONNECTED_APPS_ENABLED:-true}
-      GOOGLE_OAUTH_CLIENT_ID: ${GOOGLE_OAUTH_CLIENT_ID-}
-      GOOGLE_OAUTH_CLIENT_SECRET: ${GOOGLE_OAUTH_CLIENT_SECRET-}
-      MS_OAUTH_CLIENT_ID: ${MS_OAUTH_CLIENT_ID-}
-      MS_OAUTH_CLIENT_SECRET: ${MS_OAUTH_CLIENT_SECRET-}
+      # Optional keys/secrets (OAuth clients, model/media/search keys, Gmail, B2, TURN,
+      # Safe Browsing, Stripe/PayPal, GOOGLE_PLACES_API_KEY, HORIZON_*) are intentionally NOT
+      # listed under environment:. A "${VAR-}" entry here is interpolated only from the
+      # repo-root .env / shell and becomes "" when unset, and environment: overrides
+      # env_file, which blanked values that lived only in backend/.env. Leaving them out
+      # lets them flow from env_file (./.env, then ./backend/.env; backend/.env wins).
       MS_OAUTH_TENANT: ${MS_OAUTH_TENANT:-common}
       SOPHIA_OAUTH_REDIRECT_URL: ${SOPHIA_OAUTH_REDIRECT_URL:-https://api.sophia-build.com/sophia/connections/callback}
-      SOPHIA_MODEL_API_KEY: ${SOPHIA_MODEL_API_KEY-}
       SOPHIA_MODEL_BASE_URL: ${SOPHIA_MODEL_BASE_URL:-https://api.x.ai/v1}
       SOPHIA_MODEL_NAME: ${SOPHIA_MODEL_NAME:-grok-4.7}
       SOPHIA_MODEL_REASONING_EFFORT: ${SOPHIA_MODEL_REASONING_EFFORT:-low}
       SOPHIA_AGENT_ENABLED: ${SOPHIA_AGENT_ENABLED:-true}
       SOPHIA_MEDIA_ENABLED: ${SOPHIA_MEDIA_ENABLED:-true}
-      SOPHIA_MEDIA_API_KEY: ${SOPHIA_MEDIA_API_KEY-}
-      SOPHIA_MEDIA_BASE_URL: ${SOPHIA_MEDIA_BASE_URL-}
       SOPHIA_IMAGE_MODEL: ${SOPHIA_IMAGE_MODEL:-grok-imagine-image-2.0}
       SOPHIA_VIDEO_MODEL: ${SOPHIA_VIDEO_MODEL:-grok-imagine-video-1.5}
       SOPHIA_VIDEO_RESOLUTION: ${SOPHIA_VIDEO_RESOLUTION:-480p}
       # Groups stay on unless this is exactly false.
       GROUP_E2EE_ENABLED: ${GROUP_E2EE_ENABLED:-true}
-      SAFE_BROWSING_API_KEY: ${SAFE_BROWSING_API_KEY-}
-      TURN_URLS: ${TURN_URLS-}
-      TURN_SHARED_SECRET: ${TURN_SHARED_SECRET-}
-      B2_ENDPOINT: ${B2_ENDPOINT-}
-      B2_REGION: ${B2_REGION-}
-      B2_BUCKET: ${B2_BUCKET-}
-      B2_KEY_ID: ${B2_KEY_ID-}
-      B2_APPLICATION_KEY: ${B2_APPLICATION_KEY-}
       # Billing stays off until BILLING_ENABLED=true. PayPal defaults to sandbox.
       # See docs/billing.md. Do not commit live secrets into this file.
       BILLING_ENABLED: ${BILLING_ENABLED:-false}
       BILLING_PROVIDER: ${BILLING_PROVIDER:-mock}
-      STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
-      STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
-      STRIPE_PRICE_FAMILY_PLUS: ${STRIPE_PRICE_FAMILY_PLUS:-}
-      STRIPE_PRICE_TEAM_SEAT: ${STRIPE_PRICE_TEAM_SEAT:-}
-      PAYPAL_CLIENT_ID: ${PAYPAL_CLIENT_ID:-}
-      PAYPAL_CLIENT_SECRET: ${PAYPAL_CLIENT_SECRET:-}
       PAYPAL_ENV: ${PAYPAL_ENV:-sandbox}
-      PAYPAL_WEBHOOK_ID: ${PAYPAL_WEBHOOK_ID:-}
-      PAYPAL_PLAN_FAMILY_PLUS: ${PAYPAL_PLAN_FAMILY_PLUS:-}
-      PAYPAL_PLAN_TEAM_SEAT: ${PAYPAL_PLAN_TEAM_SEAT:-}
     volumes: []
 
   frontend:

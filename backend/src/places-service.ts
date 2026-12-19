@@ -1,19 +1,23 @@
 /**
- * Places search near the user or a chosen area.
+ * Places search near the user or a chosen area worldwide.
  *
  * Provider strategy:
- * - Default (free, keyless): OpenStreetMap Overpass API for nearby POIs, and Photon
- *   (with Nominatim fallback) for text/area geocoding and search.
+ * - Default (free, keyless): OpenStreetMap Overpass API (with multi-mirror failover) for
+ *   nearby POIs, Photon (with Nominatim fallback) for worldwide geocoding & POI fallback,
+ *   and Wikimedia Commons / Wikidata / Wikipedia for keyless place photos.
  * - Optional upgrade: when GOOGLE_PLACES_API_KEY is configured, uses Google Places API (New)
- *   for richer metadata (ratings, opening hours, phone, price level), automatically falling
- *   back to OSM if Google fails or is rate-limited.
+ *   for richer metadata (ratings, opening hours, phone, price level, proxied photos),
+ *   automatically falling back to OSM if Google fails or is rate-limited.
  * - Server-side TTL caching and polite per-host throttling protect upstream usage policies.
  */
+
+import { createHmac, timingSafeEqual } from "node:crypto";
 
 export type PlaceCategory =
   | "all"
   | "restaurant"
   | "cafe"
+  | "bar"
   | "coworking"
   | "events"
   | "gym"
@@ -22,10 +26,13 @@ export type PlaceCategory =
   | "culture"
   | "shopping";
 
+export type PlacesSortMode = "relevance" | "distance" | "rating";
+
 export const PLACE_CATEGORIES: readonly PlaceCategory[] = [
   "all",
   "restaurant",
   "cafe",
+  "bar",
   "coworking",
   "events",
   "gym",
@@ -53,6 +60,8 @@ export type PlaceResult = {
   ratingCount: number | null;
   priceLevel: number | null;
   priceHint: string | null;
+  photoUrl: string | null;
+  photos: string[];
   mapsUrl: string;
   source: "google" | "osm";
   sourceUrl: string | null;
@@ -65,6 +74,7 @@ export type GeocodeHit = {
   countryCode: string;
   lat: number;
   lng: number;
+  kind?: string;
 };
 
 export type PlacesSearchInput = {
@@ -74,6 +84,7 @@ export type PlacesSearchInput = {
   area?: string;
   category?: PlaceCategory;
   radiusMeters?: number;
+  sort?: PlacesSortMode;
   lang?: "en" | "ar";
   limit?: number;
 };
@@ -84,6 +95,7 @@ export type PlacesSearchResponse = {
   cached: boolean;
   center: { lat: number; lng: number } | null;
   areaLabel: string | null;
+  areaNotFound?: boolean;
   places: PlaceResult[];
   fetchedAt: string;
 };
@@ -92,6 +104,8 @@ export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>
 
 export type PlacesServiceDeps = {
   googleApiKey?: string | null;
+  /** Secret used to HMAC-sign /places/photo proxy URLs so the Google API key stays server-side. */
+  photoSigningSecret?: string | null;
   fetchImpl?: FetchLike;
   now?: () => Date;
   cacheTtlMs?: number;
@@ -99,18 +113,29 @@ export type PlacesServiceDeps = {
   /** Minimum delay between upstream requests to the same host (0 in unit tests). */
   politeIntervalMs?: number;
   userAgent?: string;
+  /** Override Overpass mirror URLs (useful in tests). */
+  overpassMirrors?: readonly string[];
 };
 
 export const SOPHIA_USER_AGENT = "SophiaMessenger/1.0 (+https://sophia-build.com)";
+export const DEFAULT_OVERPASS_MIRRORS: readonly string[] = [
+  "https://overpass-api.de/api/interpreter",
+  "https://overpass.openstreetmap.fr/api/interpreter",
+  "https://overpass.kumi.systems/api/interpreter",
+  "https://lz4.overpass-api.de/api/interpreter",
+];
+
 const DEFAULT_RADIUS = 3000;
 const MAX_RADIUS = 25_000;
 const DEFAULT_LIMIT = 24;
 const MAX_CACHE_ENTRIES = 256;
+const GOOGLE_PHOTO_REF_RE = /^places\/[A-Za-z0-9_-]+\/photos\/[A-Za-z0-9_-]+$/;
 
 const CATEGORY_LABELS: Record<PlaceCategory, { en: string; ar: string }> = {
   all: { en: "Place", ar: "مكان" },
   restaurant: { en: "Restaurant", ar: "مطعم" },
   cafe: { en: "Cafe", ar: "مقهى" },
+  bar: { en: "Bar & Lounge", ar: "بار ولاونج" },
   coworking: { en: "Coworking & Meeting Room", ar: "مساحة عمل وغرفة اجتماعات" },
   events: { en: "Events & Venue", ar: "فعاليات ومناسبات" },
   gym: { en: "Gym & Fitness", ar: "نادي رياضي" },
@@ -121,9 +146,10 @@ const CATEGORY_LABELS: Record<PlaceCategory, { en: string; ar: string }> = {
 };
 
 const GOOGLE_TYPES: Record<PlaceCategory, string[]> = {
-  all: ["restaurant", "cafe", "park", "gym", "pharmacy", "museum", "event_venue"],
+  all: ["restaurant", "cafe", "bar", "park", "gym", "museum", "event_venue"],
   restaurant: ["restaurant", "meal_takeaway", "bakery"],
   cafe: ["cafe", "coffee_shop", "tea_house"],
+  bar: ["bar", "pub", "wine_bar", "night_club"],
   coworking: ["corporate_office", "library", "cafe", "convention_center"],
   events: ["event_venue", "performing_arts_theater", "concert_hall", "cultural_center", "stadium"],
   gym: ["gym", "fitness_center", "sports_club"],
@@ -135,12 +161,14 @@ const GOOGLE_TYPES: Record<PlaceCategory, string[]> = {
 
 const OVERPASS_FILTERS: Record<PlaceCategory, string[]> = {
   all: [
-    '["amenity"~"restaurant|cafe|pharmacy|events_venue|theatre|cinema|arts_centre|community_centre|conference_centre"]',
-    '["leisure"~"park|fitness_centre|sports_centre|garden"]',
+    '["amenity"~"restaurant|cafe|bar|pub|events_venue|theatre|cinema|arts_centre|conference_centre"]',
+    '["leisure"~"park|fitness_centre|garden"]',
+    '["tourism"~"museum|gallery|attraction"]',
     '["office"="coworking"]',
   ],
   restaurant: ['["amenity"~"restaurant|fast_food|food_court"]'],
   cafe: ['["amenity"~"cafe|ice_cream"]'],
+  bar: ['["amenity"~"bar|pub|nightclub|biergarten"]'],
   coworking: [
     '["office"="coworking"]',
     '["amenity"~"coworking_space|conference_centre|library"]',
@@ -157,6 +185,42 @@ const OVERPASS_FILTERS: Record<PlaceCategory, string[]> = {
   shopping: ['["shop"~"mall|department_store|books|supermarket|gift"]', '["amenity"="marketplace"]'],
 };
 
+const PHOTON_FALLBACK_QUERIES: Record<PlaceCategory, Array<{ q: string; osmTag?: string }>> = {
+  all: [
+    { q: "restaurant", osmTag: "amenity:restaurant" },
+    { q: "cafe", osmTag: "amenity:cafe" },
+    { q: "park", osmTag: "leisure:park" },
+    { q: "museum", osmTag: "tourism:museum" },
+  ],
+  restaurant: [{ q: "restaurant", osmTag: "amenity:restaurant" }],
+  cafe: [{ q: "cafe", osmTag: "amenity:cafe" }, { q: "coffee", osmTag: "amenity:cafe" }],
+  bar: [{ q: "bar", osmTag: "amenity:bar" }, { q: "pub", osmTag: "amenity:pub" }],
+  coworking: [{ q: "coworking", osmTag: "office:coworking" }, { q: "library", osmTag: "amenity:library" }],
+  events: [{ q: "theatre", osmTag: "amenity:theatre" }, { q: "cinema", osmTag: "amenity:cinema" }],
+  gym: [{ q: "gym", osmTag: "leisure:fitness_centre" }],
+  park: [{ q: "park", osmTag: "leisure:park" }, { q: "garden", osmTag: "leisure:garden" }],
+  pharmacy: [{ q: "pharmacy", osmTag: "amenity:pharmacy" }],
+  culture: [{ q: "museum", osmTag: "tourism:museum" }, { q: "gallery", osmTag: "tourism:gallery" }],
+  shopping: [{ q: "mall", osmTag: "shop:mall" }, { q: "market", osmTag: "amenity:marketplace" }],
+};
+
+const STOP_WORDS = new Set([
+  "the", "a", "an", "with", "near", "me", "my", "around", "best", "good", "top",
+  "nice", "cool", "great", "places", "place", "to", "go", "and", "or", "for", "of",
+]);
+
+const AREA_KINDS = new Set([
+  "city", "town", "village", "suburb", "district", "borough", "county", "state",
+  "country", "municipality", "quarter", "neighbourhood", "locality", "island",
+]);
+
+const CATEGORY_ONLY_WORDS = new Set([
+  "restaurant", "restaurants", "cafe", "cafes", "coffee", "bar", "bars", "pub", "pubs",
+  "park", "parks", "gym", "gyms", "museum", "museums", "coworking", "pharmacy", "shopping",
+  "food", "sushi", "pizza", "burger", "burgers", "brunch", "rooftop", "wifi", "quiet",
+  "events", "venue", "venues", "hotel", "hotels", "bakery", "cocktail", "cocktails",
+]);
+
 export function haversineMeters(aLat: number, aLng: number, bLat: number, bLng: number): number {
   const R = 6_371_000;
   const toRad = (deg: number) => (deg * Math.PI) / 180;
@@ -168,12 +232,42 @@ export function haversineMeters(aLat: number, aLng: number, bLat: number, bLng: 
   return Math.round(2 * R * Math.asin(Math.min(1, Math.sqrt(h))));
 }
 
-export function buildDirectionsUrl(lat: number, lng: number, name?: string): string {
+/**
+ * Builds a universal directions URL pinned to the exact coordinates of a place.
+ * Always embeds exact lat,lng so every place routes to its own real spot rather
+ * than a generic city center or ambiguous name search.
+ */
+export function buildDirectionsUrl(lat: number, lng: number, _name?: string): string {
   const dest = `${lat.toFixed(6)},${lng.toFixed(6)}`;
   const params = new URLSearchParams({ api: "1", destination: dest });
-  if (name) params.set("destination_place_id", "");
-  params.delete("destination_place_id");
   return `https://www.google.com/maps/dir/?${params.toString()}`;
+}
+
+export function isValidGooglePhotoRef(ref: string): boolean {
+  return GOOGLE_PHOTO_REF_RE.test(ref);
+}
+
+export function signGooglePhotoRef(ref: string, maxWidth: number, secret: string): string {
+  return createHmac("sha256", secret).update(`${ref}:${maxWidth}`).digest("hex").slice(0, 32);
+}
+
+export function verifyGooglePhotoSignature(ref: string, maxWidth: number, sig: string, secret: string): boolean {
+  if (!sig || !secret || !isValidGooglePhotoRef(ref)) return false;
+  const expected = signGooglePhotoRef(ref, maxWidth, secret);
+  if (sig.length !== expected.length) return false;
+  try {
+    return timingSafeEqual(Buffer.from(sig, "utf8"), Buffer.from(expected, "utf8"));
+  } catch {
+    return false;
+  }
+}
+
+export function buildGooglePhotoProxyUrl(ref: string, maxWidth: number, secret?: string | null): string | null {
+  if (!isValidGooglePhotoRef(ref)) return null;
+  const w = Math.min(1200, Math.max(200, Math.round(maxWidth)));
+  const qs = new URLSearchParams({ ref, w: String(w) });
+  if (secret) qs.set("sig", signGooglePhotoRef(ref, w, secret));
+  return `/places/photo?${qs.toString()}`;
 }
 
 export function sanitizeHttpUrl(value: unknown): string | null {
@@ -189,6 +283,48 @@ export function sanitizeHttpUrl(value: unknown): string | null {
   } catch {
     return null;
   }
+}
+
+export function wikimediaFileUrl(fileRef: string, width = 640): string | null {
+  const clean = fileRef.trim().replace(/^File:/i, "").replace(/^Image:/i, "").trim();
+  if (!clean || clean.includes("/") || clean.length > 220) return null;
+  return `https://commons.wikimedia.org/wiki/Special:FilePath/${encodeURIComponent(clean)}?width=${width}`;
+}
+
+export function extractOsmDirectPhotoUrls(tags: Record<string, string>): string[] {
+  const out: string[] = [];
+  const push = (url: string | null) => {
+    if (url && !out.includes(url)) out.push(url);
+  };
+
+  if (tags.wikimedia_commons) {
+    const val = tags.wikimedia_commons.trim();
+    if (/^File:/i.test(val) || /\.(jpe?g|png|webp)$/i.test(val)) {
+      push(wikimediaFileUrl(val));
+    }
+  }
+
+  for (const key of ["image", "image:0", "photo"]) {
+    const raw = tags[key]?.trim();
+    if (!raw) continue;
+    if (/^File:/i.test(raw)) {
+      push(wikimediaFileUrl(raw));
+      continue;
+    }
+    const url = sanitizeHttpUrl(raw);
+    if (url && (url.startsWith("https://") || url.startsWith("http://"))) {
+      // Accept direct image URLs or Wikimedia Commons Special:FilePath / upload.wikimedia.org
+      if (
+        /\.(jpe?g|png|webp)(\?.*)?$/i.test(url) ||
+        url.includes("upload.wikimedia.org/") ||
+        url.includes("commons.wikimedia.org/wiki/Special:FilePath/")
+      ) {
+        push(url.replace(/^http:\/\//i, "https://"));
+      }
+    }
+  }
+
+  return out;
 }
 
 export function priceHintFromLevel(level: number | null, lang: "en" | "ar" = "en"): string | null {
@@ -218,6 +354,7 @@ function inferCategoryFromOsmTags(tags: Record<string, string>, requested: Place
   const office = tags.office ?? "";
   const shop = tags.shop ?? "";
   if (office === "coworking" || amenity === "coworking_space" || amenity === "conference_centre") return "coworking";
+  if (amenity === "bar" || amenity === "pub" || amenity === "nightclub" || amenity === "biergarten") return "bar";
   if (amenity === "restaurant" || amenity === "fast_food" || amenity === "food_court") return "restaurant";
   if (amenity === "cafe" || amenity === "ice_cream") return "cafe";
   if (amenity === "pharmacy") return "pharmacy";
@@ -232,6 +369,7 @@ function inferCategoryFromOsmTags(tags: Record<string, string>, requested: Place
 function inferCategoryFromGoogleTypes(types: string[], requested: PlaceCategory): PlaceCategory {
   if (requested !== "all") return requested;
   const set = new Set(types);
+  if (set.has("bar") || set.has("pub") || set.has("wine_bar") || set.has("night_club")) return "bar";
   if (set.has("cafe") || set.has("coffee_shop")) return "cafe";
   if (set.has("restaurant") || set.has("bakery")) return "restaurant";
   if (set.has("pharmacy") || set.has("drugstore")) return "pharmacy";
@@ -253,6 +391,128 @@ function formatOsmAddress(tags: Record<string, string>): string | null {
     tags["addr:city"],
   ].filter(Boolean);
   return parts.length ? parts.join(", ") : null;
+}
+
+/** Splits free-text queries like "rooftop sushi in Brooklyn, NY" into query + area. */
+export function splitQueryAndArea(rawQuery: string): { query: string; extractedArea: string | null } {
+  const trimmed = rawQuery.trim();
+  if (!trimmed) return { query: "", extractedArea: null };
+  const match = trimmed.match(/^(.+?)\s+(?:in|near|around)\s+([\p{L}0-9.,'\s-]{2,80})$/iu);
+  if (match) {
+    const left = match[1].trim();
+    const right = match[2].trim();
+    if (left.length >= 2 && right.length >= 2 && !CATEGORY_ONLY_WORDS.has(right.toLowerCase())) {
+      return { query: left, extractedArea: right };
+    }
+  }
+  return { query: trimmed, extractedArea: null };
+}
+
+function tokenizeQuery(query: string): string[] {
+  return query
+    .toLowerCase()
+    .split(/[^\p{L}0-9]+/u)
+    .map((w) => w.trim())
+    .filter((w) => w.length >= 2 && !STOP_WORDS.has(w));
+}
+
+function inferCategoryHintFromTokens(tokens: string[]): PlaceCategory | null {
+  const set = new Set(tokens);
+  if (set.has("bar") || set.has("bars") || set.has("pub") || set.has("cocktail") || set.has("cocktails") || set.has("lounge")) return "bar";
+  if (set.has("cafe") || set.has("cafes") || set.has("coffee") || set.has("espresso") || set.has("matcha") || set.has("tea")) return "cafe";
+  if (set.has("coworking") || set.has("meeting") || set.has("workspace") || set.has("library")) return "coworking";
+  if (set.has("park") || set.has("parks") || set.has("garden") || set.has("hike")) return "park";
+  if (set.has("museum") || set.has("museums") || set.has("gallery") || set.has("art")) return "culture";
+  if (set.has("gym") || set.has("fitness") || set.has("yoga")) return "gym";
+  if (set.has("pharmacy")) return "pharmacy";
+  if (set.has("sushi") || set.has("pizza") || set.has("burger") || set.has("restaurant") || set.has("dinner") || set.has("brunch") || set.has("ramen") || set.has("italian") || set.has("mexican") || set.has("thai") || set.has("steak") || set.has("seafood")) return "restaurant";
+  return null;
+}
+
+function scoreOsmElementForQuery(tokens: string[], name: string, tags: Record<string, string>): number {
+  if (tokens.length === 0) return 1;
+  const nameLower = name.toLowerCase();
+  const haystack = [
+    nameLower,
+    tags.name,
+    tags["name:en"],
+    tags["name:ar"],
+    tags.cuisine,
+    tags.amenity,
+    tags.leisure,
+    tags.tourism,
+    tags.shop,
+    tags.description,
+    tags["addr:suburb"],
+    tags["addr:street"],
+  ]
+    .filter(Boolean)
+    .join(" ")
+    .toLowerCase();
+
+  let score = 0;
+  for (const tok of tokens) {
+    if (nameLower.includes(tok)) {
+      score += 3;
+      continue;
+    }
+    if (haystack.includes(tok)) {
+      score += 2;
+      continue;
+    }
+    if ((tok === "wifi" || tok === "laptop" || tok === "work") && /wlan|yes|free/i.test(tags.internet_access ?? "")) {
+      score += 2;
+      continue;
+    }
+    if ((tok === "rooftop" || tok === "patio" || tok === "terrace" || tok === "outdoor") && /yes|rooftop|terrace|garden/i.test(tags.outdoor_seating ?? "")) {
+      score += 2;
+      continue;
+    }
+    if (tok === "quiet" && (tags.amenity === "cafe" || tags.amenity === "library" || tags.office === "coworking")) {
+      score += 1;
+      continue;
+    }
+    if (tok === "coffee" && tags.amenity === "cafe") {
+      score += 1.5;
+      continue;
+    }
+    if ((tok === "bar" || tok === "cocktail" || tok === "drinks") && (tags.amenity === "bar" || tags.amenity === "pub")) {
+      score += 1.5;
+      continue;
+    }
+  }
+  return score;
+}
+
+function rankPlaces(
+  places: Array<{ place: PlaceResult; textScore: number }>,
+  sort: PlacesSortMode,
+  limit: number,
+): PlaceResult[] {
+  const sorted = [...places].sort((a, b) => {
+    if (sort === "distance") {
+      return (a.place.distanceMeters ?? 999_999) - (b.place.distanceMeters ?? 999_999);
+    }
+    if (sort === "rating") {
+      const aR = a.place.rating ?? -1;
+      const bR = b.place.rating ?? -1;
+      if (bR !== aR) return bR - aR;
+      return (a.place.distanceMeters ?? 999_999) - (b.place.distanceMeters ?? 999_999);
+    }
+    // Relevance: text match score + rating + photo/metadata richness + proximity
+    const richness = (p: PlaceResult) =>
+      (p.photoUrl ? 2.0 : 0) +
+      (p.rating ? p.rating * 0.45 : 0) +
+      (p.phone ? 0.6 : 0) +
+      (p.website ? 0.6 : 0) +
+      (p.openingHours ? 0.5 : 0) +
+      (p.address ? 0.3 : 0);
+    const distPenalty = (p: PlaceResult) => Math.min(8, (p.distanceMeters ?? 3000) / 800);
+    const aScore = a.textScore * 3.5 + richness(a.place) - distPenalty(a.place);
+    const bScore = b.textScore * 3.5 + richness(b.place) - distPenalty(b.place);
+    return bScore - aScore;
+  });
+  return sorted.slice(0, limit).map((x) => x.place);
 }
 
 class TtlCache<T> {
@@ -288,9 +548,12 @@ export function createPlacesService(deps: PlacesServiceDeps = {}) {
   const geocodeCacheTtlMs = deps.geocodeCacheTtlMs ?? 24 * 60 * 60_000;
   const politeIntervalMs = deps.politeIntervalMs ?? 550;
   const userAgent = deps.userAgent ?? SOPHIA_USER_AGENT;
+  const overpassMirrors = deps.overpassMirrors ?? DEFAULT_OVERPASS_MIRRORS;
 
   const searchCache = new TtlCache<Omit<PlacesSearchResponse, "cached">>();
   const geocodeCache = new TtlCache<GeocodeHit[]>();
+  const wikidataPhotoCache = new TtlCache<string | null>();
+  const wikiThumbCache = new TtlCache<string | null>();
   const hostLastCall = new Map<string, number>();
 
   async function throttleHost(url: string) {
@@ -310,7 +573,7 @@ export function createPlacesService(deps: PlacesServiceDeps = {}) {
     hostLastCall.set(host, now().getTime());
   }
 
-  async function fetchJson(url: string, init: RequestInit = {}, timeoutMs = 12_000): Promise<unknown> {
+  async function fetchJson(url: string, init: RequestInit = {}, timeoutMs = 10_000): Promise<unknown> {
     await throttleHost(url);
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -320,7 +583,8 @@ export function createPlacesService(deps: PlacesServiceDeps = {}) {
       if (!headers.has("Accept")) headers.set("Accept", "application/json");
       const res = await fetchImpl(url, { ...init, headers, signal: controller.signal });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      return await res.json();
+      const text = await res.text();
+      return JSON.parse(text);
     } finally {
       clearTimeout(timer);
     }
@@ -333,31 +597,52 @@ export function createPlacesService(deps: PlacesServiceDeps = {}) {
     const cached = geocodeCache.get(cacheKey, now().getTime());
     if (cached) return cached;
 
-    // 1. Try Photon (fast, free, OSM-backed)
+    // 1. Try Photon (fast, free, OSM-backed worldwide geocoder)
     try {
-      const params = new URLSearchParams({ q: clean, limit: "6", lang: lang === "ar" ? "en" : "en" });
-      const data = await fetchJson(`https://photon.komoot.io/api?${params.toString()}`, {}, 8_000) as {
+      const params = new URLSearchParams({ q: clean, limit: "8", lang: "en" });
+      const data = await fetchJson(`https://photon.komoot.io/api?${params.toString()}`, {}, 7_000) as {
         features?: Array<{
           geometry?: { coordinates?: [number, number] };
-          properties?: { name?: string; city?: string; county?: string; state?: string; country?: string; countrycode?: string };
+          properties?: {
+            name?: string;
+            city?: string;
+            county?: string;
+            state?: string;
+            country?: string;
+            countrycode?: string;
+            type?: string;
+            osm_value?: string;
+          };
         }>;
       };
-      const hits: GeocodeHit[] = [];
+      const hits: Array<{ hit: GeocodeHit; isArea: boolean }> = [];
       for (const f of data.features ?? []) {
         const coords = f.geometry?.coordinates;
         if (!coords || coords.length < 2) continue;
         const [lng, lat] = coords;
         if (!Number.isFinite(lat) || !Number.isFinite(lng)) continue;
         const p = f.properties ?? {};
+        const kind = (p.type || p.osm_value || "").toLowerCase();
         const city = p.city || p.name || p.county || p.state || clean;
         const country = p.country || "";
         const countryCode = (p.countrycode || "").toUpperCase();
-        const label = [p.name, p.city && p.city !== p.name ? p.city : null, country].filter(Boolean).join(", ") || clean;
-        hits.push({ label, city, country, countryCode, lat, lng });
+        const labelParts = [
+          p.name,
+          p.city && p.city !== p.name ? p.city : null,
+          p.state && p.state !== p.name && p.state !== p.city ? p.state : null,
+          country && country !== p.name ? country : null,
+        ].filter(Boolean);
+        const label = labelParts.join(", ") || clean;
+        hits.push({
+          hit: { label, city, country, countryCode, lat, lng, kind: kind || undefined },
+          isArea: AREA_KINDS.has(kind),
+        });
       }
       if (hits.length > 0) {
-        geocodeCache.set(cacheKey, hits, geocodeCacheTtlMs, now().getTime());
-        return hits;
+        hits.sort((a, b) => Number(b.isArea) - Number(a.isArea));
+        const finalHits = hits.slice(0, 6).map((h) => h.hit);
+        geocodeCache.set(cacheKey, finalHits, geocodeCacheTtlMs, now().getTime());
+        return finalHits;
       }
     } catch {
       // Fall through to Nominatim
@@ -369,14 +654,25 @@ export function createPlacesService(deps: PlacesServiceDeps = {}) {
         q: clean,
         format: "jsonv2",
         addressdetails: "1",
-        limit: "5",
+        limit: "6",
         "accept-language": lang,
       });
       const rows = await fetchJson(`https://nominatim.openstreetmap.org/search?${params.toString()}`, {}, 8_000) as Array<{
         display_name?: string;
         lat?: string;
         lon?: string;
-        address?: { city?: string; town?: string; village?: string; state?: string; country?: string; country_code?: string };
+        type?: string;
+        addresstype?: string;
+        address?: {
+          city?: string;
+          town?: string;
+          village?: string;
+          suburb?: string;
+          borough?: string;
+          state?: string;
+          country?: string;
+          country_code?: string;
+        };
       }>;
       const hits: GeocodeHit[] = [];
       for (const r of Array.isArray(rows) ? rows : []) {
@@ -384,11 +680,12 @@ export function createPlacesService(deps: PlacesServiceDeps = {}) {
         const lng = Number(r.lon);
         if (!Number.isFinite(lat) || !Number.isFinite(lng)) continue;
         const addr = r.address ?? {};
-        const city = addr.city || addr.town || addr.village || addr.state || clean;
+        const city = addr.borough || addr.suburb || addr.city || addr.town || addr.village || addr.state || clean;
         const country = addr.country || "";
         const countryCode = (addr.country_code || "").toUpperCase();
-        const label = (r.display_name || [city, country].filter(Boolean).join(", ")).slice(0, 120);
-        hits.push({ label, city, country, countryCode, lat, lng });
+        const label = (r.display_name || [city, addr.state, country].filter(Boolean).join(", ")).slice(0, 120);
+        const kind = (r.addresstype || r.type || "").toLowerCase() || undefined;
+        hits.push({ label, city, country, countryCode, lat, lng, kind });
       }
       if (hits.length > 0) {
         geocodeCache.set(cacheKey, hits, geocodeCacheTtlMs, now().getTime());
@@ -399,11 +696,85 @@ export function createPlacesService(deps: PlacesServiceDeps = {}) {
     }
   }
 
+  /** Batch-resolves Wikidata Q-IDs to Wikimedia Commons image URLs via P18 claim. */
+  async function resolveWikidataPhotos(qids: string[]): Promise<Map<string, string>> {
+    const out = new Map<string, string>();
+    const nowMs = now().getTime();
+    const toFetch: string[] = [];
+
+    for (const raw of qids) {
+      const qid = raw.trim().toUpperCase();
+      if (!/^Q\d+$/.test(qid)) continue;
+      const cached = wikidataPhotoCache.get(qid, nowMs);
+      if (cached !== null) {
+        if (cached) out.set(qid, cached);
+        continue;
+      }
+      if (!toFetch.includes(qid) && toFetch.length < 20) toFetch.push(qid);
+    }
+
+    if (toFetch.length === 0) return out;
+    try {
+      const params = new URLSearchParams({
+        action: "wbgetentities",
+        ids: toFetch.join("|"),
+        props: "claims",
+        format: "json",
+      });
+      const data = await fetchJson(`https://www.wikidata.org/w/api.php?${params.toString()}`, {}, 4_000) as {
+        entities?: Record<string, {
+          claims?: {
+            P18?: Array<{ mainsnak?: { datavalue?: { value?: string } } }>;
+          };
+        }>;
+      };
+      for (const qid of toFetch) {
+        const fileName = data.entities?.[qid]?.claims?.P18?.[0]?.mainsnak?.datavalue?.value;
+        const url = typeof fileName === "string" ? wikimediaFileUrl(fileName) : null;
+        wikidataPhotoCache.set(qid, url ?? "", geocodeCacheTtlMs, nowMs);
+        if (url) out.set(qid, url);
+      }
+    } catch {
+      // Non-fatal: photos are best-effort enrichment
+    }
+    return out;
+  }
+
+  /** Resolves a Wikipedia page title (e.g. "en:Jabal al-Weibdeh" or plain title) to its thumbnail URL. */
+  async function lookupWikipediaThumbnail(wikiRef: string): Promise<string | null> {
+    const clean = wikiRef.trim();
+    if (!clean) return null;
+    const nowMs = now().getTime();
+    const cached = wikiThumbCache.get(clean.toLowerCase(), nowMs);
+    if (cached !== null) return cached || null;
+
+    let wikiLang = "en";
+    let title = clean;
+    const langMatch = clean.match(/^([a-z]{2}):(.+)$/i);
+    if (langMatch) {
+      wikiLang = langMatch[1].toLowerCase();
+      title = langMatch[2].trim();
+    }
+    if (!title) return null;
+
+    try {
+      const url = `https://${wikiLang}.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(title.replace(/\s+/g, "_"))}`;
+      const data = await fetchJson(url, {}, 3_500) as { thumbnail?: { source?: string }; originalimage?: { source?: string } };
+      const thumb = sanitizeHttpUrl(data.thumbnail?.source ?? data.originalimage?.source);
+      wikiThumbCache.set(clean.toLowerCase(), thumb ?? "", geocodeCacheTtlMs, nowMs);
+      return thumb;
+    } catch {
+      wikiThumbCache.set(clean.toLowerCase(), "", 60 * 60_000, nowMs);
+      return null;
+    }
+  }
+
   async function searchGooglePlaces(
     center: { lat: number; lng: number },
     category: PlaceCategory,
     query: string,
     radiusMeters: number,
+    sort: PlacesSortMode,
     lang: "en" | "ar",
     limit: number,
   ): Promise<PlaceResult[]> {
@@ -424,6 +795,7 @@ export function createPlacesService(deps: PlacesServiceDeps = {}) {
       "places.websiteUri",
       "places.regularOpeningHours",
       "places.googleMapsUri",
+      "places.photos",
     ].join(",");
 
     const useTextSearch = Boolean(query.trim()) || category === "coworking";
@@ -445,7 +817,7 @@ export function createPlacesService(deps: PlacesServiceDeps = {}) {
           locationBias: {
             circle: {
               center: { latitude: center.lat, longitude: center.lng },
-              radius: radiusMeters,
+              radius: Math.min(50_000, radiusMeters),
             },
           },
         }
@@ -456,7 +828,7 @@ export function createPlacesService(deps: PlacesServiceDeps = {}) {
           locationRestriction: {
             circle: {
               center: { latitude: center.lat, longitude: center.lng },
-              radius: radiusMeters,
+              radius: Math.min(50_000, radiusMeters),
             },
           },
         };
@@ -488,10 +860,11 @@ export function createPlacesService(deps: PlacesServiceDeps = {}) {
         websiteUri?: string;
         regularOpeningHours?: { openNow?: boolean; weekdayDescriptions?: string[] };
         googleMapsUri?: string;
+        photos?: Array<{ name?: string }>;
       }>;
     };
 
-    const results: PlaceResult[] = [];
+    const scored: Array<{ place: PlaceResult; textScore: number }> = [];
     for (const p of data.places ?? []) {
       const name = p.displayName?.text?.trim();
       const lat = p.location?.latitude;
@@ -501,90 +874,134 @@ export function createPlacesService(deps: PlacesServiceDeps = {}) {
       const priceLevel = googlePriceLevelToNumber(p.priceLevel);
       const website = sanitizeHttpUrl(p.websiteUri);
       const hoursList = p.regularOpeningHours?.weekdayDescriptions;
-      results.push({
-        id: `g:${p.id ?? `${lat.toFixed(4)},${lng.toFixed(4)}`}`,
-        name,
-        category: resolvedCat,
-        categoryLabel: CATEGORY_LABELS[resolvedCat][lang],
-        lat,
-        lng,
-        distanceMeters: haversineMeters(center.lat, center.lng, lat, lng),
-        address: p.formattedAddress ?? null,
-        phone: p.internationalPhoneNumber ?? p.nationalPhoneNumber ?? null,
-        website,
-        menuUrl: null,
-        openingHours: hoursList?.length ? hoursList.slice(0, 2).join(" · ") : null,
-        openNow: typeof p.regularOpeningHours?.openNow === "boolean" ? p.regularOpeningHours.openNow : null,
-        rating: typeof p.rating === "number" ? Math.round(p.rating * 10) / 10 : null,
-        ratingCount: typeof p.userRatingCount === "number" ? p.userRatingCount : null,
-        priceLevel,
-        priceHint: priceHintFromLevel(priceLevel, lang),
-        mapsUrl: sanitizeHttpUrl(p.googleMapsUri) ?? buildDirectionsUrl(lat, lng, name),
-        source: "google",
-        sourceUrl: sanitizeHttpUrl(p.googleMapsUri),
+      const photos = (p.photos ?? [])
+        .map((ph) => (ph.name ? buildGooglePhotoProxyUrl(ph.name, 800, deps.photoSigningSecret) : null))
+        .filter((u): u is string => Boolean(u))
+        .slice(0, 4);
+
+      scored.push({
+        textScore: 1,
+        place: {
+          id: `g:${p.id ?? `${lat.toFixed(4)},${lng.toFixed(4)}`}`,
+          name,
+          category: resolvedCat,
+          categoryLabel: CATEGORY_LABELS[resolvedCat][lang],
+          lat,
+          lng,
+          distanceMeters: haversineMeters(center.lat, center.lng, lat, lng),
+          address: p.formattedAddress ?? null,
+          phone: p.internationalPhoneNumber ?? p.nationalPhoneNumber ?? null,
+          website,
+          menuUrl: null,
+          openingHours: hoursList?.length ? hoursList.slice(0, 2).join(" · ") : null,
+          openNow: typeof p.regularOpeningHours?.openNow === "boolean" ? p.regularOpeningHours.openNow : null,
+          rating: typeof p.rating === "number" ? Math.round(p.rating * 10) / 10 : null,
+          ratingCount: typeof p.userRatingCount === "number" ? p.userRatingCount : null,
+          priceLevel,
+          priceHint: priceHintFromLevel(priceLevel, lang),
+          photoUrl: photos[0] ?? null,
+          photos,
+          mapsUrl: buildDirectionsUrl(lat, lng, name),
+          source: "google",
+          sourceUrl: sanitizeHttpUrl(p.googleMapsUri),
+        },
       });
     }
-    return results.sort((a, b) => (a.distanceMeters ?? 0) - (b.distanceMeters ?? 0)).slice(0, limit);
+    return rankPlaces(scored, sort, limit);
   }
 
-  async function searchOsmPlaces(
+  async function queryOverpassWithMirrors(overpassQuery: string): Promise<Array<{
+    type?: string;
+    id?: number;
+    lat?: number;
+    lon?: number;
+    center?: { lat?: number; lon?: number };
+    tags?: Record<string, string>;
+  }>> {
+    for (const mirror of overpassMirrors) {
+      try {
+        const data = await fetchJson(
+          mirror,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8" },
+            body: new URLSearchParams({ data: overpassQuery }).toString(),
+          },
+          10_000,
+        ) as { elements?: unknown };
+        if (data && Array.isArray(data.elements)) {
+          return data.elements as Array<{
+            type?: string;
+            id?: number;
+            lat?: number;
+            lon?: number;
+            center?: { lat?: number; lon?: number };
+            tags?: Record<string, string>;
+          }>;
+        }
+      } catch {
+        // Try next mirror
+      }
+    }
+    return [];
+  }
+
+  async function queryPhotonPois(
     center: { lat: number; lng: number },
-    category: PlaceCategory,
-    query: string,
+    q: string,
     radiusMeters: number,
+    category: PlaceCategory,
     lang: "en" | "ar",
     limit: number,
-  ): Promise<PlaceResult[]> {
-    const cleanQuery = query.trim().toLowerCase();
-    const results: PlaceResult[] = [];
-    const seen = new Set<string>();
-
-    // When user typed a specific text query, also query Photon biased around center
-    if (cleanQuery) {
-      try {
-        const params = new URLSearchParams({
-          q: query.trim(),
-          lat: center.lat.toFixed(5),
-          lon: center.lng.toFixed(5),
-          limit: String(Math.min(18, limit)),
-        });
-        const photon = await fetchJson(`https://photon.komoot.io/api?${params.toString()}`, {}, 8_000) as {
-          features?: Array<{
-            geometry?: { coordinates?: [number, number] };
-            properties?: {
-              osm_id?: number;
-              osm_type?: string;
-              name?: string;
-              osm_key?: string;
-              osm_value?: string;
-              street?: string;
-              housenumber?: string;
-              district?: string;
-              city?: string;
-              country?: string;
-            };
-          }>;
-        };
-        for (const f of photon.features ?? []) {
-          const coords = f.geometry?.coordinates;
-          const p = f.properties ?? {};
-          if (!coords || !p.name) continue;
-          const [lng, lat] = coords;
-          const dist = haversineMeters(center.lat, center.lng, lat, lng);
-          if (dist > Math.max(radiusMeters * 3, 40_000)) continue;
-          const key = `${p.name.toLowerCase()}:${lat.toFixed(3)}:${lng.toFixed(3)}`;
-          if (seen.has(key)) continue;
-          seen.add(key);
-          const tags: Record<string, string> = {};
-          if (p.osm_key && p.osm_value) tags[p.osm_key] = p.osm_value;
-          const resolvedCat = inferCategoryFromOsmTags(tags, category);
-          const address = [
-            p.housenumber && p.street ? `${p.housenumber} ${p.street}` : p.street,
-            p.district,
-            p.city,
-          ].filter(Boolean).join(", ") || null;
-          results.push({
-            id: `osm:p:${p.osm_id ?? key}`,
+    osmTag?: string,
+  ): Promise<Array<{ place: PlaceResult; textScore: number }>> {
+    try {
+      const params = new URLSearchParams({
+        q,
+        lat: center.lat.toFixed(5),
+        lon: center.lng.toFixed(5),
+        limit: String(Math.min(18, limit)),
+      });
+      if (osmTag) params.set("osm_tag", osmTag);
+      const photon = await fetchJson(`https://photon.komoot.io/api?${params.toString()}`, {}, 7_000) as {
+        features?: Array<{
+          geometry?: { coordinates?: [number, number] };
+          properties?: {
+            osm_id?: number;
+            osm_type?: string;
+            name?: string;
+            osm_key?: string;
+            osm_value?: string;
+            street?: string;
+            housenumber?: string;
+            district?: string;
+            city?: string;
+            country?: string;
+          };
+        }>;
+      };
+      const out: Array<{ place: PlaceResult; textScore: number }> = [];
+      const maxDist = Math.max(radiusMeters * 3, 25_000);
+      for (const f of photon.features ?? []) {
+        const coords = f.geometry?.coordinates;
+        const p = f.properties ?? {};
+        if (!coords || !p.name) continue;
+        const [lng, lat] = coords;
+        if (!Number.isFinite(lat) || !Number.isFinite(lng)) continue;
+        const dist = haversineMeters(center.lat, center.lng, lat, lng);
+        if (dist > maxDist) continue;
+        const tags: Record<string, string> = {};
+        if (p.osm_key && p.osm_value) tags[p.osm_key] = p.osm_value;
+        const resolvedCat = inferCategoryFromOsmTags(tags, category);
+        const address = [
+          p.housenumber && p.street ? `${p.housenumber} ${p.street}` : p.street,
+          p.district,
+          p.city,
+        ].filter(Boolean).join(", ") || null;
+        out.push({
+          textScore: 2,
+          place: {
+            id: `osm:p:${p.osm_id ?? `${lat.toFixed(4)},${lng.toFixed(4)}`}`,
             name: p.name,
             category: resolvedCat,
             categoryLabel: CATEGORY_LABELS[resolvedCat][lang],
@@ -601,68 +1018,89 @@ export function createPlacesService(deps: PlacesServiceDeps = {}) {
             ratingCount: null,
             priceLevel: null,
             priceHint: null,
+            photoUrl: null,
+            photos: [],
             mapsUrl: buildDirectionsUrl(lat, lng, p.name),
             source: "osm",
             sourceUrl: p.osm_id ? `https://www.openstreetmap.org/node/${p.osm_id}` : null,
-          });
-        }
-      } catch {
-        // Continue to Overpass
+          },
+        });
       }
+      return out;
+    } catch {
+      return [];
+    }
+  }
+
+  async function searchOsmPlaces(
+    center: { lat: number; lng: number },
+    category: PlaceCategory,
+    query: string,
+    radiusMeters: number,
+    sort: PlacesSortMode,
+    lang: "en" | "ar",
+    limit: number,
+  ): Promise<PlaceResult[]> {
+    const cleanQuery = query.trim();
+    const tokens = tokenizeQuery(cleanQuery);
+    const effectiveCategory: PlaceCategory =
+      category === "all" && tokens.length > 0
+        ? (inferCategoryHintFromTokens(tokens) ?? "all")
+        : category;
+
+    const scored: Array<{ place: PlaceResult; textScore: number; wikidata?: string; wikipedia?: string }> = [];
+    const seen = new Set<string>();
+
+    const addCandidate = (item: { place: PlaceResult; textScore: number; wikidata?: string; wikipedia?: string }) => {
+      const key = `${item.place.name.toLowerCase()}:${item.place.lat.toFixed(3)}:${item.place.lng.toFixed(3)}`;
+      if (seen.has(key)) return;
+      seen.add(key);
+      scored.push(item);
+    };
+
+    // 1. When user typed a specific text query, query Photon biased around center
+    if (cleanQuery) {
+      const photonHits = await queryPhotonPois(center, cleanQuery, radiusMeters, effectiveCategory, lang, limit);
+      for (const h of photonHits) addCandidate(h);
     }
 
-    // Overpass API query for rich tagged POIs (phone, website, opening_hours, cuisine, menu)
-    const filters = OVERPASS_FILTERS[category];
-    const clampedRadius = Math.min(radiusMeters, 15_000);
+    // 2. Overpass API query (with multi-mirror failover) for rich tagged POIs
+    const filters = OVERPASS_FILTERS[effectiveCategory];
+    // Keep Overpass radius compact for broad "all" queries so dense US/EU cities don't time out
+    const maxOverpassRadius = effectiveCategory === "all" ? 3000 : 10_000;
+    const clampedRadius = Math.min(radiusMeters, maxOverpassRadius);
     const clauses = filters
-      .map((f) => `  node${f}(around:${clampedRadius},${center.lat.toFixed(5)},${center.lng.toFixed(5)});\n  way${f}(around:${clampedRadius},${center.lat.toFixed(5)},${center.lng.toFixed(5)});`)
+      .map(
+        (f) =>
+          `  node${f}(around:${clampedRadius},${center.lat.toFixed(5)},${center.lng.toFixed(5)});\n  way${f}(around:${clampedRadius},${center.lat.toFixed(5)},${center.lng.toFixed(5)});`,
+      )
       .join("\n");
-    const overpassQuery = `[out:json][timeout:10];\n(\n${clauses}\n);\nout center ${Math.min(45, limit * 2)};`;
+    const overpassQuery = `[out:json][timeout:10];\n(\n${clauses}\n);\nout center ${Math.min(60, limit * 3)};`;
 
-    try {
-      const data = await fetchJson(
-        "https://overpass-api.de/api/interpreter",
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8" },
-          body: new URLSearchParams({ data: overpassQuery }).toString(),
-        },
-        12_000,
-      ) as {
-        elements?: Array<{
-          type?: string;
-          id?: number;
-          lat?: number;
-          lon?: number;
-          center?: { lat?: number; lon?: number };
-          tags?: Record<string, string>;
-        }>;
-      };
+    const elements = await queryOverpassWithMirrors(overpassQuery);
+    for (const el of elements) {
+      const tags = el.tags ?? {};
+      const name = (lang === "ar" ? tags["name:ar"] || tags.name : tags["name:en"] || tags.name)?.trim();
+      const lat = el.lat ?? el.center?.lat;
+      const lng = el.lon ?? el.center?.lon;
+      if (!name || typeof lat !== "number" || typeof lng !== "number") continue;
 
-      for (const el of data.elements ?? []) {
-        const tags = el.tags ?? {};
-        const name = (lang === "ar" ? tags["name:ar"] || tags.name : tags["name:en"] || tags.name)?.trim();
-        const lat = el.lat ?? el.center?.lat;
-        const lng = el.lon ?? el.center?.lon;
-        if (!name || typeof lat !== "number" || typeof lng !== "number") continue;
-        if (cleanQuery) {
-          const haystack = [name, tags.name, tags["name:en"], tags["name:ar"], tags.cuisine, tags.amenity, tags.description]
-            .filter(Boolean)
-            .join(" ")
-            .toLowerCase();
-          if (!haystack.includes(cleanQuery)) continue;
-        }
-        const key = `${name.toLowerCase()}:${lat.toFixed(3)}:${lng.toFixed(3)}`;
-        if (seen.has(key)) continue;
-        seen.add(key);
+      const textScore = scoreOsmElementForQuery(tokens, name, tags);
+      if (tokens.length > 0 && textScore <= 0) continue;
 
-        const resolvedCat = inferCategoryFromOsmTags(tags, category);
-        const website = sanitizeHttpUrl(tags.website || tags["contact:website"] || tags.url);
-        const menuUrl = sanitizeHttpUrl(tags["website:menu"] || tags.menu);
-        const phone = (tags.phone || tags["contact:phone"] || tags["contact:mobile"] || "").trim() || null;
-        const osmType = el.type === "way" ? "way" : "node";
-        results.push({
-          id: `osm:${osmType}:${el.id ?? key}`,
+      const resolvedCat = inferCategoryFromOsmTags(tags, category);
+      const website = sanitizeHttpUrl(tags.website || tags["contact:website"] || tags.url);
+      const menuUrl = sanitizeHttpUrl(tags["website:menu"] || tags.menu);
+      const phone = (tags.phone || tags["contact:phone"] || tags["contact:mobile"] || "").trim() || null;
+      const osmType = el.type === "way" ? "way" : "node";
+      const directPhotos = extractOsmDirectPhotoUrls(tags);
+
+      addCandidate({
+        textScore,
+        wikidata: tags.wikidata,
+        wikipedia: tags.wikipedia,
+        place: {
+          id: `osm:${osmType}:${el.id ?? `${lat.toFixed(4)},${lng.toFixed(4)}`}`,
           name,
           category: resolvedCat,
           categoryLabel: CATEGORY_LABELS[resolvedCat][lang],
@@ -679,51 +1117,143 @@ export function createPlacesService(deps: PlacesServiceDeps = {}) {
           ratingCount: null,
           priceLevel: null,
           priceHint: null,
+          photoUrl: directPhotos[0] ?? null,
+          photos: directPhotos,
           mapsUrl: buildDirectionsUrl(lat, lng, name),
           source: "osm",
           sourceUrl: el.id ? `https://www.openstreetmap.org/${osmType}/${el.id}` : null,
-        });
-      }
-    } catch {
-      // If Overpass is temporarily busy, return any Photon hits we already collected
+        },
+      });
     }
 
-    return results
-      .sort((a, b) => {
-        // Prefer richer entries (with phone/website/hours) when distance is close
-        const aRich = (a.phone ? 1 : 0) + (a.website ? 1 : 0) + (a.openingHours ? 1 : 0);
-        const bRich = (b.phone ? 1 : 0) + (b.website ? 1 : 0) + (b.openingHours ? 1 : 0);
-        const aScore = (a.distanceMeters ?? 9999) - aRich * 120;
-        const bScore = (b.distanceMeters ?? 9999) - bRich * 120;
-        return aScore - bScore;
-      })
-      .slice(0, limit);
+    // 3. Fallback to Photon category POI search if Overpass returned too few hits (e.g., all mirrors busy)
+    if (scored.length < 4) {
+      const fbQueries = PHOTON_FALLBACK_QUERIES[effectiveCategory] ?? PHOTON_FALLBACK_QUERIES.all;
+      const fallbackBatches = await Promise.all(
+        fbQueries.slice(0, 2).map((fb) =>
+          queryPhotonPois(center, cleanQuery || fb.q, radiusMeters, effectiveCategory, lang, Math.min(12, limit), fb.osmTag),
+        ),
+      );
+      for (const batch of fallbackBatches) {
+        for (const h of batch) addCandidate(h);
+      }
+    }
+
+    // 4. Rank first, then enrich top results with keyless Wikidata / Wikipedia photos
+    const topRanked = rankPlaces(scored, sort, limit);
+    const metaById = new Map(scored.map((s) => [s.place.id, s]));
+
+    const qids = topRanked
+      .filter((p) => !p.photoUrl)
+      .map((p) => metaById.get(p.id)?.wikidata)
+      .filter((q): q is string => Boolean(q));
+
+    if (qids.length > 0) {
+      const wdPhotos = await resolveWikidataPhotos(qids);
+      for (const p of topRanked) {
+        if (p.photoUrl) continue;
+        const qid = metaById.get(p.id)?.wikidata?.trim().toUpperCase();
+        const url = qid ? wdPhotos.get(qid) : undefined;
+        if (url) {
+          p.photoUrl = url;
+          p.photos = [url];
+        }
+      }
+    }
+
+    const wikiCandidates = topRanked
+      .filter((p) => !p.photoUrl && metaById.get(p.id)?.wikipedia)
+      .slice(0, 5);
+    if (wikiCandidates.length > 0) {
+      await Promise.all(
+        wikiCandidates.map(async (p) => {
+          const ref = metaById.get(p.id)?.wikipedia;
+          if (!ref) return;
+          const url = await lookupWikipediaThumbnail(ref);
+          if (url) {
+            p.photoUrl = url;
+            p.photos = [url];
+          }
+        }),
+      );
+    }
+
+    return topRanked;
+  }
+
+  async function fetchGooglePhoto(ref: string, maxWidthPx = 800): Promise<{ contentType: string; body: Buffer }> {
+    const apiKey = (deps.googleApiKey ?? "").trim();
+    if (!apiKey) throw new Error("google_places_unconfigured");
+    if (!isValidGooglePhotoRef(ref)) throw new Error("invalid_photo_ref");
+    const w = Math.min(1200, Math.max(200, Math.round(maxWidthPx)));
+    const url = `https://places.googleapis.com/v1/${ref}/media?maxWidthPx=${w}&key=${encodeURIComponent(apiKey)}`;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 10_000);
+    try {
+      const res = await fetchImpl(url, {
+        headers: { "User-Agent": userAgent },
+        signal: controller.signal,
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const contentType = res.headers.get("content-type") || "image/jpeg";
+      const arr = await res.arrayBuffer();
+      return { contentType, body: Buffer.from(arr) };
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   async function search(input: PlacesSearchInput): Promise<PlacesSearchResponse> {
     const category: PlaceCategory = input.category && PLACE_CATEGORIES.includes(input.category) ? input.category : "all";
+    const sort: PlacesSortMode = input.sort === "distance" || input.sort === "rating" ? input.sort : "relevance";
     const lang: "en" | "ar" = input.lang === "ar" ? "ar" : "en";
     const radiusMeters = Math.min(MAX_RADIUS, Math.max(300, Math.round(input.radiusMeters ?? DEFAULT_RADIUS)));
     const limit = Math.min(40, Math.max(1, Math.round(input.limit ?? DEFAULT_LIMIT)));
-    const query = (input.query ?? "").trim();
-    const area = (input.area ?? "").trim();
 
-    let center: { lat: number; lng: number } | null =
-      typeof input.lat === "number" && typeof input.lng === "number" && Number.isFinite(input.lat) && Number.isFinite(input.lng)
-        ? { lat: input.lat, lng: input.lng }
-        : null;
+    let query = (input.query ?? "").trim();
+    let area = (input.area ?? "").trim();
+
+    // Extract "rooftop sushi in Brooklyn, NY" when area wasn't explicitly set
+    if (!area && query) {
+      const split = splitQueryAndArea(query);
+      if (split.extractedArea) {
+        query = split.query;
+        area = split.extractedArea;
+      }
+    }
+
+    let center: { lat: number; lng: number } | null = null;
     let areaLabel: string | null = area || null;
 
-    if (!center && area) {
+    // Area always takes precedence over stale coordinates when provided
+    if (area) {
       const hits = await geocode(area, lang);
       if (hits[0]) {
         center = { lat: hits[0].lat, lng: hits[0].lng };
         areaLabel = hits[0].label;
+      } else {
+        return {
+          provider: deps.googleApiKey?.trim() ? "google" : "osm",
+          fallbackUsed: false,
+          cached: false,
+          center: null,
+          areaLabel: area,
+          areaNotFound: true,
+          places: [],
+          fetchedAt: now().toISOString(),
+        };
       }
+    } else if (
+      typeof input.lat === "number" &&
+      typeof input.lng === "number" &&
+      Number.isFinite(input.lat) &&
+      Number.isFinite(input.lng)
+    ) {
+      center = { lat: input.lat, lng: input.lng };
     }
 
     if (!center) {
-      // Default to Amman, Jordan if neither coordinates nor area could be resolved
+      // Default to Amman, Jordan only when neither coordinates nor area were given
       center = { lat: 31.9539, lng: 35.9106 };
       areaLabel = areaLabel || (lang === "ar" ? "عمّان، الأردن" : "Amman, Jordan");
     }
@@ -733,6 +1263,7 @@ export function createPlacesService(deps: PlacesServiceDeps = {}) {
       center.lat.toFixed(3),
       center.lng.toFixed(3),
       category,
+      sort,
       query.toLowerCase(),
       radiusMeters,
       lang,
@@ -749,18 +1280,34 @@ export function createPlacesService(deps: PlacesServiceDeps = {}) {
     let fallbackUsed = false;
     let places: PlaceResult[] = [];
 
-    if (deps.googleApiKey?.trim()) {
-      try {
-        places = await searchGooglePlaces(center, category, query, radiusMeters, lang, limit);
-        provider = "google";
-      } catch {
-        fallbackUsed = true;
-        places = await searchOsmPlaces(center, category, query, radiusMeters, lang, limit);
-        provider = "osm";
+    const runProvider = async (c: { lat: number; lng: number }, q: string) => {
+      if (deps.googleApiKey?.trim()) {
+        try {
+          const list = await searchGooglePlaces(c, category, q, radiusMeters, sort, lang, limit);
+          provider = "google";
+          return list;
+        } catch {
+          fallbackUsed = true;
+          provider = "osm";
+          return await searchOsmPlaces(c, category, q, radiusMeters, sort, lang, limit);
+        }
       }
-    } else {
-      places = await searchOsmPlaces(center, category, query, radiusMeters, lang, limit);
       provider = "osm";
+      return await searchOsmPlaces(c, category, q, radiusMeters, sort, lang, limit);
+    };
+
+    places = await runProvider(center, query);
+
+    // If user typed a city/place name into the main search bar (e.g. "Lisbon" or "Brooklyn, NY")
+    // without using the Area bar and got no local hits, geocode it and search there!
+    if (places.length === 0 && !area && query && !CATEGORY_ONLY_WORDS.has(query.toLowerCase())) {
+      const geoHits = await geocode(query, lang);
+      const top = geoHits[0];
+      if (top && haversineMeters(center.lat, center.lng, top.lat, top.lng) > 25_000) {
+        center = { lat: top.lat, lng: top.lng };
+        areaLabel = top.label;
+        places = await runProvider(center, "");
+      }
     }
 
     const payload: Omit<PlacesSearchResponse, "cached"> = {
@@ -779,9 +1326,13 @@ export function createPlacesService(deps: PlacesServiceDeps = {}) {
   return {
     search,
     geocode,
+    lookupWikipediaThumbnail,
+    fetchGooglePhoto,
     clearCache: () => {
       searchCache.clear();
       geocodeCache.clear();
+      wikidataPhotoCache.clear();
+      wikiThumbCache.clear();
     },
   };
 }

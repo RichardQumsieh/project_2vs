@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import Fastify from "fastify";
-import { createPlacesService, haversineMeters, priceHintFromLevel, SOPHIA_USER_AGENT } from "../src/places-service.js";
+import { buildDirectionsUrl, createPlacesService, haversineMeters, priceHintFromLevel, SOPHIA_USER_AGENT, splitQueryAndArea } from "../src/places-service.js";
 
 let placesRoutes: (typeof import("../src/routes/places.js"))["placesRoutes"];
 test.before(async () => {
@@ -165,4 +165,187 @@ test("places geocode falls back from Photon to Nominatim and routes require auth
 
   assert.ok(haversineMeters(31.9539, 35.9106, 31.9549, 35.9116) > 100);
   assert.match(priceHintFromLevel(1, "ar") ?? "", /تقديري/);
+});
+
+test("worldwide search geocodes Brooklyn, NY and Lisbon with distinct per-place coordinates and Overpass mirror failover", async () => {
+  const fetchImpl = async (url: string) => {
+    if (url.includes("photon.komoot.io")) {
+      const q = new URL(url).searchParams.get("q") ?? "";
+      if (q.toLowerCase().includes("brooklyn")) {
+        return jsonRes({
+          features: [
+            {
+              geometry: { coordinates: [-73.9442, 40.6782] },
+              properties: { name: "Brooklyn", city: "New York", state: "New York", country: "United States", countrycode: "US", type: "borough" },
+            },
+          ],
+        });
+      }
+      if (q.toLowerCase().includes("lisbon")) {
+        return jsonRes({
+          features: [
+            {
+              geometry: { coordinates: [-9.1393, 38.7223] },
+              properties: { name: "Lisbon", city: "Lisbon", country: "Portugal", countrycode: "PT", type: "city" },
+            },
+          ],
+        });
+      }
+      return jsonRes({ features: [] });
+    }
+    // Primary Overpass mirror returns 502; secondary mirror succeeds
+    if (url.includes("overpass-api.de")) {
+      return new Response("502 Gateway Timeout", { status: 502 });
+    }
+    if (url.includes("overpass.openstreetmap.fr")) {
+      return jsonRes({
+        elements: [
+          {
+            type: "node",
+            id: 501,
+            lat: 40.7145,
+            lon: -73.9571,
+            tags: {
+              name: "Nami Rooftop Sushi",
+              amenity: "restaurant",
+              cuisine: "sushi;japanese",
+              outdoor_seating: "rooftop",
+              wikimedia_commons: "File:Sushi_platter.jpg",
+            },
+          },
+          {
+            type: "node",
+            id: 502,
+            lat: 40.6892,
+            lon: -73.9857,
+            tags: {
+              name: "Quiet Bean Cafe",
+              amenity: "cafe",
+              internet_access: "wlan",
+              wikidata: "Q123456",
+            },
+          },
+        ],
+      });
+    }
+    if (url.includes("wikidata.org")) {
+      return jsonRes({
+        entities: {
+          Q123456: {
+            claims: {
+              P18: [{ mainsnak: { datavalue: { value: "Coffee_house_interior.jpg" } } }],
+            },
+          },
+        },
+      });
+    }
+    return jsonRes({ features: [] });
+  };
+
+  const svc = createPlacesService({ fetchImpl, politeIntervalMs: 0 });
+
+  // 1. Free-text with embedded area: "rooftop sushi in Brooklyn, NY"
+  const split = splitQueryAndArea("rooftop sushi in Brooklyn, NY");
+  assert.equal(split.query, "rooftop sushi");
+  assert.equal(split.extractedArea, "Brooklyn, NY");
+
+  const ny = await svc.search({ query: "rooftop sushi in Brooklyn, NY", category: "all" });
+  assert.equal(ny.provider, "osm");
+  assert.ok(ny.center && Math.abs(ny.center.lat - 40.6782) < 0.01);
+  assert.ok(ny.places.length >= 1);
+  const sushi = ny.places[0];
+  assert.equal(sushi.name, "Nami Rooftop Sushi");
+  assert.equal(sushi.lat, 40.7145);
+  assert.equal(sushi.lng, -73.9571);
+  assert.ok(sushi.mapsUrl.includes("40.714500") && sushi.mapsUrl.includes("-73.957100"));
+  assert.ok(sushi.photoUrl?.includes("commons.wikimedia.org/wiki/Special:FilePath/Sushi_platter.jpg"));
+
+  // 2. Multiple places each carry their own distinct coordinates & directions URLs
+  const allBk = await svc.search({ area: "Brooklyn, NY", category: "all" });
+  assert.equal(allBk.places.length, 2);
+  const [p1, p2] = allBk.places;
+  assert.notEqual(p1.lat, p2.lat);
+  assert.notEqual(p1.lng, p2.lng);
+  assert.notEqual(p1.mapsUrl, p2.mapsUrl);
+  assert.ok(p1.mapsUrl.includes(p1.lat.toFixed(6)) && p1.mapsUrl.includes(p1.lng.toFixed(6)));
+  assert.ok(p2.mapsUrl.includes(p2.lat.toFixed(6)) && p2.mapsUrl.includes(p2.lng.toFixed(6)));
+  // Wikidata P18 photo resolved for Quiet Bean Cafe
+  const cafe = allBk.places.find((p) => p.name === "Quiet Bean Cafe");
+  assert.ok(cafe?.photoUrl?.includes("Coffee_house_interior.jpg"));
+
+  // 3. Lisbon geocoding resolves to Portugal, not Jordan
+  const lisbonHits = await svc.geocode("Lisbon", "en");
+  assert.equal(lisbonHits[0].countryCode, "PT");
+  assert.ok(Math.abs(lisbonHits[0].lat - 38.7223) < 0.05);
+
+  // 4. Unresolvable area returns areaNotFound instead of silently falling back to Amman
+  const missing = await svc.search({ area: "ZzzNonExistentPlace999" });
+  assert.equal(missing.areaNotFound, true);
+  assert.equal(missing.places.length, 0);
+  assert.equal(missing.center, null);
+
+  // 5. buildDirectionsUrl always uses exact coordinates
+  const dirA = buildDirectionsUrl(38.722312, -9.139345, "Cafe A");
+  const dirB = buildDirectionsUrl(38.711901, -9.142211, "Cafe B");
+  assert.notEqual(dirA, dirB);
+  assert.ok(dirA.includes("38.722312") && dirA.includes("-9.139345"));
+  assert.ok(dirB.includes("38.711901") && dirB.includes("-9.142211"));
+});
+
+test("Google Places photos are proxied via signed /places/photo route without exposing the API key", async () => {
+  const fakeJpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xe0]);
+  const fetchImpl = async (url: string) => {
+    if (url.includes("places.googleapis.com/v1/places:search")) {
+      return jsonRes({
+        places: [
+          {
+            id: "ChIJLisbon1",
+            displayName: { text: "Fabrica Coffee Roasters" },
+            formattedAddress: "Rua das Portas de Santo Antao, Lisbon",
+            location: { latitude: 38.7155, longitude: -9.1412 },
+            types: ["cafe"],
+            rating: 4.8,
+            userRatingCount: 920,
+            photos: [
+              { name: "places/ChIJLisbon1/photos/AXCi2Q12345" },
+              { name: "places/ChIJLisbon1/photos/AXCi2Q67890" },
+            ],
+          },
+        ],
+      });
+    }
+    if (url.includes("places.googleapis.com/v1/places/ChIJLisbon1/photos/AXCi2Q12345/media")) {
+      assert.ok(url.includes("key=super-secret-google-key"));
+      return new Response(fakeJpeg, { status: 200, headers: { "Content-Type": "image/jpeg" } });
+    }
+    return jsonRes({ features: [] });
+  };
+
+  const app = Fastify();
+  await app.register(placesRoutes, {
+    deps: { googleApiKey: "super-secret-google-key", fetchImpl, politeIntervalMs: 0 },
+    photoSigningSecret: "unit-test-signing-secret-32-chars",
+    authenticate: async () => ({ sub: "user-1" }),
+  });
+
+  const searchRes = await app.inject({ method: "GET", url: "/places/search?lat=38.715&lng=-9.141&category=cafe" });
+  assert.equal(searchRes.statusCode, 200);
+  const body = searchRes.json();
+  assert.equal(body.provider, "google");
+  assert.equal(body.places[0].photos.length, 2);
+  const photoUrl: string = body.places[0].photoUrl;
+  assert.ok(photoUrl.startsWith("/places/photo?"));
+  assert.ok(!photoUrl.includes("super-secret-google-key"));
+
+  // Proxy route serves image when signature is valid (without needing auth header for <Image>)
+  const photoRes = await app.inject({ method: "GET", url: photoUrl });
+  assert.equal(photoRes.statusCode, 200);
+  assert.equal(photoRes.headers["content-type"], "image/jpeg");
+  assert.ok(photoRes.rawPayload.length === 4);
+
+  // Invalid photo ref is rejected with 400
+  const badRef = await app.inject({ method: "GET", url: "/places/photo?ref=../../etc/passwd&w=800&sig=0000000000000000" });
+  assert.equal(badRef.statusCode, 400);
+
+  await app.close();
 });

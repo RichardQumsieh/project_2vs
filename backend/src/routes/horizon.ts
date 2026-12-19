@@ -135,7 +135,7 @@ export function startHorizonScheduler(log: (fields: Record<string, unknown>) => 
         model: env.SOPHIA_MODEL_NAME,
       });
       const liveSearch = defaultLiveSearch();
-      const placesService = createPlacesService({ googleApiKey: env.GOOGLE_PLACES_API_KEY });
+      const placesService = createPlacesService({ googleApiKey: env.GOOGLE_PLACES_API_KEY, photoSigningSecret: env.JWT_SECRET });
       for (const city of targets.slice(0, 5)) {
         const res = await ensureHorizonEdition({ repo, model, liveSearch, placesService }, { city });
         log({ event: "horizon_warm", cityKey: res.edition.cityKey, date: res.edition.date, mode: res.edition.mode, cached: res.cached });
@@ -153,7 +153,7 @@ export async function horizonRoutes(app: FastifyInstance, options: HorizonRouteO
   const enabled = options.enabled ?? env.HORIZON_ENABLED;
   const auth = options.authenticate ?? requireUser;
   const loadInterests = options.loadInterests ?? loadSharedInterestKeywords;
-  const placesService = options.placesService ?? createPlacesService({ googleApiKey: env.GOOGLE_PLACES_API_KEY });
+  const placesService = options.placesService ?? createPlacesService({ googleApiKey: env.GOOGLE_PLACES_API_KEY, photoSigningSecret: env.JWT_SECRET });
 
   const getDeps = async (): Promise<HorizonDeps> => ({
     repo: options.repo ?? (await lazyRepo()),
