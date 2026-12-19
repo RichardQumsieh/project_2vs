@@ -121,7 +121,7 @@ describe("horizon model", () => {
     expect(placeA.primary).not.toBe(placeB.primary);
     expect(placeA.primary).toContain("geo:40.714512,-73.957123");
     expect(placeA.primary).toContain("40.714512,-73.957123(Nami%20Rooftop%20Sushi)");
-    expect(placeA.fallback).toBe("https://www.google.com/maps/dir/?api=1&destination=40.714512,-73.957123");
+    expect(placeA.fallback).toBe("https://www.google.com/maps/dir/?api=1&destination=Nami+Rooftop+Sushi");
 
     expect(placeB.primary).toContain("geo:38.715501,-9.141234");
     expect(placeB.primary).toContain("Fabrica%20Coffee%20Roasters");
@@ -140,5 +140,22 @@ describe("horizon model", () => {
       "https://commons.wikimedia.org/wiki/Special:FilePath/Test.jpg",
     );
     expect(resolveMediaUrl(null, "https://api.sophia-build.com")).toBeNull();
+  });
+});
+
+describe("buildDirectionsTargets with Google place_id", () => {
+  it("opens the real Google Maps Place Card with place name, address, and destination_place_id", () => {
+    const androidGoogle = buildDirectionsTargets(31.9565, 35.9154, "Rumi Cafe", "android", {
+      address: "Jabal Al Weibdeh, Amman",
+      googlePlaceId: "ChIJAmmanCafe001",
+    });
+    expect(androidGoogle.primary.startsWith("https://www.google.com/maps/dir/?")).toBe(true);
+    expect(androidGoogle.primary).toContain("destination_place_id=ChIJAmmanCafe001");
+    expect(androidGoogle.primary).toContain("Rumi+Cafe");
+
+    const iosOsm = buildDirectionsTargets(31.9565, 35.9154, "Weibdeh Park", "ios");
+    expect(iosOsm.primary.startsWith("http://maps.apple.com/?")).toBe(true);
+    expect(iosOsm.primary).toContain("ll=31.956500%2C35.915400");
+    expect(iosOsm.primary).toContain("q=Weibdeh+Park");
   });
 });

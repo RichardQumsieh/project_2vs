@@ -71,6 +71,7 @@ import { glowRoutes, startGlowCleanup } from "./routes/glows.js";
 import { startEngagementScheduler } from "./engagement-runtime.js";
 import { pulseRoutes, startPulseScheduler } from "./routes/pulse.js";
 import { placesRoutes } from "./routes/places.js";
+import { companionRoutes } from "./routes/companion.js";
 import { horizonRoutes, startHorizonScheduler } from "./routes/horizon.js";
 
 const app = Fastify({
@@ -297,6 +298,7 @@ startPulseScheduler((fields) => {
 });
 await app.register(placesRoutes);
 await app.register(horizonRoutes);
+await app.register(companionRoutes);
 startHorizonScheduler((fields) => {
   app.log.info(fields, "horizon scheduler");
 });

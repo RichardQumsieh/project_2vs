@@ -1,30 +1,34 @@
-/**
- * Horizon (أفق): daily-refreshed, AI-curated, weather-aware events & activities
- * feed for the user's city and country, with clearly labeled cost estimates and a
- * Smart Plan builder.
- *
- * Caching: one shared edition per (cityKey, YYYY-MM-DD), stored in HorizonRepository
- * with in-memory single-flight deduplication so cost stays low across all users in a city.
- */
+import {
+  buildCostBreakdown,
+  currencyForCountry,
+  formatEstimatedRange,
+  matchesBudgetFilter,
+  type HorizonCostBreakdown as CostBreakdown,
+} from "./horizon-costs.js";
+import { classifyWeather, fetchHorizonWeather, type HorizonWeather as WeatherSnapshot } from "./horizon-weather.js";
+import { buildDirectionsUrl, createPlacesService, type PlaceResult } from "./places-service.js";
+import type { SearchItem as SearchResultItem } from "./sophia-search.js";
 
-import { buildCostBreakdown, currencyForCountry, formatEstimatedRange, matchesBudgetFilter, type HorizonCostBreakdown } from "./horizon-costs.js";
-import { fetchHorizonWeather, type BestTimeOfDay, type HorizonWeather, type WeatherFetchLike } from "./horizon-weather.js";
-import { buildDirectionsUrl, createPlacesService, haversineMeters, sanitizeHttpUrl, type FetchLike, type PlaceResult } from "./places-service.js";
-import type { SearchItem } from "./sophia-search.js";
-
-export type HorizonCategory = "events" | "activities" | "food" | "day_trip" | "free" | "culture";
 export type HorizonScope = "city" | "country";
+export type HorizonCategory =
+  | "food"
+  | "culture"
+  | "outdoors"
+  | "events"
+  | "hidden_gem"
+  | "day_trip"
+  | "wellness"
+  | "nightlife";
 
-export const HORIZON_CATEGORIES: readonly HorizonCategory[] = [
-  "events",
-  "activities",
-  "food",
-  "day_trip",
-  "free",
-  "culture",
-];
+export type HorizonNeeds = {
+  mood?: "any" | "calm" | "lively" | "cozy" | "outdoors";
+  social?: "any" | "solo" | "date" | "friends" | "meet_people";
+  time?: "any" | "quick" | "half_day" | "explore";
+  preference?: "any" | "halal" | "vegetarian" | "quiet_wifi" | "accessible";
+  budget?: "any" | "free" | "budget" | "moderate";
+};
 
-export type HorizonLocalizedCopy = {
+export type BilingualText = {
   title: string;
   summary: string;
   whyToday: string;
@@ -36,46 +40,54 @@ export type HorizonItem = {
   id: string;
   scope: HorizonScope;
   category: HorizonCategory;
-  en: HorizonLocalizedCopy;
-  ar: HorizonLocalizedCopy;
   indoor: boolean;
-  bestTimeOfDay: BestTimeOfDay;
-  costs: HorizonCostBreakdown;
+  bestTimeOfDay: "morning" | "afternoon" | "evening" | "any";
+  en: BilingualText;
+  ar: BilingualText;
+  costs: CostBreakdown;
+  tags: string[];
+  placeId?: string | null;
+  googlePlaceId?: string | null;
+  photoUrl?: string | null;
+  photos?: string[];
+  rating?: number | null;
+  ratingCount?: number | null;
+  openNow?: boolean | null;
+  distanceMeters?: number | null;
+  priceLevel?: number | null;
+  whyForYou?: { en: string; ar: string } | null;
+  firstStep?: { en: string; ar: string } | null;
+  lat: number | null;
+  lng: number | null;
   phone: string | null;
   website: string | null;
   menuUrl: string | null;
-  openingHours: string | null;
-  address: string | null;
-  lat: number | null;
-  lng: number | null;
   mapsUrl: string | null;
-  photoUrl?: string | null;
+  openingHours: string | null;
   sourceUrl: string | null;
   sourceName: string | null;
-  checkedAt: string;
-  tags: string[];
-  /** Set per-request only when optional personalisation is enabled. */
+  personalScore?: number;
   personalMatch?: string | null;
 };
 
-export type HorizonCity = {
-  cityKey: string;
-  cityEn: string;
-  cityAr: string;
-  countryEn: string;
-  countryAr: string;
-  countryCode: string;
-  currency: string;
-  lat: number;
-  lng: number;
-};
-
 export type HorizonEditionDocument = {
+  city: {
+    key: string;
+    nameEn: string;
+    nameAr: string;
+    countryCode: string;
+    countryEn: string;
+    countryAr: string;
+    currency: string;
+    lat: number;
+    lng: number;
+  };
   date: string;
-  city: HorizonCity;
-  weather: HorizonWeather;
+  weather: WeatherSnapshot;
+  briefEn: string;
+  briefAr: string;
   items: HorizonItem[];
-  checkedAt: string;
+  sources: Array<{ title: string; url: string; domain: string }>;
 };
 
 export type StoredHorizonEdition = {
@@ -95,13 +107,16 @@ export type SavedHorizonItem = {
   createdAt: string;
 };
 
-export interface HorizonRepository {
-  findEdition(cityKey: string, date: string): Promise<StoredHorizonEdition | null>;
-  saveEdition(edition: StoredHorizonEdition): Promise<void>;
-  listSaved(userId: string): Promise<SavedHorizonItem[]>;
-  saveItem(userId: string, entry: { itemId: string; cityKey: string; editionDate: string; item: HorizonItem }): Promise<SavedHorizonItem>;
-  deleteSaved(userId: string, itemId: string): Promise<boolean>;
-}
+export type HorizonRepository = {
+  findEdition: (cityKey: string, date: string) => Promise<StoredHorizonEdition | null>;
+  saveEdition: (edition: StoredHorizonEdition) => Promise<void>;
+  listSaved: (userId: string) => Promise<SavedHorizonItem[]>;
+  saveItem: (
+    userId: string,
+    entry: { itemId: string; cityKey: string; editionDate: string; item: HorizonItem },
+  ) => Promise<SavedHorizonItem>;
+  deleteSaved: (userId: string, itemId: string) => Promise<boolean>;
+};
 
 export type HorizonModel = (input: {
   purpose: string;
@@ -110,909 +125,899 @@ export type HorizonModel = (input: {
   maxTokens: number;
 }) => Promise<string>;
 
-export type LiveSearchFn = (query: string) => Promise<SearchItem[]>;
+export type LiveSearchFn = (query: string) => Promise<SearchResultItem[]>;
 
 export type HorizonDeps = {
   repo: HorizonRepository;
   model?: HorizonModel | null;
   liveSearch?: LiveSearchFn | null;
   placesService?: ReturnType<typeof createPlacesService>;
-  weatherFetch?: WeatherFetchLike;
-  fetchImpl?: FetchLike;
+  weatherFetch?: (input: string, init?: RequestInit) => Promise<Response>;
   now?: () => Date;
 };
 
-export type SmartPlanStop = {
-  slot: "morning" | "afternoon" | "evening";
-  slotLabelEn: string;
-  slotLabelAr: string;
-  item: HorizonItem;
+export type CityPreset = {
+  key: string;
+  nameEn: string;
+  nameAr: string;
+  countryCode: string;
+  countryEn: string;
+  countryAr: string;
+  lat: number;
+  lng: number;
 };
 
-export type SmartPlanResult = {
-  cityKey: string;
-  date: string;
-  currency: string;
-  budget: number | null;
-  stops: SmartPlanStop[];
-  totalMin: number;
-  totalMax: number;
-  totalLabelEn: string;
-  totalLabelAr: string;
-  weatherNoteEn: string;
-  weatherNoteAr: string;
-  shareTextEn: string;
-  shareTextAr: string;
-  checkedAt: string;
-};
-
-/** Built-in curated city coordinates (Jordan-first + regional/global hubs). */
-export const KNOWN_CITIES: readonly HorizonCity[] = [
-  { cityKey: "amman,jo", cityEn: "Amman", cityAr: "عمّان", countryEn: "Jordan", countryAr: "الأردن", countryCode: "JO", currency: "JOD", lat: 31.9539, lng: 35.9106 },
-  { cityKey: "aqaba,jo", cityEn: "Aqaba", cityAr: "العقبة", countryEn: "Jordan", countryAr: "الأردن", countryCode: "JO", currency: "JOD", lat: 29.5321, lng: 35.0063 },
-  { cityKey: "petra,jo", cityEn: "Petra · Wadi Musa", cityAr: "البتراء · وادي موسى", countryEn: "Jordan", countryAr: "الأردن", countryCode: "JO", currency: "JOD", lat: 30.3285, lng: 35.4444 },
-  { cityKey: "irbid,jo", cityEn: "Irbid", cityAr: "إربد", countryEn: "Jordan", countryAr: "الأردن", countryCode: "JO", currency: "JOD", lat: 32.5568, lng: 35.8469 },
-  { cityKey: "madaba,jo", cityEn: "Madaba", cityAr: "مأدبا", countryEn: "Jordan", countryAr: "الأردن", countryCode: "JO", currency: "JOD", lat: 31.7160, lng: 35.7939 },
-  { cityKey: "dead-sea,jo", cityEn: "Dead Sea", cityAr: "البحر الميت", countryEn: "Jordan", countryAr: "الأردن", countryCode: "JO", currency: "JOD", lat: 31.7186, lng: 35.5877 },
-  { cityKey: "dubai,ae", cityEn: "Dubai", cityAr: "دبي", countryEn: "UAE", countryAr: "الإمارات", countryCode: "AE", currency: "AED", lat: 25.2048, lng: 55.2708 },
-  { cityKey: "riyadh,sa", cityEn: "Riyadh", cityAr: "الرياض", countryEn: "Saudi Arabia", countryAr: "السعودية", countryCode: "SA", currency: "SAR", lat: 24.7136, lng: 46.6753 },
-  { cityKey: "cairo,eg", cityEn: "Cairo", cityAr: "القاهرة", countryEn: "Egypt", countryAr: "مصر", countryCode: "EG", currency: "EGP", lat: 30.0444, lng: 31.2357 },
-  { cityKey: "london,gb", cityEn: "London", cityAr: "لندن", countryEn: "United Kingdom", countryAr: "المملكة المتحدة", countryCode: "GB", currency: "GBP", lat: 51.5072, lng: -0.1276 },
-  { cityKey: "new-york,us", cityEn: "New York", cityAr: "نيويورك", countryEn: "United States", countryAr: "الولايات المتحدة", countryCode: "US", currency: "USD", lat: 40.7128, lng: -74.0060 },
-  { cityKey: "san-francisco,us", cityEn: "San Francisco", cityAr: "سان فرانسيسكو", countryEn: "United States", countryAr: "الولايات المتحدة", countryCode: "US", currency: "USD", lat: 37.7749, lng: -122.4194 },
-  { cityKey: "paris,fr", cityEn: "Paris", cityAr: "باريس", countryEn: "France", countryAr: "فرنسا", countryCode: "FR", currency: "EUR", lat: 48.8566, lng: 2.3522 },
-  { cityKey: "lisbon,pt", cityEn: "Lisbon", cityAr: "لشبونة", countryEn: "Portugal", countryAr: "البرتغال", countryCode: "PT", currency: "EUR", lat: 38.7223, lng: -9.1393 },
-  { cityKey: "rome,it", cityEn: "Rome", cityAr: "روما", countryEn: "Italy", countryAr: "إيطاليا", countryCode: "IT", currency: "EUR", lat: 41.9028, lng: 12.4964 },
-  { cityKey: "berlin,de", cityEn: "Berlin", cityAr: "برلين", countryEn: "Germany", countryAr: "ألمانيا", countryCode: "DE", currency: "EUR", lat: 52.5200, lng: 13.4050 },
+export const KNOWN_CITIES: CityPreset[] = [
+  { key: "amman-jo", nameEn: "Amman", nameAr: "عمّان", countryCode: "JO", countryEn: "Jordan", countryAr: "الأردن", lat: 31.9539, lng: 35.9106 },
+  { key: "aqaba-jo", nameEn: "Aqaba", nameAr: "العقبة", countryCode: "JO", countryEn: "Jordan", countryAr: "الأردن", lat: 29.5321, lng: 35.0063 },
+  { key: "irbid-jo", nameEn: "Irbid", nameAr: "إربد", countryCode: "JO", countryEn: "Jordan", countryAr: "الأردن", lat: 32.5568, lng: 35.8469 },
+  { key: "dubai-ae", nameEn: "Dubai", nameAr: "دبي", countryCode: "AE", countryEn: "UAE", countryAr: "الإمارات", lat: 25.2048, lng: 55.2708 },
+  { key: "riyadh-sa", nameEn: "Riyadh", nameAr: "الرياض", countryCode: "SA", countryEn: "Saudi Arabia", countryAr: "السعودية", lat: 24.7136, lng: 46.6753 },
+  { key: "cairo-eg", nameEn: "Cairo", nameAr: "القاهرة", countryCode: "EG", countryEn: "Egypt", countryAr: "مصر", lat: 30.0444, lng: 31.2357 },
+  { key: "beirut-lb", nameEn: "Beirut", nameAr: "بيروت", countryCode: "LB", countryEn: "Lebanon", countryAr: "لبنان", lat: 33.8938, lng: 35.5018 },
+  { key: "doha-qa", nameEn: "Doha", nameAr: "الدوحة", countryCode: "QA", countryEn: "Qatar", countryAr: "قطر", lat: 25.2854, lng: 51.531 },
+  { key: "london-gb", nameEn: "London", nameAr: "لندن", countryCode: "GB", countryEn: "United Kingdom", countryAr: "المملكة المتحدة", lat: 51.5072, lng: -0.1276 },
+  { key: "paris-fr", nameEn: "Paris", nameAr: "باريس", countryCode: "FR", countryEn: "France", countryAr: "فرنسا", lat: 48.8566, lng: 2.3522 },
+  { key: "new-york-us", nameEn: "New York", nameAr: "نيويورك", countryCode: "US", countryEn: "United States", countryAr: "الولايات المتحدة", lat: 40.7128, lng: -74.006 },
+  { key: "istanbul-tr", nameEn: "Istanbul", nameAr: "إسطنبول", countryCode: "TR", countryEn: "Turkey", countryAr: "تركيا", lat: 41.0082, lng: 28.9784 },
 ];
 
-export function horizonDateKey(date: Date = new Date()): string {
-  return date.toISOString().slice(0, 10);
+const EDITION_CACHE_VERSION = "v2";
+
+function distanceKm(lat1: number, lng1: number, lat2: number, lng2: number): number {
+  const toRad = (d: number) => (d * Math.PI) / 180;
+  const dLat = toRad(lat2 - lat1);
+  const dLng = toRad(lng2 - lng1);
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) ** 2;
+  return 6371 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
 }
 
-export function normalizeCityKey(raw: string): string {
-  return raw.trim().toLowerCase().replace(/\s+/g, "-").replace(/[^a-z0-9,-]/g, "").slice(0, 80) || "amman,jo";
-}
-
-export async function resolveHorizonCity(
-  input: { city?: string; lat?: number; lng?: number },
-  placesService: ReturnType<typeof createPlacesService>,
-): Promise<HorizonCity> {
-  if (input.city?.trim()) {
-    const q = input.city.trim().toLowerCase();
-    const direct = KNOWN_CITIES.find(
-      (c) =>
-        c.cityKey === normalizeCityKey(q) ||
-        c.cityEn.toLowerCase() === q ||
-        c.cityAr === input.city?.trim() ||
-        c.cityKey.startsWith(`${q},`),
+export function resolveCity(input: { city?: string; lat?: number; lng?: number }): CityPreset {
+  const raw = (input.city ?? "").trim().toLowerCase();
+  if (raw) {
+    const byKey = KNOWN_CITIES.find((c) => c.key === raw);
+    if (byKey) return byKey;
+    const byName = KNOWN_CITIES.find(
+      (c) => raw.includes(c.nameEn.toLowerCase()) || raw.includes(c.nameAr) || c.nameEn.toLowerCase().includes(raw),
     );
-    if (direct) return direct;
-
-    const hits = await placesService.geocode(input.city.trim(), "en");
-    if (hits[0]) {
-      const h = hits[0];
-      const cc = h.countryCode || "US";
-      const cityKey = normalizeCityKey(`${h.city},${cc}`);
-      const useInputCoords =
-        typeof input.lat === "number" &&
-        typeof input.lng === "number" &&
-        Number.isFinite(input.lat) &&
-        Number.isFinite(input.lng) &&
-        haversineMeters(input.lat, input.lng, h.lat, h.lng) < 50_000;
-      return {
-        cityKey,
-        cityEn: h.city,
-        cityAr: h.city,
-        countryEn: h.country || "Local area",
-        countryAr: h.country || "المنطقة",
-        countryCode: cc,
-        currency: currencyForCountry(cc),
-        lat: useInputCoords ? input.lat! : h.lat,
-        lng: useInputCoords ? input.lng! : h.lng,
-      };
+    if (byName) return byName;
+  }
+  if (typeof input.lat === "number" && typeof input.lng === "number" && Number.isFinite(input.lat) && Number.isFinite(input.lng)) {
+    let closest = KNOWN_CITIES[0]!;
+    let best = Number.POSITIVE_INFINITY;
+    for (const c of KNOWN_CITIES) {
+      const d = distanceKm(input.lat, input.lng, c.lat, c.lng);
+      if (d < best) {
+        best = d;
+        closest = c;
+      }
     }
-    if (typeof input.lat === "number" && typeof input.lng === "number" && Number.isFinite(input.lat) && Number.isFinite(input.lng)) {
-      const cleanName = input.city.trim().split(",")[0].trim() || "Local area";
+    if (best <= 80) {
+      // Keep the city's metadata & currency, but center around the user's real area
+      const areaBucket = `${input.lat.toFixed(2)},${input.lng.toFixed(2)}`;
+      const isCloseToCenter = best <= 4;
       return {
-        cityKey: normalizeCityKey(`${cleanName},${input.lat.toFixed(1)},${input.lng.toFixed(1)}`),
-        cityEn: cleanName,
-        cityAr: cleanName,
-        countryEn: "Local area",
-        countryAr: "المنطقة",
-        countryCode: "US",
-        currency: "USD",
+        ...closest,
+        key: isCloseToCenter ? closest.key : `${closest.key}@${areaBucket}`,
         lat: input.lat,
         lng: input.lng,
       };
     }
-  }
-
-  if (typeof input.lat === "number" && typeof input.lng === "number" && Number.isFinite(input.lat) && Number.isFinite(input.lng)) {
-    let best: HorizonCity | null = null;
-    let bestDist = Infinity;
-    for (const c of KNOWN_CITIES) {
-      const d = Math.hypot(c.lat - input.lat, c.lng - input.lng);
-      if (d < bestDist) {
-        bestDist = d;
-        best = c;
-      }
-    }
-    if (best && bestDist < 0.65) return best;
+    const label = raw || `${input.lat.toFixed(2)}, ${input.lng.toFixed(2)}`;
     return {
-      cityKey: `loc:${input.lat.toFixed(2)},${input.lng.toFixed(2)}`,
-      cityEn: "Near you",
-      cityAr: "بالقرب منك",
-      countryEn: "Nearby",
-      countryAr: "بالقرب منك",
-      countryCode: "JO",
-      currency: "JOD",
+      key: `geo-${input.lat.toFixed(2)}-${input.lng.toFixed(2)}`,
+      nameEn: label,
+      nameAr: label,
+      countryCode: "US",
+      countryEn: "",
+      countryAr: "",
       lat: input.lat,
       lng: input.lng,
     };
   }
-
-  return KNOWN_CITIES[0];
+  return KNOWN_CITIES[0]!;
 }
 
-function defaultCostsForCategory(
-  category: HorizonCategory,
-  currency: string,
-  sourceUrl: string | null,
-  sourceName: string | null,
-): HorizonCostBreakdown {
-  const scale = currency === "JOD" ? 1 : currency === "USD" || currency === "EUR" ? 1.4 : currency === "AED" || currency === "SAR" ? 5 : currency === "EGP" ? 45 : 1.5;
-  const s = (n: number) => Math.round(n * scale);
-  switch (category) {
-    case "free":
-      return buildCostBreakdown({ currency, entry: { min: 0, max: 0 }, transport: { min: 0, max: s(3) }, sourceUrl, sourceName });
-    case "food":
-      return buildCostBreakdown({ currency, entry: { min: 0, max: 0 }, meal: { min: s(5), max: s(14) }, transport: { min: s(2), max: s(5) }, sourceUrl, sourceName });
-    case "culture":
-      return buildCostBreakdown({ currency, entry: { min: s(2), max: s(5) }, meal: { min: s(3), max: s(8) }, transport: { min: s(2), max: s(5) }, sourceUrl, sourceName });
-    case "events":
-      return buildCostBreakdown({ currency, entry: { min: s(5), max: s(15) }, meal: { min: s(4), max: s(10) }, transport: { min: s(2), max: s(6) }, sourceUrl, sourceName });
-    case "day_trip":
-      return buildCostBreakdown({ currency, entry: { min: s(3), max: s(12) }, meal: { min: s(8), max: s(18) }, transport: { min: s(10), max: s(25) }, sourceUrl, sourceName });
-    case "activities":
-    default:
-      return buildCostBreakdown({ currency, entry: { min: s(4), max: s(12) }, meal: { min: s(4), max: s(10) }, transport: { min: s(2), max: s(5) }, sourceUrl, sourceName });
-  }
+export function dateKeyUtc(now: Date = new Date()): string {
+  return now.toISOString().slice(0, 10);
 }
 
-function buildFallbackItems(
-  city: HorizonCity,
-  weather: HorizonWeather,
-  places: PlaceResult[],
-  searchHits: SearchItem[],
-  checkedAt: string,
-): HorizonItem[] {
-  const items: HorizonItem[] = [];
-  const usedNames = new Set<string>();
-
-  for (const place of places.slice(0, 8)) {
-    const key = place.name.toLowerCase();
-    if (usedNames.has(key)) continue;
-    usedNames.add(key);
-
-    const category: HorizonCategory =
-      place.category === "restaurant" || place.category === "cafe"
-        ? "food"
-        : place.category === "park"
-          ? "free"
-          : place.category === "culture"
-            ? "culture"
-            : place.category === "events"
-              ? "events"
-              : "activities";
-
-    const indoor = place.category !== "park";
-    const bestTimeOfDay: BestTimeOfDay =
-      place.category === "park"
-        ? weather.condition === "hot" ? "evening" : "afternoon"
-        : place.category === "cafe"
-          ? "morning"
-          : "evening";
-
-    items.push({
-      id: `p-${items.length + 1}-${place.id.replace(/[^a-z0-9]/gi, "").slice(-8).toLowerCase()}`,
-      scope: "city",
-      category,
-      en: {
-        title: place.name,
-        summary: place.address
-          ? `${place.categoryLabel} in ${place.address}.`
-          : `Popular ${place.categoryLabel.toLowerCase()} in ${city.cityEn}.`,
-        whyToday: indoor && weather.recommendation === "indoor"
-          ? `Great indoor pick for today's ${weather.summaryEn.toLowerCase()}.`
-          : `Fits today's ${weather.tempC}°C ${weather.summaryEn.toLowerCase()} weather.`,
-        neighborhood: place.address || city.cityEn,
-        weatherNote: weather.tipEn,
-      },
-      ar: {
-        title: place.name,
-        summary: place.address
-          ? `${place.categoryLabel} في ${place.address}.`
-          : `وجهة مميزة في ${city.cityAr}.`,
-        whyToday: indoor && weather.recommendation === "indoor"
-          ? `خيار داخلي ممتاز لأجواء اليوم (${weather.summaryAr}).`
-          : `مناسب لطقس اليوم (${weather.tempC}°م · ${weather.summaryAr}).`,
-        neighborhood: place.address || city.cityAr,
-        weatherNote: weather.tipAr,
-      },
-      indoor,
-      bestTimeOfDay,
-      costs: defaultCostsForCategory(category, city.currency, place.sourceUrl, place.source === "google" ? "Google Places" : "OpenStreetMap"),
-      phone: place.phone,
-      website: place.website,
-      menuUrl: place.menuUrl,
-      openingHours: place.openingHours,
-      address: place.address,
-      lat: place.lat,
-      lng: place.lng,
-      mapsUrl: place.mapsUrl,
-      photoUrl: place.photoUrl ?? null,
-      sourceUrl: place.sourceUrl,
-      sourceName: place.source === "google" ? "Google Places" : "OpenStreetMap",
-      checkedAt,
-      tags: [category, place.category, indoor ? "indoor" : "outdoor", city.cityEn.toLowerCase()],
-    });
-  }
-
-  for (const hit of searchHits.slice(0, 3)) {
-    const key = hit.title.toLowerCase();
-    if (usedNames.has(key)) continue;
-    usedNames.add(key);
-    items.push({
-      id: `s-${items.length + 1}`,
-      scope: "city",
-      category: "events",
-      en: {
-        title: hit.title.slice(0, 90),
-        summary: hit.snippet.slice(0, 220) || `Event listing in ${city.cityEn}.`,
-        whyToday: `Found in today's listings for ${city.cityEn}.`,
-        neighborhood: city.cityEn,
-        weatherNote: weather.tipEn,
-      },
-      ar: {
-        title: hit.title.slice(0, 90),
-        summary: hit.snippet.slice(0, 220) || `فعالية متاحة اليوم في ${city.cityAr}.`,
-        whyToday: `من أحدث فعاليات ${city.cityAr} اليوم.`,
-        neighborhood: city.cityAr,
-        weatherNote: weather.tipAr,
-      },
-      indoor: weather.recommendation === "indoor",
-      bestTimeOfDay: weather.bestTimeOfDay,
-      costs: defaultCostsForCategory("events", city.currency, hit.url, hit.source),
-      phone: null,
-      website: hit.url,
-      menuUrl: null,
-      openingHours: null,
-      address: city.cityEn,
-      lat: city.lat,
-      lng: city.lng,
-      mapsUrl: buildDirectionsUrl(city.lat, city.lng, hit.title),
-      photoUrl: null,
-      sourceUrl: hit.url,
-      sourceName: hit.source,
-      checkedAt,
-      tags: ["events", "today", city.cityEn.toLowerCase()],
-    });
-  }
-
-  if (city.countryCode === "JO") {
-    const jordanExtras: Array<{
-      id: string;
-      scope: HorizonScope;
-      category: HorizonCategory;
-      indoor: boolean;
-      bestTimeOfDay: BestTimeOfDay;
-      en: HorizonLocalizedCopy;
-      ar: HorizonLocalizedCopy;
-      entry: { min: number; max: number };
-      meal: { min: number; max: number };
-      transport: { min: number; max: number };
-      lat: number;
-      lng: number;
-      tags: string[];
-    }> = [
-      {
-        id: "jo-weibdeh-walk",
-        scope: "city",
-        category: "free",
-        indoor: false,
-        bestTimeOfDay: weather.condition === "hot" ? "evening" : "afternoon",
-        en: {
-          title: "Jabal Al-Weibdeh Art & Cafe Stroll",
-          summary: "Tree-lined streets, independent galleries, Darat al Funun, and neighborhood coffee spots.",
-          whyToday: "Easy, walkable, and free to explore — stop indoors whenever you want coffee.",
-          neighborhood: "Jabal Al-Weibdeh, Amman",
-          weatherNote: weather.tipEn,
-        },
-        ar: {
-          title: "جولة فنية ومقاهي في جبل اللويبدة",
-          summary: "شوارع هادئة ومعارض فنية مستقلة ودارة الفنون ومقاهٍ محلية مميزة.",
-          whyToday: "جولة ممتعة ومجانية مع خيارات داخلية قريبة للقهوة في أي وقت.",
-          neighborhood: "جبل اللويبدة، عمّان",
-          weatherNote: weather.tipAr,
-        },
-        entry: { min: 0, max: 0 },
-        meal: { min: 3, max: 8 },
-        transport: { min: 2, max: 4 },
-        lat: 31.9565,
-        lng: 35.9154,
-        tags: ["art", "coffee", "walking", "free", "culture", "amman"],
-      },
-      {
-        id: "jo-jordan-museum",
-        scope: "city",
-        category: "culture",
-        indoor: true,
-        bestTimeOfDay: "afternoon",
-        en: {
-          title: "The Jordan Museum · Ras Al-Ein",
-          summary: "Modern climate-controlled museum showcasing Jordan's history, Dead Sea Scrolls, and interactive exhibits.",
-          whyToday: weather.recommendation === "indoor" ? "Ideal indoor escape for today's weather." : "A calm, inspiring cultural stop right in downtown Amman.",
-          neighborhood: "Ras Al-Ein, Amman",
-          weatherNote: weather.tipEn,
-        },
-        ar: {
-          title: "متحف الأردن · رأس العين",
-          summary: "متحف حديث ومكيّف يعرض تاريخ الأردن ومخطوطات البحر الميت ومعروضات تفاعلية.",
-          whyToday: weather.recommendation === "indoor" ? "وجهة داخلية مثالية لطقس اليوم." : "محطة ثقافية هادئة وملهمة في قلب عمّان.",
-          neighborhood: "رأس العين، عمّان",
-          weatherNote: weather.tipAr,
-        },
-        entry: { min: 2, max: 5 },
-        meal: { min: 4, max: 9 },
-        transport: { min: 2, max: 5 },
-        lat: 31.9462,
-        lng: 35.9255,
-        tags: ["museum", "history", "indoor", "culture", "amman"],
-      },
-      {
-        id: "jo-madaba-nebo",
-        scope: "country",
-        category: "day_trip",
-        indoor: false,
-        bestTimeOfDay: "morning",
-        en: {
-          title: "Madaba Mosaics & Mount Nebo Day Trip",
-          summary: "45 minutes south of Amman — ancient mosaic art, panoramic Jordan Valley views, and warm local bakeries.",
-          whyToday: "Easy half-day getaway with low transport cost and iconic views.",
-          neighborhood: "Madaba, Jordan",
-          weatherNote: weather.tipEn,
-        },
-        ar: {
-          title: "رحلة نهارية إلى فسيفساء مأدبا وجبل نيبو",
-          summary: "٤٥ دقيقة جنوب عمّان — فن الفسيفساء العريق وإطلالة بانورامية على وادي الأردن.",
-          whyToday: "رحلة نصف يوم سهلة بتكلفة مواصلات منخفضة وإطلالات رائعة.",
-          neighborhood: "مأدبا، الأردن",
-          weatherNote: weather.tipAr,
-        },
-        entry: { min: 2, max: 5 },
-        meal: { min: 6, max: 14 },
-        transport: { min: 8, max: 18 },
-        lat: 31.7675,
-        lng: 35.7253,
-        tags: ["day_trip", "history", "views", "madaba", "jordan"],
-      },
-      {
-        id: "jo-ajloun-forest",
-        scope: "country",
-        category: "day_trip",
-        indoor: false,
-        bestTimeOfDay: "morning",
-        en: {
-          title: "Ajloun Forest Reserve & Cable Car",
-          summary: "Cool green hills, forest trails, local soap & calligraphy houses, and the Ajloun Teleferic.",
-          whyToday: "A refreshing change of scenery north of Amman with crisp air.",
-          neighborhood: "Ajloun, Jordan",
-          weatherNote: weather.tipEn,
-        },
-        ar: {
-          title: "محمية غابات عجلون وتلفريك عجلون",
-          summary: "تلال خضراء ومسارات طبيعية وبيت الصابون وتجربة تلفريك عجلون.",
-          whyToday: "تغيير منعش للأجواء شمال عمّان مع هواء نقي.",
-          neighborhood: "عجلون، الأردن",
-          weatherNote: weather.tipAr,
-        },
-        entry: { min: 4, max: 10 },
-        meal: { min: 7, max: 15 },
-        transport: { min: 10, max: 22 },
-        lat: 32.3789,
-        lng: 35.7647,
-        tags: ["nature", "hiking", "day_trip", "ajloun", "jordan"],
-      },
-    ];
-
-    for (const ex of jordanExtras) {
-      if (usedNames.has(ex.en.title.toLowerCase())) continue;
-      items.push({
-        id: ex.id,
-        scope: ex.scope,
-        category: ex.category,
-        en: ex.en,
-        ar: ex.ar,
-        indoor: ex.indoor,
-        bestTimeOfDay: ex.bestTimeOfDay,
-        costs: buildCostBreakdown({
-          currency: "JOD",
-          entry: ex.entry,
-          meal: ex.meal,
-          transport: ex.transport,
-          sourceUrl: "https://www.visitjordan.com",
-          sourceName: "Visit Jordan",
-        }),
-        phone: null,
-        website: "https://www.visitjordan.com",
-        menuUrl: null,
-        openingHours: null,
-        address: ex.en.neighborhood,
-        lat: ex.lat,
-        lng: ex.lng,
-        mapsUrl: buildDirectionsUrl(ex.lat, ex.lng, ex.en.title),
-        photoUrl: null,
-        sourceUrl: "https://www.visitjordan.com",
-        sourceName: "Visit Jordan",
-        checkedAt,
-        tags: ex.tags,
-      });
-    }
-  }
-
-  return items;
+function slugId(prefix: string, title: string, idx: number): string {
+  const clean = title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 32);
+  return `${prefix}-${clean || idx}`;
 }
 
-function parseAiItems(
-  rawJson: string,
-  city: HorizonCity,
-  weather: HorizonWeather,
-  places: PlaceResult[],
-  checkedAt: string,
-): HorizonItem[] {
-  let parsed: unknown;
-  try {
-    const cleaned = rawJson.trim().replace(new RegExp("^" + "```" + "(?:json)?", "i"), "").replace(new RegExp("```" + "$"), "").trim();
-    parsed = JSON.parse(cleaned);
-  } catch {
-    return [];
+function categoryFromPlace(place: PlaceResult): HorizonCategory {
+  if (place.category === "park") return "outdoors";
+  if (place.category === "culture") return "culture";
+  if (place.category === "restaurant" || place.category === "cafe") return "food";
+  if (place.category === "bar") return "nightlife";
+  if (place.category === "shopping") return "hidden_gem";
+  return "hidden_gem";
+}
+
+function estimateCostsForPlace(place: PlaceResult, currency: string): CostBreakdown {
+  const sourceUrl = place.website ?? place.mapsUrl;
+  const sourceName = place.source === "google" ? "Google Places" : "OpenStreetMap";
+  if (place.category === "park") {
+    return buildCostBreakdown({ currency, entry: { min: 0, max: 0 }, transport: { min: 2, max: 4 }, sourceUrl, sourceName });
   }
-  const rawList = (parsed as { items?: unknown })?.items;
-  if (!Array.isArray(rawList)) return [];
-
-  const findMatchingPlace = (title: string, neighborhood: string): PlaceResult | undefined => {
-    const tLower = title.toLowerCase().trim();
-    const exact = places.find((p) => p.name.toLowerCase().trim() === tLower);
-    if (exact) return exact;
-    const sub = places.find((p) => {
-      const n = p.name.toLowerCase().trim();
-      return n.length >= 4 && (tLower.includes(n) || n.includes(tLower));
-    });
-    if (sub) return sub;
-    const nLower = neighborhood.toLowerCase().trim();
-    const titleTokens = new Set(tLower.split(/[^a-z0-9\u0600-\u06ff]+/i).filter((w) => w.length >= 3));
-    let best: PlaceResult | undefined;
-    let bestScore = 0;
-    for (const p of places) {
-      const pTokens = p.name.toLowerCase().split(/[^a-z0-9\u0600-\u06ff]+/i).filter((w) => w.length >= 3);
-      let overlap = 0;
-      for (const tok of pTokens) if (titleTokens.has(tok)) overlap++;
-      if (overlap >= 2 || (overlap === 1 && pTokens.length === 1 && nLower && p.address?.toLowerCase().includes(nLower))) {
-        if (overlap > bestScore) {
-          bestScore = overlap;
-          best = p;
-        }
-      }
-    }
-    return best;
-  };
-  const items: HorizonItem[] = [];
-
-  for (let i = 0; i < rawList.length && items.length < 14; i++) {
-    const row = rawList[i] as Record<string, unknown>;
-    if (!row || typeof row !== "object") continue;
-    const enObj = (row.en as Record<string, unknown>) ?? {};
-    const arObj = (row.ar as Record<string, unknown>) ?? {};
-    const titleEn = typeof enObj.title === "string" ? enObj.title.trim().slice(0, 100) : "";
-    if (!titleEn) continue;
-
-    const categoryRaw = typeof row.category === "string" ? row.category : "activities";
-    const category: HorizonCategory = HORIZON_CATEGORIES.includes(categoryRaw as HorizonCategory)
-      ? (categoryRaw as HorizonCategory)
-      : "activities";
-    const scope: HorizonScope = row.scope === "country" ? "country" : "city";
-    const bestRaw = typeof row.bestTimeOfDay === "string" ? row.bestTimeOfDay : weather.bestTimeOfDay;
-    const bestTimeOfDay: BestTimeOfDay = (["morning", "afternoon", "evening", "anytime"] as const).includes(bestRaw as BestTimeOfDay)
-      ? (bestRaw as BestTimeOfDay)
-      : weather.bestTimeOfDay;
-
-    const neighborhoodEn = typeof enObj.neighborhood === "string" ? enObj.neighborhood.trim() : "";
-    const matchedPlace = findMatchingPlace(titleEn, neighborhoodEn);
-    const costObj = (row.costs as Record<string, unknown>) ?? {};
-    const rangeOf = (val: unknown) => {
-      if (!val || typeof val !== "object") return null;
-      const r = val as { min?: unknown; max?: unknown };
-      if (typeof r.min !== "number" && typeof r.max !== "number") return null;
-      const min = typeof r.min === "number" ? r.min : (r.max as number);
-      const max = typeof r.max === "number" ? r.max : min;
-      return { min, max };
-    };
-
-    const sourceUrl = sanitizeHttpUrl(row.sourceUrl) ?? matchedPlace?.sourceUrl ?? null;
-    const sourceName = typeof row.sourceName === "string" && row.sourceName.trim()
-      ? row.sourceName.trim().slice(0, 60)
-      : matchedPlace ? (matchedPlace.source === "google" ? "Google Places" : "OpenStreetMap") : null;
-
-    const costs = buildCostBreakdown({
-      currency: city.currency,
-      entry: rangeOf(costObj.entry),
-      meal: rangeOf(costObj.meal),
-      transport: rangeOf(costObj.transport),
+  const scale = currency === "JOD" ? 1 : currency === "USD" || currency === "EUR" || currency === "GBP" ? 1.5 : 4;
+  const p = place.priceLevel;
+  if (p === 0) {
+    return buildCostBreakdown({ currency, entry: { min: 0, max: 0 }, transport: { min: Math.round(2 * scale), max: Math.round(4 * scale) }, sourceUrl, sourceName });
+  }
+  if (place.category === "cafe") {
+    const mealMin = p && p >= 3 ? Math.round(6 * scale) : Math.round(3 * scale);
+    const mealMax = p && p >= 3 ? Math.round(12 * scale) : Math.round(7 * scale);
+    return buildCostBreakdown({ currency, meal: { min: mealMin, max: mealMax }, transport: { min: Math.round(2 * scale), max: Math.round(4 * scale) }, sourceUrl, sourceName });
+  }
+  if (place.category === "restaurant") {
+    const factor = p === 1 ? 0.7 : p === 3 ? 1.8 : p === 4 ? 2.8 : 1;
+    return buildCostBreakdown({
+      currency,
+      meal: { min: Math.max(2, Math.round(6 * scale * factor)), max: Math.max(4, Math.round(14 * scale * factor)) },
+      transport: { min: Math.round(2 * scale), max: Math.round(4 * scale) },
       sourceUrl,
       sourceName,
     });
-
-    const rowHasValidCoords =
-      typeof row.lat === "number" &&
-      typeof row.lng === "number" &&
-      Number.isFinite(row.lat) &&
-      Number.isFinite(row.lng) &&
-      haversineMeters(city.lat, city.lng, row.lat, row.lng) < 200_000;
-    const lat = matchedPlace?.lat ?? (rowHasValidCoords ? (row.lat as number) : city.lat);
-    const lng = matchedPlace?.lng ?? (rowHasValidCoords ? (row.lng as number) : city.lng);
-
-    items.push({
-      id: `ai-${i + 1}-${titleEn.toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 10) || i}`,
-      scope,
-      category,
-      en: {
-        title: titleEn,
-        summary: typeof enObj.summary === "string" ? enObj.summary.trim().slice(0, 260) : "",
-        whyToday: typeof enObj.whyToday === "string" ? enObj.whyToday.trim().slice(0, 180) : weather.tipEn,
-        neighborhood: typeof enObj.neighborhood === "string" ? enObj.neighborhood.trim().slice(0, 90) : (matchedPlace?.address || city.cityEn),
-        weatherNote: typeof enObj.weatherNote === "string" ? enObj.weatherNote.trim().slice(0, 160) : weather.tipEn,
-      },
-      ar: {
-        title: typeof arObj.title === "string" && arObj.title.trim() ? arObj.title.trim().slice(0, 100) : titleEn,
-        summary: typeof arObj.summary === "string" ? arObj.summary.trim().slice(0, 260) : "",
-        whyToday: typeof arObj.whyToday === "string" ? arObj.whyToday.trim().slice(0, 180) : weather.tipAr,
-        neighborhood: typeof arObj.neighborhood === "string" ? arObj.neighborhood.trim().slice(0, 90) : city.cityAr,
-        weatherNote: typeof arObj.weatherNote === "string" ? arObj.weatherNote.trim().slice(0, 160) : weather.tipAr,
-      },
-      indoor: Boolean(row.indoor),
-      bestTimeOfDay,
-      costs,
-      phone: (typeof row.phone === "string" && row.phone.trim() ? row.phone.trim() : null) ?? matchedPlace?.phone ?? null,
-      website: sanitizeHttpUrl(row.website) ?? matchedPlace?.website ?? null,
-      menuUrl: sanitizeHttpUrl(row.menuUrl) ?? matchedPlace?.menuUrl ?? null,
-      openingHours: (typeof row.openingHours === "string" && row.openingHours.trim() ? row.openingHours.trim() : null) ?? matchedPlace?.openingHours ?? null,
-      address: (typeof row.address === "string" && row.address.trim() ? row.address.trim() : null) ?? matchedPlace?.address ?? null,
-      lat,
-      lng,
-      mapsUrl: buildDirectionsUrl(lat, lng, titleEn),
-      photoUrl: matchedPlace?.photoUrl ?? null,
+  }
+  if (place.category === "culture") {
+    return buildCostBreakdown({
+      currency,
+      entry: { min: Math.round(1 * scale), max: Math.round(5 * scale) },
+      transport: { min: Math.round(2 * scale), max: Math.round(4 * scale) },
       sourceUrl,
       sourceName,
-      checkedAt,
-      tags: Array.isArray(row.tags)
-        ? row.tags.filter((t): t is string => typeof t === "string").map((t) => t.toLowerCase().trim()).slice(0, 8)
-        : [category],
     });
   }
-
-  return items;
+  return buildCostBreakdown({
+    currency,
+    entry: { min: 0, max: Math.round(3 * scale) },
+    meal: { min: Math.round(4 * scale), max: Math.round(10 * scale) },
+    transport: { min: Math.round(2 * scale), max: Math.round(4 * scale) },
+    sourceUrl,
+    sourceName,
+  });
 }
 
-const inflightEditions = new Map<string, Promise<StoredHorizonEdition>>();
-
-export async function ensureHorizonEdition(
-  deps: HorizonDeps,
-  cityInput: { city?: string; lat?: number; lng?: number },
-): Promise<{ edition: StoredHorizonEdition; cached: boolean }> {
-  const now = deps.now ?? (() => new Date());
-  const date = horizonDateKey(now());
-  const placesService = deps.placesService ?? createPlacesService({ fetchImpl: deps.fetchImpl, now });
-  const city = await resolveHorizonCity(cityInput, placesService);
-
-  const existing = await deps.repo.findEdition(city.cityKey, date);
-  if (existing) {
-    return { edition: existing, cached: true };
-  }
-
-  const flightKey = `${city.cityKey}:${date}`;
-  const running = inflightEditions.get(flightKey);
-  if (running) {
-    return { edition: await running, cached: true };
-  }
-
-  const task = (async (): Promise<StoredHorizonEdition> => {
-    const checkedAt = now().toISOString();
-    const [weather, placesRes, searchHits] = await Promise.all([
-      fetchHorizonWeather(city.lat, city.lng, { fetchImpl: deps.weatherFetch ?? deps.fetchImpl, now }),
-      placesService.search({ lat: city.lat, lng: city.lng, category: "all", radiusMeters: 6000, limit: 14, lang: "en" }).catch(() => ({
-        provider: "osm" as const,
-        fallbackUsed: false,
-        cached: false,
-        center: { lat: city.lat, lng: city.lng },
-        areaLabel: city.cityEn,
-        places: [] as PlaceResult[],
-        fetchedAt: checkedAt,
-      })),
-      deps.liveSearch
-        ? deps.liveSearch(`events activities things to do today in ${city.cityEn} ${city.countryEn} prices`).catch(() => [] as SearchItem[])
-        : Promise.resolve([] as SearchItem[]),
-    ]);
-
-    let mode: "ai" | "sources" = "sources";
-    let aiCalls = 0;
-    let items: HorizonItem[] = [];
-
-    if (deps.model) {
-      try {
-        aiCalls = 1;
-        const system = [
-          "You are Horizon, Sophia's daily local outing & events curator.",
-          'Return ONLY valid JSON: { "items": [ ... ] } with 10 to 12 curated ideas for TODAY.',
-          'Include both scope="city" (7-8 items in the city) and scope="country" (3-4 day trips or events elsewhere in the country).',
-          "Cover categories: events, activities, food, day_trip, free, culture.",
-          "Adapt to the live weather: emphasize indoor ideas when hot, cold, rainy, or stormy.",
-          "Every item must include en and ar (Modern Standard Arabic) copy: title, summary, whyToday, neighborhood, weatherNote.",
-          "Costs: provide realistic rough local-currency ranges { entry: {min,max}, meal: {min,max}, transport: {min,max} } — they will be labeled estimated.",
-          "Prefer real venues from the provided OSM/Places list and real events from the web search hits; preserve their exact name, lat, lng, phone, website, openingHours, sourceUrl when present.",
-          "Never include religious holiday references. Keep copy crisp, vivid, and practical.",
-        ].join(" ");
-
-        const userPayload = JSON.stringify({
-          date,
-          city,
-          weather: {
-            tempC: weather.tempC,
-            highC: weather.highC,
-            lowC: weather.lowC,
-            condition: weather.condition,
-            recommendation: weather.recommendation,
-            bestTimeOfDay: weather.bestTimeOfDay,
-          },
-          verifiedPlaces: placesRes.places.slice(0, 12).map((p) => ({
-            name: p.name,
-            category: p.category,
-            address: p.address,
-            phone: p.phone,
-            website: p.website,
-            openingHours: p.openingHours,
-            lat: p.lat,
-            lng: p.lng,
-            sourceUrl: p.sourceUrl,
-          })),
-          liveSearchHits: searchHits.slice(0, 6).map((h) => ({
-            title: h.title,
-            url: h.url,
-            source: h.source,
-            snippet: h.snippet,
-          })),
-        });
-
-        const raw = await deps.model({
-          purpose: "horizon:daily-edition",
-          system,
-          user: userPayload,
-          maxTokens: 3200,
-        });
-        const parsed = parseAiItems(raw, city, weather, placesRes.places, checkedAt);
-        if (parsed.length >= 4) {
-          items = parsed;
-          mode = "ai";
-        }
-      } catch {
-        // Fall through to grounded source-only fallback
-      }
-    }
-
-    if (items.length === 0) {
-      items = buildFallbackItems(city, weather, placesRes.places, searchHits, checkedAt);
-    }
-
-    // Resolve real coordinates for any item that fell back to generic city-center coords
-    const needsCoords = items
-      .filter(
-        (it) =>
-          typeof it.lat === "number" &&
-          typeof it.lng === "number" &&
-          haversineMeters(city.lat, city.lng, it.lat, it.lng) < 40,
-      )
-      .slice(0, 6);
-    if (needsCoords.length > 0) {
-      await Promise.all(
-        needsCoords.map(async (it) => {
-          try {
-            const q = `${it.en.title}, ${city.cityEn}`;
-            const hits = await placesService.geocode(q, "en");
-            const hit = hits.find((h) => haversineMeters(city.lat, city.lng, h.lat, h.lng) < 60_000 && haversineMeters(city.lat, city.lng, h.lat, h.lng) > 40);
-            if (hit) {
-              it.lat = hit.lat;
-              it.lng = hit.lng;
-              it.mapsUrl = buildDirectionsUrl(hit.lat, hit.lng, it.en.title);
-            }
-          } catch {
-            // Keep existing coords
-          }
-        }),
-      );
-    }
-
-    // Enrich items without photos using keyless Wikipedia/Wikimedia thumbnails
-    if (typeof placesService.lookupWikipediaThumbnail === "function") {
-      const needsPhoto = items.filter((it) => !it.photoUrl).slice(0, 6);
-      if (needsPhoto.length > 0) {
-        await Promise.all(
-          needsPhoto.map(async (it) => {
-            try {
-              const titleClean = it.en.title.split("·")[0].trim();
-              const thumb = await placesService.lookupWikipediaThumbnail(titleClean);
-              if (thumb) it.photoUrl = thumb;
-            } catch {
-              // Non-fatal
-            }
-          }),
-        );
-      }
-    }
-
-    const stored: StoredHorizonEdition = {
-      cityKey: city.cityKey,
-      date,
-      mode,
-      aiCalls,
-      generatedAt: now(),
-      document: {
-        date,
-        city,
-        weather,
-        items,
-        checkedAt,
-      },
-    };
-
-    await deps.repo.saveEdition(stored);
-    return stored;
-  })();
-
-  inflightEditions.set(flightKey, task);
-  try {
-    return { edition: await task, cached: false };
-  } finally {
-    inflightEditions.delete(flightKey);
-  }
-}
-
-/** Optional light personalisation: boosts items matching shared user interest keywords without touching cache. */
-export function applyPersonalisation(items: HorizonItem[], interestKeywords: string[]): HorizonItem[] {
-  const clean = interestKeywords
-    .map((k) => k.trim().toLowerCase())
-    .filter((k) => k.length >= 3);
-  if (clean.length === 0) return items;
-
-  const scored = items.map((item, idx) => {
-    const haystack = [
-      item.en.title,
-      item.en.summary,
-      item.category,
-      ...item.tags,
-    ]
-      .join(" ")
-      .toLowerCase();
-    const matched = clean.find((kw) => haystack.includes(kw)) ?? null;
+function defaultFirstStep(place: PlaceResult, category: HorizonCategory): { en: string; ar: string } {
+  if (category === "outdoors") {
     return {
-      item: matched ? { ...item, personalMatch: matched } : item,
-      score: matched ? 10 : 0,
-      idx,
+      en: "Start with a 15-minute slow walk — no agenda, just fresh air.",
+      ar: "ابدأ بمشي هادئ لمدة ١٥ دقيقة — بلا التزامات، فقط هواء نقي.",
     };
+  }
+  if (place.category === "cafe") {
+    return {
+      en: "Grab a warm drink and sit for 20 minutes — bring headphones or a book.",
+      ar: "اطلب مشروباً دافئاً واجلس ٢٠ دقيقة بهدوء — مع كتاب أو سماعات.",
+    };
+  }
+  if (category === "culture") {
+    return {
+      en: "Drop in for one quiet gallery loop and take a breath from screens.",
+      ar: "زيارة قصيرة هادئة لاستكشاف المكان والابتعاد قليلاً عن الشاشات.",
+    };
+  }
+  return {
+    en: "Pick a simple dish or snack and give yourself an unhurried break.",
+    ar: "اختر طبقاً بسيطاً وامنح نفسك استراحة هادئة بلا استعجال.",
+  };
+}
+
+function itemFromRealPlace(place: PlaceResult, city: CityPreset, weather: WeatherSnapshot, currency: string, idx: number): HorizonItem {
+  const category = categoryFromPlace(place);
+  const indoor = category !== "outdoors";
+  const weatherNoteEn = indoor
+    ? weather.recommendation === "indoor" ? "Good indoor pick for today's weather" : "Comfortable indoor stop"
+    : weather.recommendation === "outdoor" ? "Great weather to be outside" : "Best during mild hours";
+  const weatherNoteAr = indoor
+    ? weather.recommendation === "indoor" ? "خيار داخلي مناسب لطقس اليوم" : "مكان داخلي مريح"
+    : weather.recommendation === "outdoor" ? "طقس مناسب للخروج" : "أفضل في الساعات المعتدلة";
+
+  const bestTimeOfDay: HorizonItem["bestTimeOfDay"] =
+    category === "nightlife" ? "evening" : category === "outdoors" ? (weather.bestTimeOfDay === "anytime" ? "any" : weather.bestTimeOfDay) : place.category === "cafe" ? "morning" : "afternoon";
+
+  const distLabelEn = place.distanceMeters != null
+    ? place.distanceMeters < 1000
+      ? `${place.distanceMeters} m away`
+      : `${(place.distanceMeters / 1000).toFixed(1)} km away`
+    : city.nameEn;
+  const distLabelAr = place.distanceMeters != null
+    ? place.distanceMeters < 1000
+      ? `على بُعد ${place.distanceMeters} م`
+      : `على بُعد ${(place.distanceMeters / 1000).toFixed(1)} كم`
+    : city.nameAr;
+
+  const mapsUrl = buildDirectionsUrl(place.lat, place.lng, {
+    name: place.name,
+    address: place.address,
+    googlePlaceId: place.googlePlaceId,
   });
 
-  return scored
-    .sort((a, b) => b.score - a.score || a.idx - b.idx)
-    .map((s) => s.item);
-}
-
-/** Smart Plan builder: assembles a Morning -> Afternoon -> Evening day plan within the user's budget. */
-export function buildSmartPlan(
-  doc: HorizonEditionDocument,
-  options: {
-    budget?: number | null;
-    scope?: HorizonScope | "all";
-    preferIndoor?: boolean;
-    interestKeywords?: string[];
-  } = {},
-): SmartPlanResult {
-  const budget = typeof options.budget === "number" && Number.isFinite(options.budget) && options.budget >= 0
-    ? options.budget
-    : null;
-  const preferIndoor = options.preferIndoor ?? doc.weather.recommendation === "indoor";
-
-  let candidates = doc.items.filter((item) =>
-    !options.scope || options.scope === "all" ? true : item.scope === options.scope,
-  );
-  if (options.interestKeywords?.length) {
-    candidates = applyPersonalisation(candidates, options.interestKeywords);
-  }
-
-  const slots: Array<{ slot: "morning" | "afternoon" | "evening"; labelEn: string; labelAr: string }> = [
-    { slot: "morning", labelEn: "Morning", labelAr: "الصباح" },
-    { slot: "afternoon", labelEn: "Afternoon", labelAr: "بعد الظهر" },
-    { slot: "evening", labelEn: "Evening", labelAr: "المساء" },
+  const tags = [
+    category,
+    place.category,
+    indoor ? "indoor" : "outdoor",
+    ...(place.priceLevel != null && place.priceLevel <= 1 ? ["budget"] : []),
+    ...(place.openNow === true ? ["open_now"] : []),
   ];
 
-  const picked = new Set<string>();
-  const stops: SmartPlanStop[] = [];
+  return {
+    id: slugId("place", place.name, idx),
+    scope: "city",
+    category,
+    indoor,
+    bestTimeOfDay,
+    en: {
+      title: place.name,
+      summary: place.address ?? `${place.category} · ${distLabelEn}`,
+      whyToday: place.openNow === true ? `Open now · ${distLabelEn} · ${weatherNoteEn}.` : `${distLabelEn} · ${weatherNoteEn}.`,
+      neighborhood: place.address ?? city.nameEn,
+      weatherNote: weatherNoteEn,
+    },
+    ar: {
+      title: place.name,
+      summary: place.address ?? `${distLabelAr}`,
+      whyToday: place.openNow === true ? `مفتوح الآن · ${distLabelAr} · ${weatherNoteAr}.` : `${distLabelAr} · ${weatherNoteAr}.`,
+      neighborhood: place.address ?? city.nameAr,
+      weatherNote: weatherNoteAr,
+    },
+    costs: estimateCostsForPlace(place, currency),
+    tags,
+    placeId: place.id,
+    googlePlaceId: place.googlePlaceId,
+    photoUrl: place.photoUrl,
+    photos: place.photos,
+    rating: place.rating,
+    ratingCount: place.ratingCount,
+    openNow: place.openNow,
+    distanceMeters: place.distanceMeters,
+    priceLevel: place.priceLevel,
+    whyForYou: {
+      en: place.openNow === true
+        ? `Real nearby spot (${distLabelEn}) that's open right now.`
+        : `Real nearby spot (${distLabelEn}) suited for today's weather.`,
+      ar: place.openNow === true
+        ? `مكان حقيقي قريب (${distLabelAr}) ومفتوح الآن.`
+        : `مكان حقيقي قريب (${distLabelAr}) ومناسب لطقس اليوم.`,
+    },
+    firstStep: defaultFirstStep(place, category),
+    lat: place.lat,
+    lng: place.lng,
+    phone: place.phone,
+    website: place.website,
+    menuUrl: place.menuUrl,
+    mapsUrl,
+    openingHours: place.openingHours,
+    sourceUrl: place.website ?? mapsUrl,
+    sourceName: place.source === "google" ? "Google Places" : "OpenStreetMap",
+  };
+}
+
+function buildFallbackEdition(
+  city: CityPreset,
+  date: string,
+  weather: WeatherSnapshot,
+  places: PlaceResult[],
+): HorizonEditionDocument {
+  const currency = currencyForCountry(city.countryCode);
+  const items: HorizonItem[] = places.slice(0, 12).map((p, i) => itemFromRealPlace(p, city, weather, currency, i));
+
+  const briefEn =
+    weather.recommendation === "indoor"
+      ? `${Math.round(weather.tempC)}°C in ${city.nameEn} (${weather.summaryEn.toLowerCase()}). Real nearby indoor spots picked for comfort and budget.`
+      : `${Math.round(weather.tempC)}°C in ${city.nameEn} (${weather.summaryEn.toLowerCase()}). Real nearby places worth stepping out for today.`;
+  const briefAr =
+    weather.recommendation === "indoor"
+      ? `${Math.round(weather.tempC)}°م في ${city.nameAr} (${weather.summaryAr}). أماكن حقيقية قريبة ومناسبة لطقس اليوم وميزانيتك.`
+      : `${Math.round(weather.tempC)}°م في ${city.nameAr} (${weather.summaryAr}). أماكن حقيقية قريبة تستحق الخروج إليها اليوم.`;
+
+  return {
+    city: { ...city, currency },
+    date,
+    weather,
+    briefEn,
+    briefAr,
+    items,
+    sources: [],
+  };
+}
+
+function extractJsonObject(raw: string): Record<string, unknown> | null {
+  const start = raw.indexOf("{");
+  const end = raw.lastIndexOf("}");
+  if (start === -1 || end <= start) return null;
+  try {
+    const parsed = JSON.parse(raw.slice(start, end + 1));
+    return parsed && typeof parsed === "object" ? (parsed as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
+}
+
+const VALID_CATEGORIES = new Set<HorizonCategory>([
+  "food", "culture", "outdoors", "events", "hidden_gem", "day_trip", "wellness", "nightlife",
+]);
+
+function str(v: unknown, fallback = ""): string {
+  return typeof v === "string" && v.trim() ? v.trim() : fallback;
+}
+
+function num(v: unknown): number | null {
+  return typeof v === "number" && Number.isFinite(v) ? v : null;
+}
+
+function findMatchingPlace(
+  raw: Record<string, unknown>,
+  enTitle: string,
+  places: PlaceResult[],
+): PlaceResult | undefined {
+  const pid = str(raw.placeId);
+  if (pid) {
+    const byId = places.find((p) => p.id === pid || p.googlePlaceId === pid);
+    if (byId) return byId;
+  }
+  const needle = enTitle.toLowerCase().trim();
+  if (!needle) return undefined;
+  return places.find((p) => {
+    const pn = p.name.toLowerCase().trim();
+    return pn === needle || pn.includes(needle) || needle.includes(pn);
+  });
+}
+
+function normalizeAiItems(
+  rawItems: unknown,
+  city: CityPreset,
+  weather: WeatherSnapshot,
+  places: PlaceResult[],
+): HorizonItem[] {
+  if (!Array.isArray(rawItems)) return [];
+  const currency = currencyForCountry(city.countryCode);
+  // When we have a rich pool of real places (>= 4), strictly ground EVERY item in a real place
+  // so the AI can never invent fake venues.
+  const strictGrounding = places.length >= 4;
+  const usedPlaceIds = new Set<string>();
+  const out: HorizonItem[] = [];
+
+  for (let i = 0; i < rawItems.length && out.length < 14; i += 1) {
+    const raw = rawItems[i];
+    if (!raw || typeof raw !== "object") continue;
+    const r = raw as Record<string, unknown>;
+    const enObj = (r.en && typeof r.en === "object" ? r.en : {}) as Record<string, unknown>;
+    const arObj = (r.ar && typeof r.ar === "object" ? r.ar : {}) as Record<string, unknown>;
+    const enTitle = str(enObj.title);
+    if (!enTitle) continue;
+
+    const matchedPlace = findMatchingPlace(r, enTitle, places);
+    if (strictGrounding && !matchedPlace) continue;
+    if (matchedPlace && usedPlaceIds.has(matchedPlace.id)) continue;
+    if (matchedPlace) usedPlaceIds.add(matchedPlace.id);
+
+    const scope: HorizonScope = r.scope === "country" && !matchedPlace ? "country" : "city";
+    const catRaw = str(r.category, matchedPlace ? categoryFromPlace(matchedPlace) : "hidden_gem") as HorizonCategory;
+    const category: HorizonCategory = VALID_CATEGORIES.has(catRaw) ? catRaw : "hidden_gem";
+    const indoor = typeof r.indoor === "boolean" ? r.indoor : category !== "outdoors";
+    const bestTimeRaw = str(r.bestTimeOfDay, "any");
+    const bestTimeOfDay = (["morning", "afternoon", "evening", "any"].includes(bestTimeRaw)
+      ? bestTimeRaw
+      : "any") as HorizonItem["bestTimeOfDay"];
+
+    const costsObj = (r.costs && typeof r.costs === "object" ? r.costs : {}) as Record<string, unknown>;
+    const readRange = (v: unknown) => {
+      if (!v || typeof v !== "object") return null;
+      const o = v as Record<string, unknown>;
+      const min = num(o.min);
+      const max = num(o.max);
+      return min !== null || max !== null ? { min: min ?? max ?? 0, max: max ?? min ?? 0 } : null;
+    };
+
+    const sourceUrl = str(r.sourceUrl) || matchedPlace?.website || null;
+    const sourceName = str(r.sourceName) || (matchedPlace ? (matchedPlace.source === "google" ? "Google Places" : "OpenStreetMap") : null);
+
+    const hasAiCost = readRange(costsObj.entry) || readRange(costsObj.meal) || readRange(costsObj.transport);
+    const costs = hasAiCost
+      ? buildCostBreakdown({
+          currency,
+          entry: readRange(costsObj.entry),
+          meal: readRange(costsObj.meal),
+          transport: readRange(costsObj.transport),
+          sourceUrl,
+          sourceName,
+        })
+      : matchedPlace
+        ? estimateCostsForPlace(matchedPlace, currency)
+        : buildCostBreakdown({ currency, sourceUrl, sourceName });
+
+    const lat = matchedPlace?.lat ?? num(r.lat);
+    const lng = matchedPlace?.lng ?? num(r.lng);
+    const displayName = matchedPlace?.name ?? enTitle;
+    const mapsUrl = lat !== null && lng !== null
+      ? buildDirectionsUrl(lat, lng, {
+          name: displayName,
+          address: matchedPlace?.address ?? str(enObj.neighborhood) ?? null,
+          googlePlaceId: matchedPlace?.googlePlaceId ?? null,
+        })
+      : null;
+
+    const tags = Array.isArray(r.tags)
+      ? r.tags.filter((t): t is string => typeof t === "string" && t.trim().length > 0).map((t) => t.toLowerCase()).slice(0, 8)
+      : [category];
+
+    const whyForYouEn = str(enObj.whyForYou) || str(enObj.whyToday);
+    const whyForYouAr = str(arObj.whyForYou) || str(arObj.whyToday) || whyForYouEn;
+    const firstStepEn = str(enObj.firstStep) || (matchedPlace ? defaultFirstStep(matchedPlace, category).en : "Step out for 20 minutes — no pressure.");
+    const firstStepAr = str(arObj.firstStep) || (matchedPlace ? defaultFirstStep(matchedPlace, category).ar : "خطوة صغيرة: اخرج لـ ٢٠ دقيقة بلا أي ضغط.");
+
+    out.push({
+      id: slugId(scope, displayName, i),
+      scope,
+      category,
+      indoor,
+      bestTimeOfDay,
+      en: {
+        title: displayName,
+        summary: str(enObj.summary, matchedPlace?.address ?? enTitle),
+        whyToday: str(enObj.whyToday, weather.summaryEn),
+        neighborhood: str(enObj.neighborhood, matchedPlace?.address ?? city.nameEn),
+        weatherNote: str(enObj.weatherNote, indoor ? "Indoor" : "Outdoor"),
+      },
+      ar: {
+        title: str(arObj.title, displayName),
+        summary: str(arObj.summary, str(enObj.summary, displayName)),
+        whyToday: str(arObj.whyToday, weather.summaryAr),
+        neighborhood: str(arObj.neighborhood, city.nameAr),
+        weatherNote: str(arObj.weatherNote, indoor ? "داخلي" : "خارجي"),
+      },
+      costs,
+      tags,
+      placeId: matchedPlace?.id ?? null,
+      googlePlaceId: matchedPlace?.googlePlaceId ?? null,
+      photoUrl: matchedPlace?.photoUrl ?? null,
+      photos: matchedPlace?.photos ?? [],
+      rating: matchedPlace?.rating ?? null,
+      ratingCount: matchedPlace?.ratingCount ?? null,
+      openNow: matchedPlace?.openNow ?? null,
+      distanceMeters: matchedPlace?.distanceMeters ?? null,
+      priceLevel: matchedPlace?.priceLevel ?? null,
+      whyForYou: whyForYouEn ? { en: whyForYouEn, ar: whyForYouAr } : null,
+      firstStep: { en: firstStepEn, ar: firstStepAr },
+      lat,
+      lng,
+      phone: matchedPlace?.phone ?? (str(r.phone) || null),
+      website: matchedPlace?.website ?? (str(r.website) || null),
+      menuUrl: matchedPlace?.menuUrl ?? (str(r.menuUrl) || null),
+      mapsUrl,
+      openingHours: matchedPlace?.openingHours ?? (str(r.openingHours) || null),
+      sourceUrl: sourceUrl ?? mapsUrl,
+      sourceName,
+    });
+  }
+
+  // Backfill remaining slots from verified real places so Today always has rich, grounded picks with photos
+  if (places.length > 0 && out.length < Math.min(10, places.length)) {
+    for (let i = 0; i < places.length && out.length < 10; i += 1) {
+      const p = places[i]!;
+      if (usedPlaceIds.has(p.id)) continue;
+      usedPlaceIds.add(p.id);
+      out.push(itemFromRealPlace(p, city, weather, currency, out.length));
+    }
+  }
+
+  return out;
+}
+
+async function fetchNearbyVerifiedPlaces(
+  placesService: ReturnType<typeof createPlacesService>,
+  city: CityPreset,
+  publicOrigin?: string | null,
+): Promise<PlaceResult[]> {
+  // Fetch a diverse mix of real nearby places (cafes, food, parks, culture) in parallel
+  const [general, cafes, parks, culture] = await Promise.all([
+    placesService.search({ lat: city.lat, lng: city.lng, category: "all", radiusMeters: 5500, limit: 10, publicOrigin }).catch(() => ({ places: [] as PlaceResult[] })),
+    placesService.search({ lat: city.lat, lng: city.lng, category: "cafe", radiusMeters: 5500, limit: 6, publicOrigin }).catch(() => ({ places: [] as PlaceResult[] })),
+    placesService.search({ lat: city.lat, lng: city.lng, category: "park", radiusMeters: 7000, limit: 4, publicOrigin }).catch(() => ({ places: [] as PlaceResult[] })),
+    placesService.search({ lat: city.lat, lng: city.lng, category: "culture", radiusMeters: 7000, limit: 4, publicOrigin }).catch(() => ({ places: [] as PlaceResult[] })),
+  ]);
+
+  const merged: PlaceResult[] = [];
+  const seen = new Set<string>();
+  const addPool = (pool: PlaceResult[]) => {
+    for (const p of pool) {
+      const key = p.googlePlaceId ?? `${p.name.toLowerCase()}:${p.lat.toFixed(3)},${p.lng.toFixed(3)}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      merged.push(p);
+    }
+  };
+  addPool(general.places);
+  addPool(cafes.places);
+  addPool(culture.places);
+  addPool(parks.places);
+
+  // Prefer places with real photos & higher ratings first
+  merged.sort((a, b) => {
+    const photoDiff = (b.photoUrl ? 1 : 0) - (a.photoUrl ? 1 : 0);
+    if (photoDiff !== 0) return photoDiff;
+    const ratingDiff = (b.rating ?? 0) - (a.rating ?? 0);
+    if (Math.abs(ratingDiff) > 0.2) return ratingDiff;
+    return (a.distanceMeters ?? 99999) - (b.distanceMeters ?? 99999);
+  });
+
+  return merged.slice(0, 22);
+}
+
+/**
+ * Returns today's Horizon edition for a city/area, generating and caching it once per day.
+ */
+export async function ensureHorizonEdition(
+  deps: HorizonDeps,
+  input: { city?: string; lat?: number; lng?: number; forceRefresh?: boolean; publicOrigin?: string | null },
+): Promise<{ edition: StoredHorizonEdition; cached: boolean }> {
+  const city = resolveCity(input);
+  const date = dateKeyUtc(deps.now?.() ?? new Date());
+  const cacheCityKey = `${EDITION_CACHE_VERSION}:${city.key}`;
+
+  if (!input.forceRefresh) {
+    const existing = await deps.repo.findEdition(cacheCityKey, date);
+    if (existing) return { edition: existing, cached: true };
+  }
+
+  const placesService = deps.placesService ?? createPlacesService();
+  const [weatherRaw, verifiedPlaces, liveItems] = await Promise.all([
+    fetchHorizonWeather(city.lat, city.lng, { fetchImpl: deps.weatherFetch }),
+    fetchNearbyVerifiedPlaces(placesService, city, input.publicOrigin),
+    deps.liveSearch
+      ? deps.liveSearch(`things to do in ${city.nameEn} ${city.countryEn} today events cafes parks`).catch(() => [])
+      : Promise.resolve([] as SearchResultItem[]),
+  ]);
+
+  const weather = weatherRaw ?? classifyWeather({
+    tempC: 22,
+    feelsLikeC: 22,
+    highC: 25,
+    lowC: 15,
+    windKmh: 10,
+    precipChance: 10,
+    weatherCode: 1,
+  });
+
+  const currency = currencyForCountry(city.countryCode);
+  let mode: "ai" | "sources" = "sources";
+  let aiCalls = 0;
+  let document: HorizonEditionDocument | null = null;
+
+  if (deps.model) {
+    try {
+      const system = [
+        "You are Sophia Horizon, a warm, practical city companion that helps people actually get out the door today.",
+        "Return ONLY valid JSON matching the exact schema requested.",
+        "CRITICAL GROUNDING RULE: When verifiedPlaces are provided, EVERY item MUST use an exact placeId and exact place name from verifiedPlaces — NEVER invent fictional venues.",
+        "Be price-aware (include free and budget-friendly options alongside moderate ones), weather-aware, and include a one-line 'whyForYou' and an easy 'firstStep' action for every item.",
+        "All costs are estimates in local currency. Provide crisp bilingual English (en) and natural Modern Standard Arabic (ar).",
+        "Never mention religious holidays or fasting.",
+      ].join(" ");
+
+      const userPayload = JSON.stringify({
+        date,
+        city: { nameEn: city.nameEn, nameAr: city.nameAr, countryEn: city.countryEn, currency },
+        weather: {
+          tempC: weather.tempC,
+          highC: weather.highC,
+          lowC: weather.lowC,
+          condition: weather.condition,
+          recommendation: weather.recommendation,
+          bestTimeOfDay: weather.bestTimeOfDay,
+        },
+        verifiedPlaces: verifiedPlaces.map((p: PlaceResult) => ({
+          placeId: p.id,
+          name: p.name,
+          category: p.category,
+          address: p.address,
+          priceLevel: p.priceLevel,
+          rating: p.rating,
+          openNow: p.openNow,
+          distanceMeters: p.distanceMeters,
+        })),
+        liveWebSnippets: liveItems.slice(0, 6).map((s: SearchResultItem) => ({ title: s.title, url: s.url, snippet: s.snippet.slice(0, 180) })),
+        outputSchema: {
+          briefEn: "1-2 sentences setting the tone for today based on weather and nearby options",
+          briefAr: "Arabic equivalent",
+          items: [
+            {
+              placeId: "exact placeId from verifiedPlaces",
+              scope: "city",
+              category: "food|culture|outdoors|events|hidden_gem|wellness|nightlife",
+              indoor: true,
+              bestTimeOfDay: "morning|afternoon|evening|any",
+              en: {
+                title: "exact place name",
+                summary: "1 crisp sentence",
+                whyToday: "weather + timing fit",
+                whyForYou: "1 warm line on who/what mood this fits best",
+                firstStep: "1 tiny low-pressure action to start",
+                neighborhood: "area",
+                weatherNote: "short weather fit label",
+              },
+              ar: {
+                title: "Arabic title",
+                summary: "Arabic summary",
+                whyToday: "Arabic why today",
+                whyForYou: "Arabic why for you",
+                firstStep: "Arabic first step",
+                neighborhood: "Arabic area",
+                weatherNote: "Arabic weather fit",
+              },
+              costs: { entry: { min: 0, max: 0 }, meal: { min: 3, max: 7 }, transport: { min: 2, max: 4 } },
+              tags: ["calm", "solo", "budget", "coffee", "indoor"],
+            },
+          ],
+        },
+        instructions: "Curate 8 to 12 real verifiedPlaces with diverse moods (calm, cozy, lively, outdoors), social fits (solo, friends, date), and prices (free/budget/moderate).",
+      });
+
+      aiCalls += 1;
+      const raw = await deps.model({ purpose: "horizon:daily-edition", system, user: userPayload, maxTokens: 3200 });
+      const parsed = extractJsonObject(raw);
+      const items = parsed ? normalizeAiItems(parsed.items, city, weather, verifiedPlaces) : [];
+      if (items.length >= 3) {
+        mode = "ai";
+        document = {
+          city: { ...city, currency },
+          date,
+          weather,
+          briefEn: str(parsed?.briefEn, `${Math.round(weather.tempC)}°C in ${city.nameEn} — curated real places around you.`),
+          briefAr: str(parsed?.briefAr, `${Math.round(weather.tempC)}°م في ${city.nameAr} — أماكن حقيقية مختارة حولك اليوم.`),
+          items,
+          sources: liveItems.slice(0, 6).map((s: SearchResultItem) => ({ title: s.title, url: s.url, domain: s.source })),
+        };
+      }
+    } catch {
+      // Fall back to grounded verified places edition below
+    }
+  }
+
+  if (!document) {
+    document = buildFallbackEdition(city, date, weather, verifiedPlaces);
+  }
+
+  const stored: StoredHorizonEdition = {
+    cityKey: cacheCityKey,
+    date,
+    mode,
+    aiCalls,
+    generatedAt: deps.now?.() ?? new Date(),
+    document,
+  };
+  await deps.repo.saveEdition(stored);
+
+  return { edition: stored, cached: false };
+}
+
+/**
+ * Scores & tailors items on the 5 Core Experience (CX) Needs + allowed Sophia memory interests:
+ * 1. Budget/price, 2. Mood/energy, 3. Social context, 4. Time/distance, 5. Preferences/dietary.
+ */
+export function applyPersonalisation(
+  items: HorizonItem[],
+  interestKeywords: string[],
+  needs?: HorizonNeeds,
+): HorizonItem[] {
+  const needles = interestKeywords.map((k) => k.trim().toLowerCase()).filter((k) => k.length >= 3);
+  const hasNeeds = Boolean(
+    needs &&
+      ((needs.mood && needs.mood !== "any") ||
+        (needs.social && needs.social !== "any") ||
+        (needs.time && needs.time !== "any") ||
+        (needs.preference && needs.preference !== "any") ||
+        (needs.budget && needs.budget !== "any")),
+  );
+
+  if (needles.length === 0 && !hasNeeds) return items;
+
+  return items
+    .map((item) => {
+      const hay = `${item.en.title} ${item.en.summary} ${item.category} ${item.tags.join(" ")}`.toLowerCase();
+      let score = 0;
+      const reasonsEn: string[] = [];
+      const reasonsAr: string[] = [];
+
+      // 1. Memory interests
+      let matchedKeyword: string | null = null;
+      for (const n of needles) {
+        if (hay.includes(n)) {
+          score += 2;
+          if (!matchedKeyword) matchedKeyword = n;
+          if (reasonsEn.length === 0) {
+            reasonsEn.push(`matches your interest in ${n}`);
+            reasonsAr.push(`يناسب اهتمامك بـ ${n}`);
+          }
+        }
+      }
+
+      // 2. Budget CX need
+      if (needs?.budget === "free") {
+        if (item.costs.isFree || item.costs.totalMin === 0) {
+          score += 4;
+          reasonsEn.push("free entry");
+          reasonsAr.push("دخول مجاني");
+        } else {
+          score -= 2;
+        }
+      } else if (needs?.budget === "budget") {
+        if (item.costs.totalMin <= 8 || item.priceLevel === 1) {
+          score += 3;
+          reasonsEn.push("easy on the wallet");
+          reasonsAr.push("سعر اقتصادي");
+        }
+      } else if (needs?.budget === "moderate") {
+        if (item.costs.totalMin <= 20) score += 2;
+      }
+
+      // 3. Mood / energy CX need
+      if (needs?.mood === "calm" || needs?.mood === "cozy") {
+        if (item.category === "culture" || item.tags.includes("cafe") || item.tags.includes("calm") || item.indoor) {
+          score += 3;
+          reasonsEn.push(needs.mood === "calm" ? "calm pace" : "cozy atmosphere");
+          reasonsAr.push(needs.mood === "calm" ? "أجواء هادئة" : "أجواء دافئة ومريحة");
+        }
+      } else if (needs?.mood === "lively") {
+        if (item.category === "nightlife" || item.category === "events" || item.category === "food") {
+          score += 3;
+          reasonsEn.push("lively energy");
+          reasonsAr.push("طاقة وحيوية");
+        }
+      } else if (needs?.mood === "outdoors") {
+        if (!item.indoor || item.category === "outdoors") {
+          score += 4;
+          reasonsEn.push("fresh air outdoors");
+          reasonsAr.push("هواء نقي في الخارج");
+        }
+      }
+
+      // 4. Social CX need
+      if (needs?.social === "solo") {
+        if (item.tags.includes("cafe") || item.category === "culture" || item.category === "outdoors") {
+          score += 3;
+          reasonsEn.push("comfortable solo");
+          reasonsAr.push("مريح للذهاب بمفردك");
+        }
+      } else if (needs?.social === "friends" || needs?.social === "meet_people") {
+        if (item.category === "food" || item.category === "events" || item.category === "nightlife" || item.tags.includes("cafe")) {
+          score += 3;
+          reasonsEn.push(needs.social === "meet_people" ? "social setting" : "great with friends");
+          reasonsAr.push(needs.social === "meet_people" ? "أجواء اجتماعية" : "ممتاز مع الأصدقاء");
+        }
+      } else if (needs?.social === "date") {
+        if (item.category === "food" || item.category === "culture" || item.tags.includes("cafe")) {
+          score += 3;
+          reasonsEn.push("nice setting for two");
+          reasonsAr.push("أجواء جميلة لشخصين");
+        }
+      }
+
+      // 5. Time / distance CX need
+      if (needs?.time === "quick") {
+        if ((item.distanceMeters ?? 9999) <= 2500) {
+          score += 4;
+          reasonsEn.push("close by for a quick stop");
+          reasonsAr.push("قريب جداً لزيارة سريعة");
+        }
+      } else if (needs?.time === "half_day") {
+        if (item.category === "culture" || item.category === "outdoors" || item.category === "food") score += 2;
+      }
+
+      // 6. Preferences / dietary / accessibility CX need
+      if (needs?.preference && needs.preference !== "any") {
+        if (needs.preference === "quiet_wifi" && (item.tags.includes("cafe") || item.indoor)) {
+          score += 3;
+          reasonsEn.push("good spot to sit with Wi-Fi");
+          reasonsAr.push("مكان هادئ للجلوس والعمل");
+        } else if (needs.preference === "halal" && (item.category === "food" || item.tags.includes("halal"))) {
+          score += 2;
+          reasonsEn.push("halal-friendly dining");
+          reasonsAr.push("خيارات حلال");
+        } else if (needs.preference === "vegetarian" && (hay.includes("veg") || item.category === "food" || item.tags.includes("cafe"))) {
+          score += 2;
+          reasonsEn.push("vegetarian-friendly");
+          reasonsAr.push("خيارات نباتية");
+        } else if (needs.preference === "accessible" && item.indoor) {
+          score += 2;
+          reasonsEn.push("easy indoor access");
+          reasonsAr.push("وصول ميسّر");
+        }
+      }
+
+      const whyForYou =
+        reasonsEn.length > 0
+          ? {
+              en: `Picked for you: ${reasonsEn.slice(0, 2).join(" · ")}.`,
+              ar: `مختار لك: ${reasonsAr.slice(0, 2).join(" · ")}.`,
+            }
+          : item.whyForYou ?? null;
+
+      return { ...item, personalScore: score, personalMatch: matchedKeyword, whyForYou };
+    })
+    .sort((a, b) => (b.personalScore ?? 0) - (a.personalScore ?? 0));
+}
+
+export type SmartPlanSlot = {
+  slot: "morning" | "afternoon" | "evening";
+  item: HorizonItem;
+};
+
+export type SmartPlanResult = {
+  stops: SmartPlanSlot[];
+  slots: SmartPlanSlot[];
+  totalMin: number;
+  totalMax: number;
+  totalLabelEn: string;
+  totalLabelAr: string;
+  currency: string;
+  weatherSummaryEn: string;
+  weatherSummaryAr: string;
+};
+
+/**
+ * Builds a weather- and budget-aware 3-slot day plan from the current edition.
+ */
+export function buildSmartPlan(
+  doc: HorizonEditionDocument,
+  options: { budget?: number | null; scope?: "all" | "city" | "country"; preferIndoor?: boolean; interestKeywords?: string[] },
+): SmartPlanResult {
+  const wantIndoor = options.preferIndoor ?? doc.weather.recommendation === "indoor";
+  const items = options.interestKeywords?.length ? applyPersonalisation(doc.items, options.interestKeywords) : doc.items;
+  const pool = items.filter((item) => {
+    if (options.scope && options.scope !== "all" && item.scope !== options.scope) return false;
+    return true;
+  });
+
+  const ranked = [...pool].sort((a, b) => {
+    const scoreA = (a.indoor === wantIndoor ? 3 : 0) + (a.personalScore ?? 0) - a.costs.totalMin * 0.05;
+    const scoreB = (b.indoor === wantIndoor ? 3 : 0) + (b.personalScore ?? 0) - b.costs.totalMin * 0.05;
+    return scoreB - scoreA;
+  });
+
+  const used = new Set<string>();
+  const slots: SmartPlanSlot[] = [];
   let runningMin = 0;
   let runningMax = 0;
 
-  for (const s of slots) {
-    const remainingBudget = budget !== null ? Math.max(0, budget - runningMin) : null;
-    const ranked = candidates
-      .filter((item) => !picked.has(item.id))
-      .filter((item) => remainingBudget === null || matchesBudgetFilter(item.costs, remainingBudget))
-      .sort((a, b) => {
-        const score = (x: HorizonItem) => {
-          let pts = 0;
-          if (x.bestTimeOfDay === s.slot) pts += 6;
-          if (x.bestTimeOfDay === "anytime") pts += 2;
-          if (preferIndoor && x.indoor) pts += 4;
-          if (!preferIndoor && !x.indoor) pts += 2;
-          if (x.personalMatch) pts += 3;
-          const hasFood = stops.some((st) => st.item.category === "food");
-          if (!hasFood && x.category === "food" && (s.slot === "evening" || s.slot === "morning")) pts += 3;
-          return pts;
-        };
-        return score(b) - score(a);
+  for (const slot of ["morning", "afternoon", "evening"] as const) {
+    const remainingBudget =
+      typeof options.budget === "number" && options.budget >= 0 ? Math.max(0, options.budget - runningMin) : null;
+    const candidate =
+      ranked.find((item) => {
+        if (used.has(item.id)) return false;
+        if (remainingBudget !== null && !matchesBudgetFilter(item.costs, remainingBudget)) return false;
+        return item.bestTimeOfDay === slot || item.bestTimeOfDay === "any";
+      }) ??
+      ranked.find((item) => {
+        if (used.has(item.id)) return false;
+        if (remainingBudget !== null && !matchesBudgetFilter(item.costs, remainingBudget)) return false;
+        return true;
       });
 
-    const chosen = ranked[0];
-    if (!chosen) continue;
-    picked.add(chosen.id);
-    runningMin += chosen.costs.totalMin;
-    runningMax += chosen.costs.totalMax;
-    stops.push({
-      slot: s.slot,
-      slotLabelEn: s.labelEn,
-      slotLabelAr: s.labelAr,
-      item: chosen,
-    });
+    if (candidate) {
+      used.add(candidate.id);
+      runningMin += candidate.costs.totalMin;
+      runningMax += candidate.costs.totalMax;
+      slots.push({ slot, item: candidate });
+    }
   }
 
-  const currency = doc.city.currency;
-  const totalLabelEn = formatEstimatedRange(runningMin, runningMax, currency, "en");
-  const totalLabelAr = formatEstimatedRange(runningMin, runningMax, currency, "ar");
-
-  const shareTextEn = [
-    `Horizon Smart Plan · ${doc.city.cityEn} (${doc.date})`,
-    `Weather: ${doc.weather.tempC}°C · ${doc.weather.summaryEn}`,
-    ...stops.map((st) => `• ${st.slotLabelEn}: ${st.item.en.title} (${st.item.costs.labelEn})`),
-    `Total: ${totalLabelEn}`,
-  ].join("\n");
-
-  const shareTextAr = [
-    `خطة أفق الذكية · ${doc.city.cityAr} (${doc.date})`,
-    `الطقس: ${doc.weather.tempC}°م · ${doc.weather.summaryAr}`,
-    ...stops.map((st) => `• ${st.slotLabelAr}: ${st.item.ar.title} (${st.item.costs.labelAr})`),
-    `الإجمالي: ${totalLabelAr}`,
-  ].join("\n");
-
   return {
-    cityKey: doc.city.cityKey,
-    date: doc.date,
-    currency,
-    budget,
-    stops,
+    stops: slots,
+    slots,
     totalMin: runningMin,
     totalMax: runningMax,
-    totalLabelEn,
-    totalLabelAr,
-    weatherNoteEn: doc.weather.tipEn,
-    weatherNoteAr: doc.weather.tipAr,
-    shareTextEn,
-    shareTextAr,
-    checkedAt: doc.checkedAt,
+    totalLabelEn: formatEstimatedRange(runningMin, runningMax, doc.city.currency, "en"),
+    totalLabelAr: formatEstimatedRange(runningMin, runningMax, doc.city.currency, "ar"),
+    currency: doc.city.currency,
+    weatherSummaryEn: doc.weather.summaryEn,
+    weatherSummaryAr: doc.weather.summaryAr,
   };
 }

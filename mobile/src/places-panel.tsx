@@ -340,7 +340,7 @@ export function PlacesPanel({
 
   function openDirections(place: PlaceResult) {
     const plat = Platform.OS === "ios" ? "ios" : Platform.OS === "android" ? "android" : "web";
-    const { primary, fallback } = buildDirectionsTargets(place.lat, place.lng, place.name, plat);
+    const { primary, fallback } = buildDirectionsTargets(place.lat, place.lng, place.name, plat, { address: place.address, googlePlaceId: place.googlePlaceId });
     void Linking.openURL(primary).catch(() => Linking.openURL(fallback).catch(() => undefined));
   }
 

@@ -3,7 +3,15 @@
  * and Places search. Kept free of React Native imports so they are unit-tested.
  */
 
-export type HorizonCategory = "events" | "activities" | "food" | "day_trip" | "free" | "culture";
+export type HorizonCategory = "events" | "activities" | "food" | "day_trip" | "free" | "culture" | "outdoors" | "hidden_gem" | "wellness" | "nightlife";
+
+export type HorizonNeeds = {
+  mood?: "any" | "calm" | "lively" | "cozy" | "outdoors";
+  social?: "any" | "solo" | "date" | "friends" | "meet_people";
+  time?: "any" | "quick" | "half_day" | "explore";
+  preference?: "any" | "halal" | "vegetarian" | "quiet_wifi" | "accessible";
+  budget?: "any" | "free" | "budget" | "moderate";
+};
 export type HorizonScope = "city" | "country";
 export type BestTimeOfDay = "morning" | "afternoon" | "evening" | "anytime";
 
@@ -103,7 +111,17 @@ export type HorizonItem = {
   lat: number | null;
   lng: number | null;
   mapsUrl: string | null;
+  placeId?: string | null;
+  googlePlaceId?: string | null;
   photoUrl?: string | null;
+  photos?: string[];
+  rating?: number | null;
+  ratingCount?: number | null;
+  openNow?: boolean | null;
+  distanceMeters?: number | null;
+  priceLevel?: number | null;
+  whyForYou?: { en: string; ar: string } | null;
+  firstStep?: { en: string; ar: string } | null;
   sourceUrl: string | null;
   sourceName: string | null;
   checkedAt: string;
@@ -167,6 +185,7 @@ export type SmartPlanResult = {
 
 export type PlaceResult = {
   id: string;
+  googlePlaceId?: string | null;
   name: string;
   category: PlaceCategory;
   categoryLabel: string;
@@ -299,21 +318,43 @@ export function buildDirectionsTargets(
   lng: number,
   name?: string | null,
   platform: "android" | "ios" | "web" = "android",
+  options?: { address?: string | null; googlePlaceId?: string | null },
 ): { primary: string; fallback: string } {
   const latStr = lat.toFixed(6);
   const lngStr = lng.toFixed(6);
   const label = (name ?? "").trim().replace(/[()]/g, "");
-  const fallback = `https://www.google.com/maps/dir/?api=1&destination=${latStr},${lngStr}`;
+  const addr = (options?.address ?? "").trim();
+  const placeId = (options?.googlePlaceId ?? "").trim();
+
+  // Build Google Maps Directions URL with place name + address + destination_place_id
+  // so Maps opens the real Place Card (with photos, hours, reviews) instead of a blank pin.
+  const destText = label
+    ? addr && !addr.toLowerCase().includes(label.toLowerCase())
+      ? `${label}, ${addr}`
+      : label
+    : `${latStr},${lngStr}`;
+  const gParams = new URLSearchParams({ api: "1", destination: destText });
+  if (placeId) gParams.set("destination_place_id", placeId);
+  const googleMapsUrl = `https://www.google.com/maps/dir/?${gParams.toString()}`;
+
   if (platform === "android") {
+    // When Google place_id is known, Android hands https://www.google.com/maps/dir/?... directly
+    // to Google Maps and opens the full Place Card with its photos.
+    if (placeId) {
+      const geoFallback = label
+        ? `geo:${latStr},${lngStr}?q=${latStr},${lngStr}(${encodeURIComponent(label)})`
+        : `geo:${latStr},${lngStr}?q=${latStr},${lngStr}`;
+      return { primary: googleMapsUrl, fallback: geoFallback };
+    }
     const q = label ? `${latStr},${lngStr}(${encodeURIComponent(label)})` : `${latStr},${lngStr}`;
-    return { primary: `geo:${latStr},${lngStr}?q=${q}`, fallback };
+    return { primary: `geo:${latStr},${lngStr}?q=${q}`, fallback: googleMapsUrl };
   }
   if (platform === "ios") {
-    const params = new URLSearchParams({ daddr: `${latStr},${lngStr}` });
+    const params = new URLSearchParams({ ll: `${latStr},${lngStr}`, daddr: `${latStr},${lngStr}` });
     if (label) params.set("q", label);
-    return { primary: `http://maps.apple.com/?${params.toString()}`, fallback };
+    return { primary: `http://maps.apple.com/?${params.toString()}`, fallback: googleMapsUrl };
   }
-  return { primary: fallback, fallback };
+  return { primary: googleMapsUrl, fallback: googleMapsUrl };
 }
 
 export function resolveMediaUrl(url: string | null | undefined, apiBase: string): string | null {

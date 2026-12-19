@@ -91,6 +91,7 @@ import { MomentsScreen } from "./src/moments-screen";
 import { PulseScreen } from "./src/pulse-screen";
 import { HorizonScreen } from "./src/horizon-screen";
 import { WelcomeTourHost } from "./src/welcome-tour";
+import { WelcomeBackHost } from "./src/companion-modal";
 import { requestWelcomeTour } from "./src/welcome-tour-store";
 import { TabBar, type TabSpec } from "./src/tab-bar";
 import { TabPager } from "./src/tab-pager";
@@ -573,6 +574,7 @@ const token = currentPushToken();
       </ChatDive> : null}
       <SophiaBookmark visible={deck === "app"} top={insets.top + 150} onOpen={() => { setChatOpen(false); setDeck("home"); }} />
       <WelcomeTourHost userId={profile.id} triggerOnMount={pendingTour} onVisibilityChange={setTourOpen} />
+      <WelcomeBackHost userId={profile.id} suppressed={tourOpen || pendingTour} />
       <InterviewHost cookie={cookie} person={profile} paused={tourOpen} />
       <JourneysHost cookie={cookie} profile={profile} />
       <ContactLinkPreview code={contactLinkCode} cookie={cookie} onClose={() => setContactLinkCode(null)} onOpenConversation={(conversation) => { setContactLinkCode(null); openConversation(conversation); }} />
