@@ -1,12 +1,16 @@
 import { request } from "./api";
 import type {
   GeocodeHit,
+  HiddenHorizonPlace,
+  HidePlaceReason,
   HorizonEditionResponse,
   HorizonNeeds,
   HorizonScope,
+  PlaceAskResponse,
   PlaceCategory,
   PlacesSearchResponse,
   PlacesSortMode,
+  SmartPlanChatResponse,
   SmartPlanResult,
 } from "./horizon-model";
 
@@ -40,6 +44,60 @@ export const horizonApi = {
     request<SmartPlanResult>("/horizon/plan", {
       method: "POST",
       body: JSON.stringify(body),
+    }),
+
+  chatPlan: (body: {
+    city?: string;
+    lat?: number;
+    lng?: number;
+    message: string;
+    history?: Array<{ role: "user" | "assistant"; content: string }>;
+    lang?: "en" | "ar";
+  }) =>
+    request<SmartPlanChatResponse>("/horizon/plan/chat", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+
+  askPlace: (body: {
+    placeId?: string | null;
+    googlePlaceId?: string | null;
+    name: string;
+    address?: string | null;
+    city?: string | null;
+    category?: string | null;
+    website?: string | null;
+    mapsUrl?: string | null;
+    rating?: number | null;
+    priceLevel?: number | null;
+    openingHours?: string | null;
+    question: string;
+    lang?: "en" | "ar";
+  }) =>
+    request<PlaceAskResponse>("/horizon/place/ask", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+
+  listHidden: () => request<{ hidden: HiddenHorizonPlace[] }>("/horizon/hidden"),
+
+  hidePlace: (body: {
+    placeKey?: string;
+    googlePlaceId?: string | null;
+    placeId?: string | null;
+    id?: string | null;
+    name: string;
+    category?: string | null;
+    reason: HidePlaceReason;
+  }) =>
+    request<{ hidden: HiddenHorizonPlace }>("/horizon/hidden", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+
+  unhidePlace: (placeKey: string) =>
+    request<{ removed: boolean }>("/horizon/hidden/" + encodeURIComponent(placeKey), {
+      method: "DELETE",
     }),
 
   saveItem: (cityKey: string, editionDate: string, itemId: string) =>

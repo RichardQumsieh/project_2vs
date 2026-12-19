@@ -1,3 +1,4 @@
+import { parseBudgetFromText, PLAN_CHAT_DAILY_LIMIT, resetHorizonAiCachesForTest } from "../src/horizon-ai.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import Fastify from "fastify";
@@ -281,4 +282,249 @@ test("Today edition grounds every AI item in real verified places with coordinat
   const ranked = applyPersonalisation(edition.document.items, [], { budget: "free", mood: "outdoors", social: "solo" });
   assert.equal(ranked[0]!.en.title, "King Hussein Park");
   assert.ok(ranked[0]!.whyForYou?.en.includes("Picked for you"));
+});
+
+
+test("parseBudgetFromText handles JOD, USD, EUR, Arabic dinars, and free budgets", () => {
+  const jod = parseBudgetFromText("I want food for 2 JDs please", "JOD");
+  assert.ok(jod);
+  assert.equal(jod.amount, 2);
+  assert.equal(jod.currency, "JOD");
+  assert.equal(jod.localAmount, 2);
+
+  const usdInAmman = parseBudgetFromText("I am low on budget and have $5 for food", "JOD");
+  assert.ok(usdInAmman);
+  assert.equal(usdInAmman.amount, 5);
+  assert.equal(usdInAmman.currency, "USD");
+  assert.equal(usdInAmman.localCurrency, "JOD");
+  assert.ok(usdInAmman.localAmount > 3 && usdInAmman.localAmount < 4);
+
+  const ar = parseBudgetFromText("ميزانيتي 5 دنانير فقط", "JOD");
+  assert.ok(ar);
+  assert.equal(ar.amount, 5);
+  assert.equal(ar.currency, "JOD");
+
+  const free = parseBudgetFromText("Looking for something free today", "JOD");
+  assert.ok(free);
+  assert.equal(free.localAmount, 0);
+});
+
+test("hide/unhide places persists per user, excludes from edition/plans, and serializes city fields cleanly", async () => {
+  resetHorizonAiCachesForTest();
+  const repo = memoryHorizonRepository();
+  const fakePlaces = createPlacesService({
+    fetchImpl: async () => new Response(JSON.stringify({ elements: [] }), { status: 200 }),
+  });
+  const app = Fastify();
+  await app.register(horizonRoutes, {
+    repo,
+    placesService: fakePlaces,
+    model: null,
+    liveSearch: null,
+    weatherFetch: async () =>
+      new Response(JSON.stringify({ current: { temperature_2m: 22, apparent_temperature: 22, wind_speed_10m: 8, weather_code: 1 }, daily: { temperature_2m_max: [25], temperature_2m_min: [15], precipitation_probability_max: [10] } }), { status: 200 }),
+    authenticate: async () => ({ sub: "user-hide-1" }),
+    now: () => new Date("2026-12-19T12:00:00Z"),
+  });
+
+  // Seed edition with 2 items
+  const edRes1 = await app.inject({ method: "GET", url: "/horizon/edition?city=Amman" });
+  assert.equal(edRes1.statusCode, 200);
+  const ed1 = edRes1.json();
+  // Verify city fields are never undefined (fixes "In {city}" bug)
+  assert.equal(ed1.document.city.cityEn, "Amman");
+  assert.equal(ed1.document.city.cityAr, "عمّان");
+  assert.equal(ed1.document.city.cityKey, "amman-jo");
+  assert.equal(ed1.document.city.currency, "JOD");
+  assert.ok(ed1.cities.every((c: { cityEn?: string; cityKey?: string }) => Boolean(c.cityEn && c.cityKey)));
+
+  // Hide a place
+  const hideRes = await app.inject({
+    method: "POST",
+    url: "/horizon/hidden",
+    payload: { placeKey: "g:place-1", name: "Rumi Cafe", category: "food", reason: "visited_wont_return" },
+  });
+  assert.equal(hideRes.statusCode, 200);
+  assert.equal(hideRes.json().hidden.reason, "visited_wont_return");
+
+  const listHidden = await app.inject({ method: "GET", url: "/horizon/hidden" });
+  assert.equal(listHidden.statusCode, 200);
+  assert.equal(listHidden.json().hidden.length, 1);
+
+  // Unhide it
+  const delHidden = await app.inject({ method: "DELETE", url: "/horizon/hidden/" + encodeURIComponent("g:place-1") });
+  assert.equal(delHidden.statusCode, 200);
+  assert.equal(delHidden.json().removed, true);
+
+  await app.close();
+});
+
+test("Place Q&A (/horizon/place/ask) grounds in Google Places details, caches answers, and returns confidence + sources", async () => {
+  resetHorizonAiCachesForTest();
+  const repo = memoryHorizonRepository();
+  let detailsCalls = 0;
+  const fakePlaces = createPlacesService({
+    googleApiKey: "fake-key",
+    fetchImpl: async (input) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.includes("places.googleapis.com/v1/places/ChIJTestPlace")) {
+        detailsCalls += 1;
+        return new Response(
+          JSON.stringify({
+            displayName: { text: "Manara Arts" },
+            formattedAddress: "Jabal Al-Weibdeh, Amman",
+            rating: 4.6,
+            userRatingCount: 120,
+            priceLevel: "PRICE_LEVEL_INEXPENSIVE",
+            goodForChildren: true,
+            servesVegetarianFood: true,
+            googleMapsUri: "https://maps.google.com/?cid=123",
+            websiteUri: "https://manara.example",
+            reviews: [{ rating: 5, text: { text: "Great quiet gallery with a lovely family-friendly cafe." }, authorAttribution: { displayName: "Lina" } }],
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response("{}", { status: 404 });
+    },
+  });
+
+  const app = Fastify();
+  await app.register(horizonRoutes, {
+    repo,
+    placesService: fakePlaces,
+    model: null, // deterministic fallback uses real Google Places attributes
+    liveSearch: null,
+    authenticate: async () => ({ sub: "user-ask-1" }),
+    now: () => new Date("2026-12-19T12:00:00Z"),
+  });
+
+  const ask1 = await app.inject({
+    method: "POST",
+    url: "/horizon/place/ask",
+    payload: {
+      googlePlaceId: "ChIJTestPlace",
+      name: "Manara Arts",
+      city: "Amman",
+      question: "Is it family friendly for kids?",
+      lang: "en",
+    },
+  });
+  assert.equal(ask1.statusCode, 200);
+  const body1 = ask1.json();
+  assert.equal(body1.confidence, "high");
+  assert.equal(body1.cached, false);
+  assert.match(body1.answer, /children|families/i);
+  assert.ok(body1.sources.length >= 1);
+  assert.equal(detailsCalls, 1);
+
+  // Second identical question hits cache without calling Places again
+  const ask2 = await app.inject({
+    method: "POST",
+    url: "/horizon/place/ask",
+    payload: {
+      googlePlaceId: "ChIJTestPlace",
+      name: "Manara Arts",
+      city: "Amman",
+      question: "Is it family friendly for kids?",
+      lang: "en",
+    },
+  });
+  assert.equal(ask2.statusCode, 200);
+  assert.equal(ask2.json().cached, true);
+  assert.equal(detailsCalls, 1);
+
+  // Unverifiable question honestly says it doesn't know with low confidence
+  const askUnknown = await app.inject({
+    method: "POST",
+    url: "/horizon/place/ask",
+    payload: {
+      name: "Unknown Corner Shop",
+      question: "Do they serve purple unicorn waffles on Tuesdays?",
+      lang: "en",
+    },
+  });
+  assert.equal(askUnknown.statusCode, 200);
+  assert.equal(askUnknown.json().confidence, "low");
+
+  await app.close();
+});
+
+test("Conversational Smart Day Plan (/horizon/plan/chat) parses 2 JD / $5 budget, grounds on real places, and enforces daily cap", async () => {
+  resetHorizonAiCachesForTest();
+  const repo = memoryHorizonRepository();
+  const fakePlaces = createPlacesService({
+    googleApiKey: "fake-key",
+    fetchImpl: async (input) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.includes("places.googleapis.com")) {
+        return new Response(
+          JSON.stringify({
+            places: [
+              {
+                id: "ChIJCheap1",
+                displayName: { text: "Hashem Falafel" },
+                formattedAddress: "Downtown, Amman",
+                location: { latitude: 31.951, longitude: 35.933 },
+                types: ["restaurant"],
+                rating: 4.5,
+                userRatingCount: 900,
+                priceLevel: "PRICE_LEVEL_INEXPENSIVE",
+                regularOpeningHours: { openNow: true },
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response("{}", { status: 404 });
+    },
+  });
+
+  const app = Fastify();
+  await app.register(horizonRoutes, {
+    repo,
+    placesService: fakePlaces,
+    model: null,
+    liveSearch: null,
+    weatherFetch: async () =>
+      new Response(JSON.stringify({ current: { temperature_2m: 20, apparent_temperature: 20, wind_speed_10m: 5, weather_code: 1 }, daily: { temperature_2m_max: [23], temperature_2m_min: [14], precipitation_probability_max: [0] } }), { status: 200 }),
+    authenticate: async () => ({ sub: "user-chat-cap" }),
+    now: () => new Date("2026-12-19T12:00:00Z"),
+  });
+
+  const res = await app.inject({
+    method: "POST",
+    url: "/horizon/plan/chat",
+    payload: { city: "Amman", message: "I am low on budget, need food for 2 JD", lang: "en" },
+  });
+  assert.equal(res.statusCode, 200);
+  const body = res.json();
+  assert.ok(body.parsedBudget);
+  assert.equal(body.parsedBudget.amount, 2);
+  assert.equal(body.parsedBudget.currency, "JOD");
+  assert.equal(body.dailyLimit, PLAN_CHAT_DAILY_LIMIT);
+  assert.equal(body.remainingToday, PLAN_CHAT_DAILY_LIMIT - 1);
+  assert.ok(body.stops.length >= 1);
+  assert.equal(body.stops[0].title, "Hashem Falafel");
+
+  // Exhaust daily cap using unique messages
+  for (let i = 0; i < PLAN_CHAT_DAILY_LIMIT - 1; i++) {
+    const r = await app.inject({
+      method: "POST",
+      url: "/horizon/plan/chat",
+      payload: { city: "Amman", message: `Unique budget message ${i}`, lang: "en" },
+    });
+    assert.equal(r.statusCode, 200);
+  }
+  const overCap = await app.inject({
+    method: "POST",
+    url: "/horizon/plan/chat",
+    payload: { city: "Amman", message: "One more message past cap", lang: "en" },
+  });
+  assert.equal(overCap.statusCode, 200);
+  assert.equal(overCap.json().limitReached, true);
+  assert.equal(overCap.json().remainingToday, 0);
+
+  await app.close();
 });

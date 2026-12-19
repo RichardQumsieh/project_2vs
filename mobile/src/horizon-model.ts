@@ -96,7 +96,7 @@ export type HorizonLocalizedCopy = {
 
 export type HorizonItem = {
   id: string;
-  scope: HorizonScope;
+  scope?: HorizonScope | "all";
   category: HorizonCategory;
   en: HorizonLocalizedCopy;
   ar: HorizonLocalizedCopy;
@@ -130,16 +130,91 @@ export type HorizonItem = {
 };
 
 export type HorizonCity = {
-  cityKey: string;
-  cityEn: string;
-  cityAr: string;
+  cityKey?: string;
+  key?: string;
+  cityEn?: string;
+  nameEn?: string;
+  cityAr?: string;
+  nameAr?: string;
   countryEn: string;
   countryAr: string;
   countryCode: string;
-  currency: string;
+  currency?: string;
   lat: number;
   lng: number;
 };
+
+export type HidePlaceReason = "not_for_me" | "visited_wont_return" | "too_far" | "other";
+
+export type HiddenHorizonPlace = {
+  placeKey: string;
+  name: string;
+  category: string | null;
+  reason: HidePlaceReason;
+  createdAt: string;
+};
+
+export type PlaceAskSource = {
+  title: string;
+  url: string | null;
+  kind: "google_places" | "reviews" | "website" | "web";
+};
+
+export type PlaceAskResponse = {
+  answer: string;
+  confidence: "high" | "medium" | "low";
+  confidenceReason: string;
+  sources: PlaceAskSource[];
+  cached: boolean;
+  remainingToday: number;
+  limitReached?: boolean;
+};
+
+export type SmartPlanChatStop = {
+  itemId: string;
+  title: string;
+  category: string;
+  neighborhood: string;
+  costLabel: string;
+  why: string;
+};
+
+export type SmartPlanChatResponse = {
+  reply: string;
+  stops: SmartPlanChatStop[];
+  parsedBudget: { amount: number; currency: string; localAmount: number; localCurrency: string } | null;
+  followUpSuggestions: string[];
+  remainingToday: number;
+  dailyLimit: number;
+  limitReached?: boolean;
+};
+
+export type SmartPlanChatMessage = {
+  id: string;
+  role: "user" | "assistant";
+  content: string;
+  stops?: SmartPlanChatStop[];
+  followUpSuggestions?: string[];
+};
+
+export function resolveCityKey(city: HorizonCity | null | undefined): string {
+  return (city?.cityKey || city?.key || "amman-jo").trim();
+}
+
+export function resolveCityLabel(city: HorizonCity | null | undefined, lang: "en" | "ar", fallback = "Near you"): string {
+  if (!city) return fallback;
+  const primary = lang === "ar" ? (city.cityAr || city.nameAr || city.cityEn || city.nameEn) : (city.cityEn || city.nameEn || city.cityAr || city.nameAr);
+  const clean = (primary ?? "").trim();
+  return clean || fallback;
+}
+
+export function dedupePlaceSummary(summary: string | null | undefined, neighborhood: string | null | undefined, address?: string | null): string | null {
+  const s = (summary ?? "").trim();
+  if (!s) return null;
+  const norm = (v: string | null | undefined) => (v ?? "").trim().toLowerCase().replace(/\s+/g, " ");
+  if (norm(s) === norm(neighborhood) || (address && norm(s) === norm(address))) return null;
+  return s;
+}
 
 export type HorizonEditionResponse = {
   date: string;
@@ -156,6 +231,7 @@ export type HorizonEditionResponse = {
     checkedAt: string;
   };
   savedIds: string[];
+  hiddenPlaces?: HiddenHorizonPlace[];
   cities: HorizonCity[];
 };
 
@@ -259,7 +335,7 @@ export function formatCheckedTime(iso: string, lang: "en" | "ar"): string {
 export function filterHorizonItems(
   items: HorizonItem[],
   options: {
-    scope: HorizonScope;
+    scope?: HorizonScope | "all";
     category: HorizonCategory | "all" | "saved";
     budget: BudgetFilter;
     savedIds: ReadonlySet<string>;
@@ -269,7 +345,7 @@ export function filterHorizonItems(
     if (options.category === "saved") {
       if (!options.savedIds.has(item.id)) return false;
     } else {
-      if (item.scope !== options.scope) return false;
+      if (options.scope && options.scope !== "all" && item.scope !== options.scope) return false;
       if (options.category !== "all" && item.category !== options.category) return false;
     }
     if (options.budget === "free") {

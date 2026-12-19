@@ -1550,6 +1550,19 @@ model HorizonSave {
   @@index([userId, createdAt])
 }
 
+/// A place a user chose to hide from Horizon Today, Places search, and Smart Day Plans.
+model HorizonHiddenPlace {
+  userId    String
+  placeKey  String   @db.VarChar(120)
+  name      String   @db.VarChar(160)
+  category  String?  @db.VarChar(40)
+  reason    String   @db.VarChar(32)
+  createdAt DateTime @default(now())
+
+  @@id([userId, placeKey])
+  @@index([userId, createdAt])
+}
+
 model UserBlock {
   blockerUserId String
   blockedUserId String

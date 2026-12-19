@@ -7,11 +7,15 @@ import { callSophiaModel } from "../sophia-model.js";
 import { searchWeb } from "../sophia-search.js";
 import { prismaProfileStore } from "../sophia-profile-store.js";
 import { createPlacesService } from "../places-service.js";
+import { askAboutPlace, chatSmartPlan } from "../horizon-ai.js";
 import {
   applyPersonalisation,
   buildSmartPlan,
   ensureHorizonEdition,
+  isPlaceHidden,
   KNOWN_CITIES,
+  normalizePlaceKey,
+  serializeCity,
   type HorizonDeps,
   type HorizonModel,
   type HorizonNeeds,
@@ -29,7 +33,7 @@ export function horizonModelFrom(config: ModelClientConfig): HorizonModel | null
         { role: "user", content: user },
       ],
       responseFormat: { type: "json_object" },
-      temperature: 0.45,
+      temperature: 0.35,
       maxTokens,
       timeoutMs: 90_000,
       purpose,
@@ -46,7 +50,7 @@ function defaultLiveSearch(): LiveSearchFn | null {
     try {
       const res = await searchWeb({ query }, {
         provider: "auto",
-        xai: xaiKey ? { apiKey: xaiKey, baseUrl: env.SOPHIA_MODEL_BASE_URL, model: env.SOPHIA_MODEL_NAME } : null,
+        xai: xaiKey ? { apiKey: xaiKey, baseUrl: env.SOPHIA_MODEL_BASE_URL, model: env.SOPHIA_SEARCH_MODEL || env.SOPHIA_MODEL_NAME } : null,
         braveKey,
         timeoutMs: 12_000,
       });
@@ -117,6 +121,44 @@ const planBodySchema = z.object({
   personalise: z.boolean().optional(),
 }).strict();
 
+const planChatBodySchema = z.object({
+  city: z.string().max(80).optional(),
+  lat: z.number().min(-90).max(90).optional(),
+  lng: z.number().min(-180).max(180).optional(),
+  message: z.string().trim().min(1).max(400),
+  history: z
+    .array(z.object({ role: z.enum(["user", "assistant"]), content: z.string().max(500) }))
+    .max(10)
+    .optional(),
+  lang: z.enum(["en", "ar"]).default("en"),
+}).strict();
+
+const placeAskBodySchema = z.object({
+  placeId: z.string().max(120).nullable().optional(),
+  googlePlaceId: z.string().max(200).nullable().optional(),
+  name: z.string().trim().min(1).max(160),
+  address: z.string().max(240).nullable().optional(),
+  city: z.string().max(100).nullable().optional(),
+  category: z.string().max(60).nullable().optional(),
+  website: z.string().max(400).nullable().optional(),
+  mapsUrl: z.string().max(500).nullable().optional(),
+  rating: z.number().min(0).max(5).nullable().optional(),
+  priceLevel: z.number().min(0).max(4).nullable().optional(),
+  openingHours: z.string().max(400).nullable().optional(),
+  question: z.string().trim().min(2).max(280),
+  lang: z.enum(["en", "ar"]).default("en"),
+}).strict();
+
+const hideBodySchema = z.object({
+  placeKey: z.string().trim().min(1).max(120).optional(),
+  googlePlaceId: z.string().max(200).nullable().optional(),
+  placeId: z.string().max(120).nullable().optional(),
+  id: z.string().max(120).nullable().optional(),
+  name: z.string().trim().min(1).max(160),
+  category: z.string().max(40).nullable().optional(),
+  reason: z.enum(["not_for_me", "visited_wont_return", "too_far", "other"]).default("not_for_me"),
+}).strict();
+
 const saveBodySchema = z.object({
   cityKey: z.string().min(2).max(80),
   editionDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
@@ -169,7 +211,7 @@ export async function horizonRoutes(app: FastifyInstance, options: HorizonRouteO
       : horizonModelFrom({
           apiKey: env.SOPHIA_MODEL_API_KEY,
           baseUrl: env.SOPHIA_MODEL_BASE_URL,
-          model: env.SOPHIA_MODEL_NAME,
+          model: env.SOPHIA_SEARCH_MODEL || env.SOPHIA_MODEL_NAME,
         }),
     liveSearch: options.liveSearch !== undefined ? options.liveSearch : defaultLiveSearch(),
     placesService,
@@ -180,7 +222,7 @@ export async function horizonRoutes(app: FastifyInstance, options: HorizonRouteO
   app.get("/horizon/cities", async (request, reply) => {
     const session = await auth(request, reply);
     if (!session) return;
-    return { cities: KNOWN_CITIES };
+    return { cities: KNOWN_CITIES.map((c) => serializeCity(c)) };
   });
 
   app.get(
@@ -207,7 +249,11 @@ export async function horizonRoutes(app: FastifyInstance, options: HorizonRouteO
       });
 
       const wantPersonal = parsed.data.personalise === "1" || parsed.data.personalise === "true";
-      const interests = wantPersonal ? await loadInterests(session.sub) : [];
+      const [interests, saved, hiddenPlaces] = await Promise.all([
+        wantPersonal ? loadInterests(session.sub) : Promise.resolve([]),
+        deps.repo.listSaved(session.sub),
+        deps.repo.listHidden ? deps.repo.listHidden(session.sub).catch(() => []) : Promise.resolve([]),
+      ]);
       const needs: HorizonNeeds = {
         mood: parsed.data.mood,
         social: parsed.data.social,
@@ -215,8 +261,7 @@ export async function horizonRoutes(app: FastifyInstance, options: HorizonRouteO
         preference: parsed.data.preference,
         budget: parsed.data.budget,
       };
-      const items = applyPersonalisation(edition.document.items, interests, needs);
-      const saved = await deps.repo.listSaved(session.sub);
+      const items = applyPersonalisation(edition.document.items, interests, needs, hiddenPlaces);
 
       return {
         date: edition.date,
@@ -227,10 +272,12 @@ export async function horizonRoutes(app: FastifyInstance, options: HorizonRouteO
         generatedAt: edition.generatedAt.toISOString(),
         document: {
           ...edition.document,
+          city: serializeCity(edition.document.city),
           items,
         },
         savedIds: saved.map((s) => s.itemId),
-        cities: KNOWN_CITIES,
+        hiddenPlaces,
+        cities: KNOWN_CITIES.map((c) => serializeCity(c)),
       };
     },
   );
@@ -251,8 +298,14 @@ export async function horizonRoutes(app: FastifyInstance, options: HorizonRouteO
         lat: parsed.data.lat,
         lng: parsed.data.lng,
       });
-      const interests = parsed.data.personalise ? await loadInterests(session.sub) : [];
-      return buildSmartPlan(edition.document, {
+      const [interests, hiddenPlaces] = await Promise.all([
+        parsed.data.personalise ? loadInterests(session.sub) : Promise.resolve([]),
+        deps.repo.listHidden ? deps.repo.listHidden(session.sub).catch(() => []) : Promise.resolve([]),
+      ]);
+      const visibleDoc = hiddenPlaces.length
+        ? { ...edition.document, items: edition.document.items.filter((i) => !isPlaceHidden(i, hiddenPlaces)) }
+        : edition.document;
+      return buildSmartPlan(visibleDoc, {
         budget: parsed.data.budget,
         scope: parsed.data.scope,
         preferIndoor: parsed.data.preferIndoor,
@@ -260,6 +313,87 @@ export async function horizonRoutes(app: FastifyInstance, options: HorizonRouteO
       });
     },
   );
+
+  app.post(
+    "/horizon/plan/chat",
+    { config: { rateLimit: { max: 20, timeWindow: "1 minute" } } },
+    async (request, reply) => {
+      if (!enabled) return reply.code(404).send({ error: "Horizon is disabled on this server" });
+      const session = await auth(request, reply);
+      if (!session) return;
+      const parsed = planChatBodySchema.safeParse(request.body);
+      if (!parsed.success) return reply.code(400).send({ error: "Invalid plan chat request" });
+
+      const deps = await getDeps();
+      const { edition } = await ensureHorizonEdition(deps, {
+        city: parsed.data.city,
+        lat: parsed.data.lat,
+        lng: parsed.data.lng,
+      });
+      const hiddenPlaces = deps.repo.listHidden ? await deps.repo.listHidden(session.sub).catch(() => []) : [];
+      return chatSmartPlan(deps, {
+        userId: session.sub,
+        document: edition.document,
+        hiddenPlaces,
+        message: parsed.data.message,
+        history: parsed.data.history,
+        lang: parsed.data.lang,
+      });
+    },
+  );
+
+  app.post(
+    "/horizon/place/ask",
+    { config: { rateLimit: { max: 20, timeWindow: "1 minute" } } },
+    async (request, reply) => {
+      if (!enabled) return reply.code(404).send({ error: "Horizon is disabled on this server" });
+      const session = await auth(request, reply);
+      if (!session) return;
+      const parsed = placeAskBodySchema.safeParse(request.body);
+      if (!parsed.success) return reply.code(400).send({ error: "Invalid place question" });
+
+      const deps = await getDeps();
+      return askAboutPlace(deps, {
+        userId: session.sub,
+        ...parsed.data,
+      });
+    },
+  );
+
+  app.get("/horizon/hidden", async (request, reply) => {
+    const session = await auth(request, reply);
+    if (!session) return;
+    const deps = await getDeps();
+    const hidden = deps.repo.listHidden ? await deps.repo.listHidden(session.sub) : [];
+    return { hidden };
+  });
+
+  app.post("/horizon/hidden", async (request, reply) => {
+    const session = await auth(request, reply);
+    if (!session) return;
+    const parsed = hideBodySchema.safeParse(request.body);
+    if (!parsed.success) return reply.code(400).send({ error: "Invalid hide place request" });
+    const deps = await getDeps();
+    if (!deps.repo.hidePlace) return reply.code(501).send({ error: "Hide place not supported" });
+    const placeKey = parsed.data.placeKey || normalizePlaceKey(parsed.data);
+    const hidden = await deps.repo.hidePlace(session.sub, {
+      placeKey,
+      name: parsed.data.name,
+      category: parsed.data.category ?? null,
+      reason: parsed.data.reason,
+    });
+    return { hidden };
+  });
+
+  app.delete("/horizon/hidden/:placeKey", async (request, reply) => {
+    const session = await auth(request, reply);
+    if (!session) return;
+    const placeKey = decodeURIComponent((request.params as { placeKey?: string }).placeKey ?? "");
+    if (!placeKey) return reply.code(400).send({ error: "Missing placeKey" });
+    const deps = await getDeps();
+    const removed = deps.repo.unhidePlace ? await deps.repo.unhidePlace(session.sub, placeKey) : false;
+    return { removed };
+  });
 
   app.get("/horizon/saved", async (request, reply) => {
     const session = await auth(request, reply);
