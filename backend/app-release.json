@@ -1,15 +1,14 @@
 {
   "android": {
     "version": "1.0.0",
-    "build": 60,
+    "build": 61,
     "notes": [
-      "Horizon photos and Place Card directions",
-      "AI Today around you",
-      "Welcome-back, Company mode, Little Wins"
+      "Horizon polish: place sheet fully visible, photo gallery swipe, location prompt on top, city label fixed, compact header",
+      "New: hide places, Ask Sophia about a place with confidence and sources, conversational budget-aware day plan"
     ],
-    "downloadUrl": "https://github.com/RichardQumsieh/project_2vs/releases/download/build-56/Sophia-build-56.apk",
+    "downloadUrl": "https://github.com/RichardQumsieh/project_2vs/releases/download/build-57/Sophia-build-57.apk",
     "minSupportedBuild": 0,
-    "publishedAt": "2026-12-19T07:18:33.404Z"
+    "publishedAt": "2026-12-19T17:01:57.689Z"
   },
   "ios": {
     "version": "1.0.0",
