@@ -5,8 +5,10 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
+  Image,
   Linking,
   Modal,
+  Platform,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -25,10 +27,13 @@ import Animated, {
   withTiming,
 } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { API_URL } from "./api";
 import { horizonApi } from "./horizon-api";
 import {
   HORIZON_CATEGORIES,
   budgetPresetsFor,
+  buildDirectionsTargets,
+  resolveMediaUrl,
   filterHorizonItems,
   formatCheckedTime,
   formatHorizonItemShareText,
@@ -252,9 +257,21 @@ export function HorizonScreen() {
 
   function dial(phone: string | null) {
     if (!phone) return;
-    const cleaned = phone.replace(/[^+d]/g, "");
+    const cleaned = phone.replace(/[^+\d]/g, "");
     if (!cleaned) return;
     void Linking.openURL(`tel:${cleaned}`).catch(() => undefined);
+  }
+
+  function openItemDirections(item: HorizonItem, title: string) {
+    if (typeof item.lat === "number" && typeof item.lng === "number" && Number.isFinite(item.lat) && Number.isFinite(item.lng)) {
+      const plat = Platform.OS === "ios" ? "ios" : Platform.OS === "android" ? "android" : "web";
+      const { primary, fallback } = buildDirectionsTargets(item.lat, item.lng, title, plat);
+      void Linking.openURL(primary).catch(() => Linking.openURL(fallback).catch(() => undefined));
+      return;
+    }
+    if (item.mapsUrl) {
+      void Linking.openURL(item.mapsUrl).catch(() => undefined);
+    }
   }
 
   const cityLabel = lang === "ar" ? currentCity.cityAr : currentCity.cityEn;
@@ -503,6 +520,7 @@ export function HorizonScreen() {
                   const costLabel = lang === "ar" ? item.costs.labelAr : item.costs.labelEn;
                   const isSaved = savedIds.has(item.id);
                   const isHero = idx === 0;
+                  const photoUri = resolveMediaUrl(item.photoUrl, API_URL);
                   return (
                     <PressableScale
                       key={item.id}
@@ -514,6 +532,13 @@ export function HorizonScreen() {
                         { backgroundColor: colors.paper, borderColor: isHero ? colors.purple : colors.line },
                       ]}
                     >
+                      {photoUri ? (
+                        <Image
+                          source={{ uri: photoUri }}
+                          style={[isHero ? styles.heroPhoto : styles.cardPhoto, { backgroundColor: colors.lilac }]}
+                          resizeMode="cover"
+                        />
+                      ) : null}
                       <View style={styles.cardHeader}>
                         <View style={styles.badgesWrap}>
                           <View style={[styles.badge, { backgroundColor: colors.lilac }]}>
@@ -589,6 +614,13 @@ export function HorizonScreen() {
                 onPress={() => undefined}
               >
                 <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ gap: 12 }}>
+                  {resolveMediaUrl(selectedItem.photoUrl, API_URL) ? (
+                    <Image
+                      source={{ uri: resolveMediaUrl(selectedItem.photoUrl, API_URL)! }}
+                      style={[styles.detailPhoto, { backgroundColor: colors.lilac }]}
+                      resizeMode="cover"
+                    />
+                  ) : null}
                   <View style={styles.sheetTop}>
                     <View style={{ flex: 1, gap: 3 }}>
                       <Text style={[styles.sheetEyebrow, { color: colors.purple }]}>
@@ -673,8 +705,8 @@ export function HorizonScreen() {
                         </Text>
                       </PressableScale>
                     ) : null}
-                    {selectedItem.mapsUrl ? (
-                      <PressableScale onPress={() => void Linking.openURL(selectedItem.mapsUrl!).catch(() => undefined)} style={[styles.actBtn, { backgroundColor: colors.purple }]}>
+                    {(selectedItem.mapsUrl || (typeof selectedItem.lat === "number" && typeof selectedItem.lng === "number")) ? (
+                      <PressableScale onPress={() => openItemDirections(selectedItem, copy.title)} style={[styles.actBtn, { backgroundColor: colors.purple }]}>
                         <Ionicons name="navigate" size={16} color="#FFFFFF" />
                         <Text style={[styles.actText, { color: "#FFFFFF" }]}>{t("horizon.directions")}</Text>
                       </PressableScale>
@@ -825,12 +857,12 @@ export function HorizonScreen() {
                 <Pressable
                   key={`${hit.lat},${hit.lng}`}
                   onPress={() => {
-                    setCoords(null);
-                    setCityQuery(hit.city);
+                    setCoords({ lat: hit.lat, lng: hit.lng });
+                    setCityQuery(hit.label);
                     setCityModal(false);
                     setCitySearch("");
                     setGeoHits([]);
-                    void loadEdition({ city: hit.city });
+                    void loadEdition({ city: hit.label, lat: hit.lat, lng: hit.lng });
                   }}
                   style={[styles.cityRow, { borderColor: colors.line }]}
                 >
@@ -866,6 +898,9 @@ export function HorizonScreen() {
 }
 
 const styles = StyleSheet.create({
+  heroPhoto: { width: "100%", height: 168, borderRadius: 14 },
+  cardPhoto: { width: "100%", height: 132, borderRadius: 12 },
+  detailPhoto: { width: "100%", height: 184, borderRadius: 16 },
   topHeader: { flexDirection: "row", alignItems: "center", gap: 10, marginBottom: 12 },
   pageTitle: { fontFamily: "Georgia", fontSize: 28, letterSpacing: -0.5 },
   pageSub: { fontSize: 13, marginTop: 2 },

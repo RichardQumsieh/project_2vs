@@ -98,9 +98,13 @@ export function PlacesMap({
   }, [ready, selectedId]);
 
   useEffect(() => {
-    if (!ready || !center || places.length > 0) return;
-    webRef.current?.injectJavaScript(mapCommandScript({ type: "center", lat: center.lat, lng: center.lng, zoom: 13, animate: true }));
-  }, [ready, center, places.length]);
+    if (!ready || !center) return;
+    if (places.length > 0) {
+      webRef.current?.injectJavaScript(mapCommandScript({ type: "fit", animate: true }));
+    } else {
+      webRef.current?.injectJavaScript(mapCommandScript({ type: "center", lat: center.lat, lng: center.lng, zoom: 13, animate: true }));
+    }
+  }, [ready, center?.lat, center?.lng, places.length]);
 
   const byId = useMemo(() => new Map(places.map((p) => [p.id, p])), [places]);
 
