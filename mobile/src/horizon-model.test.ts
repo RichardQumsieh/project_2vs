@@ -10,6 +10,7 @@ import {
   type HorizonItem,
   type PlaceResult,
 } from "./horizon-model";
+import { dedupePlaceSummary, resolveCityKey, resolveCityLabel } from "./horizon-model";
 
 const sampleItem: HorizonItem = {
   id: "item-1",
@@ -157,5 +158,19 @@ describe("buildDirectionsTargets with Google place_id", () => {
     expect(iosOsm.primary.startsWith("http://maps.apple.com/?")).toBe(true);
     expect(iosOsm.primary).toContain("ll=31.956500%2C35.915400");
     expect(iosOsm.primary).toContain("q=Weibdeh+Park");
+  });
+});
+
+describe("city label & address deduplication helpers", () => {
+  it("resolves city labels from both nameEn/nameAr and cityEn/cityAr without ever returning undefined", () => {
+    expect(resolveCityLabel({ key: "amman-jo", nameEn: "Amman", nameAr: "عمّان", countryEn: "Jordan", countryAr: "الأردن", countryCode: "JO", lat: 31.95, lng: 35.91 }, "en")).toBe("Amman");
+    expect(resolveCityLabel({ key: "amman-jo", nameEn: "Amman", nameAr: "عمّان", countryEn: "Jordan", countryAr: "الأردن", countryCode: "JO", lat: 31.95, lng: 35.91 }, "ar")).toBe("عمّان");
+    expect(resolveCityLabel(null, "en", "Near you")).toBe("Near you");
+    expect(resolveCityKey({ key: "lisbon-pt", countryEn: "Portugal", countryAr: "البرتغال", countryCode: "PT", lat: 38.7, lng: -9.1 })).toBe("lisbon-pt");
+  });
+
+  it("removes duplicated address when summary matches neighborhood or address", () => {
+    expect(dedupePlaceSummary("Dirar Ben Al Azwar 57, Amman, Jordan", "Dirar Ben Al Azwar 57, Amman, Jordan")).toBeNull();
+    expect(dedupePlaceSummary("Quiet art gallery with rooftop cafe.", "Dirar Ben Al Azwar 57, Amman, Jordan")).toBe("Quiet art gallery with rooftop cafe.");
   });
 });

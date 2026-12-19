@@ -2,6 +2,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { requireUser } from "../auth.js";
 import { env } from "../env.js";
+import { isPlaceHidden, type HiddenHorizonPlace } from "../horizon-service.js";
 import {
   PLACE_CATEGORIES,
   createPlacesService,
@@ -16,6 +17,7 @@ export type PlacesRouteOptions = {
   authenticate?: (request: FastifyRequest, reply: FastifyReply) => Promise<{ sub: string } | null>;
   photoSigningSecret?: string;
   publicOrigin?: string | null;
+  listHidden?: (userId: string) => Promise<HiddenHorizonPlace[]>;
 };
 
 const searchQuerySchema = z.object({
@@ -81,7 +83,8 @@ export async function placesRoutes(app: FastifyInstance, options: PlacesRouteOpt
       }
       const { lat, lng, q, area, category, sort, radius, lang, limit } = parsed.data;
       const publicOrigin = resolveRequestOrigin(request, defaultOrigin);
-      const result = await service.search({
+      const [result, hiddenPlaces] = await Promise.all([
+        service.search({
         lat,
         lng,
         query: q,
@@ -92,7 +95,19 @@ export async function placesRoutes(app: FastifyInstance, options: PlacesRouteOpt
         lang,
         limit,
         publicOrigin,
-      });
+      }),
+        options.listHidden
+          ? options.listHidden(session.sub).catch(() => [] as HiddenHorizonPlace[])
+          : import("../horizon-store.js")
+              .then((m) => m.prismaHorizonRepository().listHidden?.(session.sub) ?? [])
+              .catch(() => [] as HiddenHorizonPlace[]),
+      ]);
+      if (hiddenPlaces.length > 0) {
+        return {
+          ...result,
+          places: result.places.filter((p) => !isPlaceHidden(p, hiddenPlaces)),
+        };
+      }
       return result;
     },
   );

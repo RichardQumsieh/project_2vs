@@ -5,9 +5,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
   ActivityIndicator,
   Alert,
-  Dimensions,
   Linking,
-  Modal,
   Platform,
   Pressable,
   ScrollView,
@@ -16,7 +14,6 @@ import {
   TextInput,
   View,
 } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { API_URL } from "./api";
 import {
   ContentFade,
@@ -31,13 +28,23 @@ import {
   buildDirectionsTargets,
   formatDistance,
   formatPlaceShareText,
+  resolveCityKey,
+  resolveCityLabel,
   resolveMediaUrl,
   type GeocodeHit,
+  type HidePlaceReason,
   type HorizonCity,
   type PlaceCategory,
   type PlaceResult,
   type PlacesSortMode,
 } from "./horizon-model";
+import {
+  BottomSheetModal,
+  HidePlaceModal,
+  LocationConsentModal,
+  PlaceAskBox,
+  PlacePhotoGallery,
+} from "./horizon-components";
 import { HorizonShareSheet } from "./horizon-share-sheet";
 import { appLocale, t, type CopyKey } from "./i18n";
 import { PressableScale } from "./motion";
@@ -73,8 +80,6 @@ const SORT_OPTIONS: Array<{ id: PlacesSortMode; labelKey: CopyKey }> = [
   { id: "rating", labelKey: "places.sortRating" },
 ];
 
-const GALLERY_WIDTH = Math.max(260, Dimensions.get("window").width - 40);
-
 function PlaceThumb({
   photoUrl,
   category,
@@ -102,80 +107,14 @@ function PlaceThumb({
   );
 }
 
-function PlacePhotoGallery({
-  photos,
-  category,
-  lang,
-}: {
-  photos: string[];
-  category: PlaceCategory;
-  lang: "en" | "ar";
-}) {
-  const colors = useColors();
-  const [failedSet, setFailedSet] = useState<Set<string>>(() => new Set());
-
-  const validPhotos = useMemo(
-    () =>
-      photos
-        .map((p) => resolveMediaUrl(p, API_URL))
-        .filter((u): u is string => Boolean(u) && !failedSet.has(u!)),
-    [photos, failedSet],
-  );
-
-  if (validPhotos.length === 0) {
-    return (
-      <View style={[styles.bannerFallback, { backgroundColor: colors.lilac, borderColor: colors.line }]}>
-        <Ionicons name={CAT_ICONS[category] ?? "compass-outline"} size={34} color={colors.purple} />
-      </View>
-    );
-  }
-
-  return (
-    <View style={styles.galleryWrap}>
-      <ScrollView
-        horizontal
-        pagingEnabled={validPhotos.length > 1}
-        showsHorizontalScrollIndicator={false}
-        contentContainerStyle={{ gap: validPhotos.length > 1 ? 8 : 0 }}
-      >
-        {validPhotos.map((uri) => (
-          <FadeInImage
-            key={uri}
-            uri={uri}
-            style={[
-              styles.galleryImg,
-              { width: validPhotos.length > 1 ? GALLERY_WIDTH - 24 : GALLERY_WIDTH, backgroundColor: colors.lilac },
-            ]}
-
-            onError={() =>
-              setFailedSet((prev) => {
-                const next = new Set(prev);
-                next.add(uri);
-                return next;
-              })
-            }
-          />
-        ))}
-      </ScrollView>
-      {validPhotos.length > 1 ? (
-        <View style={styles.photoCountPill}>
-          <Ionicons name="images-outline" size={12} color="#FFFFFF" />
-          <Text style={styles.photoCountText}>
-            {t("places.photosCount", { count: validPhotos.length })}
-          </Text>
-        </View>
-      ) : null}
-    </View>
-  );
-}
-
 export function PlacesPanel({
   city,
+  onPlaceHidden,
 }: {
   city: HorizonCity;
+  onPlaceHidden?: () => void;
 }) {
   const colors = useColors();
-  const insets = useSafeAreaInsets();
   const lang = appLocale();
 
   const [query, setQuery] = useState("");
@@ -186,7 +125,7 @@ export function PlacesPanel({
   const [radius, setRadius] = useState<number>(4000);
   const [viewMode, setViewMode] = useState<"split" | "map" | "list">("split");
   const [center, setCenter] = useState<{ lat: number; lng: number }>({ lat: city.lat, lng: city.lng });
-  const [areaLabel, setAreaLabel] = useState<string>(lang === "ar" ? city.cityAr : city.cityEn);
+  const [areaLabel, setAreaLabel] = useState<string>(resolveCityLabel(city, lang, t("horizon.nearYou")));
   const [places, setPlaces] = useState<PlaceResult[]>([]);
   const [provider, setProvider] = useState<"google" | "osm">("osm");
   const [loading, setLoading] = useState(true);
@@ -197,6 +136,8 @@ export function PlacesPanel({
   const [areaNotFound, setAreaNotFound] = useState(false);
   const [selected, setSelected] = useState<PlaceResult | null>(null);
   const [shareText, setShareText] = useState<string | null>(null);
+  const [locationConsentOpen, setLocationConsentOpen] = useState(false);
+  const [hideTarget, setHideTarget] = useState<PlaceResult | null>(null);
 
   const geocodeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastAppliedAreaRef = useRef<string>("");
@@ -260,15 +201,16 @@ export function PlacesPanel({
   );
 
   // Sync when parent city changes
+  const resolvedCityKey = resolveCityKey(city);
   useEffect(() => {
     const nextCenter = { lat: city.lat, lng: city.lng };
     setCenter(nextCenter);
-    setAreaLabel(lang === "ar" ? city.cityAr : city.cityEn);
+    setAreaLabel(resolveCityLabel(city, lang, t("horizon.nearYou")));
     setAreaText("");
     lastAppliedAreaRef.current = "";
     void runSearch({ lat: city.lat, lng: city.lng, area: "", cat: category, q: query, sort, radius: 4000 });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [city.cityKey]);
+  }, [resolvedCityKey]);
 
   useEffect(() => {
     return () => {
@@ -302,35 +244,51 @@ export function PlacesPanel({
   }
 
   function askNearMe() {
-    Alert.alert(t("horizon.locationConsentTitle"), t("horizon.locationConsentBody"), [
-      { text: t("horizon.close"), style: "cancel" },
-      {
-        text: t("horizon.locationAllow"),
-        onPress: () => {
-          void (async () => {
-            setLocating(true);
-            try {
-              const perm = await Location.requestForegroundPermissionsAsync();
-              if (perm.status !== "granted") {
-                Alert.alert(t("horizon.locationDenied"));
-                return;
-              }
-              const pos = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
-              const next = { lat: pos.coords.latitude, lng: pos.coords.longitude };
-              setCenter(next);
-              setAreaLabel(t("places.nearMe"));
-              setAreaText("");
-              lastAppliedAreaRef.current = "";
-              await runSearch({ lat: next.lat, lng: next.lng, area: "", cat: category, q: query, sort, radius });
-            } catch {
-              Alert.alert(t("horizon.locationDenied"));
-            } finally {
-              setLocating(false);
-            }
-          })();
-        },
-      },
-    ]);
+    setLocationConsentOpen(true);
+  }
+
+  async function executeNearMe() {
+    setLocationConsentOpen(false);
+    setLocating(true);
+    try {
+      const perm = await Location.requestForegroundPermissionsAsync();
+      if (perm.status !== "granted") {
+        Alert.alert(t("horizon.locationDenied"));
+        return;
+      }
+      const pos = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
+      const next = { lat: pos.coords.latitude, lng: pos.coords.longitude };
+      setCenter(next);
+      setAreaLabel(t("places.nearMe"));
+      setAreaText("");
+      lastAppliedAreaRef.current = "";
+      await runSearch({ lat: next.lat, lng: next.lng, area: "", cat: category, q: query, sort, radius });
+    } catch {
+      Alert.alert(t("horizon.locationDenied"));
+    } finally {
+      setLocating(false);
+    }
+  }
+
+  async function confirmHidePlace(reason: HidePlaceReason) {
+    const target = hideTarget;
+    setHideTarget(null);
+    if (!target) return;
+    setPlaces((prev) => prev.filter((p) => p.id !== target.id));
+    if (selected?.id === target.id) setSelected(null);
+    try {
+      await horizonApi.hidePlace({
+        googlePlaceId: target.googlePlaceId,
+        placeId: target.id,
+        id: target.id,
+        name: target.name,
+        category: target.category,
+        reason,
+      });
+      onPlaceHidden?.();
+    } catch {
+      // ignore
+    }
   }
 
   function openUrl(url: string | null) {
@@ -645,97 +603,131 @@ export function PlacesPanel({
       ) : null}
 
       {/* Place Detail Sheet */}
-      <Modal visible={Boolean(selected)} transparent animationType="fade" onRequestClose={() => setSelected(null)}>
-        <Pressable style={[styles.backdrop, { backgroundColor: colors.scrim }]} onPress={() => setSelected(null)}>
-          {selected ? (
-            <Pressable
-              style={[
-                styles.sheet,
-                { backgroundColor: colors.paper, borderColor: colors.line, paddingBottom: Math.max(insets.bottom, 16) + 12 },
-              ]}
-              onPress={() => undefined}
-            >
-              <PlacePhotoGallery photos={selectedPhotos} category={selected.category} lang={lang} />
+      <BottomSheetModal visible={Boolean(selected)} onClose={() => setSelected(null)} maxHeightPct="88%">
+        {selected ? (
+          <ScrollView
+            nestedScrollEnabled
+            keyboardShouldPersistTaps="handled"
+            showsVerticalScrollIndicator={false}
+            contentContainerStyle={{ gap: 12, paddingBottom: 24 }}
+          >
+            <PlacePhotoGallery
+              photos={selectedPhotos}
+              fallbackIcon={CAT_ICONS[selected.category] ?? "compass-outline"}
+            />
 
-              <View style={styles.sheetHead}>
-                <View style={{ flex: 1, gap: 2 }}>
-                  <Text style={[styles.sheetCat, { color: colors.purple }]}>{selected.categoryLabel}</Text>
-                  <Text style={[styles.sheetTitle, { color: colors.ink }]}>{selected.name}</Text>
-                </View>
-                <Pressable hitSlop={8} onPress={() => setSelected(null)}>
-                  <Ionicons name="close" size={22} color={colors.muted} />
-                </Pressable>
+            <View style={styles.sheetHead}>
+              <View style={{ flex: 1, gap: 2 }}>
+                <Text style={[styles.sheetCat, { color: colors.purple }]}>{selected.categoryLabel}</Text>
+                <Text style={[styles.sheetTitle, { color: colors.ink }]}>{selected.name}</Text>
               </View>
+              <Pressable hitSlop={8} onPress={() => setSelected(null)}>
+                <Ionicons name="close" size={22} color={colors.muted} />
+              </Pressable>
+            </View>
 
-              {selected.rating ? (
-                <View style={styles.detailRow}>
-                  <Ionicons name="star" size={15} color={colors.amber} />
-                  <Text style={[styles.detailText, { color: colors.ink }]}>
-                    {selected.rating}{selected.ratingCount ? ` (${selected.ratingCount})` : ""}
-                    {selected.openNow !== null ? ` · ${t(selected.openNow ? "places.openNow" : "places.closedNow")}` : ""}
+            {selected.rating ? (
+              <View style={styles.detailRow}>
+                <Ionicons name="star" size={15} color={colors.amber} />
+                <Text style={[styles.detailText, { color: colors.ink }]}>
+                  {selected.rating}{selected.ratingCount ? ` (${selected.ratingCount})` : ""}
+                  {selected.openNow !== null ? ` · ${t(selected.openNow ? "places.openNow" : "places.closedNow")}` : ""}
+                </Text>
+              </View>
+            ) : null}
+            {selected.address ? (
+              <View style={styles.detailRow}>
+                <Ionicons name="location-outline" size={16} color={colors.muted} />
+                <Text style={[styles.detailText, { color: colors.ink }]}>{selected.address}</Text>
+              </View>
+            ) : null}
+            {selected.openingHours ? (
+              <View style={styles.detailRow}>
+                <Ionicons name="time-outline" size={16} color={colors.muted} />
+                <Text style={[styles.detailText, { color: colors.ink }]}>{selected.openingHours}</Text>
+              </View>
+            ) : null}
+            {selected.priceHint ? (
+              <View style={styles.detailRow}>
+                <Ionicons name="wallet-outline" size={16} color={colors.muted} />
+                <Text style={[styles.detailText, { color: colors.ink }]}>{selected.priceHint}</Text>
+              </View>
+            ) : null}
+
+            {/* Ask Sophia about this place */}
+            <PlaceAskBox
+              place={{
+                placeId: selected.id,
+                googlePlaceId: selected.googlePlaceId,
+                name: selected.name,
+                address: selected.address,
+                category: selected.category,
+                website: selected.website,
+                mapsUrl: selected.mapsUrl,
+                rating: selected.rating,
+                priceLevel: selected.priceLevel,
+                openingHours: selected.openingHours,
+              }}
+              cityName={areaLabel}
+            />
+
+            <View style={styles.actionGrid}>
+              {selected.phone ? (
+                <PressableScale onPress={() => dial(selected.phone)} style={[styles.actionBtn, { backgroundColor: colors.lilac }]}>
+                  <Ionicons name="call" size={16} color={colors.purple} />
+                  <Text style={[styles.actionLabel, { color: colors.purple }]}>{t("horizon.call")}</Text>
+                </PressableScale>
+              ) : null}
+              {selected.menuUrl || selected.website ? (
+                <PressableScale
+                  onPress={() => openUrl(selected.menuUrl ?? selected.website)}
+                  style={[styles.actionBtn, { backgroundColor: colors.lilac }]}
+                >
+                  <Ionicons name="globe-outline" size={16} color={colors.purple} />
+                  <Text style={[styles.actionLabel, { color: colors.purple }]}>
+                    {t(selected.menuUrl ? "horizon.menu" : "horizon.website")}
                   </Text>
-                </View>
+                </PressableScale>
               ) : null}
-              {selected.address ? (
-                <View style={styles.detailRow}>
-                  <Ionicons name="location-outline" size={16} color={colors.muted} />
-                  <Text style={[styles.detailText, { color: colors.ink }]}>{selected.address}</Text>
-                </View>
-              ) : null}
-              {selected.openingHours ? (
-                <View style={styles.detailRow}>
-                  <Ionicons name="time-outline" size={16} color={colors.muted} />
-                  <Text style={[styles.detailText, { color: colors.ink }]}>{selected.openingHours}</Text>
-                </View>
-              ) : null}
-              {selected.priceHint ? (
-                <View style={styles.detailRow}>
-                  <Ionicons name="wallet-outline" size={16} color={colors.muted} />
-                  <Text style={[styles.detailText, { color: colors.ink }]}>{selected.priceHint}</Text>
-                </View>
-              ) : null}
+              <PressableScale onPress={() => openDirections(selected)} style={[styles.actionBtn, { backgroundColor: colors.purple }]}>
+                <Ionicons name="navigate" size={16} color="#FFFFFF" />
+                <Text style={[styles.actionLabel, { color: "#FFFFFF" }]}>{t("horizon.directions")}</Text>
+              </PressableScale>
+              <PressableScale
+                onPress={() => {
+                  const text = formatPlaceShareText(selected, lang);
+                  setSelected(null);
+                  setShareText(text);
+                }}
+                style={[styles.actionBtn, { backgroundColor: colors.greenWash }]}
+              >
+                <Ionicons name="share-outline" size={16} color={colors.green} />
+                <Text style={[styles.actionLabel, { color: colors.green }]}>{t("horizon.shareToChat")}</Text>
+              </PressableScale>
+              <PressableScale
+                onPress={() => setHideTarget(selected)}
+                style={[styles.actionBtn, { backgroundColor: colors.paper, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.line }]}
+              >
+                <Ionicons name="eye-off-outline" size={16} color={colors.muted} />
+                <Text style={[styles.actionLabel, { color: colors.muted }]}>{t("horizon.hide")}</Text>
+              </PressableScale>
+            </View>
+          </ScrollView>
+        ) : null}
+      </BottomSheetModal>
 
-              <View style={styles.actionGrid}>
-                {selected.phone ? (
-                  <PressableScale onPress={() => dial(selected.phone)} style={[styles.actionBtn, { backgroundColor: colors.lilac }]}>
-                    <Ionicons name="call" size={16} color={colors.purple} />
-                    <Text style={[styles.actionLabel, { color: colors.purple }]}>{t("horizon.call")}</Text>
-                  </PressableScale>
-                ) : null}
-                {selected.menuUrl || selected.website ? (
-                  <PressableScale
-                    onPress={() => openUrl(selected.menuUrl ?? selected.website)}
-                    style={[styles.actionBtn, { backgroundColor: colors.lilac }]}
-                  >
-                    <Ionicons name="globe-outline" size={16} color={colors.purple} />
-                    <Text style={[styles.actionLabel, { color: colors.purple }]}>
-                      {t(selected.menuUrl ? "horizon.menu" : "horizon.website")}
-                    </Text>
-                  </PressableScale>
-                ) : null}
-                <PressableScale
-                  onPress={() => openDirections(selected)}
-                  style={[styles.actionBtn, { backgroundColor: colors.purple }]}
-                >
-                  <Ionicons name="navigate" size={16} color="#FFFFFF" />
-                  <Text style={[styles.actionLabel, { color: "#FFFFFF" }]}>{t("horizon.directions")}</Text>
-                </PressableScale>
-                <PressableScale
-                  onPress={() => {
-                    const msg = formatPlaceShareText(selected, lang);
-                    setSelected(null);
-                    setShareText(msg);
-                  }}
-                  style={[styles.actionBtn, { backgroundColor: colors.greenWash }]}
-                >
-                  <Ionicons name="share-outline" size={16} color={colors.green} />
-                  <Text style={[styles.actionLabel, { color: colors.green }]}>{t("horizon.shareToChat")}</Text>
-                </PressableScale>
-              </View>
-            </Pressable>
-          ) : null}
-        </Pressable>
-      </Modal>
+      <LocationConsentModal
+        visible={locationConsentOpen}
+        onCancel={() => setLocationConsentOpen(false)}
+        onAllow={() => void executeNearMe()}
+      />
+
+      <HidePlaceModal
+        visible={Boolean(hideTarget)}
+        placeName={hideTarget?.name ?? ""}
+        onClose={() => setHideTarget(null)}
+        onConfirm={(reason) => void confirmHidePlace(reason)}
+      />
 
       <HorizonShareSheet text={shareText} onClose={() => setShareText(null)} />
     </View>

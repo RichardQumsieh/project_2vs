@@ -79,6 +79,32 @@ export type GeocodeHit = {
   kind?: string;
 };
 
+export type GooglePlaceDetails = {
+  googlePlaceId: string;
+  name: string | null;
+  address: string | null;
+  rating: number | null;
+  ratingCount: number | null;
+  priceLevel: number | null;
+  openingHours: string[];
+  website: string | null;
+  mapsUrl: string | null;
+  editorialSummary: string | null;
+  attributes: {
+    servesVegetarianFood?: boolean;
+    goodForChildren?: boolean;
+    goodForGroups?: boolean;
+    outdoorSeating?: boolean;
+    reservable?: boolean;
+    delivery?: boolean;
+    dineIn?: boolean;
+    takeout?: boolean;
+    wheelchairAccessible?: boolean;
+    freeParking?: boolean;
+  };
+  reviews: Array<{ author: string; rating: number | null; text: string; relativeTime: string | null }>;
+};
+
 export type PlacesSearchInput = {
   lat?: number;
   lng?: number;
@@ -938,7 +964,7 @@ export function createPlacesService(deps: PlacesServiceDeps = {}) {
           ph.name ? buildGooglePhotoProxyUrl(ph.name, 800, deps.photoSigningSecret, publicOrigin) : null,
         )
         .filter((u): u is string => Boolean(u))
-        .slice(0, 4);
+        .slice(0, 6);
 
       scored.push({
         textScore: 1,
@@ -1050,7 +1076,7 @@ export function createPlacesService(deps: PlacesServiceDeps = {}) {
             : null,
         )
         .filter((u): u is string => Boolean(u))
-        .slice(0, 4);
+        .slice(0, 6);
 
       scored.push({
         textScore: 1,
@@ -1538,9 +1564,222 @@ export function createPlacesService(deps: PlacesServiceDeps = {}) {
     return { ...payload, cached: false };
   }
 
+
+  const reverseGeocodeCache = new TtlCache<GeocodeHit | null>();
+  const placeDetailsCache = new TtlCache<GooglePlaceDetails | null>();
+
+  /**
+   * Reverse-geocodes coordinates to a real city/country label using Photon then Nominatim.
+   * Cached for 24h by ~1 km grid bucket so repeated calls stay fast and free.
+   */
+  async function reverseGeocode(lat: number, lng: number, lang: "en" | "ar" = "en"): Promise<GeocodeHit | null> {
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+    const cacheKey = `rev:${lang}:${lat.toFixed(2)},${lng.toFixed(2)}`;
+    const cached = reverseGeocodeCache.get(cacheKey, now().getTime());
+    if (cached !== null) return cached;
+
+    try {
+      const photonParams = new URLSearchParams({ lat: String(lat), lon: String(lng), lang: lang === "ar" ? "en" : lang, limit: "1" });
+      const data = (await fetchJson(`https://photon.komoot.io/reverse?${photonParams.toString()}`, {}, 6_000)) as {
+        features?: Array<{
+          properties?: {
+            name?: string;
+            city?: string;
+            town?: string;
+            village?: string;
+            county?: string;
+            state?: string;
+            country?: string;
+            countrycode?: string;
+          };
+        }>;
+      };
+      const props = data.features?.[0]?.properties;
+      if (props) {
+        const city = (props.city || props.town || props.village || props.county || props.state || props.name || "").trim();
+        const country = (props.country || "").trim();
+        const countryCode = (props.countrycode || "").toUpperCase();
+        if (city) {
+          const hit: GeocodeHit = {
+            label: [city, country].filter(Boolean).join(", "),
+            city,
+            country,
+            countryCode,
+            lat,
+            lng,
+          };
+          reverseGeocodeCache.set(cacheKey, hit, 24 * 60 * 60_000, now().getTime());
+          return hit;
+        }
+      }
+    } catch {
+      // Fall through to Nominatim
+    }
+
+    try {
+      const params = new URLSearchParams({
+        lat: String(lat),
+        lon: String(lng),
+        format: "jsonv2",
+        addressdetails: "1",
+        zoom: "10",
+        "accept-language": lang,
+      });
+      const row = (await fetchJson(`https://nominatim.openstreetmap.org/reverse?${params.toString()}`, {}, 6_000)) as {
+        address?: {
+          city?: string;
+          town?: string;
+          village?: string;
+          municipality?: string;
+          state?: string;
+          country?: string;
+          country_code?: string;
+        };
+      };
+      const addr = row?.address ?? {};
+      const city = (addr.city || addr.town || addr.village || addr.municipality || addr.state || "").trim();
+      const country = (addr.country || "").trim();
+      const countryCode = (addr.country_code || "").toUpperCase();
+      if (city) {
+        const hit: GeocodeHit = {
+          label: [city, country].filter(Boolean).join(", "),
+          city,
+          country,
+          countryCode,
+          lat,
+          lng,
+        };
+        reverseGeocodeCache.set(cacheKey, hit, 24 * 60 * 60_000, now().getTime());
+        return hit;
+      }
+    } catch {
+      // Ignore reverse-geocode failure
+    }
+    return null;
+  }
+
+  /**
+   * Fetches rich Google Places Details (attributes, editorial summary, opening hours, reviews)
+   * server-side for the Place Q&A assistant. Cached for 12h per (googlePlaceId, lang).
+   */
+  async function fetchPlaceDetails(googlePlaceId: string, lang: "en" | "ar" = "en"): Promise<GooglePlaceDetails | null> {
+    const apiKey = deps.googleApiKey?.trim();
+    const cleanId = googlePlaceId.trim();
+    if (!apiKey || !cleanId || cleanId.length > 200) return null;
+
+    const cacheKey = `details:${lang}:${cleanId}`;
+    const cached = placeDetailsCache.get(cacheKey, now().getTime());
+    if (cached !== null) return cached;
+
+    try {
+      const fieldMask = [
+        "displayName",
+        "formattedAddress",
+        "rating",
+        "userRatingCount",
+        "priceLevel",
+        "regularOpeningHours",
+        "websiteUri",
+        "googleMapsUri",
+        "editorialSummary",
+        "reviews",
+        "servesVegetarianFood",
+        "goodForChildren",
+        "goodForGroups",
+        "outdoorSeating",
+        "parkingOptions",
+        "accessibilityOptions",
+        "reservable",
+        "delivery",
+        "dineIn",
+        "takeout",
+      ].join(",");
+      const data = (await fetchJson(
+        `https://places.googleapis.com/v1/places/${encodeURIComponent(cleanId)}?languageCode=${lang}`,
+        {
+          headers: {
+            "X-Goog-Api-Key": apiKey,
+            "X-Goog-FieldMask": fieldMask,
+          },
+        },
+        8_000,
+      )) as {
+        displayName?: { text?: string };
+        formattedAddress?: string;
+        rating?: number;
+        userRatingCount?: number;
+        priceLevel?: string;
+        regularOpeningHours?: { weekdayDescriptions?: string[] };
+        websiteUri?: string;
+        googleMapsUri?: string;
+        editorialSummary?: { text?: string };
+        servesVegetarianFood?: boolean;
+        goodForChildren?: boolean;
+        goodForGroups?: boolean;
+        outdoorSeating?: boolean;
+        reservable?: boolean;
+        delivery?: boolean;
+        dineIn?: boolean;
+        takeout?: boolean;
+        accessibilityOptions?: { wheelchairAccessibleEntrance?: boolean; wheelchairAccessibleSeating?: boolean };
+        parkingOptions?: { freeParkingLot?: boolean; freeStreetParking?: boolean };
+        reviews?: Array<{
+          rating?: number;
+          text?: { text?: string };
+          originalText?: { text?: string };
+          authorAttribution?: { displayName?: string };
+          relativePublishTimeDescription?: string;
+        }>;
+      };
+      const details: GooglePlaceDetails = {
+        googlePlaceId: cleanId,
+        name: data.displayName?.text ?? null,
+        address: data.formattedAddress ?? null,
+        rating: typeof data.rating === "number" ? data.rating : null,
+        ratingCount: typeof data.userRatingCount === "number" ? data.userRatingCount : null,
+        priceLevel: googlePriceLevelToNumber(data.priceLevel),
+        openingHours: data.regularOpeningHours?.weekdayDescriptions ?? [],
+        website: sanitizeHttpUrl(data.websiteUri),
+        mapsUrl: sanitizeHttpUrl(data.googleMapsUri),
+        editorialSummary: data.editorialSummary?.text ?? null,
+        attributes: {
+          ...(typeof data.servesVegetarianFood === "boolean" ? { servesVegetarianFood: data.servesVegetarianFood } : {}),
+          ...(typeof data.goodForChildren === "boolean" ? { goodForChildren: data.goodForChildren } : {}),
+          ...(typeof data.goodForGroups === "boolean" ? { goodForGroups: data.goodForGroups } : {}),
+          ...(typeof data.outdoorSeating === "boolean" ? { outdoorSeating: data.outdoorSeating } : {}),
+          ...(typeof data.reservable === "boolean" ? { reservable: data.reservable } : {}),
+          ...(typeof data.delivery === "boolean" ? { delivery: data.delivery } : {}),
+          ...(typeof data.dineIn === "boolean" ? { dineIn: data.dineIn } : {}),
+          ...(typeof data.takeout === "boolean" ? { takeout: data.takeout } : {}),
+          ...(typeof data.accessibilityOptions?.wheelchairAccessibleEntrance === "boolean"
+            ? { wheelchairAccessible: data.accessibilityOptions.wheelchairAccessibleEntrance }
+            : {}),
+          ...(typeof data.parkingOptions?.freeParkingLot === "boolean" || typeof data.parkingOptions?.freeStreetParking === "boolean"
+            ? { freeParking: Boolean(data.parkingOptions?.freeParkingLot || data.parkingOptions?.freeStreetParking) }
+            : {}),
+        },
+        reviews: (data.reviews ?? [])
+          .slice(0, 5)
+          .map((r) => ({
+            author: r.authorAttribution?.displayName ?? "Reviewer",
+            rating: typeof r.rating === "number" ? r.rating : null,
+            text: (r.text?.text || r.originalText?.text || "").slice(0, 360),
+            relativeTime: r.relativePublishTimeDescription ?? null,
+          }))
+          .filter((r) => r.text.length > 0),
+      };
+      placeDetailsCache.set(cacheKey, details, 12 * 60 * 60_000, now().getTime());
+      return details;
+    } catch {
+      return null;
+    }
+  }
+
   return {
     search,
     geocode,
+    reverseGeocode,
+    fetchPlaceDetails,
     lookupWikipediaThumbnail,
     fetchGooglePhoto,
     clearCache: () => {
@@ -1548,6 +1787,8 @@ export function createPlacesService(deps: PlacesServiceDeps = {}) {
       geocodeCache.clear();
       wikidataPhotoCache.clear();
       wikiThumbCache.clear();
+      reverseGeocodeCache.clear();
+      placeDetailsCache.clear();
     },
   };
 }

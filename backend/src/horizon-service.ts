@@ -99,6 +99,59 @@ export type StoredHorizonEdition = {
   document: HorizonEditionDocument;
 };
 
+export type HidePlaceReason = "not_for_me" | "visited_wont_return" | "too_far" | "other";
+
+export type HiddenHorizonPlace = {
+  placeKey: string;
+  name: string;
+  category: string | null;
+  reason: HidePlaceReason;
+  createdAt: string;
+};
+
+export function normalizePlaceKey(input: {
+  googlePlaceId?: string | null;
+  placeId?: string | null;
+  id?: string | null;
+  name?: string | null;
+}): string {
+  const g = input.googlePlaceId?.trim();
+  if (g) return `g:${g}`.slice(0, 120);
+  const p = input.placeId?.trim();
+  if (p) return p.slice(0, 120);
+  const id = input.id?.trim();
+  if (id) return id.slice(0, 120);
+  const name = (input.name ?? "").trim().toLowerCase().replace(/[^a-z0-9\u0600-\u06ff]+/g, "-").replace(/^-|-$/g, "");
+  return `name:${name || "unknown"}`.slice(0, 120);
+}
+
+export function isPlaceHidden(
+  candidate: {
+    id?: string | null;
+    placeId?: string | null;
+    googlePlaceId?: string | null;
+    name?: string | null;
+    en?: { title?: string | null };
+  },
+  hidden: HiddenHorizonPlace[],
+): boolean {
+  if (!hidden.length) return false;
+  const keys = new Set(hidden.map((h) => h.placeKey.toLowerCase()));
+  const names = new Set(hidden.map((h) => h.name.trim().toLowerCase()).filter(Boolean));
+  const candidateKeys = [
+    candidate.googlePlaceId ? `g:${candidate.googlePlaceId.trim()}` : null,
+    candidate.googlePlaceId?.trim() ?? null,
+    candidate.placeId?.trim() ?? null,
+    candidate.id?.trim() ?? null,
+  ].filter((x): x is string => Boolean(x));
+  for (const ck of candidateKeys) {
+    if (keys.has(ck.toLowerCase())) return true;
+  }
+  const title = (candidate.name ?? candidate.en?.title ?? "").trim().toLowerCase();
+  if (title && names.has(title)) return true;
+  return false;
+}
+
 export type SavedHorizonItem = {
   itemId: string;
   cityKey: string;
@@ -116,6 +169,12 @@ export type HorizonRepository = {
     entry: { itemId: string; cityKey: string; editionDate: string; item: HorizonItem },
   ) => Promise<SavedHorizonItem>;
   deleteSaved: (userId: string, itemId: string) => Promise<boolean>;
+  listHidden?: (userId: string) => Promise<HiddenHorizonPlace[]>;
+  hidePlace?: (
+    userId: string,
+    entry: { placeKey: string; name: string; category?: string | null; reason: HidePlaceReason },
+  ) => Promise<HiddenHorizonPlace>;
+  unhidePlace?: (userId: string, placeKey: string) => Promise<boolean>;
 };
 
 export type HorizonModel = (input: {
@@ -161,6 +220,17 @@ export const KNOWN_CITIES: CityPreset[] = [
   { key: "new-york-us", nameEn: "New York", nameAr: "نيويورك", countryCode: "US", countryEn: "United States", countryAr: "الولايات المتحدة", lat: 40.7128, lng: -74.006 },
   { key: "istanbul-tr", nameEn: "Istanbul", nameAr: "إسطنبول", countryCode: "TR", countryEn: "Turkey", countryAr: "تركيا", lat: 41.0082, lng: 28.9784 },
 ];
+
+export function serializeCity(city: CityPreset & { currency?: string }) {
+  const currency = city.currency || currencyForCountry(city.countryCode);
+  return {
+    ...city,
+    currency,
+    cityKey: city.key,
+    cityEn: city.nameEn,
+    cityAr: city.nameAr,
+  };
+}
 
 const EDITION_CACHE_VERSION = "v2";
 
@@ -657,7 +727,32 @@ export async function ensureHorizonEdition(
   deps: HorizonDeps,
   input: { city?: string; lat?: number; lng?: number; forceRefresh?: boolean; publicOrigin?: string | null },
 ): Promise<{ edition: StoredHorizonEdition; cached: boolean }> {
-  const city = resolveCity(input);
+  const placesService = deps.placesService ?? createPlacesService();
+  let city = resolveCity(input);
+  if (
+    typeof input.lat === "number" &&
+    typeof input.lng === "number" &&
+    Number.isFinite(input.lat) &&
+    Number.isFinite(input.lng) &&
+    city.key.startsWith("geo-") &&
+    placesService.reverseGeocode
+  ) {
+    const rev = await placesService.reverseGeocode(input.lat, input.lng, "en").catch(() => null);
+    if (rev?.city) {
+      const slug = rev.city.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 32) || "local";
+      const cc = (rev.countryCode || "US").toUpperCase();
+      city = {
+        key: `${slug}-${cc.toLowerCase()}`,
+        nameEn: rev.city,
+        nameAr: rev.city,
+        countryCode: cc,
+        countryEn: rev.country || "",
+        countryAr: rev.country || "",
+        lat: input.lat,
+        lng: input.lng,
+      };
+    }
+  }
   const date = dateKeyUtc(deps.now?.() ?? new Date());
   const cacheCityKey = `${EDITION_CACHE_VERSION}:${city.key}`;
 
@@ -666,7 +761,6 @@ export async function ensureHorizonEdition(
     if (existing) return { edition: existing, cached: true };
   }
 
-  const placesService = deps.placesService ?? createPlacesService();
   const [weatherRaw, verifiedPlaces, liveItems] = await Promise.all([
     fetchHorizonWeather(city.lat, city.lng, { fetchImpl: deps.weatherFetch }),
     fetchNearbyVerifiedPlaces(placesService, city, input.publicOrigin),
@@ -805,7 +899,16 @@ export function applyPersonalisation(
   items: HorizonItem[],
   interestKeywords: string[],
   needs?: HorizonNeeds,
+  hiddenPlaces?: HiddenHorizonPlace[],
 ): HorizonItem[] {
+  const visibleItems = hiddenPlaces?.length ? items.filter((it) => !isPlaceHidden(it, hiddenPlaces)) : items;
+  const dislikedCategories = new Map<string, number>();
+  for (const h of hiddenPlaces ?? []) {
+    if (h.reason === "not_for_me" && h.category) {
+      const c = h.category.toLowerCase();
+      dislikedCategories.set(c, (dislikedCategories.get(c) ?? 0) + 1);
+    }
+  }
   const needles = interestKeywords.map((k) => k.trim().toLowerCase()).filter((k) => k.length >= 3);
   const hasNeeds = Boolean(
     needs &&
@@ -816,12 +919,14 @@ export function applyPersonalisation(
         (needs.budget && needs.budget !== "any")),
   );
 
-  if (needles.length === 0 && !hasNeeds) return items;
+  if (needles.length === 0 && !hasNeeds && dislikedCategories.size === 0) return visibleItems;
 
-  return items
+  return visibleItems
     .map((item) => {
       const hay = `${item.en.title} ${item.en.summary} ${item.category} ${item.tags.join(" ")}`.toLowerCase();
       let score = 0;
+      const dislikedCount = dislikedCategories.get(item.category.toLowerCase()) ?? 0;
+      if (dislikedCount > 0) score -= Math.min(3, dislikedCount * 1.5);
       const reasonsEn: string[] = [];
       const reasonsAr: string[] = [];
 
