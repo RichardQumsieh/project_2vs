@@ -1,6 +1,8 @@
 import { Ionicons } from "@expo/vector-icons";
-import React, { useEffect, useState } from "react";
-import { ActivityIndicator, Alert, FlatList, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import React, { useEffect, useRef, useState } from "react";
+import { ActivityIndicator, Alert, FlatList, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { KeyboardAvoidingView, KeyboardAwareScrollView } from "react-native-keyboard-controller";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Animated, { FadeIn, FadeInDown, FadeInUp } from "react-native-reanimated";
 import { BUILTIN_MINI_APPS } from "../../frontend/lib/living/builtins";
 import { validateMiniAppDefinition, validateUiScreen, type MiniAppDefinition, type NavTarget, type UiAction, type UiScreen } from "../../frontend/lib/living/ui-spec";
@@ -48,6 +50,8 @@ const IDEAS = [
 export function LivingStudio({ cookie, onNavigate, onOpenConversation }: { cookie: string; onNavigate: (to: NavTarget) => void; onOpenConversation: (conversation: Conversation) => void }) {
   const colors = useColors();
   const themes = useMobileTheme();
+  const insets = useSafeAreaInsets();
+  const scroller = useRef<React.ComponentRef<typeof KeyboardAwareScrollView>>(null);
   const [prompt, setPrompt] = useState("");
   const [kind, setKind] = useState<Kind>("auto");
   const [busy, setBusy] = useState(false);
@@ -122,7 +126,14 @@ export function LivingStudio({ cookie, onNavigate, onOpenConversation }: { cooki
   const savedApps = library.filter((item): item is Extract<LibraryItem, { kind: "miniapp" }> => item.kind === "miniapp");
   const savedScreens = library.filter((item): item is Extract<LibraryItem, { kind: "screen" }> => item.kind === "screen");
 
-  return <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+  return <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === "ios" ? "padding" : "height"} keyboardVerticalOffset={insets.top + 58}>
+    <KeyboardAwareScrollView
+      ref={scroller}
+      bottomOffset={28}
+      contentContainerStyle={[styles.content, { paddingBottom: Math.max(insets.bottom, 16) + 72 }]}
+      keyboardShouldPersistTaps="handled"
+      onContentSizeChange={() => undefined}
+    >
     <Animated.View entering={FadeInUp.duration(320)} style={[styles.hero, { borderColor: "rgba(103,232,249,0.4)", backgroundColor: colors.scheme === "dark" ? "rgba(14,20,44,0.9)" : colors.paper }]}>
       <Text style={[styles.heroTitle, { color: colors.ink }]}>{t("livingStudio.whatShouldSophiaBuild")}</Text>
       <Text style={[styles.heroCopy, { color: colors.muted }]}>{t("livingStudio.aScreenAWhole")}</Text>
@@ -133,6 +144,7 @@ export function LivingStudio({ cookie, onNavigate, onOpenConversation }: { cooki
         placeholderTextColor={colors.faint}
         multiline
         maxLength={400}
+        onFocus={() => { setTimeout(() => scroller.current?.scrollTo({ y: 0, animated: true }), 80); }}
         style={[styles.prompt, { color: colors.ink, borderColor: colors.line, backgroundColor: colors.scheme === "dark" ? "rgba(255,255,255,0.05)" : colors.bg }]}
       />
       <View style={styles.kinds}>
@@ -211,18 +223,21 @@ export function LivingStudio({ cookie, onNavigate, onOpenConversation }: { cooki
     </> : null}
 
     <Modal visible={Boolean(openItem)} animationType="slide" onRequestClose={() => setOpenItem(null)}>
-      <View style={[styles.modal, { backgroundColor: colors.bg }]}>
-        <ScrollView contentContainerStyle={{ gap: 12, paddingBottom: 40 }} keyboardShouldPersistTaps="handled">
-          {openItem && (openItem.kind === "builtin" || openItem.kind === "miniapp") ? <MiniAppCard app={openItem.app} onNavigate={(to) => { setOpenItem(null); onNavigate(to); }} onShare={(app) => { setOpenItem(null); setShareApp(app); }} onClose={() => setOpenItem(null)} /> : null}
-          {openItem && openItem.kind === "screen" ? <>
-            <View style={styles.row}><View style={{ flex: 1 }} /><SmallButton icon="close" label={t("app.close")} onPress={() => setOpenItem(null)} /></View>
-            <LivingView screen={openItem.screen} onAction={(action) => { if (action.type === "navigate") setOpenItem(null); onScreenAction(action); }} />
-          </> : null}
-        </ScrollView>
-      </View>
+      <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === "ios" ? "padding" : "height"} keyboardVerticalOffset={insets.top}>
+        <View style={[styles.modal, { backgroundColor: colors.bg, paddingTop: insets.top + 12 }]}>
+          <KeyboardAwareScrollView bottomOffset={24} contentContainerStyle={{ gap: 12, paddingBottom: Math.max(insets.bottom, 16) + 40 }} keyboardShouldPersistTaps="handled">
+            {openItem && (openItem.kind === "builtin" || openItem.kind === "miniapp") ? <MiniAppCard app={openItem.app} onNavigate={(to) => { setOpenItem(null); onNavigate(to); }} onShare={(app) => { setOpenItem(null); setShareApp(app); }} onClose={() => setOpenItem(null)} /> : null}
+            {openItem && openItem.kind === "screen" ? <>
+              <View style={styles.row}><View style={{ flex: 1 }} /><SmallButton icon="close" label={t("app.close")} onPress={() => setOpenItem(null)} /></View>
+              <LivingView screen={openItem.screen} onAction={(action) => { if (action.type === "navigate") setOpenItem(null); onScreenAction(action); }} />
+            </> : null}
+          </KeyboardAwareScrollView>
+        </View>
+      </KeyboardAvoidingView>
     </Modal>
     <ShareSheet cookie={cookie} app={shareApp} onClose={() => setShareApp(null)} onShared={(conversation) => { setShareApp(null); onOpenConversation(conversation); }} />
-  </ScrollView>;
+    </KeyboardAwareScrollView>
+  </KeyboardAvoidingView>;
 }
 
 function SmallButton({ icon, label, onPress }: { icon: keyof typeof Ionicons.glyphMap; label: string; onPress: () => void }) {

@@ -1,7 +1,8 @@
 import { Ionicons } from "@expo/vector-icons";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, Alert, FlatList, Modal, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from "react-native";
+import { ActivityIndicator, Alert, FlatList, Modal, Platform, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from "react-native";
 import { KeyboardAvoidingView, KeyboardAwareScrollView, useKeyboardState } from "react-native-keyboard-controller";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Animated, { FadeIn, FadeInDown, FadeInUp } from "react-native-reanimated";
 import { STUDIO_CAPABILITIES, STUDIO_PROMPTED_CAPABILITIES, applyStudioEdit, type StudioCapability, type StudioFiles } from "../../frontend/lib/studio/spec";
 import { api, type Conversation } from "./api";
@@ -53,6 +54,8 @@ export function LivingStudioBuilder({ cookie, onOpenConversation }: { cookie: st
 
 function StudioHome({ cookie, onOpen }: { cookie: string; onOpen: (appId: string) => void }) {
   const colors = useColors();
+  const insets = useSafeAreaInsets();
+  const scroller = useRef<React.ComponentRef<typeof KeyboardAwareScrollView>>(null);
   const [apps, setApps] = useState<StudioAppMeta[] | null>(null);
   const [prompt, setPrompt] = useState("");
   const [busy, setBusy] = useState(false);
@@ -95,7 +98,8 @@ function StudioHome({ cookie, onOpen }: { cookie: string; onOpen: (appId: string
     ]);
   }
 
-  return <KeyboardAwareScrollView bottomOffset={24} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+  return <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === "ios" ? "padding" : "height"} keyboardVerticalOffset={insets.top + 58}>
+    <KeyboardAwareScrollView ref={scroller} bottomOffset={28} contentContainerStyle={[styles.content, { paddingBottom: Math.max(insets.bottom, 16) + 72 }]} keyboardShouldPersistTaps="handled">
     <Animated.View entering={FadeInUp.duration(320)} style={[styles.hero, { backgroundColor: colors.scheme === "dark" ? "rgba(14,20,44,0.92)" : colors.paper }]}>
       <View style={styles.heroHead}>
         <Ionicons name="construct" size={20} color={ACCENT} />
@@ -109,6 +113,7 @@ function StudioHome({ cookie, onOpen }: { cookie: string; onOpen: (appId: string
         placeholderTextColor={colors.faint}
         multiline
         maxLength={2000}
+        onFocus={() => { setTimeout(() => scroller.current?.scrollTo({ y: 0, animated: true }), 80); }}
         style={[styles.prompt, { color: colors.ink, borderColor: colors.line, backgroundColor: colors.scheme === "dark" ? "rgba(255,255,255,0.05)" : colors.bg }]}
       />
       <PressableScale accessibilityRole="button" accessibilityLabel={t("studioScreen.buildTheApp")} haptic disabled={busy || prompt.trim().length < 2} onPress={() => void build()} style={[styles.build, (busy || prompt.trim().length < 2) && { opacity: 0.5 }]}>
@@ -134,11 +139,13 @@ function StudioHome({ cookie, onOpen }: { cookie: string; onOpen: (appId: string
         </PressableScale>
       </Animated.View>)}
     </View>
-  </KeyboardAwareScrollView>;
+    </KeyboardAwareScrollView>
+  </KeyboardAvoidingView>;
 }
 
 function StudioAppView({ appId, cookie, onBack, onOpenConversation }: { appId: string; cookie: string; onBack: () => void; onOpenConversation: (conversation: Conversation) => void }) {
   const colors = useColors();
+  const insets = useSafeAreaInsets();
   const [meta, setMeta] = useState<StudioAppMeta | null>(null);
   const [version, setVersion] = useState<StudioVersion | null>(null);
   const [chats, setChats] = useState<StudioChat[]>([]);
@@ -221,7 +228,7 @@ function StudioAppView({ appId, cookie, onBack, onOpenConversation }: { appId: s
 
   // react-native-keyboard-controller's KeyboardAvoidingView (the app runs edge-to-edge, so React Native's own
   // does nothing on Android). It measures where this screen sits, so no manual offset for the header or tab bar.
-  return <KeyboardAvoidingView style={{ flex: 1 }} behavior="padding">
+  return <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === "ios" ? "padding" : "height"} keyboardVerticalOffset={insets.top + 58}>
     <View style={[styles.appBar, { borderColor: colors.line }]}>
       <IconButton icon={dirIcon("chevron-back")} label={t("studioScreen.allApps")} onPress={onBack} />
       <Text style={styles.appEmoji}>{meta.emoji}</Text>
@@ -244,7 +251,7 @@ function StudioAppView({ appId, cookie, onBack, onOpenConversation }: { appId: s
       <Pressable accessibilityRole="button" accessibilityLabel={t("alertToastUi.dismiss")} onPress={() => setAppError(null)}><Ionicons name="close" size={15} color={colors.muted} /></Pressable>
     </Animated.View> : null}
 
-    <View style={[styles.panel, { borderColor: colors.line, backgroundColor: colors.scheme === "dark" ? "#0B1022" : colors.paper }]}>
+    <View style={[styles.panel, { borderColor: colors.line, backgroundColor: colors.scheme === "dark" ? "#0B1022" : colors.paper, paddingBottom: Math.max(insets.bottom, 10) }]}>
       <View style={styles.chatTabs}>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6, alignItems: "center" }} style={{ flex: 1 }}>
           {chats.map((chat) => <PressableScale key={chat.id} accessibilityRole="tab" accessibilityState={{ selected: chat.id === activeChat?.id }} pressedScale={0.94} onPress={() => { void studioStore.setActiveChat(appId, chat.id); setPanel("chat"); }}
@@ -268,7 +275,7 @@ function StudioAppView({ appId, cookie, onBack, onOpenConversation }: { appId: s
       </ScrollView> : null}
       <View style={styles.inputRow}>
         <TextInput value={prompt} onChangeText={setPrompt} editable={!busy} placeholder={t("studioScreen.tellSophiaWhatTo")} placeholderTextColor={colors.faint} multiline maxLength={2000}
-          style={[styles.input, { color: colors.ink, borderColor: colors.line, backgroundColor: colors.scheme === "dark" ? "rgba(255,255,255,0.05)" : colors.bg }]} onFocus={() => setPanel("chat")} />
+          style={[styles.input, { color: colors.ink, borderColor: colors.line, backgroundColor: colors.scheme === "dark" ? "rgba(255,255,255,0.05)" : colors.bg }]} onFocus={() => { setPanel("chat"); setTimeout(() => scroller.current?.scrollToEnd({ animated: true }), 80); }} />
         <PressableScale accessibilityRole="button" accessibilityLabel={t("avatarRoom.sendToSophia")} haptic disabled={busy || prompt.trim().length < 2} onPress={() => void send()} style={[styles.send, (busy || prompt.trim().length < 2) && { opacity: 0.5 }]}>
           {busy ? <ActivityIndicator color="#061018" size="small" /> : <Ionicons name="arrow-up" size={18} color="#061018" />}
         </PressableScale>
@@ -321,7 +328,7 @@ function SettingsSheet({ open, meta, onClose, onDeleted, onDataCleared }: { open
     void studioStore.appSize(meta.id).then(setSize, () => setSize(null));
   }, [open, meta.id, meta.name]);
   return <BottomSheet open={open} title={t("studioScreen.appSettings")} onClose={onClose}>
-    <ScrollView contentContainerStyle={{ gap: 12 }}>
+    <KeyboardAwareScrollView bottomOffset={24} contentContainerStyle={{ gap: 12 }} keyboardShouldPersistTaps="handled">
       <View style={styles.inputRow}>
         <TextInput value={name} onChangeText={setName} maxLength={60} style={[styles.input, { color: colors.ink, borderColor: colors.line }]} />
         <SmallButton icon="checkmark" label={t("studioScreen.rename")} onPress={() => void studioStore.renameApp(meta.id, name)} />
@@ -341,7 +348,7 @@ function SettingsSheet({ open, meta, onClose, onDeleted, onDataCleared }: { open
         <SmallButton icon="trash-bin-outline" label={t("studioScreen.clearSavedData")} onPress={() => Alert.alert("Clear " + meta.name + "'s data?", t("studioScreen.everythingTheAppSaved"), [{ text: t("app.cancel"), style: "cancel" }, { text: t("dateTimePicker.clear"), style: "destructive", onPress: () => void nativeStudioFs.remove(studioDataDir(meta.id)).then(() => { onDataCleared(); onClose(); }) }])} />
         <SmallButton icon="trash" label={t("studioScreen.deleteApp")} danger onPress={() => Alert.alert("Delete " + meta.name + "?", t("studioScreen.itsVersionsChatsAnd2"), [{ text: t("app.cancel"), style: "cancel" }, { text: t("knowledgeScreen.delete"), style: "destructive", onPress: () => void studioStore.deleteApp(meta.id).then(onDeleted) }])} />
       </View>
-    </ScrollView>
+    </KeyboardAwareScrollView>
   </BottomSheet>;
 }
 
@@ -383,15 +390,18 @@ function StudioShareSheet({ open, cookie, meta, files, onClose, onShared }: { op
 
 export function BottomSheet({ open, title, onClose, children }: { open: boolean; title: string; onClose: () => void; children: React.ReactNode }) {
   const colors = useColors();
+  const insets = useSafeAreaInsets();
   return <Modal visible={open} transparent animationType="slide" onRequestClose={onClose}>
-    <Pressable style={[StyleSheet.absoluteFill, { backgroundColor: colors.scrim }]} onPress={onClose} accessibilityLabel={t("app.close")} />
-    <View style={[styles.sheet, { backgroundColor: colors.scheme === "dark" ? "#0B1022" : colors.paper }]}>
-      <View style={styles.sheetHead}>
-        <Text style={[styles.sectionTitle, { color: colors.ink, flex: 1, marginTop: 0 }]}>{title}</Text>
-        <IconButton icon="close" label={t("app.close")} onPress={onClose} />
+    <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === "ios" ? "padding" : "height"} keyboardVerticalOffset={insets.top}>
+      <Pressable style={[StyleSheet.absoluteFill, { backgroundColor: colors.scrim }]} onPress={onClose} accessibilityLabel={t("app.close")} />
+      <View style={[styles.sheet, { backgroundColor: colors.scheme === "dark" ? "#0B1022" : colors.paper, paddingBottom: Math.max(insets.bottom, 16) }]}>
+        <View style={styles.sheetHead}>
+          <Text style={[styles.sectionTitle, { color: colors.ink, flex: 1, marginTop: 0 }]}>{title}</Text>
+          <IconButton icon="close" label={t("app.close")} onPress={onClose} />
+        </View>
+        {children}
       </View>
-      {children}
-    </View>
+    </KeyboardAvoidingView>
   </Modal>;
 }
 

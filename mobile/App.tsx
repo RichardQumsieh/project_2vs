@@ -106,6 +106,7 @@ import { parseContactLink } from "./src/contact-qr";
 import { ConnectedAppsScreen } from "./src/connected-apps-screen";
 import { LoadingExperience } from "./src/loading-experience";
 import { LivingStudio } from "./src/living-studio";
+import { AmbientHost } from "./src/ambient-host";
 import { LivingStudioBuilder } from "./src/studio-screen";
 import { requestOpenStudio, subscribeOpenStudio } from "./src/studio-nav";
 import { requestChatInfo, type InfoTabRequest } from "./src/chat-info-bridge";
@@ -488,7 +489,18 @@ const token = currentPushToken();
       {floating ? <FloatingBackdrop calm={calmMotion} /> : null}
       <View style={[styles.appHeader, { paddingTop: insets.top, backgroundColor: headerBg }, themedChrome && { borderBottomColor: colors.line }]}>
         <View style={styles.headerRow}>
-          {isSubpage ? <RoundAction icon={dirIcon("chevron-back")} accessibilityLabel={t("app.goBack")} onPress={goBack} /> : <Brand />}
+          {isSubpage ? <RoundAction icon={dirIcon("chevron-back")} accessibilityLabel={t("app.goBack")} onPress={goBack} /> : (
+            <PressableScale
+              accessibilityRole="button"
+              accessibilityLabel={t("app.turnBackToSophia")}
+              pressedScale={0.9}
+              haptic
+              onPress={() => setDeck("home")}
+              style={styles.sophiaHeaderBtn}
+            >
+              {deck === "app" ? <AvatarStage size={36} action={avatarAction} /> : <Brand />}
+            </PressableScale>
+          )}
           <Animated.View key={title ?? "brand"} entering={RFadeIn.duration(200)} style={{ flex: 1 }}>
             {isSubpage ? <Text numberOfLines={1} style={[styles.subpageTitle, { color: colors.ink }]}>{title}</Text> : <Text style={[styles.headerWordmark, { color: colors.ink }]}>sophia</Text>}
           </Animated.View>
@@ -497,23 +509,13 @@ const token = currentPushToken();
         <View style={[styles.headerRightCluster, { top: insets.top + 7 }]}>
           <PressableScale
             accessibilityRole="button"
-            accessibilityLabel={t("app.turnBackToSophia")}
-            pressedScale={0.9}
-            haptic
-            onPress={() => setDeck("home")}
-            style={styles.sophiaHeaderBtn}
-          >
-            {deck === "app" ? <AvatarStage person={profile} size={36} action={avatarAction} /> : <View />}
-          </PressableScale>
-          <PressableScale
-            accessibilityRole="button"
             accessibilityLabel={t("you.openProfile")}
             pressedScale={0.92}
             haptic
             onPress={() => navigate("you")}
             style={styles.youHeaderBtn}
           >
-            <PersonBadge person={profile} size={36} />
+            {profile.avatarUrl ? <PersonBadge person={profile} size={36} /> : <Brand />}
           </PressableScale>
         </View>
       </View>
@@ -564,6 +566,7 @@ const token = currentPushToken();
   return <MobileThemeProvider cookie={cookie}><CallProvider cookie={cookie} userId={profile.id}>
     <View style={[styles.fill, { backgroundColor: colors.bg }]}>
       <StatusBar barStyle={colors.statusBar} />
+      <AmbientHost />
       <PageDeck
         side={deck}
         onSideChange={setDeck}
@@ -1075,7 +1078,7 @@ const styles = StyleSheet.create({
   authScrollContent: { flexGrow: 1 }, authenticatorCard: { gap: 12, padding: 14 }, authenticatorTitle: { color: C.ink, fontSize: 14, fontWeight: "700" }, authenticatorCopy: { color: C.muted, fontSize: 12, lineHeight: 18 }, authenticatorSecret: { color: C.purple, backgroundColor: C.lilac, borderRadius: 12, padding: 13, textAlign: "center", fontFamily: Platform.OS === "ios" ? "Menlo" : "monospace", fontWeight: "700", letterSpacing: 1 }, recoveryCodesCard: { gap: 14, padding: 15 }, recoveryCodes: { color: C.ink, fontFamily: Platform.OS === "ios" ? "Menlo" : "monospace", fontSize: 13, lineHeight: 24, textAlign: "center" }, recoverySavedRow: { flexDirection: "row", alignItems: "center", gap: 10, paddingVertical: 4 }, recoverySavedText: { color: C.ink, fontSize: 12, lineHeight: 18, flex: 1 },
   appHeader: { minHeight: 59, paddingHorizontal: 20, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: C.line, position: "relative" },
   headerRow: { width: "100%", minHeight: 58, flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 12 },
-  avatarHeaderSlot: { width: 84, height: 48 },
+  avatarHeaderSlot: { width: 36, height: 48 },
   headerRightCluster: { position: "absolute", end: 16, top: 7, flexDirection: "row", alignItems: "center", gap: 8 },
   sophiaHeaderBtn: { width: 36, height: 36 },
   youHeaderBtn: { width: 36, height: 36, borderRadius: 18, overflow: "hidden" },

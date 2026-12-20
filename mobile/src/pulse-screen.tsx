@@ -746,9 +746,6 @@ export function PulseScreen({ topInset = 0, profile, onOpenMemory, onOpenCapsule
         {streak && <StreakPill streak={streak} colors={colors} />}
       </View>
       {streak && <WeekDots streak={streak} colors={colors} />}
-      {profile && onOpenMemory && onOpenCapsules && onOpenStudio && onOpenHorizon ? (
-        <PulsePresenceDock profile={profile} onOpenMemory={onOpenMemory} onOpenCapsules={onOpenCapsules} onOpenStudio={onOpenStudio} onOpenHorizon={onOpenHorizon} />
-      ) : null}
       {data?.stale && <Text style={[styles.notice, styles.inset, { color: colors.muted, backgroundColor: colors.lilac }]}>{t("pulse.staleEdition")}</Text>}
       {edition?.mode === "sources" && <Text style={[styles.notice, styles.inset, { color: colors.muted, backgroundColor: colors.lilac }]}>{t("pulse.sourcesOnly")}</Text>}
       {filter === "all" && lead && <View style={styles.inset}><Hero story={lead} onOpen={() => open(lead)} /></View>}
@@ -760,6 +757,9 @@ export function PulseScreen({ topInset = 0, profile, onOpenMemory, onOpenCapsule
           </View>
           <Text style={[styles.noteText, { color: colors.ink }]}>{edition.editorNote}</Text>
         </Animated.View>
+      ) : null}
+      {profile && onOpenMemory && onOpenCapsules ? (
+        <PulsePresenceDock profile={profile} onOpenMemory={onOpenMemory} onOpenCapsules={onOpenCapsules} />
       ) : null}
       {edition && <Chips chips={chips} active={filter} onChange={setFilter} colors={colors} />}
     </View>
