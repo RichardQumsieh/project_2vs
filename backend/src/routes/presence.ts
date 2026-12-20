@@ -1,0 +1,465 @@
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import { z } from "zod";
+import { requireUser } from "../auth.js";
+import { env } from "../env.js";
+import { ensureHorizonEdition } from "../horizon-service.js";
+import { prismaHorizonRepository } from "../horizon-store.js";
+import { isSophiaModelConfigured } from "../model-provider.js";
+import { createPlacesService } from "../places-service.js";
+import { callSophiaModel } from "../sophia-model.js";
+import { prismaProfileStore } from "../sophia-profile-store.js";
+import { decryptMemoryText, encryptMemoryText } from "../sophia-memory.js";
+import type { CompanionModelFn } from "../companion-service.js";
+import {
+  ACTIVITY_CREATE_DAILY_LIMIT,
+  AMBIENT_SOUNDSCAPES,
+  CHECK_IN_DAILY_LIMIT,
+  DailyQuota,
+  RELIEF_KIT_DAILY_LIMIT,
+  TtlCache,
+  VOICE_TURN_DAILY_LIMIT,
+  buildCheckIn,
+  buildReliefKit,
+  capsuleCountdownMs,
+  capsuleLocked,
+  detectReliefIntent,
+  generateVoiceTurn,
+  isActivityKind,
+  isStudioWidget,
+  snapshotHorizonPlaces,
+  tallyVotes,
+  type HorizonPlaceSource,
+  type RealPlace,
+} from "../presence-service.js";
+import { prismaPresenceStore, type ActivityRow, type PresenceStore } from "../presence-store.js";
+
+export type PresenceRouteOptions = {
+  authenticate?: (request: FastifyRequest, reply: FastifyReply) => Promise<{ sub: string } | null>;
+  store?: PresenceStore;
+  model?: CompanionModelFn | null;
+  loadPlaces?: (input: { city?: string; lat?: number; lng?: number; lang: "en" | "ar" }) => Promise<{ places: RealPlace[]; needsLocation: boolean }>;
+  loadMemory?: (userId: string) => Promise<string | null>;
+  now?: () => Date;
+  encryptionKey?: string;
+};
+
+function defaultModel(): CompanionModelFn | null {
+  const cfg = {
+    apiKey: env.SOPHIA_MODEL_API_KEY,
+    baseUrl: env.SOPHIA_MODEL_BASE_URL,
+    model: env.SOPHIA_SEARCH_MODEL || env.SOPHIA_MODEL_NAME,
+  };
+  if (!isSophiaModelConfigured(cfg)) return null;
+  return async ({ purpose, system, user, maxTokens }) => {
+    const res = await callSophiaModel({
+      config: { ...cfg, reasoningEffort: "low" },
+      messages: [
+        { role: "system", content: system },
+        { role: "user", content: user },
+      ],
+      maxTokens,
+      temperature: 0.6,
+      timeoutMs: 16_000,
+      purpose,
+    });
+    return res.text;
+  };
+}
+
+async function defaultLoadPlaces(input: { city?: string; lat?: number; lng?: number; lang: "en" | "ar" }) {
+  const hasPoint = typeof input.lat === "number" && typeof input.lng === "number";
+  if (!hasPoint && !input.city) return { places: [] as RealPlace[], needsLocation: true };
+  try {
+    const placesService = createPlacesService({
+      googleApiKey: env.GOOGLE_PLACES_API_KEY,
+      photoSigningSecret: env.JWT_SECRET,
+      publicOrigin: env.API_PUBLIC_ORIGIN,
+    });
+    const { edition } = await ensureHorizonEdition(
+      { repo: prismaHorizonRepository(), placesService, model: null },
+      { city: input.city, lat: input.lat, lng: input.lng },
+    );
+    return { places: snapshotHorizonPlaces(edition.document.items as HorizonPlaceSource[], input.lang, 8), needsLocation: false };
+  } catch {
+    return { places: [] as RealPlace[], needsLocation: !hasPoint && !input.city };
+  }
+}
+
+async function defaultLoadMemory(userId: string) {
+  try {
+    const store = prismaProfileStore(env.TOTP_ENCRYPTION_KEY);
+    const facts = await store.listFacts(userId);
+    const pick = facts.find((fact) => fact.value.length >= 4 && fact.value.length <= 140);
+    return pick?.value ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function serializeActivity(row: ActivityRow, userId: string) {
+  const payload = (row.payload && typeof row.payload === "object" ? row.payload : {}) as Record<string, unknown>;
+  const places = Array.isArray(payload.places) ? payload.places as Array<{ id: string }> : [];
+  const placeIds = places.map((place) => place.id).filter(Boolean);
+  return {
+    id: row.id,
+    conversationId: row.conversationId,
+    createdByUserId: row.createdByUserId,
+    kind: row.kind,
+    status: row.status,
+    title: row.title,
+    payload,
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
+    votes: row.votes,
+    tally: row.kind === "place_vote" ? tallyVotes(row.votes, placeIds) : null,
+    myVote: row.votes.find((vote) => vote.userId === userId)?.choice ?? null,
+  };
+}
+
+const langSchema = z.enum(["en", "ar"]).default("en");
+
+const voiceBody = z.object({
+  message: z.string().trim().min(1).max(800),
+  lang: langSchema,
+  history: z.array(z.object({ role: z.enum(["user", "sophia"]), text: z.string().max(400) })).max(8).optional(),
+}).strict();
+
+const reliefBody = z.object({
+  text: z.string().trim().max(800).optional(),
+  intent: z.enum(["lonely", "stress", "overwhelm", "bored", "none"]).optional(),
+  lang: langSchema,
+  city: z.string().max(80).optional(),
+  lat: z.number().min(-90).max(90).optional(),
+  lng: z.number().min(-180).max(180).optional(),
+}).strict();
+
+const placesQuery = z.object({
+  lang: langSchema,
+  city: z.string().max(80).optional(),
+  lat: z.coerce.number().min(-90).max(90).optional(),
+  lng: z.coerce.number().min(-180).max(180).optional(),
+});
+
+const createActivityBody = z.object({
+  kind: z.enum(["place_vote", "day_plan", "studio"]),
+  title: z.string().trim().min(1).max(160).optional(),
+  lang: langSchema,
+  city: z.string().max(80).optional(),
+  lat: z.number().min(-90).max(90).optional(),
+  lng: z.number().min(-180).max(180).optional(),
+  widget: z.enum(["breathing", "journal", "tictactoe", "checkin"]).optional(),
+  stops: z.array(z.object({
+    id: z.string().min(1).max(80),
+    title: z.string().min(1).max(120),
+    neighborhood: z.string().max(80).optional(),
+    costLabel: z.string().max(80).optional(),
+  })).max(8).optional(),
+}).strict();
+
+const voteBody = z.object({ choice: z.string().trim().min(1).max(80) }).strict();
+
+const patchActivityBody = z.object({
+  status: z.enum(["open", "closed"]).optional(),
+  note: z.string().trim().min(1).max(280).optional(),
+  widgetState: z.record(z.string(), z.unknown()).optional(),
+  stops: z.array(z.object({
+    id: z.string().min(1).max(80),
+    title: z.string().min(1).max(120),
+    neighborhood: z.string().max(80).optional(),
+    costLabel: z.string().max(80).optional(),
+  })).max(8).optional(),
+}).strict();
+
+const capsuleBody = z.object({
+  title: z.string().trim().min(1).max(80),
+  body: z.string().trim().min(1).max(2000),
+  unlockAt: z.string().datetime(),
+}).strict();
+
+export async function presenceRoutes(app: FastifyInstance, options: PresenceRouteOptions = {}) {
+  const auth = options.authenticate ?? requireUser;
+  const store = options.store ?? prismaPresenceStore();
+  const getModel = () => (options.model !== undefined ? options.model : defaultModel());
+  const loadPlaces = options.loadPlaces ?? defaultLoadPlaces;
+  const loadMemory = options.loadMemory ?? defaultLoadMemory;
+  const now = options.now ?? (() => new Date());
+  const encryptionKey = options.encryptionKey ?? env.TOTP_ENCRYPTION_KEY;
+
+  const voiceQuota = new DailyQuota(VOICE_TURN_DAILY_LIMIT);
+  const checkInQuota = new DailyQuota(CHECK_IN_DAILY_LIMIT);
+  const reliefQuota = new DailyQuota(RELIEF_KIT_DAILY_LIMIT);
+  const activityQuota = new DailyQuota(ACTIVITY_CREATE_DAILY_LIMIT);
+  const checkInCache = new TtlCache<ReturnType<typeof buildCheckIn>>(400);
+  const reliefCache = new TtlCache<ReturnType<typeof buildReliefKit>>(300);
+
+  app.get("/companion/ambient", async (request, reply) => {
+    const session = await auth(request, reply);
+    if (!session) return;
+    return { soundscapes: AMBIENT_SOUNDSCAPES, tokenCost: 0 };
+  });
+
+  app.post("/companion/voice-turn", { bodyLimit: 8 * 1024, config: { rateLimit: { max: 30, timeWindow: "1 minute" } } }, async (request, reply) => {
+    const session = await auth(request, reply);
+    if (!session) return;
+    const parsed = voiceBody.safeParse(request.body);
+    if (!parsed.success) return reply.code(400).send({ error: "Say a short line to Sophia." });
+    const quota = voiceQuota.consume(session.sub, now());
+    if (!quota.allowed) {
+      return reply.code(429).send({ error: "Voice turns for today are used up. Ambient co-presence is still free.", remainingToday: 0, dailyLimit: quota.limit });
+    }
+    const result = await generateVoiceTurn(parsed.data, getModel());
+    return { ...result, remainingToday: quota.remaining, dailyLimit: quota.limit, intent: detectReliefIntent(parsed.data.message) };
+  });
+
+  app.get("/companion/check-in", async (request, reply) => {
+    const session = await auth(request, reply);
+    if (!session) return;
+    const lang = langSchema.parse((request.query as { lang?: string }).lang ?? "en");
+    const day = now().toISOString().slice(0, 10);
+    const cacheKey = `${session.sub}:${day}:${lang}`;
+    const cached = checkInCache.get(cacheKey, now().getTime());
+    if (cached) return { ...cached, cached: true, remainingToday: checkInQuota.remaining(session.sub, now()), dailyLimit: CHECK_IN_DAILY_LIMIT };
+    const quota = checkInQuota.consume(session.sub, now());
+    if (!quota.allowed) {
+      const fallback = buildCheckIn({ lang, remembered: await loadMemory(session.sub) });
+      return { ...fallback, cached: true, remainingToday: 0, dailyLimit: quota.limit, limitReached: true };
+    }
+    const card = buildCheckIn({ lang, remembered: await loadMemory(session.sub) });
+    checkInCache.set(cacheKey, card, 6 * 60 * 60 * 1000, now().getTime());
+    return { ...card, cached: false, remainingToday: quota.remaining, dailyLimit: quota.limit };
+  });
+
+  app.post("/companion/relief-kit", { bodyLimit: 8 * 1024, config: { rateLimit: { max: 20, timeWindow: "1 minute" } } }, async (request, reply) => {
+    const session = await auth(request, reply);
+    if (!session) return;
+    const parsed = reliefBody.safeParse(request.body ?? {});
+    if (!parsed.success) return reply.code(400).send({ error: "That Relief Kit request isn't valid." });
+    const intent = parsed.data.intent && parsed.data.intent !== "none" ? parsed.data.intent : detectReliefIntent(parsed.data.text ?? "");
+    const cacheKey = `${session.sub}:${intent}:${parsed.data.lang}:${parsed.data.city ?? ""}:${parsed.data.lat ?? ""}:${parsed.data.lng ?? ""}`;
+    const cached = reliefCache.get(cacheKey, now().getTime());
+    if (cached) return { ...cached, cached: true, remainingToday: reliefQuota.remaining(session.sub, now()), dailyLimit: RELIEF_KIT_DAILY_LIMIT };
+    const quota = reliefQuota.consume(session.sub, now());
+    if (!quota.allowed) return reply.code(429).send({ error: "Relief Kits for today are used up.", remainingToday: 0, dailyLimit: quota.limit });
+    const loaded = await loadPlaces({ city: parsed.data.city, lat: parsed.data.lat, lng: parsed.data.lng, lang: parsed.data.lang });
+    const kit = buildReliefKit({ intent, lang: parsed.data.lang, places: loaded.places, needsLocation: loaded.needsLocation });
+    reliefCache.set(cacheKey, kit, 30 * 60 * 1000, now().getTime());
+    return { ...kit, cached: false, remainingToday: quota.remaining, dailyLimit: quota.limit };
+  });
+
+  app.get("/horizon/activity-places", async (request, reply) => {
+    const session = await auth(request, reply);
+    if (!session) return;
+    const parsed = placesQuery.safeParse(request.query);
+    if (!parsed.success) return reply.code(400).send({ error: "Invalid places query" });
+    const loaded = await loadPlaces(parsed.data);
+    return loaded;
+  });
+
+  app.get("/conversations/:id/activities", async (request, reply) => {
+    const session = await auth(request, reply);
+    if (!session) return;
+    const id = (request.params as { id: string }).id;
+    if (!(await store.isMember(id, session.sub))) return reply.code(404).send({ error: "Conversation not found." });
+    const rows = await store.listActivities(id);
+    return { activities: rows.map((row) => serializeActivity(row, session.sub)) };
+  });
+
+  app.post("/conversations/:id/activities", { bodyLimit: 16 * 1024, config: { rateLimit: { max: 20, timeWindow: "1 minute" } } }, async (request, reply) => {
+    const session = await auth(request, reply);
+    if (!session) return;
+    const id = (request.params as { id: string }).id;
+    if (!(await store.isMember(id, session.sub))) return reply.code(404).send({ error: "Conversation not found." });
+    const parsed = createActivityBody.safeParse(request.body);
+    if (!parsed.success || !isActivityKind(parsed.data.kind)) return reply.code(400).send({ error: "That activity isn't valid." });
+    const quota = activityQuota.consume(session.sub, now());
+    if (!quota.allowed) return reply.code(429).send({ error: "Activity limit reached for today.", remainingToday: 0 });
+
+    let payload: Record<string, unknown> = {};
+    let title = parsed.data.title?.trim() || "";
+    if (parsed.data.kind === "place_vote" || parsed.data.kind === "day_plan") {
+      const loaded = await loadPlaces({ city: parsed.data.city, lat: parsed.data.lat, lng: parsed.data.lng, lang: parsed.data.lang });
+      if (loaded.places.length === 0) {
+        return reply.code(409).send({
+          error: loaded.needsLocation ? "Share a location first so Sophia can use real nearby places." : "No real places are available yet.",
+          needsLocation: loaded.needsLocation,
+          places: [],
+        });
+      }
+      if (parsed.data.kind === "place_vote") {
+        payload = { places: loaded.places.slice(0, 6) };
+        title = title || (parsed.data.lang === "ar" ? "إلى أين نذهب؟" : "Where should we go?");
+      } else {
+        const allowed = new Map(loaded.places.map((place) => [place.id, place]));
+        const requested = (parsed.data.stops ?? []).map((stop) => allowed.get(stop.id)).filter((place): place is RealPlace => Boolean(place));
+        const stops = (requested.length ? requested : loaded.places.slice(0, 4)).map((place) => ({
+          id: place.id,
+          title: place.title,
+          neighborhood: place.neighborhood,
+          costLabel: place.costLabel,
+          mapsUrl: place.mapsUrl,
+        }));
+        payload = { stops, notes: [] };
+        title = title || (parsed.data.lang === "ar" ? "خطة يوم مشتركة" : "Shared day plan");
+      }
+    } else {
+      const widget = parsed.data.widget && isStudioWidget(parsed.data.widget) ? parsed.data.widget : "breathing";
+      payload = { widget, state: widget === "tictactoe" ? { board: Array(9).fill(""), turn: "X" } : { step: 0, notes: [] } };
+      title = title || (parsed.data.lang === "ar" ? "نشاط استوديو سريع" : "Quick Studio activity");
+    }
+
+    const row = await store.createActivity({
+      conversationId: id,
+      createdByUserId: session.sub,
+      kind: parsed.data.kind,
+      title,
+      payload,
+    });
+    return { activity: serializeActivity(row, session.sub) };
+  });
+
+  app.get("/conversations/:id/activities/:activityId", async (request, reply) => {
+    const session = await auth(request, reply);
+    if (!session) return;
+    const { id, activityId } = request.params as { id: string; activityId: string };
+    if (!(await store.isMember(id, session.sub))) return reply.code(404).send({ error: "Conversation not found." });
+    const row = await store.getActivity(activityId);
+    if (!row || row.conversationId !== id) return reply.code(404).send({ error: "Activity not found." });
+    return { activity: serializeActivity(row, session.sub) };
+  });
+
+  app.post("/conversations/:id/activities/:activityId/vote", async (request, reply) => {
+    const session = await auth(request, reply);
+    if (!session) return;
+    const { id, activityId } = request.params as { id: string; activityId: string };
+    if (!(await store.isMember(id, session.sub))) return reply.code(404).send({ error: "Conversation not found." });
+    const parsed = voteBody.safeParse(request.body);
+    if (!parsed.success) return reply.code(400).send({ error: "Pick one place." });
+    const row = await store.getActivity(activityId);
+    if (!row || row.conversationId !== id || row.kind !== "place_vote") return reply.code(404).send({ error: "Activity not found." });
+    const payload = row.payload as { places?: Array<{ id: string }> };
+    const allowed = new Set((payload.places ?? []).map((place) => place.id));
+    if (!allowed.has(parsed.data.choice)) return reply.code(400).send({ error: "Vote for a real place from this list." });
+    const next = await store.upsertVote(activityId, session.sub, parsed.data.choice);
+    return { activity: serializeActivity(next, session.sub) };
+  });
+
+  app.patch("/conversations/:id/activities/:activityId", async (request, reply) => {
+    const session = await auth(request, reply);
+    if (!session) return;
+    const { id, activityId } = request.params as { id: string; activityId: string };
+    if (!(await store.isMember(id, session.sub))) return reply.code(404).send({ error: "Conversation not found." });
+    const parsed = patchActivityBody.safeParse(request.body);
+    if (!parsed.success) return reply.code(400).send({ error: "That update isn't valid." });
+    const row = await store.getActivity(activityId);
+    if (!row || row.conversationId !== id) return reply.code(404).send({ error: "Activity not found." });
+    const payload = { ...(row.payload as Record<string, unknown>) };
+    if (parsed.data.note && row.kind === "day_plan") {
+      const notes = Array.isArray(payload.notes) ? [...payload.notes as unknown[]] : [];
+      notes.push({ userId: session.sub, text: parsed.data.note, at: now().toISOString() });
+      payload.notes = notes.slice(-40);
+    }
+    if (parsed.data.stops && row.kind === "day_plan") {
+      const current = Array.isArray(payload.stops) ? payload.stops as Array<{ id: string }> : [];
+      const allowed = new Set(current.map((stop) => stop.id));
+      if (!parsed.data.stops.every((stop) => allowed.has(stop.id))) {
+        return reply.code(400).send({ error: "Day plans can only keep real places already on the plan." });
+      }
+      payload.stops = parsed.data.stops;
+    }
+    if (parsed.data.widgetState && row.kind === "studio") payload.state = parsed.data.widgetState;
+    const next = await store.updateActivity(activityId, { status: parsed.data.status, payload });
+    return { activity: serializeActivity(next, session.sub) };
+  });
+
+  app.get("/capsules", async (request, reply) => {
+    const session = await auth(request, reply);
+    if (!session) return;
+    const rows = await store.listCapsules(session.sub);
+    const at = now();
+    return {
+      capsules: rows.map((row) => {
+        const locked = capsuleLocked(row.unlockAt, at);
+        return {
+          id: row.id,
+          title: row.title,
+          unlockAt: row.unlockAt.toISOString(),
+          createdAt: row.createdAt.toISOString(),
+          openedAt: row.openedAt?.toISOString() ?? null,
+          locked,
+          countdownMs: capsuleCountdownMs(row.unlockAt, at),
+          body: locked ? null : safeDecrypt(row.ciphertext, encryptionKey),
+        };
+      }),
+    };
+  });
+
+  app.post("/capsules", { bodyLimit: 8 * 1024 }, async (request, reply) => {
+    const session = await auth(request, reply);
+    if (!session) return;
+    const parsed = capsuleBody.safeParse(request.body);
+    if (!parsed.success) return reply.code(400).send({ error: "Write a short note and pick an unlock time." });
+    const unlockAt = new Date(parsed.data.unlockAt);
+    if (Number.isNaN(unlockAt.getTime()) || unlockAt.getTime() < now().getTime() + 60_000) {
+      return reply.code(400).send({ error: "Pick an unlock time at least a minute from now." });
+    }
+    const row = await store.createCapsule({
+      userId: session.sub,
+      title: parsed.data.title,
+      ciphertext: encryptMemoryText(parsed.data.body, encryptionKey),
+      unlockAt,
+    });
+    return {
+      capsule: {
+        id: row.id,
+        title: row.title,
+        unlockAt: row.unlockAt.toISOString(),
+        createdAt: row.createdAt.toISOString(),
+        openedAt: null,
+        locked: true,
+        countdownMs: capsuleCountdownMs(row.unlockAt, now()),
+        body: null,
+      },
+    };
+  });
+
+  app.post("/capsules/:id/open", async (request, reply) => {
+    const session = await auth(request, reply);
+    if (!session) return;
+    const id = (request.params as { id: string }).id;
+    const row = await store.getCapsule(id, session.sub);
+    if (!row) return reply.code(404).send({ error: "Capsule not found." });
+    if (capsuleLocked(row.unlockAt, now())) {
+      return reply.code(423).send({ error: "This capsule is still sealed.", countdownMs: capsuleCountdownMs(row.unlockAt, now()), unlockAt: row.unlockAt.toISOString() });
+    }
+    const opened = await store.markCapsuleOpened(id, session.sub, now());
+    return {
+      capsule: {
+        id: row.id,
+        title: row.title,
+        unlockAt: row.unlockAt.toISOString(),
+        createdAt: row.createdAt.toISOString(),
+        openedAt: opened?.openedAt?.toISOString() ?? now().toISOString(),
+        locked: false,
+        countdownMs: 0,
+        body: safeDecrypt(row.ciphertext, encryptionKey),
+      },
+    };
+  });
+
+  app.delete("/capsules/:id", async (request, reply) => {
+    const session = await auth(request, reply);
+    if (!session) return;
+    const id = (request.params as { id: string }).id;
+    const ok = await store.deleteCapsule(id, session.sub);
+    if (!ok) return reply.code(404).send({ error: "Capsule not found." });
+    return { deleted: true };
+  });
+}
+
+function safeDecrypt(ciphertext: string, key: string) {
+  try {
+    return decryptMemoryText(ciphertext, key);
+  } catch {
+    return null;
+  }
+}

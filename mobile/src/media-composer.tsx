@@ -14,6 +14,7 @@ import * as ImagePicker from "expo-image-picker";
 import * as Location from "expo-location";
 import { MiniAppPicker } from "./mini-app-card";
 import { StudioAppPicker } from "./studio-card";
+import { ActivityLauncher } from "./chat-activity-ui";
 import { SketchComposer } from "./sketch-composer";
 import { nativeMiniAppPlaintext } from "./mini-app-transfer-native";
 import { NewDealSheet } from "./negotiation-bubble";
@@ -163,6 +164,7 @@ export function NativeMediaComposer({
   const [error, setError] = useState("");
   const [menuOpen, setMenuOpen] = useState(false);
   const [pollOpen, setPollOpen] = useState(false);
+  const [activityOpen, setActivityOpen] = useState(false);
   const [appPickerOpen, setAppPickerOpen] = useState(false);
   const [studioPickerOpen, setStudioPickerOpen] = useState(false);
   const [sketchOpen, setSketchOpen] = useState(false);
@@ -688,8 +690,10 @@ export function NativeMediaComposer({
           { icon: "search", label: t("mediaComposer.dealRoom"), color: "#0F766E", onPress: () => { setMenuOpen(false); setRoomOpen(true); } },
           { icon: "people", label: t("mediaComposer.groupPlan"), color: "#6D28D9", onPress: () => { setMenuOpen(false); setPlanOpen(true); } },
           { icon: "stats-chart", label: t("chatExtras.poll"), color: "#B45309", onPress: () => { setMenuOpen(false); setPollOpen(true); } },
+          { icon: "flash", label: t("activity.launch"), color: "#0F766E", onPress: () => { setMenuOpen(false); setActivityOpen(true); } },
         ]}
       />
+      <ActivityLauncher open={activityOpen} conversationId={conversationId} onClose={() => setActivityOpen(false)} onSend={onSendPlaintext} />
 
       <PollComposerSheet open={pollOpen} onClose={() => setPollOpen(false)} onSend={onSendPlaintext} />
       <NewRoomSheet open={roomOpen} conversationId={conversationId} onClose={() => setRoomOpen(false)} />

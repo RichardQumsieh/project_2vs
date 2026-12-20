@@ -18,6 +18,7 @@ import {
   parseVote,
 } from "./chat-extras";
 import { assistantVisibleText, encodeReplyPayload, messagePreviewText, parseChatPayload } from "./chat-payload";
+import { encodeActivityMarker } from "./chat-activity";
 
 type Msg = { id: string; logicalMessageId?: string; senderUserId?: string; senderDeviceId: string; fromMe: boolean; plaintext: string; createdAt: string };
 let clock = Date.parse("2026-12-15T10:00:00.000Z");
@@ -61,6 +62,7 @@ describe("chat extras payloads", () => {
     expect(messagePreviewText(encodePoll({ question: "Where?", options: ["Here", "There"] }))).toBe("📊 Where?");
     expect(messagePreviewText(encodeEdit({ target: "m1", body: "fixed typo" }))).toBe("fixed typo");
     expect(messagePreviewText(encodeVote({ poll: "p", choices: [0] }))).toBe("Voted in a poll");
+    expect(messagePreviewText(encodeActivityMarker({ id: "a1", kind: "place_vote", title: "Where should we go?" }))).toBe("📍 Where should we go?");
     expect(assistantVisibleText(encodeReaction({ target: "m1", emoji: "😂" }))).toBe("");
     expect(assistantVisibleText(encodePoll({ question: "Where?", options: ["Here", "There"] }))).toBe("Poll: Where? (Here / There)");
     expect(extrasPreviewText("plain words")).toBeNull();

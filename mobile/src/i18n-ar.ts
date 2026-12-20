@@ -8,6 +8,7 @@ import { chatExtrasAr } from "./i18n-chat-extras";
 import { emojiAr } from "./i18n-emoji";
 import { build51Ar } from "./i18n-build51";
 import { exploreAr } from "./i18n-explore";
+import { presenceAr } from "./i18n-presence";
 
 export const ar: Record<CopyKey, string> = {
   ...chatExtrasAr,
@@ -17,6 +18,7 @@ export const ar: Record<CopyKey, string> = {
   ...glowsAr,
   ...momentsAr,
   ...journeysExtraAr,
+  ...presenceAr,
   // Journeys
   "journeys.title": "الرحلات",
   "journeys.entrySubtitle": "شارك رحلتك كخطٍّ زمني حيّ",

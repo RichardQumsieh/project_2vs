@@ -13,6 +13,8 @@ import { clusterSpacing, type MessageCluster } from "./thread-rows";
 import { NativeMessageBody } from "./message-body";
 import { isForwardedPlaintext } from "../../frontend/lib/forwarding";
 import { isPollPlaintext, type PollTally, type ReactionSummary } from "../../frontend/lib/chat-extras";
+import { isActivityPlaintext } from "../../frontend/lib/chat-activity";
+import { ChatActivityCard } from "./chat-activity-ui";
 import { PollCard, ReactionChips, TranslationBlock, type TranslationState } from "./chat-extras-ui";
 import { bubbleContentWidth, estimatedRowWidth } from "./bubble-fit";
 import { useBubbleStyle } from "./theme-provider";
@@ -237,7 +239,9 @@ function SwipeableMessageRow({
               {forwarded ? <View style={styles.forwarded}><Ionicons name="arrow-redo-outline" size={11} color={bubble?.color ?? (mine ? colors.mineInk : colors.faint)} /><Text style={[styles.forwardedText, { color: bubble?.color ?? (mine ? colors.mineInk : colors.faint) }]}>{t("forward.label")}</Text></View> : null}
               {isPollPlaintext(message.plaintext)
                 ? <PollCard plaintext={message.plaintext} tally={poll} fromMe={mine} ink={bubble?.color} onVote={(choices) => onVote?.(message, choices)} />
-                : <NativeMessageBody conversationId={conversation.id} plaintext={message.plaintext} fromMe={mine} onRetry={onRetry} color={bubble?.color} mediaWidth={mediaWidth} cardMaxWidth={cardMaxWidth} messageId={message.id} />}
+                : isActivityPlaintext(message.plaintext)
+                  ? <ChatActivityCard conversationId={conversation.id} plaintext={message.plaintext} />
+                  : <NativeMessageBody conversationId={conversation.id} plaintext={message.plaintext} fromMe={mine} onRetry={onRetry} color={bubble?.color} mediaWidth={mediaWidth} cardMaxWidth={cardMaxWidth} messageId={message.id} />}
               {translation ? <TranslationBlock state={translation} ink={bubble?.color ?? (mine ? colors.mineInk : colors.ink)} onToggle={() => onToggleTranslation?.(message)} onRetry={() => onRetryTranslation?.(message)} /> : null}
               <View style={styles.meta}>
                 {edited ? <Text style={[styles.time, { color: bubble?.color ?? (mine ? colors.mineInk : colors.faint), fontStyle: "italic" }]}>{t("chatExtras.edited")}</Text> : null}

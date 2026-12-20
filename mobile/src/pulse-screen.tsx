@@ -64,6 +64,7 @@ import {
 } from "./pulse-model";
 import { sendStoryToChat, shareableChats } from "./pulse-share";
 import { useColors, type Palette } from "./theme";
+import { PulsePresenceDock } from "./pulse-presence";
 
 const EASE = Easing.bezier(0.22, 1, 0.36, 1);
 const lang = appLocale();
@@ -656,7 +657,7 @@ function Reader({ story, editionDate, saved, onToggleSave, onClose, colors }: { 
  * cached on the server; this screen reads it, tracks a reading streak and offers
  * save, share-to-chat, "Discuss with Sophia" and "Spark an idea".
  */
-export function PulseScreen({ topInset = 0 }: { topInset?: number } = {}) {
+export function PulseScreen({ topInset = 0, profile, onOpenMemory, onOpenCapsules, onOpenStudio, onOpenHorizon }: { topInset?: number; cookie?: string; profile?: import("./api").SessionUser; onOpenMemory?: () => void; onOpenCapsules?: () => void; onOpenStudio?: () => void; onOpenHorizon?: () => void } = {}) {
   const colors = useColors();
   const reduceMotion = useReduceMotion();
   const [data, setData] = useState<PulseToday | null>(null);
@@ -745,6 +746,9 @@ export function PulseScreen({ topInset = 0 }: { topInset?: number } = {}) {
         {streak && <StreakPill streak={streak} colors={colors} />}
       </View>
       {streak && <WeekDots streak={streak} colors={colors} />}
+      {profile && onOpenMemory && onOpenCapsules && onOpenStudio && onOpenHorizon ? (
+        <PulsePresenceDock profile={profile} onOpenMemory={onOpenMemory} onOpenCapsules={onOpenCapsules} onOpenStudio={onOpenStudio} onOpenHorizon={onOpenHorizon} />
+      ) : null}
       {data?.stale && <Text style={[styles.notice, styles.inset, { color: colors.muted, backgroundColor: colors.lilac }]}>{t("pulse.staleEdition")}</Text>}
       {edition?.mode === "sources" && <Text style={[styles.notice, styles.inset, { color: colors.muted, backgroundColor: colors.lilac }]}>{t("pulse.sourcesOnly")}</Text>}
       {filter === "all" && lead && <View style={styles.inset}><Hero story={lead} onOpen={() => open(lead)} /></View>}
