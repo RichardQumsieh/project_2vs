@@ -1,17 +1,17 @@
 {
   "android": {
     "version": "1.0.0",
-    "build": 62,
+    "build": 63,
     "notes": [
-      "Live Studio moved to the main bar next to Horizon",
-      "Talk-with-Sophia voice mode and zero-cost Ambient Stay in Pulse",
-      "Shared chat activities: Place Vote, day plan, and Studio widgets",
-      "One-Tap Relief Kits connecting Pulse, Horizon, and Studio",
-      "Living Memory timeline, context check-ins, and Time Capsules"
+      "Richer spatial Ambient Stay soundscapes with room reverb",
+      "AI humming and music composer inside Ambient Stay",
+      "Compact 3D avatar moved to top-left header with Sophia mark default",
+      "Pulse cleaned up with Articles front and center",
+      "Fixed keyboard hiding text input in Live Studio"
     ],
-    "downloadUrl": "https://github.com/RichardQumsieh/project_2vs/releases/download/build-58/Sophia-build-58.apk",
+    "downloadUrl": "https://github.com/RichardQumsieh/project_2vs/releases/download/build-59/Sophia-build-59.apk",
     "minSupportedBuild": 0,
-    "publishedAt": "2026-12-20T05:07:38.751Z"
+    "publishedAt": "2026-12-20T07:14:55.583Z"
   },
   "ios": {
     "version": "1.0.0",
