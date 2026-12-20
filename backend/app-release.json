@@ -1,14 +1,17 @@
 {
   "android": {
     "version": "1.0.0",
-    "build": 61,
+    "build": 62,
     "notes": [
-      "Horizon polish: place sheet fully visible, photo gallery swipe, location prompt on top, city label fixed, compact header",
-      "New: hide places, Ask Sophia about a place with confidence and sources, conversational budget-aware day plan"
+      "Live Studio moved to the main bar next to Horizon",
+      "Talk-with-Sophia voice mode and zero-cost Ambient Stay in Pulse",
+      "Shared chat activities: Place Vote, day plan, and Studio widgets",
+      "One-Tap Relief Kits connecting Pulse, Horizon, and Studio",
+      "Living Memory timeline, context check-ins, and Time Capsules"
     ],
-    "downloadUrl": "https://github.com/RichardQumsieh/project_2vs/releases/download/build-57/Sophia-build-57.apk",
+    "downloadUrl": "https://github.com/RichardQumsieh/project_2vs/releases/download/build-58/Sophia-build-58.apk",
     "minSupportedBuild": 0,
-    "publishedAt": "2026-12-19T17:01:57.689Z"
+    "publishedAt": "2026-12-20T05:07:38.751Z"
   },
   "ios": {
     "version": "1.0.0",
