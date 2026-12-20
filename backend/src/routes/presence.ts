@@ -32,6 +32,14 @@ import {
   type RealPlace,
 } from "../presence-service.js";
 import { prismaPresenceStore, type ActivityRow, type PresenceStore } from "../presence-store.js";
+import {
+  MUSIC_DAILY_LIMIT,
+  generateMusicComposition,
+  isMusicStyle,
+  musicPreset,
+  type MusicComposition,
+  type MusicStyle,
+} from "../music-service.js";
 
 export type PresenceRouteOptions = {
   authenticate?: (request: FastifyRequest, reply: FastifyReply) => Promise<{ sub: string } | null>;
@@ -176,6 +184,12 @@ const capsuleBody = z.object({
   unlockAt: z.string().datetime(),
 }).strict();
 
+const musicBody = z.object({
+  style: z.enum(["humming", "piano", "lofi", "acoustic", "choir"]).optional(),
+  prompt: z.string().trim().max(240).optional(),
+  lang: langSchema,
+}).strict();
+
 export async function presenceRoutes(app: FastifyInstance, options: PresenceRouteOptions = {}) {
   const auth = options.authenticate ?? requireUser;
   const store = options.store ?? prismaPresenceStore();
@@ -189,13 +203,48 @@ export async function presenceRoutes(app: FastifyInstance, options: PresenceRout
   const checkInQuota = new DailyQuota(CHECK_IN_DAILY_LIMIT);
   const reliefQuota = new DailyQuota(RELIEF_KIT_DAILY_LIMIT);
   const activityQuota = new DailyQuota(ACTIVITY_CREATE_DAILY_LIMIT);
+  const musicQuota = new DailyQuota(MUSIC_DAILY_LIMIT);
   const checkInCache = new TtlCache<ReturnType<typeof buildCheckIn>>(400);
   const reliefCache = new TtlCache<ReturnType<typeof buildReliefKit>>(300);
+  const musicCache = new TtlCache<MusicComposition>(300);
 
   app.get("/companion/ambient", async (request, reply) => {
     const session = await auth(request, reply);
     if (!session) return;
-    return { soundscapes: AMBIENT_SOUNDSCAPES, tokenCost: 0 };
+    return {
+      soundscapes: AMBIENT_SOUNDSCAPES,
+      tokenCost: 0,
+      spatial: ["stereo", "wide"] as const,
+      musicStyles: ["humming", "piano", "lofi", "acoustic", "choir"] as const,
+    };
+  });
+
+  app.post("/companion/music", { bodyLimit: 4 * 1024, config: { rateLimit: { max: 20, timeWindow: "1 minute" } } }, async (request, reply) => {
+    const session = await auth(request, reply);
+    if (!session) return;
+    const parsed = musicBody.safeParse(request.body ?? {});
+    if (!parsed.success) return reply.code(400).send({ error: "Pick a mood or write a short music prompt." });
+    const style: MusicStyle | undefined = parsed.data.style && isMusicStyle(parsed.data.style) ? parsed.data.style : undefined;
+    const prompt = parsed.data.prompt ?? "";
+    const cacheKey = `${session.sub}:${parsed.data.lang}:${style ?? ""}:${prompt.toLowerCase()}`;
+    const cached = musicCache.get(cacheKey, now().getTime());
+    if (cached) {
+      return { composition: cached, cached: true, remainingToday: musicQuota.remaining(session.sub, now()), dailyLimit: MUSIC_DAILY_LIMIT, tokenCost: cached.source === "model" ? 1 : 0 };
+    }
+    const quota = musicQuota.consume(session.sub, now());
+    const model = quota.allowed ? getModel() : null;
+    const composition = quota.allowed
+      ? await generateMusicComposition({ style, prompt, lang: parsed.data.lang }, model)
+      : musicPreset({ style, prompt, lang: parsed.data.lang });
+    musicCache.set(cacheKey, composition, 30 * 60 * 1000, now().getTime());
+    return {
+      composition,
+      cached: false,
+      remainingToday: quota.allowed ? quota.remaining : 0,
+      dailyLimit: quota.limit,
+      capped: !quota.allowed,
+      tokenCost: composition.source === "model" ? 1 : 0,
+    };
   });
 
   app.post("/companion/voice-turn", { bodyLimit: 8 * 1024, config: { rateLimit: { max: 30, timeWindow: "1 minute" } } }, async (request, reply) => {
