@@ -8,6 +8,7 @@
  */
 
 import { isBlockedEmoji, isSingleEmoji } from "./emoji-grapheme";
+import { activityPreviewText, isActivityPlaintext } from "./chat-activity";
 
 export const reactionPayloadPrefix = "PM1RXN:";
 export const editPayloadPrefix = "PM1EDT:";
@@ -148,7 +149,7 @@ export function isOverlayPlaintext(plaintext: string) {
 }
 
 export function isExtrasPlaintext(plaintext: string) {
-  return isOverlayPlaintext(plaintext) || isPollPlaintext(plaintext);
+  return isOverlayPlaintext(plaintext) || isPollPlaintext(plaintext) || isActivityPlaintext(plaintext);
 }
 
 /** Inbox / notification preview for the new payloads; null for anything else. */
@@ -166,6 +167,8 @@ export function extrasPreviewText(plaintext: string): string | null {
     return poll ? "📊 " + poll.question.slice(0, 200) : "📊 Poll";
   }
   if (plaintext.startsWith(votePayloadPrefix)) return "Voted in a poll";
+  const activity = activityPreviewText(plaintext);
+  if (activity) return activity;
   return null;
 }
 
@@ -177,6 +180,8 @@ export function extrasAssistantText(plaintext: string): string | null {
     const poll = parsePoll(plaintext);
     return poll ? "Poll: " + poll.question + " (" + poll.options.join(" / ") + ")" : "";
   }
+  const activity = activityPreviewText(plaintext);
+  if (activity) return activity;
   return null;
 }
 

@@ -35,7 +35,11 @@ describe("tab bar", () => {
 
   it("has tab, Moments and Glow-length copy in both languages", () => {
     expect(en["tabs.moments"]).toBe("Moments");
+    expect(en["tabs.glows"]).toBe("Glows");
+    expect(en["tabs.studio"]).toBe("Studio");
     expect(ar["tabs.moments"]).toMatch(/\p{Script=Arabic}/u);
+    expect(ar["tabs.glows"]).toMatch(/\p{Script=Arabic}/u);
+    expect(ar["tabs.studio"]).toMatch(/\p{Script=Arabic}/u);
     expect(ar["tabs.pulse"]).toMatch(/\p{Script=Arabic}/u);
     expect(en["glows.videoTooLong"]).toContain("60 seconds");
     expect(ar["glows.videoTooLong"]).toContain("60");

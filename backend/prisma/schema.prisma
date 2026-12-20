@@ -216,6 +216,9 @@ model User {
   blocksInitiated        UserBlock[] @relation("UserBlockBlocker")
   blocksReceived         UserBlock[] @relation("UserBlockBlocked")
   nearbyPresence         NearbyPresence?
+  chatActivitiesCreated  ChatActivity[]
+  chatActivityVotes      ChatActivityVote[]
+  timeCapsules           TimeCapsule[]
 
   @@index([interests], type: Gin)
 }
@@ -442,6 +445,7 @@ model Conversation {
   groupMlsBlobs   GroupMlsBlob[]
   groupCommits    GroupMlsCommit[]
   mutes ConversationMute[]
+  chatActivities ChatActivity[]
 }
 
 /// Opaque MLS (RFC 9420) wire bytes for a small group.
@@ -1589,4 +1593,53 @@ model NearbyPresence {
   @@index([cell, expiresAt])
   @@index([roomCode, expiresAt])
   @@index([expiresAt])
+}
+
+/// Shared live activity inside a 1:1 or group chat (place vote, day plan, studio widget).
+/// Payload holds only public activity state (real Horizon places, plan stops, widget state).
+/// Chat message bodies stay E2EE; this row is the live sync surface members poll.
+model ChatActivity {
+  id              String   @id @default(uuid())
+  conversationId  String
+  createdByUserId String
+  kind            String   @db.VarChar(24)
+  status          String   @default("open") @db.VarChar(16)
+  title           String   @db.VarChar(160)
+  payload         Json
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  conversation Conversation       @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  createdBy    User               @relation(fields: [createdByUserId], references: [id], onDelete: Cascade)
+  votes        ChatActivityVote[]
+
+  @@index([conversationId, createdAt])
+}
+
+model ChatActivityVote {
+  activityId String
+  userId     String
+  choice     String   @db.VarChar(80)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  activity ChatActivity @relation(fields: [activityId], references: [id], onDelete: Cascade)
+  user     User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([activityId, userId])
+}
+
+/// A sealed note to the writer's future self. Body is AES-GCM at rest. Stays locked until unlockAt.
+model TimeCapsule {
+  id         String    @id @default(uuid())
+  userId     String
+  title      String    @db.VarChar(80)
+  ciphertext String
+  unlockAt   DateTime
+  openedAt   DateTime?
+  createdAt  DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, unlockAt])
 }

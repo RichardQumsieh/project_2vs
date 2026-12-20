@@ -89,6 +89,7 @@ import { InterviewHost } from "./src/interview-screen";
 import { JourneysHost } from "./src/journeys-ui";
 import { MomentsScreen } from "./src/moments-screen";
 import { PulseScreen } from "./src/pulse-screen";
+import { TimeCapsulesScreen } from "./src/time-capsules-screen";
 import { HorizonScreen } from "./src/horizon-screen";
 import { WelcomeTourHost } from "./src/welcome-tour";
 import { WelcomeBackHost } from "./src/companion-modal";
@@ -128,8 +129,9 @@ const SUBPAGE_TITLE_KEYS: Partial<Record<Page, CopyKey>> = {
   notifications: "pages.notifications",
   "sophia-memory": "pages.memory",
   "connected-apps": "pages.connectedApps",
+  you: "you.title",
   living: "pages.living",
-  studio: "pages.studio",
+  capsules: "capsule.title",
   agent: "pages.agent",
   negotiations: "pages.negotiations",
   knowledge: "pages.knowledge",
@@ -137,13 +139,13 @@ const SUBPAGE_TITLE_KEYS: Partial<Record<Page, CopyKey>> = {
   usage: "pages.usage",
 };
 
-/** Inbox · Moments · Pulse · You. You stays last, where people expect their own page. */
+/** Inbox · Glows · Studio · Horizon · Pulse. You opens from the top-right avatar. */
 const TABS: TabSpec[] = [
   { id: "inbox", title: t("app.inbox"), icon: "chatbubbles-outline", selected: "chatbubbles" },
-  { id: "moments", title: t("tabs.moments"), icon: "sparkles-outline", selected: "sparkles" },
+  { id: "moments", title: t("tabs.glows"), icon: "sparkles-outline", selected: "sparkles" },
+  { id: "studio", title: t("tabs.studio"), icon: "construct-outline", selected: "construct" },
   { id: "horizon", title: t("tab.horizon"), icon: "compass-outline", selected: "compass" },
   { id: "pulse", title: t("tabs.pulse"), icon: "pulse-outline", selected: "pulse" },
-  { id: "you", title: t("app.you"), icon: "person-outline", selected: "person" },
 ];
 function message(error: unknown) {
   return error instanceof Error ? error.message : t("app.somethingWrong");
@@ -492,25 +494,37 @@ const token = currentPushToken();
           </Animated.View>
           <View style={styles.avatarHeaderSlot} />
         </View>
-        <PressableScale
-          accessibilityRole="button"
-          accessibilityLabel={t("app.turnBackToSophia")}
-          pressedScale={0.9}
-          haptic
-          onPress={() => setDeck("home")}
-          style={[styles.avatarHeaderStage, { top: insets.top + 7 }]}
-        >
-          {deck === "app" ? <AvatarStage person={profile} size={44} action={avatarAction} /> : <View />}
-        </PressableScale>
+        <View style={[styles.headerRightCluster, { top: insets.top + 7 }]}>
+          <PressableScale
+            accessibilityRole="button"
+            accessibilityLabel={t("app.turnBackToSophia")}
+            pressedScale={0.9}
+            haptic
+            onPress={() => setDeck("home")}
+            style={styles.sophiaHeaderBtn}
+          >
+            {deck === "app" ? <AvatarStage person={profile} size={36} action={avatarAction} /> : <View />}
+          </PressableScale>
+          <PressableScale
+            accessibilityRole="button"
+            accessibilityLabel={t("you.openProfile")}
+            pressedScale={0.92}
+            haptic
+            onPress={() => navigate("you")}
+            style={styles.youHeaderBtn}
+          >
+            <PersonBadge person={profile} size={36} />
+          </PressableScale>
+        </View>
       </View>
 
       <Animated.View style={[styles.main, { backgroundColor: floating ? "transparent" : colors.bg }, tabBarInsetStyle]}>
         <Animated.View pointerEvents={isSubpage ? "none" : "auto"} accessibilityElementsHidden={isSubpage} importantForAccessibility={isSubpage ? "no-hide-descendants" : "auto"} style={[styles.fill, tabLayerStyle]}>
           <TabPager active={activeTab} reduceMotion={reduceMotion} render={(tab) => tab === "inbox" ? <Inbox cookie={cookie} profile={profile} onOpen={openConversation} onQuest={goQuest} onQuests={() => navigate("quests")} onSeeAllGlows={() => navigate("moments")} />
             : tab === "moments" ? <MomentsScreen cookie={cookie} profile={profile} />
+            : tab === "studio" ? <LivingStudioBuilder cookie={cookie} onOpenConversation={(conversation) => openConversation(conversation)} />
             : tab === "horizon" ? <HorizonScreen />
-            : tab === "pulse" ? <PulseScreen />
-            : <You profile={profile} cookie={cookie} onSignOut={signOut} onThemes={() => navigate("themes")} onNotifications={() => navigate("notifications")} onAvatar={() => navigate("avatar")} onMemory={() => navigate("sophia-memory")} onConnectedApps={() => navigate("connected-apps")} onLiving={() => navigate("living")} onAgent={() => navigate("agent")} onQuests={() => navigate("quests")} onUsage={() => navigate("usage")} />} />
+            : <PulseScreen cookie={cookie} profile={profile} onOpenMemory={() => navigate("sophia-memory")} onOpenCapsules={() => navigate("capsules")} onOpenStudio={() => navigate("studio")} onOpenHorizon={() => navigate("horizon")} />} />
         </Animated.View>
         {isSubpage ? <Animated.View key={page} entering={entering} exiting={exiting} style={[StyleSheet.absoluteFill, { backgroundColor: floating ? "transparent" : colors.bg }]}>
           {page === "themes" && <ThemeStudio cookie={cookie} />}
@@ -522,8 +536,9 @@ const token = currentPushToken();
           {page === "usage" && <UsageScreen cookie={cookie} />}
           {page === "quests" && <QuestsScreen onGo={goQuest} />}
           {page === "negotiations" && <NegotiationsScreen onOpenChat={openConversationById} />}
-          {page === "studio" && <LivingStudioBuilder cookie={cookie} onOpenConversation={(conversation) => openConversation(conversation)} />}
+          {page === "you" && <You profile={profile} cookie={cookie} onSignOut={signOut} onThemes={() => navigate("themes")} onNotifications={() => navigate("notifications")} onAvatar={() => navigate("avatar")} onMemory={() => navigate("sophia-memory")} onConnectedApps={() => navigate("connected-apps")} onLiving={() => navigate("living")} onAgent={() => navigate("agent")} onQuests={() => navigate("quests")} onUsage={() => navigate("usage")} onCapsules={() => navigate("capsules")} />}
           {page === "living" && <LivingStudio cookie={cookie} onNavigate={navigateTo} onOpenConversation={(conversation) => openConversation(conversation)} />}
+          {page === "capsules" && <TimeCapsulesScreen />}
         </Animated.View> : null}
       </Animated.View>
 
@@ -951,14 +966,14 @@ function LanguageRow() {
   ])}><View style={[styles.settingIcon, { backgroundColor: C.lilac }]}><Ionicons name="language-outline" size={18} color={C.purple} /></View><View style={{ flex: 1 }}><Text style={[styles.settingTitle, dark && { color: colors.ink }]}>{t("settings.language")}</Text><Text style={[styles.settingMeta, dark && { color: colors.muted }]}>{languageLabel(current)}</Text></View><Ionicons name={dirIcon("chevron-forward")} size={17} color={C.faint} /></Pressable>;
 }
 
-function You({ profile, cookie, onSignOut, onThemes, onNotifications, onAvatar, onMemory, onConnectedApps, onLiving, onAgent, onQuests, onUsage }: { profile: SessionUser; cookie: string; onSignOut: () => void; onThemes: () => void; onNotifications: () => void; onAvatar: () => void; onMemory: () => void; onConnectedApps: () => void; onLiving: () => void; onAgent: () => void; onQuests: () => void; onUsage: () => void }) {
+function You({ profile, cookie, onSignOut, onThemes, onNotifications, onAvatar, onMemory, onConnectedApps, onLiving, onAgent, onQuests, onUsage, onCapsules }: { profile: SessionUser; cookie: string; onSignOut: () => void; onThemes: () => void; onNotifications: () => void; onAvatar: () => void; onMemory: () => void; onConnectedApps: () => void; onLiving: () => void; onAgent: () => void; onQuests: () => void; onUsage: () => void; onCapsules: () => void }) {
   const colors = useColors();
   const [busy, setBusy] = useState(false);
   async function signOut() {
     setBusy(true);
     try { await onSignOut(); } finally { setBusy(false); }
   }
-  return <ScrollPage tab="you">
+  return <ScrollPage>
     <FadeIn><Heading title={t("app.aSpaceThatS")} subtitle={t("app.yourAccountPrivacyAnd")} />
       <ProfileCard profile={profile} />
       <Eyebrow>{t("app.yourSophia")}</Eyebrow>
@@ -966,7 +981,8 @@ function You({ profile, cookie, onSignOut, onThemes, onNotifications, onAvatar, 
       <PressableScale accessibilityRole="button" style={styles.settingRow} onPress={onLiving}><View style={[styles.settingIcon,{backgroundColor:C.lilac}]}><Ionicons name="sparkles" size={18} color={C.purple} /></View><View style={{flex:1}}><Text style={[styles.settingTitle, colors.bg === "#070914" && { color: colors.ink }]}>{t("app.livingCanvas")}</Text><Text style={[styles.settingMeta, colors.bg === "#070914" && { color: colors.muted }]}>{t("app.sophiaBuildsScreensThemes")}</Text></View><Ionicons name={dirIcon("chevron-forward")} size={17} color={C.faint} /></PressableScale>
       <PressableScale accessibilityRole="button" style={styles.settingRow} onPress={onAgent}><View style={[styles.settingIcon,{backgroundColor:C.lilac}]}><Ionicons name="git-compare" size={18} color={C.purple} /></View><View style={{flex:1}}><Text style={[styles.settingTitle, colors.bg === "#070914" && { color: colors.ink }]}>{t("app.negotiatingAgent")}</Text><Text style={[styles.settingMeta, colors.bg === "#070914" && { color: colors.muted }]}>{t("app.rulesForTimesAnd")}</Text></View><Ionicons name={dirIcon("chevron-forward")} size={17} color={C.faint} /></PressableScale>
       <Pressable accessibilityRole="button" hitSlop={4} style={({ pressed }) => [styles.settingRow, pressed && { opacity: 0.72 }]} onPress={onAvatar}><View style={[styles.settingIcon,{backgroundColor:C.lilac}]}><Ionicons name="body-outline" size={18} color={C.purple} /></View><View style={{flex:1}}><Text style={[styles.settingTitle, colors.bg === "#070914" && { color: colors.ink }]}>{t("app.talkWithSophia")}</Text><Text style={[styles.settingMeta, colors.bg === "#070914" && { color: colors.muted }]}>{t("app.fullLengthAvatarFace")}</Text></View><Ionicons name={dirIcon("chevron-forward")} size={17} color={C.faint} /></Pressable>
-      <Pressable accessibilityRole="button" hitSlop={4} style={({ pressed }) => [styles.settingRow, pressed && { opacity: 0.72 }]} onPress={onMemory}><View style={[styles.settingIcon,{backgroundColor:C.lilac}]}><Ionicons name="book-outline" size={18} color={C.purple} /></View><View style={{flex:1}}><Text style={[styles.settingTitle, colors.bg === "#070914" && { color: colors.ink }]}>{t("app.whatSophiaKnowsAbout")}</Text><Text style={[styles.settingMeta, colors.bg === "#070914" && { color: colors.muted }]}>{t("app.viewOrDeleteNotes")}</Text></View><Ionicons name={dirIcon("chevron-forward")} size={17} color={C.faint} /></Pressable>
+      <Pressable accessibilityRole="button" hitSlop={4} style={({ pressed }) => [styles.settingRow, pressed && { opacity: 0.72 }]} onPress={onMemory}><View style={[styles.settingIcon,{backgroundColor:C.lilac}]}><Ionicons name="book-outline" size={18} color={C.purple} /></View><View style={{flex:1}}><Text style={[styles.settingTitle, colors.bg === "#070914" && { color: colors.ink }]}>{t("memory.timelineTitle")}</Text><Text style={[styles.settingMeta, colors.bg === "#070914" && { color: colors.muted }]}>{t("memory.timelineHint")}</Text></View><Ionicons name={dirIcon("chevron-forward")} size={17} color={C.faint} /></Pressable>
+      <Pressable accessibilityRole="button" hitSlop={4} style={({ pressed }) => [styles.settingRow, pressed && { opacity: 0.72 }]} onPress={onCapsules}><View style={[styles.settingIcon,{backgroundColor:C.lilac}]}><Ionicons name="hourglass-outline" size={18} color={C.purple} /></View><View style={{flex:1}}><Text style={[styles.settingTitle, colors.bg === "#070914" && { color: colors.ink }]}>{t("capsule.title")}</Text><Text style={[styles.settingMeta, colors.bg === "#070914" && { color: colors.muted }]}>{t("capsule.subtitle")}</Text></View><Ionicons name={dirIcon("chevron-forward")} size={17} color={C.faint} /></Pressable>
       <Pressable accessibilityRole="button" hitSlop={4} style={({ pressed }) => [styles.settingRow, pressed && { opacity: 0.72 }]} onPress={onConnectedApps}><View style={[styles.settingIcon,{backgroundColor:C.lilac}]}><Ionicons name="apps-outline" size={18} color={C.purple} /></View><View style={{flex:1}}><Text style={[styles.settingTitle, colors.bg === "#070914" && { color: colors.ink }]}>{t("app.connectedApps")}</Text><Text style={[styles.settingMeta, colors.bg === "#070914" && { color: colors.muted }]}>{t("app.gmailOutlookAndCalendars")}</Text></View><Ionicons name={dirIcon("chevron-forward")} size={17} color={C.faint} /></Pressable>
       <Pressable accessibilityRole="button" hitSlop={4} style={({ pressed }) => [styles.settingRow, pressed && { opacity: 0.72 }]} onPress={() => Alert.alert(t("app.yourPrivacy"), t("app.sophiaStoresEncryptedMessage"))}><View style={[styles.settingIcon,{backgroundColor:C.greenWash}]}><Ionicons name="lock-closed-outline" size={18} color={C.green} /></View><View style={{flex:1}}><Text style={[styles.settingTitle, colors.bg === "#070914" && { color: colors.ink }]}>{t("app.privacySecurity")}</Text><Text style={[styles.settingMeta, colors.bg === "#070914" && { color: colors.muted }]}>{t("app.endToEndEncrypted")}</Text></View><Ionicons name={dirIcon("chevron-forward")} size={17} color={C.faint} /></Pressable>
       <ChromeThemeRow cookie={cookie} />
@@ -1059,7 +1075,10 @@ const styles = StyleSheet.create({
   authScrollContent: { flexGrow: 1 }, authenticatorCard: { gap: 12, padding: 14 }, authenticatorTitle: { color: C.ink, fontSize: 14, fontWeight: "700" }, authenticatorCopy: { color: C.muted, fontSize: 12, lineHeight: 18 }, authenticatorSecret: { color: C.purple, backgroundColor: C.lilac, borderRadius: 12, padding: 13, textAlign: "center", fontFamily: Platform.OS === "ios" ? "Menlo" : "monospace", fontWeight: "700", letterSpacing: 1 }, recoveryCodesCard: { gap: 14, padding: 15 }, recoveryCodes: { color: C.ink, fontFamily: Platform.OS === "ios" ? "Menlo" : "monospace", fontSize: 13, lineHeight: 24, textAlign: "center" }, recoverySavedRow: { flexDirection: "row", alignItems: "center", gap: 10, paddingVertical: 4 }, recoverySavedText: { color: C.ink, fontSize: 12, lineHeight: 18, flex: 1 },
   appHeader: { minHeight: 59, paddingHorizontal: 20, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: C.line, position: "relative" },
   headerRow: { width: "100%", minHeight: 58, flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 12 },
-  avatarHeaderSlot: { width: 44, height: 48 },
+  avatarHeaderSlot: { width: 84, height: 48 },
+  headerRightCluster: { position: "absolute", end: 16, top: 7, flexDirection: "row", alignItems: "center", gap: 8 },
+  sophiaHeaderBtn: { width: 36, height: 36 },
+  youHeaderBtn: { width: 36, height: 36, borderRadius: 18, overflow: "hidden" },
   avatarHeaderStage: { position: "absolute", right: 20, top: 7, width: 44, height: 44 },
   avatarRoomHeader: { height: 350, minHeight: 350, alignItems: "center", paddingHorizontal: 20 },
   brandRow: { flexDirection: "row", alignItems: "center", gap: 12 }, brandMark: { width: 30, height: 30, borderRadius: 11, backgroundColor: C.purple, alignItems: "center", justifyContent: "center" }, brandLetter: { color: "white", fontFamily: "Georgia", fontStyle: "italic", fontSize: 22, marginTop: -2 }, brandLarge: { color: C.ink, fontFamily: "Georgia", fontSize: 25, letterSpacing: -0.6 }, headerWordmark: { color: C.ink, fontFamily: "Georgia", fontSize: 20, letterSpacing: -0.5, marginLeft: 1, marginRight: "auto" }, profileImage: { width: 36, height: 36, borderRadius: 13 }, subpageTitle: { color: C.ink, fontSize: 15, fontWeight: "700", flex: 1, textAlign: "center" },

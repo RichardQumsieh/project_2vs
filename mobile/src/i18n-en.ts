@@ -10,6 +10,7 @@ import { chatExtrasEn } from "./i18n-chat-extras";
 import { emojiEn } from "./i18n-emoji";
 import { build51En } from "./i18n-build51";
 import { exploreEn } from "./i18n-explore";
+import { presenceEn } from "./i18n-presence";
 
 export const en = {
   ...chatExtrasEn,
@@ -19,6 +20,7 @@ export const en = {
   ...glowsEn,
   ...momentsEn,
   ...journeysExtraEn,
+  ...presenceEn,
   // Journeys
   "journeys.title": "Journeys",
   "journeys.entrySubtitle": "Share a trip as a living timeline",
