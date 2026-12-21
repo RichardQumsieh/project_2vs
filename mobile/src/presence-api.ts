@@ -90,7 +90,7 @@ export const presenceApi = {
   ambient: () => request<{ soundscapes: Array<{ id: AmbientId }>; tokenCost: number; spatial?: string[]; musicStyles?: MusicStyle[] }>("/companion/ambient"),
   music: (body: { style?: MusicStyle; prompt?: string; lang: "en" | "ar" }) =>
     request<MusicResponse>("/companion/music", { method: "POST", body: JSON.stringify(body) }),
-  coproduce: (body: { message?: string; prompt?: string; lang: "en" | "ar"; genre?: MusicGenre; arrangement?: MusicArrangement; history?: Array<{ role: "user" | "sophia"; text: string }>; preferences?: Record<string, unknown> }) =>
+  coproduce: (body: { message?: string; prompt?: string; lang: "en" | "ar"; genre?: MusicGenre; arrangement?: MusicArrangement; history?: Array<{ role: "user" | "sophia"; text: string }>; preferences?: Record<string, unknown>; durationMs?: 15000 | 30000 | 60000 | 120000; instrumental?: boolean; lyrics?: string; vocalStyle?: string; renderMode?: "auto" | "neural" | "studio" }) =>
     request<CoproduceResponse>("/companion/music/coproduce", { method: "POST", body: JSON.stringify(body) }),
   musicPreferences: () => request<{ preferences: Record<string, unknown>; tokenCost: number }>("/companion/music/preferences"),
   saveMusicPreferences: (body: Record<string, unknown>) =>

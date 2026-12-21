@@ -345,7 +345,7 @@ export function arrangementPreset(input: { prompt?: string; lang?: "en" | "ar"; 
   const titleBit = prompt.slice(0, 42);
   const title = titleBit
     ? (lang === "ar" ? `جلسة: ${titleBit}` : `Session: ${titleBit}`)
-    : (lang === "ar" ? (intent.mood === "sleep" ? "تهويدة هادئة" : classical ? "نوكتورن هادئ" : "ليل دافئ") : (intent.mood === "sleep" ? "Sleep Lullaby" : classical ? "Quiet Nocturne" : "Warm Midnight"));
+    : (lang === "ar" ? (intent.mood === "sleep" ? "مشهد نوم عميق" : classical ? "نوكتورن هادئ" : "ليل دافئ") : (intent.mood === "sleep" ? "Deep Sleep Soundscape" : classical ? "Quiet Nocturne" : "Warm Midnight"));
   const verseLyric = lang === "ar" ? "أبحث عن سكينة بين الأنفاس." : "I look for peace between each breath.";
   const chorusLyric = lang === "ar" ? "ابقَ هنا، فالليل يتّسع لنا." : "Stay here. The night is wide enough for us.";
   const original = prompt ? originalMelodyFromPrompt(prompt, resolved) : null;
@@ -604,7 +604,7 @@ export async function generateCoproduce(
       input.lang === "ar" ? "reply, title, mood, lyrics and cues in Modern Standard Arabic." : "reply, title, mood, lyrics and cues in English.",
     ].filter(Boolean).join(" ");
     const user = JSON.stringify({
-      prompt: (input.prompt ?? "").slice(0, 400),
+      prompt: (input.prompt ?? "").slice(0, 2000),
       intent: { mood: intent.mood, bpm: intent.bpm, drums: intent.drums, ensemble: intent.ensemble, chords: intent.chords },
       preferences: input.preferences ?? null,
       genre: fallback.arrangement.genre,

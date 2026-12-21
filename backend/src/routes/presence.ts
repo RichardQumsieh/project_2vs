@@ -59,7 +59,7 @@ import {
   sanitizeMelody,
   type HumToMusicResult,
 } from "../music-hum.js";
-import { renderNeuralMusic } from "../music-neural.js";
+import { renderNeuralMusic, resolveMusicStudioConfig, type MusicRenderMode } from "../music-neural.js";
 import { searchItunesReference } from "../music-reference.js";
 
 export type PresenceRouteOptions = {
@@ -73,16 +73,28 @@ export type PresenceRouteOptions = {
   loadMusicSongs?: (userId: string) => Promise<unknown[]>;
   saveMusicSongs?: (userId: string, songs: unknown[]) => Promise<void>;
   searchReference?: (query: string) => Promise<unknown>;
-  renderNeural?: (prompt: string) => Promise<unknown>;
+  renderNeural?: (input: string | {
+    prompt: string;
+    durationMs?: number;
+    instrumental?: boolean;
+    lyrics?: string | null;
+    vocalStyle?: string | null;
+    genre?: string | null;
+    bpm?: number | null;
+    key?: string | null;
+    title?: string | null;
+    renderMode?: MusicRenderMode | null;
+  }) => Promise<unknown>;
   now?: () => Date;
   encryptionKey?: string;
 };
 
 function defaultModel(): CompanionModelFn | null {
+  const music = resolveMusicStudioConfig(env);
   const cfg = {
     apiKey: env.SOPHIA_MODEL_API_KEY,
     baseUrl: env.SOPHIA_MODEL_BASE_URL,
-    model: env.SOPHIA_MUSIC_MODEL || env.SOPHIA_MODEL_NAME,
+    model: music.chatModel,
   };
   if (!isSophiaModelConfigured(cfg)) return null;
   return async ({ purpose, system, user, maxTokens }) => {
@@ -286,13 +298,18 @@ const musicBody = z.object({
 }).strict();
 
 const coproduceBody = z.object({
-  prompt: z.string().trim().max(400).optional(),
-  message: z.string().trim().max(400).optional(),
+  prompt: z.string().trim().max(2000).optional(),
+  message: z.string().trim().max(2000).optional(),
   lang: langSchema,
   genre: z.enum(["classical", "cinematic", "modern", "acoustic", "synth"]).optional(),
   arrangement: z.unknown().optional(),
   history: z.array(z.object({ role: z.enum(["user", "sophia"]), text: z.string().max(400) })).max(8).optional(),
   preferences: z.unknown().optional(),
+  durationMs: z.union([z.literal(15000), z.literal(30000), z.literal(60000), z.literal(120000)]).optional(),
+  instrumental: z.boolean().optional(),
+  lyrics: z.string().trim().max(4000).optional(),
+  vocalStyle: z.string().trim().max(80).optional(),
+  renderMode: z.enum(["auto", "neural", "studio"]).optional(),
 }).strict();
 
 const musicPrefsBody = z.object({
@@ -394,7 +411,7 @@ export async function presenceRoutes(app: FastifyInstance, options: PresenceRout
     };
   });
 
-  app.post("/companion/music/coproduce", { bodyLimit: 48 * 1024, config: { rateLimit: { max: 20, timeWindow: "1 minute" } } }, async (request, reply) => {
+  app.post("/companion/music/coproduce", { bodyLimit: 256 * 1024, config: { rateLimit: { max: 20, timeWindow: "1 minute" } } }, async (request, reply) => {
     const session = await auth(request, reply);
     if (!session) return;
     const parsed = coproduceBody.safeParse(request.body ?? {});
@@ -402,7 +419,12 @@ export async function presenceRoutes(app: FastifyInstance, options: PresenceRout
     const prompt = (parsed.data.message ?? parsed.data.prompt ?? "").trim();
     const current = isMusicArrangement(parsed.data.arrangement) ? parsed.data.arrangement as MusicArrangement : null;
     const genre: MusicGenre | undefined = parsed.data.genre;
-    const cacheKey = `${session.sub}:${parsed.data.lang}:${genre ?? ""}:${prompt.toLowerCase()}:${current?.title ?? ""}:${current?.bpm ?? ""}`;
+    const durationMs = parsed.data.durationMs ?? 30000;
+    const instrumental = Boolean(parsed.data.instrumental);
+    const lyrics = parsed.data.lyrics?.trim() || "";
+    const vocalStyle = parsed.data.vocalStyle?.trim() || "";
+    const renderMode: MusicRenderMode = parsed.data.renderMode ?? "auto";
+    const cacheKey = `${session.sub}:${parsed.data.lang}:${genre ?? ""}:${prompt.toLowerCase()}:${current?.title ?? ""}:${current?.bpm ?? ""}:${durationMs}:${instrumental ? 1 : 0}:${lyrics}:${vocalStyle}:${renderMode}`;
     const cached = coproduceCache.get(cacheKey, now().getTime());
     if (cached) {
       return { ...cached, cached: true, remainingToday: coproduceQuota.remaining(session.sub, now()), dailyLimit: COPRODUCE_DAILY_LIMIT, tokenCost: cached.arrangement.source === "model" ? 1 : 0 };
@@ -415,9 +437,22 @@ export async function presenceRoutes(app: FastifyInstance, options: PresenceRout
     const result = quota.allowed
       ? await generateCoproduce({ prompt, lang: parsed.data.lang, genre, current, history: parsed.data.history, preferences }, model)
       : localCoproduce({ prompt, lang: parsed.data.lang, genre, current, preferences });
+    const neuralRequest = {
+      prompt: prompt || result.arrangement.title,
+      durationMs,
+      instrumental,
+      lyrics: lyrics || null,
+      vocalStyle,
+      genre: result.arrangement.genre,
+      bpm: result.arrangement.bpm,
+      key: result.arrangement.key,
+      title: result.arrangement.title,
+      renderMode,
+    };
+    const studio = resolveMusicStudioConfig(env);
     const neural = options.renderNeural
-      ? await options.renderNeural(prompt || result.arrangement.title)
-      : await renderNeuralMusic({ prompt: prompt || result.arrangement.title }, { provider: env.SOPHIA_MUSIC_GEN_PROVIDER, apiKey: env.SOPHIA_MUSIC_GEN_API_KEY });
+      ? await options.renderNeural(neuralRequest)
+      : await renderNeuralMusic(neuralRequest, { env, provider: studio.provider, apiKey: studio.apiKey, modelId: studio.modelId });
     const payload = { ...result, neural };
     coproduceCache.set(cacheKey, payload, 30 * 60 * 1000, now().getTime());
     return {

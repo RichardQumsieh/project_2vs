@@ -11,6 +11,7 @@ import { currentMusicPrefs, loadMusicPrefs, musicPrefsHydrated, saveMusicPrefs }
 import { shouldPlayRoomAmbience } from "./cold-start-audio";
 import { vocalKnobsForPrompt } from "./pitch-engine";
 import { presenceApi } from "./presence-api";
+import { loadNeuralMaster, playNeuralMaster, stopNeuralPlayback } from "./neural-audio-player";
 import { ambientForRoom } from "./music-model";
 
 export type MusicRuntimeState = {
@@ -93,6 +94,7 @@ export async function playSavedMusic() {
 export async function toggleSavedMusic() {
   if (state.playing || musicPlaying()) {
     stopMusic();
+    stopNeuralPlayback();
     setState({ playing: false, conducting: false });
     await saveMusicPrefs({ audioEnabled: false });
     return;
@@ -118,6 +120,18 @@ export async function createMusicFromPrompt(prompt: string, lang: "en" | "ar" = 
       arrangement: arrangement ?? prefs.lastArrangement ?? undefined,
       preferences: { favoriteMoods: prefs.favoriteMoods, favoriteInstruments: prefs.favoriteInstruments, favoriteStyles: prefs.favoriteStyles, disliked: prefs.disliked },
     });
+    if (result.neural?.audioBase64) {
+      stopMusic();
+      const uri = await loadNeuralMaster({ trackId: result.arrangement.title, audioBase64: result.neural.audioBase64 });
+      if (uri) {
+        await playNeuralMaster();
+        arrangement = result.arrangement;
+        setState({ playing: true, title: result.arrangement.title, conducting: true });
+        await saveMusicPrefs({ audioEnabled: true, lastArrangement: result.arrangement });
+        return result;
+      }
+    }
+    stopNeuralPlayback();
     await playArrangementNow(result.arrangement, prompt);
     return result;
   } catch {

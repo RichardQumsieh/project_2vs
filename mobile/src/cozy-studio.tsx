@@ -57,6 +57,21 @@ import { shouldPlayRoomAmbience } from "./cold-start-audio";
 import { copyrightBadge, inspiredPrompt, type ReferenceTrack } from "./reference-music";
 import { clampImportStem, createImportStem, isImportableAudio, remixPromptForImport, type ImportStem } from "./import-stem";
 import { renderArrangementWav } from "./studio-export";
+import { DURATION_OPTIONS, STUDIO_PRESETS, VOCAL_STYLES } from "./studio-presets";
+import { StudioTransport } from "./studio-transport";
+import { abEngine, persistNeuralSongFields, type AbSide, type NeuralEngine } from "./neural-audio-model";
+import {
+  loadNeuralMaster,
+  neuralFileExists,
+  neuralMasterUri,
+  onNeuralTransport,
+  pauseNeuralMaster,
+  playNeuralMaster,
+  seekNeuralMaster,
+  setNeuralLoop,
+  stopNeuralPlayback,
+  syncNeuralStems,
+} from "./neural-audio-player";
 import { clampVocalKnobs, vocalKnobsForPrompt, type VocalKnobs } from "./pitch-engine";
 import { PhotoRoomStage } from "./photo-room-stage";
 import { ROOM_PHOTOS } from "./room-photos";
@@ -178,6 +193,20 @@ export function CozyStudio({ visible, onClose }: { visible: boolean; onClose: ()
   const [abSide, setAbSide] = useState<"original" | "remix">("remix");
   const [masterFx, setMasterFxState] = useState({ warmth: 0.28, low: 0, mid: 0, high: 0, space: 0.28, limiter: 0.86 });
   const [engineNote, setEngineNote] = useState("");
+  const [engineDetail, setEngineDetail] = useState("");
+  const [engine, setEngine] = useState<NeuralEngine>("studio");
+  const [neuralUri, setNeuralUri] = useState<string | null>(null);
+  const [neuralModelId, setNeuralModelId] = useState<string | null>(null);
+  const [abNeural, setAbNeural] = useState<AbSide>("neural");
+  const [instrumental, setInstrumental] = useState(false);
+  const [vocalStyle, setVocalStyle] = useState("Warm Female");
+  const [lyrics, setLyrics] = useState("");
+  const [lyricsOpen, setLyricsOpen] = useState(false);
+  const [durationMs, setDurationMs] = useState<15000 | 30000 | 60000 | 120000>(30000);
+  const [renderMode, setRenderMode] = useState<"auto" | "neural" | "studio">("auto");
+  const [loop, setLoop] = useState(false);
+  const [positionMs, setPositionMs] = useState(0);
+  const [transportDurationMs, setTransportDurationMs] = useState(30000);
   const [bpmDraft, setBpmDraft] = useState("");
   const [pillOpen, setPillOpen] = useState(false);
   const sheet = useSharedValue(0);
@@ -238,6 +267,7 @@ export function CozyStudio({ visible, onClose }: { visible: boolean; onClose: ()
       app.remove();
       prefsReady.current = false;
       setStudioOpen(false);
+      stopNeuralPlayback();
       stopAmbientAll();
       void endHumSession(async () => {
         try { await stream.stopFileRecordingAsync(); } catch { /* already closed */ }
@@ -276,6 +306,17 @@ export function CozyStudio({ visible, onClose }: { visible: boolean; onClose: ()
     const hide = Keyboard.addListener(Platform.OS === "ios" ? "keyboardWillHide" : "keyboardDidHide", () => setKeyboardPad(0));
     return () => { show.remove(); hide.remove(); };
   }, []);
+
+  useEffect(() => onNeuralTransport((state) => {
+    setPositionMs(state.positionMs);
+    if (state.durationMs > 0) setTransportDurationMs(state.durationMs);
+    if (engine === "neural") setPlaying(state.isPlaying);
+  }), [engine]);
+
+  useEffect(() => {
+    if (engine !== "neural" || !playing) return;
+    void syncNeuralStems({ mixer, importUri: importStem?.uri ?? null, vocalUri, playing: true });
+  }, [engine, playing, mixer, importStem, vocalUri]);
 
   useEffect(() => onAmbientEngine((payload) => {
     if (payload.type === "energy" && typeof payload.value === "number") {
@@ -318,18 +359,47 @@ export function CozyStudio({ visible, onClose }: { visible: boolean; onClose: ()
     });
   }
 
+  async function playStudioSynth() {
+    stopNeuralPlayback();
+    playArrangement({ ...arrangement, mixer, genre, pitch: knobs });
+    setStudioPitch(knobs);
+    setEngine("studio");
+    setPlaying(true);
+    setSongActive(true);
+  }
+
+  async function playNeuralTrack(uri: string, trackId: string) {
+    stopMusic();
+    const loaded = await loadNeuralMaster({ trackId, uri, durationMs });
+    if (!loaded) {
+      await playStudioSynth();
+      return;
+    }
+    setNeuralUri(loaded);
+    setEngine("neural");
+    setAbNeural("neural");
+    setNeuralLoop(loop);
+    await playNeuralMaster();
+    await syncNeuralStems({ mixer, importUri: importStem?.uri ?? null, vocalUri, playing: true });
+    setPlaying(true);
+    setSongActive(true);
+  }
+
   async function togglePlay() {
     if (playing) {
+      if (engine === "neural") pauseNeuralMaster();
       stopMusic();
       setPlaying(false);
       if (roomAudio) void playAmbient(ambientForRoom(room));
       void saveMusicPrefs({ audioEnabled: false });
       return;
     }
-    playArrangement({ ...arrangement, mixer, genre, pitch: knobs });
-    setStudioPitch(knobs);
-    setPlaying(true);
-    setSongActive(true);
+    if (engine === "neural" && neuralUri) {
+      await playNeuralTrack(neuralUri, arrangement.title);
+      void saveMusicPrefs({ lastArrangement: { ...arrangement, mixer }, audioEnabled: true, vocal: knobs, aiPitchAuto: knobs.aiAuto });
+      return;
+    }
+    await playStudioSynth();
     void saveMusicPrefs({ lastArrangement: { ...arrangement, mixer }, audioEnabled: true, vocal: knobs, aiPitchAuto: knobs.aiAuto });
   }
 
@@ -428,6 +498,8 @@ export function CozyStudio({ visible, onClose }: { visible: boolean; onClose: ()
       });
       applyArrangement(result.arrangement);
       setReply(result.reply);
+      stopNeuralPlayback();
+      setEngine("studio");
       playArrangement(result.arrangement);
       setPlaying(true);
     } catch {
@@ -445,6 +517,8 @@ export function CozyStudio({ visible, onClose }: { visible: boolean; onClose: ()
         lang,
       });
       applyArrangement(local);
+      stopNeuralPlayback();
+      setEngine("studio");
       playArrangement(local);
       setPlaying(true);
       setNotice(t("ambient.musicFallback"));
@@ -529,18 +603,51 @@ export function CozyStudio({ visible, onClose }: { visible: boolean; onClose: ()
         lang,
         genre,
         arrangement,
+        durationMs,
+        instrumental,
+        lyrics: lyrics.trim() || undefined,
+        vocalStyle: instrumental ? undefined : vocalStyle,
+        renderMode,
         preferences: { favoriteMoods: prefs.favoriteMoods, favoriteInstruments: prefs.favoriteInstruments, favoriteStyles: prefs.favoriteStyles, disliked: prefs.disliked },
       });
       applyArrangement(result.arrangement);
       setOriginalTake((current) => current ?? arrangement);
       setAbSide("remix");
       setReply(result.reply);
-      setEngineNote(result.engine === "neural" ? t("ambient.engineNeural") : t("ambient.engineStudio"));
+      const neural = result.neural;
+      const modelId = neural?.modelId || "music_v2_5";
+      setNeuralModelId(modelId);
+      setEngineDetail(neural?.detail ?? "");
       const nextKnobs = vocalKnobsForPrompt(prompt, knobs);
       setKnobs(nextKnobs);
       setStudioPitch(nextKnobs);
-      playArrangement({ ...result.arrangement, pitch: nextKnobs });
-      setPlaying(true);
+      if (neural?.audioBase64) {
+        const trackId = `${result.arrangement.title}-${Date.now().toString(36)}`;
+        const uri = await loadNeuralMaster({ trackId, audioBase64: neural.audioBase64, durationMs });
+        if (uri) {
+          stopMusic();
+          setNeuralUri(uri);
+          setEngine("neural");
+          setAbNeural("neural");
+          setEngineNote(`ElevenLabs · ${modelId}`);
+          setNeuralLoop(loop);
+          await playNeuralMaster();
+          await syncNeuralStems({ mixer: completeMixer(result.arrangement.mixer), importUri: importStem?.uri ?? null, vocalUri, playing: true });
+          setPlaying(true);
+        } else {
+          setEngine("studio");
+          setEngineNote(t("ambient.engineStudio"));
+          playArrangement({ ...result.arrangement, pitch: nextKnobs });
+          setPlaying(true);
+        }
+      } else {
+        stopNeuralPlayback();
+        setNeuralUri(null);
+        setEngine("studio");
+        setEngineNote(t("ambient.engineStudio"));
+        playArrangement({ ...result.arrangement, pitch: nextKnobs });
+        setPlaying(true);
+      }
       void saveMusicPrefs({ lastArrangement: result.arrangement, audioEnabled: true, vocal: nextKnobs });
     } catch {
       const local = localCoproduce(lang, prompt, arrangement);
@@ -548,6 +655,10 @@ export function CozyStudio({ visible, onClose }: { visible: boolean; onClose: ()
       setReply(local.reply);
       const nextKnobs = vocalKnobsForPrompt(prompt, knobs);
       setKnobs(nextKnobs);
+      stopNeuralPlayback();
+      setEngine("studio");
+      setNeuralUri(null);
+      setEngineNote(t("ambient.engineStudio"));
       playArrangement({ ...local.arrangement, pitch: nextKnobs });
       setPlaying(true);
       setNotice(t("ambient.musicFallback"));
@@ -558,7 +669,12 @@ export function CozyStudio({ visible, onClose }: { visible: boolean; onClose: ()
   }
 
   async function persist() {
-    const saved = await saveSong({ title: arrangement.title, arrangement: { ...arrangement, mixer }, vocalUri });
+    const saved = await saveSong({
+      title: arrangement.title,
+      arrangement: { ...arrangement, mixer },
+      vocalUri,
+      ...persistNeuralSongFields({ neuralUri, engine, modelId: neuralModelId }),
+    });
     const rows = await listSavedSongs();
     setLibrary(rows);
     void syncSongsToBackend((songs) => presenceApi.saveMusicSongs(songs), rows).catch(() => undefined);
@@ -640,15 +756,38 @@ export function CozyStudio({ visible, onClose }: { visible: boolean; onClose: ()
     setNotice(t("ambient.exported"));
   }
 
+  async function exportMasterMp3() {
+    const uri = neuralUri ?? neuralMasterUri();
+    if (uri && await neuralFileExists(uri) && await Sharing.isAvailableAsync()) {
+      await Sharing.shareAsync(uri, { mimeType: "audio/mpeg", dialogTitle: arrangement.title });
+      setNotice(t("ambient.exported"));
+      return;
+    }
+    await exportMix();
+  }
+
   function applyAb(side: "original" | "remix") {
     setAbSide(side);
     const next = side === "original" ? (originalTake ?? arrangement) : arrangement;
     applyArrangement(next);
+    stopNeuralPlayback();
+    setEngine("studio");
     playArrangement({ ...next, mixer: completeMixer(next.mixer), pitch: knobs });
     setPlaying(true);
   }
 
+  async function applyNeuralAb(side: AbSide) {
+    setAbNeural(side);
+    const nextEngine = abEngine(side, Boolean(neuralUri));
+    if (nextEngine === "neural" && neuralUri) {
+      await playNeuralTrack(neuralUri, arrangement.title);
+      return;
+    }
+    await playStudioSynth();
+  }
+
   function close() {
+    stopNeuralPlayback();
     stopAmbientAll();
     setPlaying(false);
     setSheetOpen(false);
@@ -754,6 +893,27 @@ export function CozyStudio({ visible, onClose }: { visible: boolean; onClose: ()
                 ))}
               </View>
 
+              <StudioTransport
+                playing={playing}
+                positionMs={engine === "neural" ? positionMs : 0}
+                durationMs={engine === "neural" ? transportDurationMs : durationMs}
+                loop={loop}
+                seed={arrangement.title}
+                engineLabel={engine === "neural" ? (engineNote || t("ambient.engineNeural")) : t("ambient.engineStudio")}
+                loopLabel={t("ambient.loop")}
+                exportMp3Label={t("ambient.exportMp3")}
+                exportWavLabel={t("ambient.exportWavShort")}
+                onToggle={() => void togglePlay()}
+                onSeek={(ms) => { if (engine === "neural") void seekNeuralMaster(ms); }}
+                onLoop={() => {
+                  const next = !loop;
+                  setLoop(next);
+                  setNeuralLoop(next);
+                }}
+                onExportMp3={() => void exportMasterMp3()}
+                onExportWav={() => void exportMix()}
+              />
+
               <Text style={[styles.sheetLabel, { color: colors.muted }]}>{t("ambient.style")}</Text>
               <View style={styles.row}>
                 {MUSIC_GENRES.map((id) => (
@@ -838,8 +998,11 @@ export function CozyStudio({ visible, onClose }: { visible: boolean; onClose: ()
                 <RotaryKnob label={t("ambient.masterLimiter")} value={masterFx.limiter} min={0} max={1} defaultValue={0.86} onChange={(limiter) => { const next = { ...masterFx, limiter }; setMasterFxState(next); setMasterFx(next); }} />
               </View>
               <View style={styles.row}>
-                <Pressable onPress={() => applyAb(abSide === "original" ? "remix" : "original")} style={[styles.chip, { borderColor: colors.purple }]}>
-                  <Text style={{ color: colors.ink, fontWeight: "700" }}>{t("ambient.abCompare")}: {abSide === "original" ? t("ambient.abOriginal") : t("ambient.abRemix")}</Text>
+                <Pressable onPress={() => {
+                  if (neuralUri) void applyNeuralAb(abNeural === "neural" ? "studio" : "neural");
+                  else applyAb(abSide === "original" ? "remix" : "original");
+                }} style={[styles.chip, { borderColor: colors.purple }]}>
+                  <Text style={{ color: colors.ink, fontWeight: "700" }}>{t("ambient.abCompare")}: {neuralUri ? (abNeural === "neural" ? t("ambient.abNeural") : t("ambient.abStudio")) : (abSide === "original" ? t("ambient.abOriginal") : t("ambient.abRemix"))}</Text>
                 </Pressable>
                 <Pressable onPress={() => void exportMix()} style={[styles.chip, { borderColor: colors.line }]}>
                   <Text style={{ color: colors.ink, fontWeight: "700" }}>{t("ambient.exportWav")}</Text>
@@ -848,6 +1011,54 @@ export function CozyStudio({ visible, onClose }: { visible: boolean; onClose: ()
 
               <View style={[styles.card, { backgroundColor: colors.paper, borderColor: colors.line }]}>
                 <Text style={{ color: colors.ink, fontWeight: "800" }}>{t("ambient.coproduce")}</Text>
+                <Text style={[styles.sheetLabel, { color: colors.muted, paddingHorizontal: 0 }]}>{t("ambient.presets")}</Text>
+                <View style={styles.row}>
+                  {STUDIO_PRESETS.map((preset) => (
+                    <Pressable
+                      key={preset.id}
+                      onPress={() => {
+                        setPrompt(preset.prompt);
+                        setGenre(preset.genre);
+                        if (preset.instrumental) setInstrumental(true);
+                      }}
+                      style={[styles.chip, { borderColor: colors.line, backgroundColor: colors.paper }]}
+                    >
+                      <Text style={{ color: colors.ink, fontSize: 12, fontWeight: "700" }}>{t(preset.labelKey)}</Text>
+                    </Pressable>
+                  ))}
+                </View>
+                <View style={styles.row}>
+                  <Pressable onPress={() => setInstrumental(false)} style={[styles.chip, { borderColor: !instrumental ? colors.purple : colors.line }]}>
+                    <Text style={{ color: colors.ink, fontWeight: "700" }}>{t("ambient.vocalsLyrics")}</Text>
+                  </Pressable>
+                  <Pressable onPress={() => setInstrumental(true)} style={[styles.chip, { borderColor: instrumental ? colors.purple : colors.line }]}>
+                    <Text style={{ color: colors.ink, fontWeight: "700" }}>{t("ambient.instrumental")}</Text>
+                  </Pressable>
+                </View>
+                {!instrumental ? (
+                  <View style={styles.row}>
+                    {VOCAL_STYLES.map((style) => (
+                      <Pressable key={style.id} onPress={() => setVocalStyle(style.value)} style={[styles.chip, { borderColor: vocalStyle === style.value ? colors.purple : colors.line }]}>
+                        <Text style={{ color: colors.ink, fontSize: 12, fontWeight: "700" }}>{t(style.labelKey)}</Text>
+                      </Pressable>
+                    ))}
+                  </View>
+                ) : null}
+                <View style={styles.row}>
+                  {DURATION_OPTIONS.map((option) => (
+                    <Pressable key={option.ms} onPress={() => setDurationMs(option.ms)} style={[styles.chip, { borderColor: durationMs === option.ms ? colors.purple : colors.line }]}>
+                      <Text style={{ color: colors.ink, fontSize: 12, fontWeight: "700" }}>{t(option.labelKey)}</Text>
+                    </Pressable>
+                  ))}
+                </View>
+                <View style={styles.row}>
+                  <Pressable onPress={() => setRenderMode("neural")} style={[styles.chip, { borderColor: renderMode !== "studio" ? colors.purple : colors.line }]}>
+                    <Text style={{ color: colors.ink, fontWeight: "700" }}>{t("ambient.renderNeural")}</Text>
+                  </Pressable>
+                  <Pressable onPress={() => setRenderMode("studio")} style={[styles.chip, { borderColor: renderMode === "studio" ? colors.purple : colors.line }]}>
+                    <Text style={{ color: colors.ink, fontWeight: "700" }}>{t("ambient.renderStudio")}</Text>
+                  </Pressable>
+                </View>
                 <TextInput
                   value={prompt}
                   onChangeText={setPrompt}
@@ -856,7 +1067,26 @@ export function CozyStudio({ visible, onClose }: { visible: boolean; onClose: ()
                   placeholderTextColor={colors.faint}
                   style={[styles.prompt, { color: colors.ink, borderColor: colors.line, backgroundColor: colors.bg }]}
                 />
-                {engineNote ? <Text style={{ color: colors.muted, fontSize: 12 }}>{engineNote}</Text> : null}
+                <Pressable onPress={() => setLyricsOpen((open) => !open)}>
+                  <Text style={{ color: colors.purple, fontWeight: "800" }}>{t("ambient.lyricsEditor")}</Text>
+                </Pressable>
+                {lyricsOpen ? (
+                  <TextInput
+                    value={lyrics}
+                    onChangeText={setLyrics}
+                    multiline
+                    onFocus={() => { setTimeout(() => sheetScroll.current?.scrollToEnd({ animated: true }), 80); }}
+                    placeholder={t("ambient.lyricsPlaceholder")}
+                    placeholderTextColor={colors.faint}
+                    style={[styles.prompt, { color: colors.ink, borderColor: colors.line, backgroundColor: colors.bg, minHeight: 96 }]}
+                  />
+                ) : null}
+                {engineNote ? (
+                  <View style={{ alignSelf: "flex-start", borderRadius: 999, paddingHorizontal: 10, paddingVertical: 5, backgroundColor: colors.paper, borderWidth: 1, borderColor: colors.line }}>
+                    <Text style={{ color: colors.ink, fontSize: 12, fontWeight: "800" }}>{engineNote}</Text>
+                  </View>
+                ) : null}
+                {engineDetail && engine !== "neural" ? <Text style={{ color: colors.muted, fontSize: 12 }}>{engineDetail}</Text> : null}
                 <Pressable onPress={() => void coproduce()} style={[styles.primary, { backgroundColor: colors.purple }]}>
                   {busy ? <ActivityIndicator color="#fff" /> : <Text style={{ color: "#fff", fontWeight: "800" }}>{t("ambient.coproduceSend")}</Text>}
                 </Pressable>
@@ -875,10 +1105,20 @@ export function CozyStudio({ visible, onClose }: { visible: boolean; onClose: ()
                       if (!isMusicArrangement(song.arrangement)) return;
                       applyArrangement(song.arrangement);
                       setVocalUri(song.vocalUri);
+                      setNeuralUri(song.neuralUri ?? null);
+                      setNeuralModelId(song.modelId ?? null);
                       if (song.vocalUri) void vocalFileBase64(song.vocalUri).then(loadStudioVocal).catch(() => undefined);
                       else clearStudioVocal();
-                      playArrangement(song.arrangement);
-                      setPlaying(true);
+                      if (song.neuralUri) {
+                        void playNeuralTrack(song.neuralUri, song.id).then(() => {
+                          setEngineNote(song.modelId ? `ElevenLabs · ${song.modelId}` : t("ambient.engineNeural"));
+                        });
+                      } else {
+                        stopNeuralPlayback();
+                        setEngine("studio");
+                        playArrangement(song.arrangement);
+                        setPlaying(true);
+                      }
                     }}>
                       <Text style={{ color: colors.purple, fontWeight: "700" }}>{t("ambient.loadSong")}</Text>
                     </Pressable>
