@@ -16,8 +16,16 @@ export type HumMelodyNote = {
   velocity: number;
 };
 
-export type ArrangeNote = { note: string; beats: number; velocity: number; startBeat?: number };
+export type ArrangeNote = { note: string; beats: number; velocity: number; startBeat?: number; glide?: boolean; swell?: boolean };
 export type DrumHit = { step: number; voice: "kick" | "snare" | "hat" | "timpani" | "brush"; velocity: number };
+export type VocalVowel = "ooh" | "aah" | "mmh";
+export type VocalHarmony = {
+  soprano: ArrangeNote[];
+  alto: ArrangeNote[];
+  tenor: ArrangeNote[];
+  bass: ArrangeNote[];
+  vowel: VocalVowel;
+};
 
 const NOTE_NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
 const KEY_ROOT: Record<string, number> = {
@@ -220,18 +228,162 @@ function tileMelody(melody: HumMelodyNote[], bars: number, octave = 0, delay = 0
   const total = bars * 4;
   const notes: ArrangeNote[] = [];
   for (let offset = delay; offset < total; offset += phraseBeats) {
-    for (const note of melody) {
+    for (let index = 0; index < melody.length; index += 1) {
+      const note = melody[index]!;
       const startBeat = offset + note.startBeat;
       if (startBeat >= total) continue;
+      const previous = melody[index - 1];
       notes.push({
         note: midiToNote(note.midi + octave),
         beats: note.durationBeats,
         velocity: note.velocity,
         startBeat,
+        glide: Boolean(previous && Math.abs(note.midi - previous.midi) <= 2 && note.startBeat - (previous.startBeat + previous.durationBeats) <= 0.35),
+        swell: note.durationBeats >= 1.25,
       });
     }
   }
-  return notes.slice(0, 48);
+  return notes;
+}
+
+const SATB_RANGE = {
+  soprano: [60, 79],
+  alto: [55, 72],
+  tenor: [48, 67],
+  bass: [40, 57],
+} as const;
+
+function pcOf(midi: number) {
+  return ((Math.round(midi) % 12) + 12) % 12;
+}
+
+function fitRange(midi: number, low: number, high: number) {
+  let next = Math.round(midi);
+  while (next < low) next += 12;
+  while (next > high) next -= 12;
+  return Math.min(high, Math.max(low, next));
+}
+
+function chordPitchClasses(symbol: string): number[] {
+  const raw = (symbol || "Am").trim().split("/")[0] ?? "Am";
+  const match = /^([A-G](?:#|b)?)(.*)$/.exec(raw);
+  if (!match) return [9, 0, 4];
+  const root = KEY_ROOT[match[1]!] ?? 9;
+  const quality = (match[2] ?? "").toLowerCase();
+  const minor = quality.startsWith("m") && !quality.startsWith("maj");
+  const third = quality.includes("sus4") || quality.includes("sus") ? 5 : quality.includes("sus2") ? 2 : minor ? 3 : 4;
+  const fifth = quality.includes("b5") ? 6 : 7;
+  const tones = [root, (root + third) % 12, (root + fifth) % 12];
+  if (quality.includes("maj7")) tones.push((root + 11) % 12);
+  else if (quality.includes("7") || quality.includes("9")) tones.push((root + 10) % 12);
+  if (quality.includes("9") || quality.includes("add9")) tones.push((root + 2) % 12);
+  return [...new Set(tones)];
+}
+
+function closestChordTone(target: number, pcs: number[], low: number, high: number, previous?: number) {
+  let best = fitRange(target, low, high);
+  let bestScore = 999;
+  for (let midi = low; midi <= high; midi += 1) {
+    if (!pcs.includes(pcOf(midi))) continue;
+    const score = Math.abs(midi - (previous ?? target)) + Math.abs(midi - target) * 0.2;
+    if (score < bestScore) {
+      best = midi;
+      bestScore = score;
+    }
+  }
+  return best;
+}
+
+function intervalClass(a: number, b: number) {
+  return Math.abs(a - b) % 12;
+}
+
+export function isParallelPerfect(prevA: number, prevB: number, nextA: number, nextB: number) {
+  const motionA = nextA - prevA;
+  const motionB = nextB - prevB;
+  if (motionA === 0 || motionB === 0) return false;
+  if (Math.sign(motionA) !== Math.sign(motionB)) return false;
+  const previous = intervalClass(prevA, prevB);
+  const next = intervalClass(nextA, nextB);
+  return (previous === 0 || previous === 7) && previous === next;
+}
+
+function satbNote(midi: number, beats: number, velocity: number, startBeat: number, glide: boolean): ArrangeNote {
+  return { note: midiToNote(midi), beats, velocity, startBeat, glide, swell: beats >= 1.25 };
+}
+
+export function writeSatbHarmony(
+  melody: ArrangeNote[],
+  chords: string[],
+  bars: number,
+  vowel: VocalVowel = "ooh",
+): VocalHarmony {
+  const harmony: VocalHarmony = { soprano: [], alto: [], tenor: [], bass: [], vowel };
+  let prev = { soprano: 72, alto: 64, tenor: 55, bass: 43 };
+  const events = melody.length
+    ? melody
+    : Array.from({ length: bars }, (_, bar) => ({ note: "A4", beats: 4, velocity: 0.5, startBeat: bar * 4 }));
+
+  for (const event of events) {
+    const startBeat = event.startBeat ?? 0;
+    const bar = Math.min(chords.length - 1, Math.max(0, Math.floor(startBeat / 4)));
+    const pcs = chordPitchClasses(chords[bar] ?? chords[0] ?? "Am");
+    const melodyMidi = noteToMidi(event.note);
+    const passing = !pcs.includes(pcOf(melodyMidi));
+    let soprano = passing
+      ? fitRange(melodyMidi, SATB_RANGE.soprano[0], SATB_RANGE.soprano[1])
+      : closestChordTone(melodyMidi, pcs, SATB_RANGE.soprano[0], SATB_RANGE.soprano[1], prev.soprano);
+    let alto = closestChordTone(soprano - 4, pcs, SATB_RANGE.alto[0], SATB_RANGE.alto[1], prev.alto);
+    if (alto >= soprano) alto = closestChordTone(soprano - 7, pcs, SATB_RANGE.alto[0], Math.min(SATB_RANGE.alto[1], soprano - 1), prev.alto);
+    const guide = pcs.length > 3 ? [pcs[1]!, pcs[3]!] : [pcs[1] ?? pcs[0]!];
+    let tenor = closestChordTone(alto - 4, guide, SATB_RANGE.tenor[0], SATB_RANGE.tenor[1], prev.tenor);
+    if (tenor >= alto) tenor = closestChordTone(alto - 5, pcs, SATB_RANGE.tenor[0], Math.min(SATB_RANGE.tenor[1], alto - 1), prev.tenor);
+    let bass = closestChordTone(pcs[0]! + 36, [pcs[0]!], SATB_RANGE.bass[0], SATB_RANGE.bass[1], prev.bass);
+    if (harmony.soprano.length && isParallelPerfect(prev.soprano, prev.bass, soprano, bass)) {
+      const alternatives = pcs.filter((pc) => pc !== pcs[0]);
+      bass = closestChordTone(prev.bass, alternatives.length ? alternatives : pcs, SATB_RANGE.bass[0], SATB_RANGE.bass[1], prev.bass);
+    }
+    const beats = Math.max(0.25, event.beats);
+    const velocity = Math.max(0.22, Math.min(0.86, event.velocity * 0.78));
+    const glide = "glide" in event ? Boolean(event.glide) : false;
+    harmony.soprano.push(satbNote(soprano, beats, velocity, startBeat, glide));
+    harmony.alto.push(satbNote(alto, beats, velocity * 0.92, startBeat, glide));
+    harmony.tenor.push(satbNote(tenor, beats, velocity * 0.88, startBeat, glide));
+    harmony.bass.push(satbNote(bass, beats, velocity * 0.9, startBeat, false));
+    prev = { soprano, alto, tenor, bass };
+  }
+  return harmony;
+}
+
+export function anchorHumMelody(melody: HumMelodyNote[], key: string, scale: HarmonyScale): HumMelodyNote[] {
+  const allowed = new Set(scalePitchClasses(parseKeyTonic(key), scale));
+  return melody.map((note, index) => {
+    const rounded = Math.round(note.midi);
+    const pc = pcOf(rounded);
+    if (allowed.has(pc)) return { ...note, midi: rounded };
+    const previous = melody[index - 1];
+    const next = melody[index + 1];
+    const strong = ((note.startBeat % 4) + 4) % 4 < 0.2 || Math.abs((((note.startBeat % 4) + 4) % 4) - 2) < 0.2;
+    const stepwise = Boolean(
+      previous && next
+      && Math.abs(rounded - Math.round(previous.midi)) <= 2
+      && Math.abs(Math.round(next.midi) - rounded) <= 2
+      && allowed.has(pcOf(Math.round(next.midi))),
+    );
+    if (!strong && stepwise && note.durationBeats <= 0.75) return { ...note, midi: rounded };
+    let best = rounded;
+    let bestDist = 99;
+    for (let delta = -2; delta <= 2; delta += 1) {
+      const candidate = rounded + delta;
+      if (!allowed.has(pcOf(candidate))) continue;
+      const dist = Math.abs(note.midi - candidate);
+      if (dist < bestDist) {
+        best = candidate;
+        bestDist = dist;
+      }
+    }
+    return { ...note, midi: best };
+  });
 }
 
 function counterMelody(melody: HumMelodyNote[], bars: number, tonic: number, scale: HarmonyScale): ArrangeNote[] {
@@ -274,21 +426,27 @@ export function localHarmonize(input: {
   bpm: number;
   genre: HarmonyGenre;
   kit: ReturnType<typeof kitFor>;
-  sections: Array<{
+    sections: Array<{
     id: "intro" | "verse" | "chorus" | "bridge" | "outro";
     bars: number;
     chords: string[];
     melody: ArrangeNote[];
     bass: ArrangeNote[];
     drums: DrumHit[];
+    harmonies: VocalHarmony;
     lyrics: string | null;
     cue: string | null;
   }>;
   lyrics: string | null;
   source: "preset";
 } {
-  const melody = input.melody.length ? input.melody : [{ midi: 69, startBeat: 0, durationBeats: 2, velocity: 0.6 }];
+  const melody = anchorHumMelody(
+    input.melody.length ? input.melody : [{ midi: 69, startBeat: 0, durationBeats: 2, velocity: 0.6 }],
+    input.key,
+    input.scale,
+  );
   const bars = harmonizeBars(melody, input.key, input.scale, 8);
+  const vowel: VocalVowel = input.genre === "classical" || input.genre === "cinematic" ? "aah" : input.genre === "acoustic" ? "mmh" : "ooh";
   const tonic = parseKeyTonic(input.key);
   const genre = input.genre;
   const verseLyric = input.lang === "ar" ? "لحنك يبقى في القلب، والتوزيع يحتضنه." : "Your melody stays in the center. The arrangement gathers around it.";
@@ -309,9 +467,10 @@ export function localHarmonize(input: {
         id: "intro",
         bars: 4,
         chords: sectionChords(bars, 0, 4),
-        melody: tileMelody(melody, 4).slice(0, 4).map((note) => ({ ...note, velocity: note.velocity * 0.7 })),
+        melody: tileMelody(melody, 4).map((note) => ({ ...note, velocity: note.velocity * 0.7 })),
         bass: sectionBass(bars, 0, 4),
         drums: drumsFor(genre, 4, true),
+        harmonies: writeSatbHarmony(tileMelody(melody, 4), sectionChords(bars, 0, 4), 4, vowel),
         lyrics: null,
         cue: input.lang === "ar" ? "مقدمة هادئة" : "soft intro",
       },
@@ -322,6 +481,7 @@ export function localHarmonize(input: {
         melody: tileMelody(melody, 8),
         bass: sectionBass(bars, 0, 8),
         drums: drumsFor(genre, 8, false),
+        harmonies: writeSatbHarmony(tileMelody(melody, 8), sectionChords(bars, 0, 8), 8, vowel),
         lyrics: verseLyric,
         cue: input.lang === "ar" ? "لحنك في المقدّمة" : "your hummed line",
       },
@@ -329,9 +489,10 @@ export function localHarmonize(input: {
         id: "chorus",
         bars: 8,
         chords: sectionChords(bars, 2, 8),
-        melody: [...tileMelody(melody, 8, 0), ...counterMelody(melody, 8, tonic, input.scale)].slice(0, 48),
+        melody: [...tileMelody(melody, 8, 0), ...counterMelody(melody, 8, tonic, input.scale)],
         bass: sectionBass(bars, 2, 8).map((note) => ({ ...note, velocity: Math.min(1, note.velocity + 0.08) })),
         drums: drumsFor(genre, 8, false),
+        harmonies: writeSatbHarmony(tileMelody(melody, 8), sectionChords(bars, 2, 8), 8, "aah"),
         lyrics: chorusLyric,
         cue: input.lang === "ar" ? "لازمة أوسع" : "open chorus",
       },
@@ -342,6 +503,7 @@ export function localHarmonize(input: {
         melody: tileMelody(melody, 4, genre === "classical" || genre === "cinematic" ? 12 : 0),
         bass: sectionBass(bars, 4, 4),
         drums: drumsFor(genre, 4, true),
+        harmonies: writeSatbHarmony(tileMelody(melody, 4, genre === "classical" || genre === "cinematic" ? 12 : 0), sectionChords(bars, 4, 4), 4, vowel),
         lyrics: verseLyric,
         cue: input.lang === "ar" ? "جسر أخف" : "lighter bridge",
       },
@@ -349,9 +511,10 @@ export function localHarmonize(input: {
         id: "outro",
         bars: 4,
         chords: sectionChords(bars, 0, 4),
-        melody: tileMelody(melody, 4).slice(0, 6).map((note) => ({ ...note, velocity: note.velocity * 0.62 })),
+        melody: tileMelody(melody, 4).map((note) => ({ ...note, velocity: note.velocity * 0.62 })),
         bass: sectionBass(bars, 0, 4),
         drums: drumsFor(genre, 4, true),
+        harmonies: writeSatbHarmony(tileMelody(melody, 4), sectionChords(bars, 0, 4), 4, "mmh"),
         lyrics: null,
         cue: input.lang === "ar" ? "ختام لطيف" : "gentle outro",
       },

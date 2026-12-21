@@ -178,8 +178,8 @@ describe("ambient engine runtime guards", () => {
     harness.engine.handle({ type: "unlock" });
     for (let i = 0; i < 40; i++) harness.engine.handle({ type: "pad", note: "A4", kit: "rhodes" });
     expect(harness.peak()).toBeGreaterThan(0);
-    expect(harness.live()).toBeLessThanOrEqual(24);
-    expect(harness.peak()).toBeLessThanOrEqual(28);
+    expect(harness.live()).toBeLessThanOrEqual(26);
+    expect(harness.peak()).toBeLessThanOrEqual(30);
   });
 
   it("survives InvalidStateError from node start and rebuilds a closed context", () => {

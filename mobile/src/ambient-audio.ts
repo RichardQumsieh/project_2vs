@@ -154,6 +154,10 @@ export function setStudioVocalFx(fx: VocalFx) {
   emit({ type: "setVocalFx", fx });
 }
 
+export function setStudioVowel(vowel: "ooh" | "aah" | "mmh") {
+  emit({ type: "setVowel", vowel });
+}
+
 export function pauseAmbientEngine() {
   emit({ type: "pause" });
 }

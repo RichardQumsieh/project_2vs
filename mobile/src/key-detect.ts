@@ -141,8 +141,25 @@ export function snapMidiToScale(midi: number, tonicPc: number, scale: DetectScal
   return best;
 }
 
-export function snapMelodyToScale<T extends { midi: number }>(notes: T[], detection: KeyDetection): T[] {
-  return notes.map((note) => ({ ...note, midi: snapMidiToScale(note.midi, detection.tonicPc, detection.scale) }));
+export function snapMelodyToScale<T extends { midi: number; startBeat?: number; durationBeats?: number }>(notes: T[], detection: KeyDetection): T[] {
+  const allowed = new Set(scalePitchClasses(detection.tonicPc, detection.scale));
+  return notes.map((note, index) => {
+    const rounded = Math.round(note.midi);
+    const pc = ((rounded % 12) + 12) % 12;
+    if (allowed.has(pc)) return { ...note, midi: rounded };
+    const previous = notes[index - 1];
+    const next = notes[index + 1];
+    const beat = ((note.startBeat ?? 0) % 4 + 4) % 4;
+    const strong = beat < 0.2 || Math.abs(beat - 2) < 0.2;
+    const stepwise = Boolean(
+      previous && next
+      && Math.abs(rounded - Math.round(previous.midi)) <= 2
+      && Math.abs(Math.round(next.midi) - rounded) <= 2
+      && allowed.has(((Math.round(next.midi) % 12) + 12) % 12),
+    );
+    if (!strong && stepwise && (note.durationBeats ?? 1) <= 0.75) return { ...note, midi: rounded };
+    return { ...note, midi: snapMidiToScale(note.midi, detection.tonicPc, detection.scale) };
+  });
 }
 
 export function formatKeyMatch(detection: KeyDetection): string {

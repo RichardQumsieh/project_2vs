@@ -11,7 +11,7 @@ export const COPRODUCE_DAILY_LIMIT = 16;
 export const MUSIC_GENRES = ["classical", "cinematic", "modern", "acoustic", "synth"] as const;
 export const MUSIC_SCALES = ["major", "minor", "harmonic", "dorian", "phrygian", "cinematic", "pentatonic"] as const;
 export const SECTION_IDS = ["intro", "verse", "chorus", "bridge", "outro"] as const;
-export const TRACK_IDS = ["voice", "lead", "chords", "bass", "drums", "ambience"] as const;
+export const TRACK_IDS = ["voice", "lead", "chords", "bass", "drums", "harmony", "ambience"] as const;
 export const CLASSICAL_KITS = ["piano", "strings", "harp", "choir", "timpani"] as const;
 export const MODERN_KITS = ["rhodes", "synth", "sub", "lofi", "pad"] as const;
 
@@ -23,7 +23,15 @@ export type ClassicalKit = (typeof CLASSICAL_KITS)[number];
 export type ModernKit = (typeof MODERN_KITS)[number];
 export type InstrumentKit = ClassicalKit | ModernKit;
 
-export type ArrangeNote = { note: string; beats: number; velocity: number; startBeat?: number };
+export type ArrangeNote = { note: string; beats: number; velocity: number; startBeat?: number; glide?: boolean; swell?: boolean };
+export type VocalVowel = "ooh" | "aah" | "mmh";
+export type VocalHarmony = {
+  soprano: ArrangeNote[];
+  alto: ArrangeNote[];
+  tenor: ArrangeNote[];
+  bass: ArrangeNote[];
+  vowel: VocalVowel;
+};
 export type DrumHit = { step: number; voice: "kick" | "snare" | "hat" | "timpani" | "brush"; velocity: number };
 
 export type TrackMix = {
@@ -41,6 +49,7 @@ export type ArrangementSection = {
   melody: ArrangeNote[];
   bass: ArrangeNote[];
   drums: DrumHit[];
+  harmonies?: VocalHarmony;
   lyrics: string | null;
   cue: string | null;
 };
@@ -56,6 +65,7 @@ export type MusicArrangement = {
   mixer: Record<TrackId, TrackMix>;
   sections: ArrangementSection[];
   lyrics: string | null;
+  vowel?: VocalVowel;
   source: "model" | "preset";
 };
 
@@ -73,6 +83,7 @@ const DEFAULT_MIX: Record<TrackId, TrackMix> = {
   chords: { volume: 0.62, pan: 0.12, mute: false, solo: false, reverb: 0.34 },
   bass: { volume: 0.7, pan: 0, mute: false, solo: false, reverb: 0.08 },
   drums: { volume: 0.58, pan: 0.04, mute: false, solo: false, reverb: 0.12 },
+  harmony: { volume: 0.72, pan: 0, mute: false, solo: false, reverb: 0.38 },
   ambience: { volume: 0.42, pan: 0, mute: false, solo: false, reverb: 0.4 },
 };
 
@@ -122,6 +133,7 @@ function mixCopy(): Record<TrackId, TrackMix> {
     chords: { ...DEFAULT_MIX.chords },
     bass: { ...DEFAULT_MIX.bass },
     drums: { ...DEFAULT_MIX.drums },
+    harmony: { ...DEFAULT_MIX.harmony },
     ambience: { ...DEFAULT_MIX.ambience },
   };
 }
@@ -267,6 +279,31 @@ function asSection(value: unknown, fallback: ArrangementSection): ArrangementSec
     drums: drums.length >= 1 ? drums : fallback.drums,
     lyrics: typeof row.lyrics === "string" && row.lyrics.trim() ? row.lyrics.trim().slice(0, 280) : fallback.lyrics,
     cue: typeof row.cue === "string" && row.cue.trim() ? row.cue.trim().slice(0, 80) : fallback.cue,
+    harmonies: asHarmonies(row.harmonies, fallback.harmonies),
+  };
+}
+
+function asVocalVowel(value: unknown, fallback: VocalVowel): VocalVowel {
+  return value === "ooh" || value === "aah" || value === "mmh" ? value : fallback;
+}
+
+function asHarmonies(raw: unknown, fallback: VocalHarmony | undefined): VocalHarmony | undefined {
+  if (!raw || typeof raw !== "object") return fallback;
+  const row = raw as Record<string, unknown>;
+  const line = (key: "soprano" | "alto" | "tenor" | "bass") => (
+    Array.isArray(row[key]) ? row[key].map(asNote).filter((item): item is ArrangeNote => Boolean(item)) : []
+  );
+  const soprano = line("soprano");
+  const alto = line("alto");
+  const tenor = line("tenor");
+  const bass = line("bass");
+  if (soprano.length < 1 || alto.length < 1 || tenor.length < 1 || bass.length < 1) return fallback;
+  return {
+    soprano,
+    alto,
+    tenor,
+    bass,
+    vowel: asVocalVowel(row.vowel, fallback?.vowel ?? "ooh"),
   };
 }
 
@@ -308,6 +345,7 @@ export function parseArrangement(raw: unknown, fallback: MusicArrangement): Musi
     mixer,
     sections,
     lyrics: typeof row.lyrics === "string" && row.lyrics.trim() ? row.lyrics.trim().slice(0, 400) : fallback.lyrics,
+    vowel: asVocalVowel(row.vowel, fallback.vowel ?? "ooh"),
     source: "model",
   };
 }

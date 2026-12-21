@@ -4,7 +4,8 @@ import { withExternalActivity } from "./app-lock";
 import { concatPcm, decodePcmBuffer, decodeWavPcm, isWavBytes, resampleLinear } from "./wav-pcm";
 import { analyzePitchTrack, livePitchFromBuffer } from "./yin-pitch";
 import { framesToNotes, type HumAnalysis } from "./hum-melody";
-import { detectKeyScale, snapMelodyToScale, type KeyDetection } from "./key-detect";
+import { detectKeyScale, type KeyDetection } from "./key-detect";
+import { anchorHumMelody, type HarmonyScale } from "./music-harmony";
 import { canBeginHum, createSerialQueue, shouldAcceptHumTake } from "./audio-guard";
 
 let humSession: "idle" | "starting" | "recording" | "stopping" = "idle";
@@ -82,7 +83,10 @@ export function analyzeHumPcm(samples: Float32Array, sampleRate: number): HumTak
   const detected = detectKeyScale(analysis.notes);
   return {
     ...analysis,
-    notes: snapMelodyToScale(analysis.notes, detected),
+    notes: anchorHumMelody(analysis.notes, detected.tonic, detected.scale as HarmonyScale).map((note, index) => ({
+      ...analysis.notes[index]!,
+      midi: note.midi,
+    })),
     key: detected,
   };
 }

@@ -48,6 +48,7 @@ const DEFAULT_MIX: Record<TrackId, TrackMix> = {
   chords: { volume: 0.64, pan: 0.12, mute: false, solo: false, reverb: 0.36 },
   bass: { volume: 0.7, pan: 0, mute: false, solo: false, reverb: 0.08 },
   drums: { volume: 0.56, pan: 0.04, mute: false, solo: false, reverb: 0.12 },
+  harmony: { volume: 0.74, pan: 0, mute: false, solo: false, reverb: 0.4 },
   ambience: { volume: 0.4, pan: 0, mute: false, solo: false, reverb: 0.42 },
 };
 
@@ -101,6 +102,7 @@ function mixCopy(): Record<TrackId, TrackMix> {
     chords: { ...DEFAULT_MIX.chords },
     bass: { ...DEFAULT_MIX.bass },
     drums: { ...DEFAULT_MIX.drums },
+    harmony: { ...DEFAULT_MIX.harmony },
     ambience: { ...DEFAULT_MIX.ambience },
   };
 }
@@ -118,7 +120,33 @@ export function arrangementFromHum(input: HumToMusicInput): MusicArrangement {
     mixer: mixCopy(),
     sections: local.sections,
     lyrics: local.lyrics,
+    vowel: local.sections[0]?.harmonies.vowel ?? "ooh",
     source: "preset",
+  };
+}
+
+function keepFullArrangement(polished: MusicArrangement, fallback: MusicArrangement): MusicArrangement {
+  const mixer = { ...fallback.mixer, ...polished.mixer, harmony: polished.mixer.harmony ?? fallback.mixer.harmony };
+  const sections = fallback.sections.map((full) => {
+    const next = polished.sections.find((section) => section.id === full.id) ?? full;
+    return {
+      ...full,
+      ...next,
+      chords: next.chords.length >= full.chords.length ? next.chords : full.chords,
+      melody: next.id === "verse" || next.melody.length < full.melody.length ? full.melody : next.melody,
+      bass: next.bass.length >= full.bass.length ? next.bass : full.bass,
+      drums: next.drums.length >= full.drums.length ? next.drums : full.drums,
+      harmonies: next.harmonies && (!full.harmonies || next.harmonies.soprano.length >= full.harmonies.soprano.length) ? next.harmonies : full.harmonies,
+      bars: Math.max(next.bars, full.bars),
+    };
+  });
+  return {
+    ...fallback,
+    ...polished,
+    mixer,
+    sections,
+    vowel: polished.vowel ?? fallback.vowel,
+    kit: polished.kit ?? fallback.kit,
   };
 }
 
@@ -139,16 +167,7 @@ export function localHumToMusic(input: HumToMusicInput): HumToMusicResult {
 }
 
 function preserveHumMelody(arrangement: MusicArrangement, fallback: MusicArrangement): MusicArrangement {
-  const verse = arrangement.sections.find((section) => section.id === "verse") ?? arrangement.sections[1];
-  const fallbackVerse = fallback.sections.find((section) => section.id === "verse") ?? fallback.sections[1];
-  if (!verse || !fallbackVerse) return fallback;
-  return {
-    ...arrangement,
-    sections: arrangement.sections.map((section) => (
-      section.id === "verse" ? { ...section, melody: fallbackVerse.melody } : section
-    )),
-    source: arrangement.source,
-  };
+  return { ...keepFullArrangement(arrangement, fallback), source: arrangement.source };
 }
 
 export async function generateHumToMusic(

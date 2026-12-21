@@ -74,7 +74,7 @@ export function isMusicComposition(value: unknown): value is MusicComposition {
 
 export const ROOM_IDS = ["fireplace", "loft", "lounge", "observatory"] as const;
 export type RoomId = (typeof ROOM_IDS)[number];
-export const TRACK_IDS = ["voice", "lead", "chords", "bass", "drums", "ambience"] as const;
+export const TRACK_IDS = ["voice", "lead", "chords", "bass", "drums", "harmony", "ambience"] as const;
 export type TrackId = (typeof TRACK_IDS)[number];
 export const SECTION_IDS = ["intro", "verse", "chorus", "bridge", "outro"] as const;
 export type SectionId = (typeof SECTION_IDS)[number];
@@ -85,7 +85,15 @@ export type MusicGenre = (typeof MUSIC_GENRES)[number];
 export type InstrumentKit = "piano" | "strings" | "harp" | "choir" | "timpani" | "rhodes" | "synth" | "sub" | "lofi" | "pad";
 export type VocalFx = "clean" | "warmth" | "hall" | "doubler";
 
-export type ArrangeNote = { note: string; beats: number; velocity: number; startBeat?: number };
+export type ArrangeNote = { note: string; beats: number; velocity: number; startBeat?: number; glide?: boolean; swell?: boolean };
+export type VocalVowel = "ooh" | "aah" | "mmh";
+export type VocalHarmony = {
+  soprano: ArrangeNote[];
+  alto: ArrangeNote[];
+  tenor: ArrangeNote[];
+  bass: ArrangeNote[];
+  vowel: VocalVowel;
+};
 export type DrumHit = { step: number; voice: "kick" | "snare" | "hat" | "timpani" | "brush"; velocity: number };
 export type TrackMix = { volume: number; pan: number; mute: boolean; solo: boolean; reverb: number };
 
@@ -96,6 +104,7 @@ export type ArrangementSection = {
   melody: ArrangeNote[];
   bass: ArrangeNote[];
   drums: DrumHit[];
+  harmonies?: VocalHarmony;
   lyrics: string | null;
   cue: string | null;
 };
@@ -111,6 +120,7 @@ export type MusicArrangement = {
   mixer: Record<TrackId, TrackMix>;
   sections: ArrangementSection[];
   lyrics: string | null;
+  vowel?: VocalVowel;
   source: "model" | "preset";
 };
 
@@ -197,6 +207,7 @@ export function defaultMixer(): Record<TrackId, TrackMix> {
     chords: { volume: 0.62, pan: 0.12, mute: false, solo: false, reverb: 0.34 },
     bass: { volume: 0.7, pan: 0, mute: false, solo: false, reverb: 0.08 },
     drums: { volume: 0.58, pan: 0.04, mute: false, solo: false, reverb: 0.12 },
+    harmony: { volume: 0.72, pan: 0, mute: false, solo: false, reverb: 0.38 },
     ambience: { volume: 0.42, pan: 0, mute: false, solo: false, reverb: 0.4 },
   };
 }

@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import Fastify from "fastify";
-import { chordsAreExtended, harmonizeBars, localHarmonize } from "../src/music-harmony.js";
+import { anchorHumMelody, chordsAreExtended, harmonizeBars, isParallelPerfect, localHarmonize, noteToMidi } from "../src/music-harmony.js";
 import { generateHumToMusic, humArrangementLooksRich, localHumToMusic, sanitizeMelody } from "../src/music-hum.js";
 
 test.before(async () => {
@@ -38,6 +38,48 @@ test("harmonizer writes extended, voice-led chords around a hummed D minor line"
   assert.ok(verseNotes.includes("F4"));
   assert.ok(verseNotes.includes("A4"));
   assert.ok(local.sections[2]!.melody.length > local.sections[1]!.melody.length);
+  for (const section of local.sections) {
+    assert.ok(section.harmonies.soprano.length >= 1);
+    assert.equal(section.harmonies.soprano.length, section.harmonies.alto.length);
+    assert.equal(section.harmonies.alto.length, section.harmonies.tenor.length);
+    assert.equal(section.harmonies.tenor.length, section.harmonies.bass.length);
+  }
+});
+
+test("pitch anchoring keeps graceful passing tones and SATB avoids parallel perfect outer voices", () => {
+  const anchored = anchorHumMelody([
+    { midi: 62, startBeat: 0, durationBeats: 1, velocity: 0.7 },
+    { midi: 61, startBeat: 1, durationBeats: 0.5, velocity: 0.55 },
+    { midi: 62, startBeat: 1.5, durationBeats: 1, velocity: 0.68 },
+  ], "D", "minor");
+  assert.equal(anchored[1]!.midi, 61);
+  const local = localHarmonize({ melody: D_MINOR_MELODY, key: "D", scale: "minor", bpm: 88, genre: "classical", lang: "en" });
+  const verse = local.sections[1]!.harmonies;
+  for (let i = 1; i < verse.soprano.length; i += 1) {
+    assert.equal(isParallelPerfect(
+      noteToMidi(verse.soprano[i - 1]!.note),
+      noteToMidi(verse.bass[i - 1]!.note),
+      noteToMidi(verse.soprano[i]!.note),
+      noteToMidi(verse.bass[i]!.note),
+    ), false);
+  }
+});
+
+test("local fallback keeps the same section length, melody, and SATB layers as the theory arrangement", async () => {
+  const input = { melody: D_MINOR_MELODY, key: "D", scale: "minor" as const, bpm: 90, genre: "modern" as const, lang: "en" as const };
+  const local = localHumToMusic(input);
+  const generated = await generateHumToMusic(input, null);
+  assert.equal(generated.arrangement.sections.length, local.arrangement.sections.length);
+  assert.equal(generated.arrangement.mixer.harmony.mute, false);
+  assert.ok((generated.arrangement.mixer.harmony.volume ?? 0) >= 0.7);
+  for (let i = 0; i < local.arrangement.sections.length; i += 1) {
+    const left = local.arrangement.sections[i]!;
+    const right = generated.arrangement.sections[i]!;
+    assert.equal(right.bars, left.bars);
+    assert.equal(right.melody.length, left.melody.length);
+    assert.equal(right.drums.length, left.drums.length);
+    assert.equal(right.harmonies?.soprano.length, left.harmonies?.soprano.length);
+  }
 });
 
 test("local hum-to-music keeps the hummed contour and falls back without a model", async () => {

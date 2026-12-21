@@ -28,6 +28,7 @@ import {
   playAmbient,
   playArrangement,
   setStudioBpm,
+  setStudioVowel,
   setTrackMix,
   stopAmbientAll,
 } from "./ambient-audio";
@@ -47,7 +48,9 @@ import {
   type SavedSong,
   type TrackId,
   type TrackMix,
+  type VocalVowel,
 } from "./music-model";
+import { localHumArrangement } from "./music-harmony";
 import { presenceApi } from "./presence-api";
 import { listSavedSongs, saveSong } from "./studio-library";
 import { vocalFileBase64 } from "./studio-mic";
@@ -84,6 +87,7 @@ const TRACK_LABEL: Record<TrackId, CopyKey> = {
   chords: "ambient.track.chords",
   bass: "ambient.track.bass",
   drums: "ambient.track.drums",
+  harmony: "ambient.track.harmony",
   ambience: "ambient.track.ambience",
 };
 const GENRE_LABEL: Record<MusicGenre, CopyKey> = {
@@ -190,9 +194,19 @@ export function CozyStudio({ visible, onClose }: { visible: boolean; onClose: ()
     }
   }), []);
 
+  function completeMixer(mixer?: Partial<Record<TrackId, TrackMix>>) {
+    const base = defaultMixer();
+    const next = { ...base };
+    for (const id of TRACK_IDS) {
+      if (mixer?.[id]) next[id] = { ...base[id], ...mixer[id] };
+    }
+    return next;
+  }
+
   function applyArrangement(next: MusicArrangement) {
-    setArrangement(next);
-    setMixer(next.mixer ?? defaultMixer());
+    const mixer = completeMixer(next.mixer);
+    setArrangement({ ...next, mixer });
+    setMixer(mixer);
     setGenre(next.genre);
     setStudioBpm(next.bpm);
     setSongActive(true);
@@ -305,9 +319,21 @@ export function CozyStudio({ visible, onClose }: { visible: boolean; onClose: ()
       playArrangement(result.arrangement);
       setPlaying(true);
     } catch {
-      const local = localCoproduce(lang, genre, arrangement);
-      applyArrangement(local.arrangement);
-      playArrangement(local.arrangement);
+      const local = localHumArrangement({
+        melody: analyzed.notes.map((note) => ({
+          midi: note.midi,
+          startBeat: note.startBeat,
+          durationBeats: note.durationBeats,
+          velocity: note.velocity,
+        })),
+        key: analyzed.key.tonic,
+        scale: analyzed.key.scale,
+        bpm: analyzed.bpm,
+        genre,
+        lang,
+      });
+      applyArrangement(local);
+      playArrangement(local);
       setPlaying(true);
       setNotice(t("ambient.musicFallback"));
     } finally {
@@ -461,6 +487,18 @@ export function CozyStudio({ visible, onClose }: { visible: boolean; onClose: ()
                   <Pressable onPress={() => patchTrack(id, { reverb: mixer[id].reverb > 0.3 ? 0.1 : 0.45 })} style={[styles.mini, { borderColor: colors.line }]}>
                     <Text style={{ color: colors.ink, fontSize: 11 }}>{t("ambient.reverb")}</Text>
                   </Pressable>
+                  {id === "harmony" ? (["ooh", "aah", "mmh"] as VocalVowel[]).map((vowel) => (
+                    <Pressable
+                      key={vowel}
+                      onPress={() => {
+                        setArrangement((current) => ({ ...current, vowel }));
+                        setStudioVowel(vowel);
+                      }}
+                      style={[styles.mini, { borderColor: (arrangement.vowel ?? "ooh") === vowel ? colors.purple : colors.line }]}
+                    >
+                      <Text style={{ color: colors.ink, fontSize: 11 }}>{t(vowel === "aah" ? "ambient.vowel.aah" : vowel === "mmh" ? "ambient.vowel.mmh" : "ambient.vowel.ooh")}</Text>
+                    </Pressable>
+                  )) : null}
                 </View>
               ))}
 
