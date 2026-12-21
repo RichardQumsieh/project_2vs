@@ -49,6 +49,15 @@ import {
   type MusicArrangement,
   type MusicGenre,
 } from "../music-coproduce.js";
+import {
+  HUM_DAILY_LIMIT,
+  generateHumToMusic,
+  isHarmonyGenre,
+  isHarmonyScale,
+  localHumToMusic,
+  sanitizeMelody,
+  type HumToMusicResult,
+} from "../music-hum.js";
 
 export type PresenceRouteOptions = {
   authenticate?: (request: FastifyRequest, reply: FastifyReply) => Promise<{ sub: string } | null>;
@@ -203,9 +212,25 @@ const coproduceBody = z.object({
   prompt: z.string().trim().max(400).optional(),
   message: z.string().trim().max(400).optional(),
   lang: langSchema,
-  genre: z.enum(["classical", "modern"]).optional(),
+  genre: z.enum(["classical", "cinematic", "modern", "acoustic", "synth"]).optional(),
   arrangement: z.unknown().optional(),
   history: z.array(z.object({ role: z.enum(["user", "sophia"]), text: z.string().max(400) })).max(8).optional(),
+}).strict();
+
+const humBody = z.object({
+  melody: z.array(z.object({
+    midi: z.number(),
+    startBeat: z.number(),
+    durationBeats: z.number(),
+    velocity: z.number().optional(),
+  })).max(64),
+  key: z.string().trim().min(1).max(24),
+  scale: z.enum(["major", "minor", "harmonic", "dorian", "phrygian", "cinematic", "pentatonic"]),
+  bpm: z.number(),
+  genre: z.enum(["classical", "cinematic", "modern", "acoustic", "synth"]).optional(),
+  style: z.enum(["classical", "cinematic", "modern", "acoustic", "synth"]).optional(),
+  room: z.enum(["fireplace", "loft", "lounge", "observatory"]).optional(),
+  lang: langSchema,
 }).strict();
 
 export async function presenceRoutes(app: FastifyInstance, options: PresenceRouteOptions = {}) {
@@ -223,10 +248,12 @@ export async function presenceRoutes(app: FastifyInstance, options: PresenceRout
   const activityQuota = new DailyQuota(ACTIVITY_CREATE_DAILY_LIMIT);
   const musicQuota = new DailyQuota(MUSIC_DAILY_LIMIT);
   const coproduceQuota = new DailyQuota(COPRODUCE_DAILY_LIMIT);
+  const humQuota = new DailyQuota(HUM_DAILY_LIMIT);
   const checkInCache = new TtlCache<ReturnType<typeof buildCheckIn>>(400);
   const reliefCache = new TtlCache<ReturnType<typeof buildReliefKit>>(300);
   const musicCache = new TtlCache<MusicComposition>(300);
   const coproduceCache = new TtlCache<CoproduceResult>(200);
+  const humCache = new TtlCache<HumToMusicResult>(200);
 
   app.get("/companion/ambient", async (request, reply) => {
     const session = await auth(request, reply);
@@ -237,7 +264,7 @@ export async function presenceRoutes(app: FastifyInstance, options: PresenceRout
       spatial: ["stereo", "wide"] as const,
       musicStyles: ["humming", "piano", "lofi", "acoustic", "choir"] as const,
       rooms: ["fireplace", "loft", "lounge", "observatory"] as const,
-      genres: ["classical", "modern"] as const,
+      genres: ["classical", "cinematic", "modern", "acoustic", "synth"] as const,
     };
   });
 
@@ -291,6 +318,40 @@ export async function presenceRoutes(app: FastifyInstance, options: PresenceRout
     return {
       reply: result.reply,
       arrangement: result.arrangement,
+      cached: false,
+      remainingToday: quota.allowed ? quota.remaining : 0,
+      dailyLimit: quota.limit,
+      capped: !quota.allowed,
+      tokenCost: result.arrangement.source === "model" ? 1 : 0,
+    };
+  });
+
+  app.post("/companion/music/hum-to-music", { bodyLimit: 24 * 1024, config: { rateLimit: { max: 20, timeWindow: "1 minute" } } }, async (request, reply) => {
+    const session = await auth(request, reply);
+    if (!session) return;
+    const parsed = humBody.safeParse(request.body ?? {});
+    if (!parsed.success) return reply.code(400).send({ error: "Hum a short melody so Sophia can harmonize it." });
+    const melody = sanitizeMelody(parsed.data.melody);
+    if (melody.length < 1) return reply.code(400).send({ error: "Hum a short melody so Sophia can harmonize it." });
+    const genreRaw = parsed.data.genre ?? parsed.data.style ?? "modern";
+    const genre = isHarmonyGenre(genreRaw) ? genreRaw : "modern";
+    const scale = isHarmonyScale(parsed.data.scale) ? parsed.data.scale : "minor";
+    const bpm = Math.max(64, Math.min(136, Math.round(parsed.data.bpm)));
+    const key = parsed.data.key.replace(/\s+(major|minor|harmonic|dorian|phrygian|cinematic|pentatonic).*$/i, "").trim() || "A";
+    const input = { melody, key, scale, bpm, genre, room: parsed.data.room, lang: parsed.data.lang };
+    const cacheKey = `${session.sub}:${parsed.data.lang}:${genre}:${scale}:${key}:${bpm}:${melody.map((note) => `${note.midi}:${note.startBeat}:${note.durationBeats}`).join(",")}`;
+    const cached = humCache.get(cacheKey, now().getTime());
+    if (cached) {
+      return { ...cached, cached: true, remainingToday: humQuota.remaining(session.sub, now()), dailyLimit: HUM_DAILY_LIMIT, tokenCost: cached.arrangement.source === "model" ? 1 : 0 };
+    }
+    const quota = humQuota.consume(session.sub, now());
+    const model = quota.allowed ? getModel() : null;
+    const result = quota.allowed ? await generateHumToMusic(input, model) : localHumToMusic(input);
+    humCache.set(cacheKey, result, 30 * 60 * 1000, now().getTime());
+    return {
+      reply: result.reply,
+      arrangement: result.arrangement,
+      detected: result.detected,
       cached: false,
       remainingToday: quota.allowed ? quota.remaining : 0,
       dailyLimit: quota.limit,

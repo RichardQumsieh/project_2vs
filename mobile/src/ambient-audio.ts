@@ -73,12 +73,16 @@ function emit(payload: Record<string, unknown>) {
 }
 
 export async function playAmbient(kind: AmbientId) {
-  await setAudioModeAsync({ playsInSilentMode: true, allowsRecording: false }).catch(() => undefined);
-  current = kind;
-  if (!emit({ type: "playAmbient", kind, spatial, ambientVol })) {
-    await playFallback(kind);
-  } else {
-    stopFallback();
+  try {
+    await setAudioModeAsync({ playsInSilentMode: true, allowsRecording: false }).catch(() => undefined);
+    current = kind;
+    if (!emit({ type: "playAmbient", kind, spatial, ambientVol })) {
+      await playFallback(kind);
+    } else {
+      stopFallback();
+    }
+  } catch {
+    try { await playFallback(kind); } catch { /* keep the UI alive if both engines fail */ }
   }
 }
 
@@ -94,8 +98,12 @@ export function playMusic(composition: MusicComposition) {
 }
 
 export function playArrangement(arrangement: MusicArrangement) {
-  musicTitle = arrangement.title;
-  emit({ type: "playArrangement", arrangement });
+  try {
+    musicTitle = arrangement.title;
+    emit({ type: "playArrangement", arrangement });
+  } catch {
+    musicTitle = null;
+  }
 }
 
 export function stopMusic() {

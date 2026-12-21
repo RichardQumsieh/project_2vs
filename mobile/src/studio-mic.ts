@@ -19,12 +19,13 @@ export async function ensureStudioMic(): Promise<boolean> {
 export async function startStudioTake(recorder: AudioRecorder) {
   const ok = await ensureStudioMic();
   if (!ok) throw new Error("mic");
+  try { await recorder.stop(); } catch { /* clear any leftover take before starting */ }
   await recorder.prepareToRecordAsync(STUDIO_RECORD_OPTIONS);
   recorder.record();
 }
 
 export async function stopStudioTake(recorder: AudioRecorder): Promise<string | null> {
-  await recorder.stop();
+  try { await recorder.stop(); } catch { /* already stopped or interrupted */ }
   await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => undefined);
   return recorder.uri ?? null;
 }

@@ -1,5 +1,5 @@
 import { request } from "./api";
-import type { CoproduceResponse, MusicArrangement, MusicGenre, MusicResponse, MusicStyle } from "./music-model";
+import type { CoproduceResponse, HumMelodyNote, HumToMusicResponse, MusicArrangement, MusicGenre, MusicResponse, MusicStyle } from "./music-model";
 
 export type AmbientId = "rain" | "cafe" | "fireplace" | "wind";
 export type ReliefIntent = "lonely" | "stress" | "overwhelm" | "bored" | "none";
@@ -91,6 +91,8 @@ export const presenceApi = {
     request<MusicResponse>("/companion/music", { method: "POST", body: JSON.stringify(body) }),
   coproduce: (body: { message?: string; prompt?: string; lang: "en" | "ar"; genre?: MusicGenre; arrangement?: MusicArrangement; history?: Array<{ role: "user" | "sophia"; text: string }> }) =>
     request<CoproduceResponse>("/companion/music/coproduce", { method: "POST", body: JSON.stringify(body) }),
+  humToMusic: (body: { melody: HumMelodyNote[]; key: string; scale: string; bpm: number; genre?: MusicGenre; room?: string; lang: "en" | "ar" }) =>
+    request<HumToMusicResponse>("/companion/music/hum-to-music", { method: "POST", body: JSON.stringify(body) }),
   voiceTurn: (body: { message: string; lang: "en" | "ar"; history?: Array<{ role: "user" | "sophia"; text: string }> }) =>
     request<VoiceTurnResponse>("/companion/voice-turn", { method: "POST", body: JSON.stringify(body) }),
   checkIn: (lang: "en" | "ar") => request<CheckInResponse>("/companion/check-in?lang=" + lang),
