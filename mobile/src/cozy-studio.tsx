@@ -8,6 +8,7 @@ import {
   ActivityIndicator,
   Image,
   Modal,
+  AppState,
   Pressable,
   ScrollView,
   StatusBar,
@@ -100,6 +101,7 @@ export function CozyStudio({ visible, onClose }: { visible: boolean; onClose: ()
   const holdTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const holding = useRef(false);
   const humming = useRef(false);
+  const humArmed = useRef(false);
   const humStartedAt = useRef(0);
   const energyRef = useRef(0);
   const energyAt = useRef(0);
@@ -158,12 +160,17 @@ export function CozyStudio({ visible, onClose }: { visible: boolean; onClose: ()
     if (!visible) return;
     void playAmbient(ambientForRoom(room));
     void listSavedSongs().then(setLibrary).catch(() => setLibrary([]));
+    const app = AppState.addEventListener("change", (state) => {
+      if (state === "active") return;
+      if (humming.current || humArmed.current) void finishHum().catch(() => undefined);
+    });
     return () => {
+      app.remove();
       stopAmbientAll();
       void endHumSession(async () => {
         try { await stream.stopFileRecordingAsync(); } catch { /* already closed */ }
         try { stream.stop(); } catch { /* already stopped */ }
-      });
+      }).catch(() => undefined);
     };
   }, [visible]);
 
@@ -223,12 +230,17 @@ export function CozyStudio({ visible, onClose }: { visible: boolean; onClose: ()
       setHumPitch("");
       try { stream.stop(); } catch { /* clear a leftover stream */ }
       await stream.start();
-      await stream.startFileRecordingAsync({ format: "wav" });
+      try {
+        await stream.startFileRecordingAsync({ format: "wav" });
+      } catch (error) {
+        try { stream.stop(); } catch { /* already stopped */ }
+        throw error;
+      }
     });
     if (!started) {
       humming.current = false;
       setHummingUi(false);
-      setNotice(t("ambient.needMic"));
+      if (holding.current) setNotice(t("ambient.needMic"));
     }
   }
 
@@ -237,6 +249,7 @@ export function CozyStudio({ visible, onClose }: { visible: boolean; onClose: ()
     setHummingUi(false);
     setHumLevel(0);
     let uri: string | null = null;
+    humArmed.current = false;
     await endHumSession(async () => {
       try {
         const recorded = await stream.stopFileRecordingAsync();
@@ -305,7 +318,13 @@ export function CozyStudio({ visible, onClose }: { visible: boolean; onClose: ()
   function onHeroPressIn() {
     holding.current = true;
     holdTimer.current = setTimeout(() => {
-      if (holding.current) void startHum();
+      if (!holding.current) return;
+      humArmed.current = true;
+      void startHum().catch(() => {
+        humming.current = false;
+        setHummingUi(false);
+        setNotice(t("ambient.needMic"));
+      });
     }, HOLD_MS);
   }
 
@@ -315,8 +334,8 @@ export function CozyStudio({ visible, onClose }: { visible: boolean; onClose: ()
       clearTimeout(holdTimer.current);
       holdTimer.current = null;
     }
-    if (humming.current || hummingUi) void finishHum().catch(() => setNotice(t("ambient.humTooShort")));
-    else void togglePlay();
+    if (humArmed.current || humming.current || hummingUi) void finishHum().catch(() => setNotice(t("ambient.humTooShort")));
+    else void togglePlay().catch(() => undefined);
   }
 
   async function coproduce() {

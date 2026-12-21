@@ -1,37 +1,37 @@
 /**
  * Focal-point living overlays locked to the photorealistic room plates.
- * Percentage layout, timing-only motion, no WebGL.
+ * Cover-mapped coordinates, timing-only motion, no WebGL.
  */
 import React, { useEffect } from "react";
 import { StyleSheet, View } from "react-native";
 import Animated, { Easing, useAnimatedStyle, useSharedValue, withRepeat, withTiming } from "react-native-reanimated";
 import type { RoomId } from "./music-model";
+import { coverFrame, photoPoint, photoRect, ROOM_FOCALS, type CoverFrame } from "./room-cover";
 
 const EASE = Easing.bezier(0.22, 1, 0.36, 1);
 
-type Box = { w: number; h: number };
-
 function Glow({
-  box, x, y, size, color, energy, duration = 1500,
+  frame, x, y, size, color, energy, duration = 1500,
 }: {
-  box: Box; x: number; y: number; size: number; color: string; energy: number; duration?: number;
+  frame: CoverFrame; x: number; y: number; size: number; color: string; energy: number; duration?: number;
 }) {
-  const pulse = useSharedValue(0.4);
+  const pulse = useSharedValue(0.38);
   useEffect(() => {
-    pulse.value = withRepeat(withTiming(0.82, { duration, easing: EASE }), -1, true);
+    pulse.value = withRepeat(withTiming(0.86, { duration, easing: EASE }), -1, true);
   }, [duration, pulse]);
   const style = useAnimatedStyle(() => ({
-    opacity: Math.min(0.9, pulse.value + energy * 0.18),
-    transform: [{ scale: 0.94 + pulse.value * 0.1 + energy * 0.05 }],
+    opacity: Math.min(0.92, pulse.value + energy * 0.16),
+    transform: [{ scale: 0.92 + pulse.value * 0.12 + energy * 0.04 }],
   }));
-  const px = size * Math.min(box.w, box.h);
+  const px = size * Math.min(frame.drawnW, frame.drawnH);
+  const point = photoPoint(frame, x, y);
   return (
     <Animated.View
       pointerEvents="none"
       style={[{
         position: "absolute",
-        left: box.w * x - px / 2,
-        top: box.h * y - px / 2,
+        left: point.x - px / 2,
+        top: point.y - px / 2,
         width: px,
         height: px,
         borderRadius: px / 2,
@@ -41,247 +41,405 @@ function Glow({
   );
 }
 
-function Flame({ box, x, y, delay, energy }: { box: Box; x: number; y: number; delay: number; energy: number }) {
-  const flicker = useSharedValue(0.55);
+function FlameTongue({
+  frame, x, y, delay, energy, scale = 1,
+}: {
+  frame: CoverFrame; x: number; y: number; delay: number; energy: number; scale?: number;
+}) {
+  const flicker = useSharedValue(0.5);
   useEffect(() => {
     const timer = setTimeout(() => {
-      flicker.value = withRepeat(withTiming(1, { duration: 280 + delay, easing: EASE }), -1, true);
+      flicker.value = withRepeat(withTiming(1, { duration: 240 + delay, easing: EASE }), -1, true);
+    }, delay);
+    return () => clearTimeout(timer);
+  }, [delay, flicker]);
+  const outer = useAnimatedStyle(() => ({
+    opacity: 0.32 + flicker.value * 0.42 + energy * 0.1,
+    transform: [
+      { scaleY: 0.78 + flicker.value * 0.34 },
+      { scaleX: 0.86 + (1 - flicker.value) * 0.2 },
+      { translateY: (1 - flicker.value) * 7 },
+      { rotate: `${(flicker.value - 0.5) * 8}deg` },
+    ],
+  }));
+  const inner = useAnimatedStyle(() => ({
+    opacity: 0.4 + flicker.value * 0.5,
+    transform: [
+      { scaleY: 0.7 + flicker.value * 0.28 },
+      { translateY: (1 - flicker.value) * 4 },
+    ],
+  }));
+  const w = frame.drawnW * 0.038 * scale;
+  const h = frame.drawnH * 0.078 * scale;
+  const point = photoPoint(frame, x, y);
+  return (
+    <>
+      <Animated.View
+        pointerEvents="none"
+        style={[{
+          position: "absolute",
+          left: point.x - w / 2,
+          top: point.y - h,
+          width: w,
+          height: h,
+          borderTopLeftRadius: w,
+          borderTopRightRadius: w,
+          borderBottomLeftRadius: w * 0.45,
+          borderBottomRightRadius: w * 0.45,
+          backgroundColor: "rgba(255, 132, 36, 0.62)",
+        }, outer]}
+      />
+      <Animated.View
+        pointerEvents="none"
+        style={[{
+          position: "absolute",
+          left: point.x - w * 0.22,
+          top: point.y - h * 0.72,
+          width: w * 0.44,
+          height: h * 0.62,
+          borderRadius: w,
+          backgroundColor: "rgba(255, 226, 140, 0.78)",
+        }, inner]}
+      />
+    </>
+  );
+}
+
+function HeatShimmer({ frame, x, y, delay }: { frame: CoverFrame; x: number; y: number; delay: number }) {
+  const t = useSharedValue(0);
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      t.value = withRepeat(withTiming(1, { duration: 1600 + delay, easing: EASE }), -1, true);
+    }, delay);
+    return () => clearTimeout(timer);
+  }, [delay, t]);
+  const style = useAnimatedStyle(() => ({
+    opacity: 0.08 + t.value * 0.1,
+    transform: [
+      { translateX: (t.value - 0.5) * 10 },
+      { scaleX: 0.92 + t.value * 0.16 },
+    ],
+  }));
+  const point = photoPoint(frame, x, y);
+  const w = frame.drawnW * 0.16;
+  return (
+    <Animated.View
+      pointerEvents="none"
+      style={[{
+        position: "absolute",
+        left: point.x - w / 2,
+        top: point.y,
+        width: w,
+        height: 7,
+        borderRadius: 8,
+        backgroundColor: "rgba(255, 196, 120, 0.35)",
+      }, style]}
+    />
+  );
+}
+
+function Steam({ frame, x, y, delay }: { frame: CoverFrame; x: number; y: number; delay: number }) {
+  const t = useSharedValue(0);
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      t.value = withRepeat(withTiming(1, { duration: 2900, easing: EASE }), -1, false);
+    }, delay);
+    return () => clearTimeout(timer);
+  }, [delay, t]);
+  const style = useAnimatedStyle(() => ({
+    opacity: t.value < 0.12 ? t.value * 3.2 : (1 - t.value) * 0.5,
+    transform: [
+      { translateX: Math.sin(t.value * 6.4) * 9 },
+      { translateY: -t.value * frame.drawnH * 0.075 },
+      { rotate: `${Math.sin(t.value * 4.2) * 16}deg` },
+      { scaleX: 0.65 + t.value * 0.7 },
+      { scaleY: 0.8 + t.value * 0.55 },
+    ],
+  }));
+  const point = photoPoint(frame, x, y);
+  return (
+    <Animated.View
+      pointerEvents="none"
+      style={[{
+        position: "absolute",
+        left: point.x,
+        top: point.y,
+        width: 9,
+        height: 24,
+        borderRadius: 10,
+        backgroundColor: "rgba(245, 240, 232, 0.32)",
+      }, style]}
+    />
+  );
+}
+
+function Ember({ frame, x, y, delay }: { frame: CoverFrame; x: number; y: number; delay: number }) {
+  const t = useSharedValue(0);
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      t.value = withRepeat(withTiming(1, { duration: 2100 + delay, easing: EASE }), -1, false);
+    }, delay);
+    return () => clearTimeout(timer);
+  }, [delay, t]);
+  const style = useAnimatedStyle(() => ({
+    opacity: 0.18 + (1 - t.value) * 0.75,
+    transform: [
+      { translateX: Math.sin(t.value * 5.2 + delay) * 11 },
+      { translateY: -t.value * frame.drawnH * 0.11 },
+      { scale: 1 - t.value * 0.45 },
+    ],
+  }));
+  const point = photoPoint(frame, x, y);
+  return (
+    <Animated.View
+      pointerEvents="none"
+      style={[{
+        position: "absolute",
+        left: point.x,
+        top: point.y,
+        width: 3.2,
+        height: 3.2,
+        borderRadius: 3,
+        backgroundColor: "rgba(255, 196, 92, 0.92)",
+      }, style]}
+    />
+  );
+}
+
+function Snow({ frame, x, delay }: { frame: CoverFrame; x: number; delay: number }) {
+  const t = useSharedValue(0);
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      t.value = withRepeat(withTiming(1, { duration: 4300 + delay, easing: EASE }), -1, false);
+    }, delay);
+    return () => clearTimeout(timer);
+  }, [delay, t]);
+  const style = useAnimatedStyle(() => ({
+    opacity: 0.28 + (1 - Math.abs(t.value - 0.5)) * 0.5,
+    transform: [
+      { translateX: Math.sin(t.value * 5) * 6 },
+      { translateY: t.value * frame.drawnH * 0.34 },
+    ],
+  }));
+  const point = photoPoint(frame, x, 0.04);
+  return (
+    <Animated.View
+      pointerEvents="none"
+      style={[{
+        position: "absolute",
+        left: point.x,
+        top: point.y,
+        width: 2.6,
+        height: 2.6,
+        borderRadius: 2,
+        backgroundColor: "rgba(232, 240, 255, 0.88)",
+      }, style]}
+    />
+  );
+}
+
+function RainDrop({ frame, x, delay }: { frame: CoverFrame; x: number; delay: number }) {
+  const t = useSharedValue(0);
+  useEffect(() => {
+    t.value = withRepeat(withTiming(1, { duration: 1400 + delay, easing: Easing.linear }), -1, false);
+  }, [delay, t]);
+  const streak = useAnimatedStyle(() => ({
+    opacity: 0.18 + (1 - Math.abs(t.value - 0.45)) * 0.22,
+    transform: [{ translateY: t.value * frame.drawnH * 0.58 }],
+  }));
+  const bead = useAnimatedStyle(() => ({
+    opacity: 0.35 + (1 - t.value) * 0.4,
+    transform: [
+      { translateY: t.value * frame.drawnH * 0.58 },
+      { translateX: Math.sin(t.value * 8) * 1.4 },
+    ],
+  }));
+  const point = photoPoint(frame, x, 0.02);
+  return (
+    <>
+      <Animated.View
+        pointerEvents="none"
+        style={[{
+          position: "absolute",
+          left: point.x,
+          top: point.y,
+          width: 1.6,
+          height: 22,
+          borderRadius: 2,
+          backgroundColor: "rgba(198, 222, 246, 0.5)",
+        }, streak]}
+      />
+      <Animated.View
+        pointerEvents="none"
+        style={[{
+          position: "absolute",
+          left: point.x - 0.6,
+          top: point.y + 18,
+          width: 3.2,
+          height: 4.4,
+          borderRadius: 3,
+          backgroundColor: "rgba(226, 240, 255, 0.72)",
+        }, bead]}
+      />
+    </>
+  );
+}
+
+function Twinkle({
+  frame, x, y, delay, color = "#F4F7FF", size = 2.5,
+}: {
+  frame: CoverFrame; x: number; y: number; delay: number; color?: string; size?: number;
+}) {
+  const glow = useSharedValue(0.16);
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      glow.value = withRepeat(withTiming(0.96, { duration: 780 + delay, easing: EASE }), -1, true);
+    }, delay);
+    return () => clearTimeout(timer);
+  }, [delay, glow]);
+  const style = useAnimatedStyle(() => ({ opacity: glow.value, transform: [{ scale: 0.7 + glow.value * 0.5 }] }));
+  const point = photoPoint(frame, x, y);
+  return (
+    <Animated.View
+      pointerEvents="none"
+      style={[{
+        position: "absolute",
+        left: point.x,
+        top: point.y,
+        width: size,
+        height: size,
+        borderRadius: size,
+        backgroundColor: color,
+      }, style]}
+    />
+  );
+}
+
+function CandleFlame({ frame, x, y, delay, energy }: { frame: CoverFrame; x: number; y: number; delay: number; energy: number }) {
+  const flicker = useSharedValue(0.45);
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      flicker.value = withRepeat(withTiming(1, { duration: 320 + delay, easing: EASE }), -1, true);
     }, delay);
     return () => clearTimeout(timer);
   }, [delay, flicker]);
   const style = useAnimatedStyle(() => ({
-    opacity: 0.28 + flicker.value * 0.45 + energy * 0.12,
+    opacity: 0.35 + flicker.value * 0.45 + energy * 0.08,
     transform: [
       { scaleY: 0.82 + flicker.value * 0.28 },
-      { scaleX: 0.9 + (1 - flicker.value) * 0.16 },
-      { translateY: (1 - flicker.value) * 6 },
+      { scaleX: 0.9 + (1 - flicker.value) * 0.14 },
     ],
   }));
-  const w = box.w * 0.045;
-  const h = box.h * 0.07;
+  const point = photoPoint(frame, x, y);
   return (
-    <Animated.View
-      pointerEvents="none"
-      style={[{
-        position: "absolute",
-        left: box.w * x - w / 2,
-        top: box.h * y - h,
-        width: w,
-        height: h,
-        borderRadius: w,
-        backgroundColor: "rgba(255, 168, 64, 0.55)",
-      }, style]}
-    />
+    <>
+      <Glow frame={frame} x={x} y={y} size={0.09} color="rgba(255, 176, 84, 0.22)" energy={energy} duration={680 + delay} />
+      <Animated.View
+        pointerEvents="none"
+        style={[{
+          position: "absolute",
+          left: point.x - 2.2,
+          top: point.y - 9,
+          width: 4.4,
+          height: 10,
+          borderRadius: 4,
+          backgroundColor: "rgba(255, 214, 130, 0.8)",
+        }, style]}
+      />
+    </>
   );
 }
 
-function Steam({ box, x, y, delay }: { box: Box; x: number; y: number; delay: number }) {
-  const t = useSharedValue(0);
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      t.value = withRepeat(withTiming(1, { duration: 2800, easing: EASE }), -1, false);
-    }, delay);
-    return () => clearTimeout(timer);
-  }, [delay, t]);
-  const style = useAnimatedStyle(() => ({
-    opacity: t.value < 0.15 ? t.value * 3 : (1 - t.value) * 0.55,
-    transform: [
-      { translateX: Math.sin(t.value * 6.2) * 8 },
-      { translateY: -t.value * box.h * 0.08 },
-      { rotate: `${Math.sin(t.value * 4) * 12}deg` },
-      { scaleX: 0.7 + t.value * 0.6 },
-    ],
-  }));
-  return (
-    <Animated.View
-      pointerEvents="none"
-      style={[{
-        position: "absolute",
-        left: box.w * x,
-        top: box.h * y,
-        width: 10,
-        height: 22,
-        borderRadius: 10,
-        backgroundColor: "rgba(245, 240, 232, 0.28)",
-      }, style]}
-    />
-  );
-}
+export function RoomAtmosphere({
+  room, energy, width, height, active = true,
+}: {
+  room: RoomId; energy: number; width: number; height: number; active?: boolean;
+}) {
+  const frame = coverFrame(width, height);
+  if (!active) return null;
 
-function Ember({ box, x, y, delay }: { box: Box; x: number; y: number; delay: number }) {
-  const t = useSharedValue(0);
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      t.value = withRepeat(withTiming(1, { duration: 2200 + delay, easing: EASE }), -1, false);
-    }, delay);
-    return () => clearTimeout(timer);
-  }, [delay, t]);
-  const style = useAnimatedStyle(() => ({
-    opacity: 0.2 + (1 - t.value) * 0.7,
-    transform: [
-      { translateX: Math.sin(t.value * 5 + delay) * 10 },
-      { translateY: -t.value * box.h * 0.12 },
-    ],
-  }));
-  return (
-    <Animated.View
-      pointerEvents="none"
-      style={[{
-        position: "absolute",
-        left: box.w * x,
-        top: box.h * y,
-        width: 3,
-        height: 3,
-        borderRadius: 3,
-        backgroundColor: "rgba(255, 196, 92, 0.9)",
-      }, style]}
-    />
-  );
-}
-
-function Snow({ box, x, delay }: { box: Box; x: number; delay: number }) {
-  const t = useSharedValue(0);
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      t.value = withRepeat(withTiming(1, { duration: 4200 + delay, easing: EASE }), -1, false);
-    }, delay);
-    return () => clearTimeout(timer);
-  }, [delay, t]);
-  const style = useAnimatedStyle(() => ({
-    opacity: 0.25 + (1 - Math.abs(t.value - 0.5)) * 0.5,
-    transform: [
-      { translateX: Math.sin(t.value * 5) * 5 },
-      { translateY: t.value * box.h * 0.26 },
-    ],
-  }));
-  return (
-    <Animated.View
-      pointerEvents="none"
-      style={[{
-        position: "absolute",
-        left: box.w * x,
-        top: box.h * 0.08,
-        width: 2.4,
-        height: 2.4,
-        borderRadius: 2,
-        backgroundColor: "rgba(232, 240, 255, 0.85)",
-      }, style]}
-    />
-  );
-}
-
-function Rain({ box, x, delay }: { box: Box; x: number; delay: number }) {
-  const t = useSharedValue(0);
-  useEffect(() => {
-    t.value = withRepeat(withTiming(1, { duration: 980 + delay, easing: Easing.linear }), -1, false);
-  }, [delay, t]);
-  const style = useAnimatedStyle(() => ({
-    opacity: 0.22,
-    transform: [{ translateY: t.value * box.h * 0.58 }],
-  }));
-  return (
-    <Animated.View
-      pointerEvents="none"
-      style={[{
-        position: "absolute",
-        left: box.w * x,
-        top: box.h * 0.02,
-        width: 1.5,
-        height: 18,
-        borderRadius: 2,
-        backgroundColor: "rgba(198, 222, 246, 0.55)",
-      }, style]}
-    />
-  );
-}
-
-function Twinkle({ box, x, y, delay }: { box: Box; x: number; y: number; delay: number }) {
-  const glow = useSharedValue(0.18);
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      glow.value = withRepeat(withTiming(0.95, { duration: 800 + delay, easing: EASE }), -1, true);
-    }, delay);
-    return () => clearTimeout(timer);
-  }, [delay, glow]);
-  const style = useAnimatedStyle(() => ({ opacity: glow.value }));
-  return (
-    <Animated.View
-      pointerEvents="none"
-      style={[{
-        position: "absolute",
-        left: box.w * x,
-        top: box.h * y,
-        width: 2.5,
-        height: 2.5,
-        borderRadius: 2,
-        backgroundColor: "#F4F7FF",
-      }, style]}
-    />
-  );
-}
-
-export function RoomAtmosphere({ room, energy, width, height }: { room: RoomId; energy: number; width: number; height: number }) {
-  const box = { w: Math.max(1, width), h: Math.max(1, height) };
   if (room === "fireplace") {
+    const window = photoRect(frame, ROOM_FOCALS.fireplace.window);
+    const fire = ROOM_FOCALS.fireplace.fire;
+    const mug = ROOM_FOCALS.fireplace.mug;
     return (
       <View pointerEvents="none" style={StyleSheet.absoluteFill}>
-        <Glow box={box} x={0.50} y={0.52} size={0.42} color="rgba(255, 132, 42, 0.26)" energy={energy} duration={900} />
-        <Flame box={box} x={0.46} y={0.545} delay={40} energy={energy} />
-        <Flame box={box} x={0.50} y={0.535} delay={120} energy={energy} />
-        <Flame box={box} x={0.54} y={0.548} delay={80} energy={energy} />
-        <Flame box={box} x={0.49} y={0.555} delay={180} energy={energy} />
-        {[0.46, 0.49, 0.52, 0.55, 0.48, 0.53].map((x, i) => <Ember key={x} box={box} x={x} y={0.50} delay={i * 160} />)}
-        {[0.84, 0.88, 0.91, 0.86, 0.93, 0.89].map((x, i) => <Snow key={x} box={box} x={x} delay={i * 220} />)}
-        <Steam box={box} x={0.70} y={0.80} delay={0} />
-        <Steam box={box} x={0.73} y={0.79} delay={400} />
-        <Steam box={box} x={0.715} y={0.81} delay={800} />
-      </View>
-    );
-  }
-  if (room === "loft") {
-    return (
-      <View pointerEvents="none" style={StyleSheet.absoluteFill}>
-        {[0.40, 0.46, 0.52, 0.58, 0.64, 0.70, 0.76, 0.82, 0.88, 0.50, 0.67, 0.79].map((x, i) => (
-          <Rain key={x} box={box} x={x} delay={(i % 5) * 90} />
+        <Glow frame={frame} x={fire.x} y={fire.y} size={0.44} color="rgba(255, 132, 42, 0.28)" energy={energy} duration={860} />
+        <HeatShimmer frame={frame} x={0.50} y={0.50} delay={0} />
+        <HeatShimmer frame={frame} x={0.49} y={0.525} delay={220} />
+        <FlameTongue frame={frame} x={0.455} y={0.605} delay={40} energy={energy} scale={0.92} />
+        <FlameTongue frame={frame} x={0.50} y={0.595} delay={110} energy={energy} scale={1.12} />
+        <FlameTongue frame={frame} x={0.545} y={0.608} delay={70} energy={energy} />
+        <FlameTongue frame={frame} x={0.488} y={0.618} delay={170} energy={energy} scale={0.8} />
+        {[0.46, 0.49, 0.52, 0.55, 0.50].map((x, i) => (
+          <Ember key={x} frame={frame} x={x} y={0.615} delay={i * 150} />
         ))}
-        <Twinkle box={box} x={0.48} y={0.28} delay={80} />
-        <Twinkle box={box} x={0.61} y={0.22} delay={200} />
-        <Twinkle box={box} x={0.73} y={0.31} delay={140} />
-        <Twinkle box={box} x={0.84} y={0.26} delay={260} />
-        <Twinkle box={box} x={0.55} y={0.36} delay={180} />
-        <Glow box={box} x={0.18} y={0.46} size={0.22} color="rgba(255, 196, 120, 0.16)" energy={energy} />
-        <Steam box={box} x={0.86} y={0.84} delay={0} />
-        <Steam box={box} x={0.89} y={0.83} delay={500} />
+        <View pointerEvents="none" style={[styles.clip, window]}>
+          {[0.18, 0.38, 0.55, 0.72, 0.88].map((x, i) => (
+            <Snow key={x} frame={{ ...frame, offsetX: 0, offsetY: 0, drawnW: window.width, drawnH: window.height }} x={x} delay={i * 240} />
+          ))}
+        </View>
+        <Steam frame={frame} x={mug.x - 0.012} y={mug.y} delay={0} />
+        <Steam frame={frame} x={mug.x + 0.01} y={mug.y - 0.008} delay={380} />
+        <Steam frame={frame} x={mug.x} y={mug.y + 0.006} delay={760} />
       </View>
     );
   }
-  if (room === "lounge") {
+
+  if (room === "loft") {
+    const glass = photoRect(frame, ROOM_FOCALS.loft.glass);
+    const mug = ROOM_FOCALS.loft.mug;
+    const rainFrame = { offsetX: 0, offsetY: 0, drawnW: glass.width, drawnH: glass.height };
     return (
       <View pointerEvents="none" style={StyleSheet.absoluteFill}>
-        <Steam box={box} x={0.40} y={0.70} delay={0} />
-        <Steam box={box} x={0.43} y={0.69} delay={360} />
-        <Steam box={box} x={0.415} y={0.71} delay={720} />
-        <Glow box={box} x={0.14} y={0.58} size={0.10} color="rgba(255, 176, 84, 0.22)" energy={energy} duration={700} />
-        <Glow box={box} x={0.28} y={0.56} size={0.09} color="rgba(255, 176, 84, 0.2)" energy={energy} duration={820} />
-        <Glow box={box} x={0.52} y={0.60} size={0.10} color="rgba(255, 186, 96, 0.22)" energy={energy} duration={760} />
-        <Glow box={box} x={0.68} y={0.60} size={0.10} color="rgba(255, 186, 96, 0.2)" energy={energy} duration={880} />
-        <Glow box={box} x={0.20} y={0.08} size={0.12} color="rgba(255, 196, 120, 0.16)" energy={energy} duration={1100} />
-        <Glow box={box} x={0.42} y={0.12} size={0.13} color="rgba(255, 196, 120, 0.16)" energy={energy} duration={980} />
-        <Glow box={box} x={0.78} y={0.10} size={0.13} color="rgba(255, 196, 120, 0.16)" energy={energy} duration={1240} />
+        <View pointerEvents="none" style={[styles.clip, glass]}>
+          {[0.08, 0.16, 0.24, 0.33, 0.42, 0.51, 0.60, 0.69, 0.78, 0.87, 0.20, 0.73].map((x, i) => (
+            <RainDrop key={x} frame={rainFrame} x={x} delay={(i % 5) * 110} />
+          ))}
+        </View>
+        {ROOM_FOCALS.loft.city.map(([x, y], i) => (
+          <Twinkle key={`${x}-${y}`} frame={frame} x={x} y={y} delay={i * 90} color="#FFE7B0" size={2.8} />
+        ))}
+        <Steam frame={frame} x={mug.x - 0.01} y={mug.y} delay={0} />
+        <Steam frame={frame} x={mug.x + 0.008} y={mug.y - 0.006} delay={460} />
+        <Steam frame={frame} x={mug.x} y={mug.y + 0.004} delay={820} />
       </View>
     );
   }
+
+  if (room === "lounge") {
+    const cup = ROOM_FOCALS.lounge.cup;
+    return (
+      <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+        <Steam frame={frame} x={cup.x - 0.012} y={cup.y} delay={0} />
+        <Steam frame={frame} x={cup.x + 0.01} y={cup.y - 0.008} delay={340} />
+        <Steam frame={frame} x={cup.x} y={cup.y + 0.006} delay={680} />
+        <Steam frame={frame} x={cup.x + 0.004} y={cup.y - 0.004} delay={980} />
+        {ROOM_FOCALS.lounge.candles.map(([x, y], i) => (
+          <CandleFlame key={`${x}-${y}`} frame={frame} x={x} y={y} delay={i * 80} energy={energy} />
+        ))}
+        {ROOM_FOCALS.lounge.pendants.map(([x, y], i) => (
+          <Glow key={`${x}-${y}`} frame={frame} x={x} y={y} size={0.12} color="rgba(255, 196, 120, 0.18)" energy={energy} duration={980 + i * 140} />
+        ))}
+      </View>
+    );
+  }
+
+  const mug = ROOM_FOCALS.observatory.mug;
+  const lantern = ROOM_FOCALS.observatory.lantern;
   return (
     <View pointerEvents="none" style={StyleSheet.absoluteFill}>
-      <Steam box={box} x={0.36} y={0.74} delay={0} />
-      <Steam box={box} x={0.39} y={0.73} delay={420} />
-      <Steam box={box} x={0.375} y={0.75} delay={780} />
-      <Glow box={box} x={0.86} y={0.40} size={0.20} color="rgba(255, 196, 110, 0.2)" energy={energy} duration={1800} />
-      {[
-        [0.18, 0.08], [0.28, 0.12], [0.36, 0.06], [0.44, 0.14], [0.22, 0.18],
-        [0.52, 0.09], [0.14, 0.16], [0.40, 0.20], [0.31, 0.05], [0.48, 0.17],
-        [0.25, 0.11], [0.58, 0.13],
-      ].map(([x, y], i) => <Twinkle key={`${x}-${y}`} box={box} x={x!} y={y!} delay={i * 90} />)}
+      <Steam frame={frame} x={mug.x - 0.01} y={mug.y} delay={0} />
+      <Steam frame={frame} x={mug.x + 0.01} y={mug.y - 0.008} delay={400} />
+      <Steam frame={frame} x={mug.x} y={mug.y + 0.005} delay={760} />
+      <Glow frame={frame} x={lantern.x} y={lantern.y} size={0.22} color="rgba(255, 196, 110, 0.24)" energy={energy} duration={1900} />
+      {ROOM_FOCALS.observatory.stars.map(([x, y], i) => (
+        <Twinkle key={`${x}-${y}`} frame={frame} x={x} y={y} delay={i * 85} />
+      ))}
     </View>
   );
 }
+
+const styles = StyleSheet.create({
+  clip: { position: "absolute", overflow: "hidden" },
+});

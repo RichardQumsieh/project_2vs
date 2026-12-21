@@ -5,9 +5,11 @@ import { concatPcm, decodePcmBuffer, decodeWavPcm, isWavBytes, resampleLinear } 
 import { analyzePitchTrack, livePitchFromBuffer } from "./yin-pitch";
 import { framesToNotes, type HumAnalysis } from "./hum-melody";
 import { detectKeyScale, snapMelodyToScale, type KeyDetection } from "./key-detect";
-import { canBeginHum, shouldAcceptHumTake } from "./audio-guard";
+import { canBeginHum, createSerialQueue, shouldAcceptHumTake } from "./audio-guard";
 
 let humSession: "idle" | "starting" | "recording" | "stopping" = "idle";
+let humStopQueued = false;
+const humQueue = createSerialQueue();
 
 export const HUM_STREAM_RATE = 16000;
 
@@ -33,26 +35,41 @@ export function humSessionState() {
 }
 
 export async function beginHumSession(start: () => Promise<void>): Promise<boolean> {
-  if (!canBeginHum({ busy: humSession !== "idle", recording: humSession === "recording" })) return false;
-  humSession = "starting";
-  try {
-    await start();
-    humSession = "recording";
-    return true;
-  } catch {
-    humSession = "idle";
-    return false;
-  }
+  return humQueue(async () => {
+    if (humStopQueued) {
+      humStopQueued = false;
+      return false;
+    }
+    if (!canBeginHum({ busy: humSession !== "idle", recording: humSession === "recording" })) return false;
+    humSession = "starting";
+    try {
+      await start();
+      if (humStopQueued) {
+        humSession = "idle";
+        try { await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }); } catch { /* restore is best-effort */ }
+        return false;
+      }
+      humSession = "recording";
+      return true;
+    } catch {
+      humSession = "idle";
+      try { await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }); } catch { /* restore is best-effort */ }
+      return false;
+    }
+  });
 }
 
 export async function endHumSession(stop: () => Promise<void>): Promise<void> {
-  if (humSession === "idle") return;
-  humSession = "stopping";
-  try { await stop(); } catch { /* never leave a hanging recorder */ }
-  try {
-    await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true });
-  } catch { /* playback mode restore is best-effort */ }
-  humSession = "idle";
+  humStopQueued = true;
+  return humQueue(async () => {
+    humSession = "stopping";
+    try { await stop(); } catch { /* never leave a hanging recorder */ }
+    try {
+      await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true });
+    } catch { /* playback mode restore is best-effort */ }
+    humStopQueued = false;
+    humSession = "idle";
+  });
 }
 
 export function humTakeIsUsable(durationMs: number, sampleCount: number, peakRms?: number) {

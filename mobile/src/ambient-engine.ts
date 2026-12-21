@@ -43,9 +43,12 @@ export const AMBIENT_ENGINE_HTML = `<!DOCTYPE html>
   };
   var TRACKS = ["voice", "lead", "chords", "bass", "drums", "ambience"];
   var paused = false;
+  var hidden = false;
   var compressor = null;
   var MAX_VOICES = 22;
+  var MAX_SOURCES = 24;
   var voiceGroups = [];
+  var liveSources = 0;
 
   function post(msg) {
     try { window.ReactNativeWebView && window.ReactNativeWebView.postMessage(JSON.stringify(msg)); } catch (e) {}
@@ -62,7 +65,11 @@ export const AMBIENT_ENGINE_HTML = `<!DOCTYPE html>
   }
 
   function safeStart(node, when) {
-    try { if (when == null) node.start(); else node.start(safeTime(when)); } catch (e) {}
+    try {
+      if (!node || !node.start) return;
+      if (when == null) node.start();
+      else node.start(safeTime(when));
+    } catch (e) {}
   }
 
   function safeStop(node, when) {
@@ -71,6 +78,10 @@ export const AMBIENT_ENGINE_HTML = `<!DOCTYPE html>
 
   function safeDisconnect(node) {
     try { node && node.disconnect && node.disconnect(); } catch (e) {}
+  }
+
+  function safeConnect(node, dest) {
+    try { if (node && dest) node.connect(dest); } catch (e) {}
   }
 
   function safeRamp(param, value, when) {
@@ -85,22 +96,47 @@ export const AMBIENT_ENGINE_HTML = `<!DOCTYPE html>
     try { param.setTargetAtTime(finite(value, 0), safeTime(when), Math.max(0.01, finite(tau, 0.04))); } catch (e) {}
   }
 
+  function safeParam(param, value) {
+    try { if (param) param.value = finite(value, 0); } catch (e) {}
+  }
+
+  function sourceCount(group) {
+    var nodes = (group && group.nodes) || group || [];
+    var count = 0;
+    for (var i = 0; i < nodes.length; i++) if (nodes[i] && nodes[i].start) count += 1;
+    return count;
+  }
+
+  function stealOldest() {
+    var stolen = voiceGroups.shift();
+    if (!stolen) return;
+    var nodes = stolen.nodes || stolen;
+    for (var i = 0; i < nodes.length; i++) {
+      safeStop(nodes[i]);
+      safeDisconnect(nodes[i]);
+    }
+    liveSources = Math.max(0, liveSources - (stolen.sources || sourceCount(stolen)));
+  }
+
   function claimVoice(nodes) {
-    voiceGroups.push(nodes);
-    while (voiceGroups.length > MAX_VOICES) {
-      var stolen = voiceGroups.shift() || [];
-      for (var i = 0; i < stolen.length; i++) {
-        safeStop(stolen[i]);
-        safeDisconnect(stolen[i]);
-      }
+    var group = { nodes: nodes || [], sources: sourceCount(nodes || []) };
+    voiceGroups.push(group);
+    liveSources += group.sources;
+    while (voiceGroups.length > MAX_VOICES || liveSources > MAX_SOURCES) stealOldest();
+  }
+
+  function safeResume() {
+    if (!ctx) return;
+    if (ctx.state === "suspended" || ctx.state === "interrupted") {
+      try {
+        var pending = ctx.resume();
+        if (pending && pending.catch) pending.catch(function () {});
+      } catch (e) {}
     }
   }
 
   function resumeIfNeeded() {
-    if (!ctx) return;
-    if (ctx.state === "suspended" || ctx.state === "interrupted") {
-      try { ctx.resume(); } catch (e) {}
-    }
+    safeResume();
   }
 
   function rebuildContext() {
@@ -113,6 +149,7 @@ export const AMBIENT_ENGINE_HTML = `<!DOCTYPE html>
     tracks = {};
     pools = { noise: {}, ir: {} };
     voiceGroups = [];
+    liveSources = 0;
     liveNodes = [];
     ambientNodes = [];
   }
@@ -127,13 +164,13 @@ export const AMBIENT_ENGINE_HTML = `<!DOCTYPE html>
       var AC = window.AudioContext || window.webkitAudioContext;
       ctx = new AC();
       master = ctx.createGain();
-      master.gain.value = 0.86;
+      safeParam(master.gain, 0.86);
       compressor = ctx.createDynamicsCompressor();
-      compressor.threshold.value = -18;
-      compressor.knee.value = 14;
-      compressor.ratio.value = 8;
-      compressor.attack.value = 0.003;
-      compressor.release.value = 0.18;
+      safeParam(compressor.threshold, -18);
+      safeParam(compressor.knee, 14);
+      safeParam(compressor.ratio, 8);
+      safeParam(compressor.attack, 0.003);
+      safeParam(compressor.release, 0.18);
       analyser = ctx.createAnalyser();
       analyser.fftSize = 256;
       meter = new Uint8Array(analyser.frequencyBinCount);
@@ -287,15 +324,18 @@ export const AMBIENT_ENGINE_HTML = `<!DOCTYPE html>
   }
 
   function playAmbient(kind) {
-    var audio = ensure();
-    stopList(ambientNodes);
-    if (audio.state === "suspended") audio.resume();
-    playingAmbient = kind || "rain";
-    if (playingAmbient === "cafe") startCafe(audio);
-    else if (playingAmbient === "fireplace") startFireplace(audio);
-    else if (playingAmbient === "wind") startWind(audio);
-    else startRain(audio);
-    post({ type: "ambient", playing: playingAmbient });
+    try {
+      var audio = ensure();
+      if (!audio) return;
+      stopList(ambientNodes);
+      safeResume();
+      playingAmbient = kind || "rain";
+      if (playingAmbient === "cafe") startCafe(audio);
+      else if (playingAmbient === "fireplace") startFireplace(audio);
+      else if (playingAmbient === "wind") startWind(audio);
+      else startRain(audio);
+      post({ type: "ambient", playing: playingAmbient });
+    } catch (e) {}
   }
 
   function stopAmbient() {
@@ -354,8 +394,8 @@ export const AMBIENT_ENGINE_HTML = `<!DOCTYPE html>
   }
 
   function playPiano(hz, when, dur, vel, dest, rhodes) {
-    var partials = rhodes ? [1, 2, 3.01, 4.02] : [1, 2, 3, 4, 5.02, 6.01];
-    var amps = rhodes ? [1, 0.38, 0.16, 0.07] : [1, 0.46, 0.22, 0.12, 0.06, 0.03];
+    var partials = rhodes ? [1, 2, 3.01] : [1, 2, 3, 4.02];
+    var amps = rhodes ? [1, 0.38, 0.16] : [1, 0.46, 0.22, 0.1];
     var filter = ctx.createBiquadFilter();
     filter.type = "lowpass";
     safeSet(filter.frequency, rhodes ? 1400 + vel * 1800 : 1800 + vel * 2600, when);
@@ -367,6 +407,7 @@ export const AMBIENT_ENGINE_HTML = `<!DOCTYPE html>
     body.connect(dest);
     safeRamp(body.gain, Math.max(0.03, (rhodes ? 0.13 : 0.15) * vel), when + 0.012);
     safeRamp(body.gain, 0.0001, when + dur);
+    var pianoNodes = [filter, body];
     for (var i = 0; i < partials.length; i++) {
       var osc = ctx.createOscillator();
       var g = ctx.createGain();
@@ -377,6 +418,7 @@ export const AMBIENT_ENGINE_HTML = `<!DOCTYPE html>
       safeStart(osc, when);
       safeStop(osc, when + dur + 0.05);
       liveNodes.push(osc);
+      pianoNodes.push(osc, g);
     }
     var hammer = ctx.createBufferSource();
     hammer.buffer = noiseBuffer(ctx, 0.04, "white");
@@ -390,7 +432,8 @@ export const AMBIENT_ENGINE_HTML = `<!DOCTYPE html>
     safeRamp(hg.gain, 0.0001, when + 0.035);
     safeStart(hammer, when); safeStop(hammer, when + 0.04);
     liveNodes.push(hammer);
-    claimVoice([filter, body, hammer]);
+    pianoNodes.push(hammer, hf, hg);
+    claimVoice(pianoNodes);
   }
 
   function playStrings(hz, when, dur, vel, dest) {
@@ -415,6 +458,7 @@ export const AMBIENT_ENGINE_HTML = `<!DOCTYPE html>
     lfo.connect(lfoGain);
     safeStart(lfo, when); safeStop(lfo, when + dur + 0.05);
     liveNodes.push(lfo);
+    var stringNodes = [filter, form, g, lfo, lfoGain];
     [-7, 0, 8].forEach(function (cents) {
       var osc = ctx.createOscillator();
       osc.type = cents === 0 ? "sawtooth" : "triangle";
@@ -424,8 +468,9 @@ export const AMBIENT_ENGINE_HTML = `<!DOCTYPE html>
       safeStart(osc, when);
       safeStop(osc, when + dur + 0.05);
       liveNodes.push(osc);
+      stringNodes.push(osc);
     });
-    claimVoice([filter, form, g, lfo]);
+    claimVoice(stringNodes);
   }
 
   function playChoir(hz, when, dur, vel, dest) {
@@ -434,6 +479,7 @@ export const AMBIENT_ENGINE_HTML = `<!DOCTYPE html>
     g.connect(dest);
     safeRamp(g.gain, Math.max(0.02, 0.08 * vel), when + 0.16);
     safeRamp(g.gain, 0.0001, when + dur);
+    var choirNodes = [g];
     [[700, 8], [1220, 7], [2600, 5]].forEach(function (pair, index) {
       var osc = ctx.createOscillator();
       osc.type = index === 0 ? "sawtooth" : "sine";
@@ -447,8 +493,9 @@ export const AMBIENT_ENGINE_HTML = `<!DOCTYPE html>
       osc.connect(bp); bp.connect(pg); pg.connect(g);
       safeStart(osc, when); safeStop(osc, when + dur + 0.05);
       liveNodes.push(osc);
+      choirNodes.push(osc, bp, pg);
     });
-    claimVoice([g]);
+    claimVoice(choirNodes);
   }
 
   function playLead(hz, when, dur, vel, kit) {
@@ -509,6 +556,7 @@ export const AMBIENT_ENGINE_HTML = `<!DOCTYPE html>
     safeRamp(g2.gain, 0.0001, when + (voice === "snare" ? 0.14 : 0.28));
     safeStart(osc, when); safeStop(osc, when + 0.3);
     liveNodes.push(osc);
+    var drumNodes = [osc, g2];
     if (voice === "snare" || voice === "kick") {
       var noise = ctx.createBufferSource();
       noise.buffer = noiseBuffer(ctx, 0.12, "white");
@@ -522,8 +570,9 @@ export const AMBIENT_ENGINE_HTML = `<!DOCTYPE html>
       safeRamp(ng.gain, 0.0001, when + 0.12);
       safeStart(noise, when); safeStop(noise, when + 0.13);
       liveNodes.push(noise);
+      drumNodes.push(noise, nf, ng);
     }
-    claimVoice([osc, g2]);
+    claimVoice(drumNodes);
   }
 
   function currentSection() {
@@ -604,6 +653,8 @@ export const AMBIENT_ENGINE_HTML = `<!DOCTYPE html>
     playingMusic = false;
     if (schedTimer) { clearInterval(schedTimer); schedTimer = 0; }
     stopList(liveNodes);
+    voiceGroups = [];
+    liveSources = 0;
     stopVocal();
     post({ type: "music", playing: false });
   }
@@ -719,18 +770,23 @@ export const AMBIENT_ENGINE_HTML = `<!DOCTYPE html>
   }
 
   function loadVocal(b64) {
-    ensure();
-    if (!b64) { vocal.buffer = null; stopVocal(); return; }
-    var raw = atob(b64);
-    var bytes = new Uint8Array(raw.length);
-    for (var i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
-    ctx.decodeAudioData(bytes.buffer.slice(0), function (buffer) {
-      vocal.buffer = buffer;
-      post({ type: "vocal", ready: true, duration: buffer.duration });
-      if (playingMusic) playVocal(ctx.currentTime + 0.02);
-    }, function () {
+    try {
+      ensure();
+      if (!b64) { vocal.buffer = null; stopVocal(); return; }
+      var raw = atob(b64);
+      var bytes = new Uint8Array(raw.length);
+      for (var i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+      var decoded = ctx.decodeAudioData(bytes.buffer.slice(0), function (buffer) {
+        vocal.buffer = buffer;
+        post({ type: "vocal", ready: true, duration: buffer.duration });
+        if (playingMusic) playVocal(ctx.currentTime + 0.02);
+      }, function () {
+        post({ type: "vocal", ready: false });
+      });
+      if (decoded && decoded.catch) decoded.catch(function () { post({ type: "vocal", ready: false }); });
+    } catch (e) {
       post({ type: "vocal", ready: false });
-    });
+    }
   }
 
   function startEnergy() {
@@ -747,8 +803,8 @@ export const AMBIENT_ENGINE_HTML = `<!DOCTYPE html>
   function setPaused(next) {
     paused = !!next;
     if (!ctx) return;
-    if (paused) { try { ctx.suspend(); } catch (e) {} }
-    else { try { ctx.resume(); } catch (e) {} }
+    if (paused || hidden) { try { var halt = ctx.suspend(); if (halt && halt.catch) halt.catch(function () {}); } catch (e) {} }
+    else { safeResume(); }
   }
 
   function handle(raw) {
@@ -783,6 +839,13 @@ export const AMBIENT_ENGINE_HTML = `<!DOCTYPE html>
 
   document.addEventListener("message", function (event) { handle(event.data); });
   window.addEventListener("message", function (event) { handle(event.data); });
+  document.addEventListener("visibilitychange", function () {
+    try {
+      hidden = !!document.hidden;
+      if (hidden) { try { ctx && ctx.suspend && ctx.suspend(); } catch (e) {} }
+      else if (!paused) safeResume();
+    } catch (e) {}
+  });
   window.sophiaAmbient = { handle: handle };
   post({ type: "ready" });
 })();

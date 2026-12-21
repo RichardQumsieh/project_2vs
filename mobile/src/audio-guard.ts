@@ -1,6 +1,7 @@
 /** Shared audio safety helpers for the studio engine and hum recorder. */
 
 export const MAX_AUDIO_VOICES = 22;
+export const MAX_AUDIO_SOURCES = 24;
 export const MIN_HUM_MS = 250;
 export const MIN_HUM_SAMPLES = 800;
 
@@ -35,4 +36,29 @@ export function recoverAudioState(state: string | null | undefined): "resume" | 
   if (!state || state === "closed") return "rebuild";
   if (state === "suspended" || state === "interrupted") return "resume";
   return "ok";
+}
+
+export function createSerialQueue() {
+  let chain = Promise.resolve();
+  return function enqueue<T>(task: () => Promise<T>): Promise<T> {
+    const run = chain.then(task, task);
+    chain = run.then(() => undefined, () => undefined);
+    return run;
+  };
+}
+
+export function stealUntilCapped<T extends { sources: number }>(
+  voices: T[],
+  maxVoices = MAX_AUDIO_VOICES,
+  maxSources = MAX_AUDIO_SOURCES,
+): { kept: T[]; stolen: T[] } {
+  const kept = voices.slice();
+  const stolen: T[] = [];
+  const sourceCount = () => kept.reduce((sum, voice) => sum + Math.max(0, voice.sources), 0);
+  while (kept.length > maxVoices || sourceCount() > maxSources) {
+    const next = kept.shift();
+    if (!next) break;
+    stolen.push(next);
+  }
+  return { kept, stolen };
 }

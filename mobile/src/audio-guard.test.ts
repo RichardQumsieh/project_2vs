@@ -2,11 +2,14 @@ import { describe, expect, it } from "vitest";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import {
+  MAX_AUDIO_SOURCES,
   MAX_AUDIO_VOICES,
   canBeginHum,
   clampAudioTime,
+  createSerialQueue,
   recoverAudioState,
   shouldAcceptHumTake,
+  stealUntilCapped,
   stealVoices,
 } from "./audio-guard";
 import { AMBIENT_ENGINE_HTML } from "./ambient-engine";
@@ -37,10 +40,37 @@ describe("audio voice capping and recovery", () => {
   it("ships a limited, voice-capped engine with guarded scheduling", () => {
     expect(AMBIENT_ENGINE_HTML).toContain("createDynamicsCompressor");
     expect(AMBIENT_ENGINE_HTML).toContain("MAX_VOICES = 22");
+    expect(AMBIENT_ENGINE_HTML).toContain("MAX_SOURCES = 24");
     expect(AMBIENT_ENGINE_HTML).toContain("claimVoice");
     expect(AMBIENT_ENGINE_HTML).toContain("safeTime");
     expect(AMBIENT_ENGINE_HTML).toContain("interrupted");
     expect(AMBIENT_ENGINE_HTML).toContain("rebuildContext");
+    expect(AMBIENT_ENGINE_HTML).toContain("safeResume");
+  });
+
+  it("steals oldest groups until both voice and source caps hold", () => {
+    const voices = Array.from({ length: 8 }, (_, index) => ({ id: index, sources: 4 }));
+    const result = stealUntilCapped(voices);
+    expect(result.kept.reduce((sum, voice) => sum + voice.sources, 0)).toBeLessThanOrEqual(MAX_AUDIO_SOURCES);
+    expect(result.kept.length).toBeLessThanOrEqual(MAX_AUDIO_VOICES);
+    expect(result.stolen[0]?.id).toBe(0);
+  });
+
+  it("serializes overlapping recorder operations", async () => {
+    const enqueue = createSerialQueue();
+    const order: number[] = [];
+    const first = enqueue(async () => {
+      order.push(1);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      order.push(2);
+      return "a";
+    });
+    const second = enqueue(async () => {
+      order.push(3);
+      return "b";
+    });
+    await expect(Promise.all([first, second])).resolves.toEqual(["a", "b"]);
+    expect(order).toEqual([1, 2, 3]);
   });
 });
 

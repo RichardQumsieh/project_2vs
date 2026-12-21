@@ -55,7 +55,7 @@ export function PhotoRoomStage({
     >
       <Animated.View style={[styles.fill, motion]}>
         <Image source={ROOM_PHOTOS[room]} style={styles.photo} resizeMode="cover" />
-        <RoomAtmosphere room={room} energy={energy} width={box.w} height={box.h} />
+        <RoomAtmosphere room={room} energy={energy} width={box.w} height={box.h} active={active} />
       </Animated.View>
     </View>
   );

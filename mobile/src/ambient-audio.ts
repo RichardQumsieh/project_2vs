@@ -55,7 +55,7 @@ async function playFallback(kind: AmbientId) {
   player = createAudioPlayer(uri);
   player.loop = true;
   player.volume = ambientVol;
-  player.play();
+  try { player.play(); } catch { /* native player may already be released */ }
 }
 
 function stopFallback() {
