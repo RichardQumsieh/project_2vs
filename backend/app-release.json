@@ -1,15 +1,15 @@
 {
   "android": {
     "version": "1.0.0",
-    "build": 67,
+    "build": 68,
     "notes": [
-      "Smarter prompt-driven composition with custom instruments (flutes, violins, and ensembles)",
-      "Reliable press-and-hold hum-to-music, rotary voice knobs, and AI pitch tuning",
-      "Gentle room ambience (off by default), saved audio preferences, top-bar music button, and Sophia/avatar music control"
+      "Fixed hold-to-hum recording (plus hands-free latch) and Room Audio OFF persistence on reopen",
+      "Pro mixer faders with Mute/Solo, real prompt melody composition, swipeable room crossfades, keyboard fix, and song delete",
+      "Licensed 30s reference tracks with copyright badges, audio/recording upload & remixing, Master FX, A/B compare, and WAV export"
     ],
-    "downloadUrl": "https://github.com/RichardQumsieh/project_2vs/releases/download/build-62/Sophia-build-62.apk",
+    "downloadUrl": "https://github.com/RichardQumsieh/project_2vs/releases/download/build-63/Sophia-build-63.apk",
     "minSupportedBuild": 0,
-    "publishedAt": "2026-12-21T09:45:04.069Z"
+    "publishedAt": "2026-12-21T15:02:27.504Z"
   },
   "ios": {
     "version": "1.0.0",
