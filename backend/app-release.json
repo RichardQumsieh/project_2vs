@@ -1,15 +1,15 @@
 {
   "android": {
     "version": "1.0.0",
-    "build": 68,
+    "build": 69,
     "notes": [
-      "Fixed hold-to-hum recording (plus hands-free latch) and Room Audio OFF persistence on reopen",
-      "Pro mixer faders with Mute/Solo, real prompt melody composition, swipeable room crossfades, keyboard fix, and song delete",
-      "Licensed 30s reference tracks with copyright badges, audio/recording upload & remixing, Master FX, A/B compare, and WAV export"
+      "End-to-end ElevenLabs music_v2_5 48 kHz MP3 generation and on-device playback",
+      "Crash-proof expo-audio neural master player with waveform scrubber, loop, A/B compare, and MP3 export",
+      "Commercial Pro Music Studio presets with vocals/instrumental toggle, lyrics, and 15s-120s duration controls"
     ],
-    "downloadUrl": "https://github.com/RichardQumsieh/project_2vs/releases/download/build-63/Sophia-build-63.apk",
+    "downloadUrl": "https://github.com/RichardQumsieh/project_2vs/releases/download/build-64/Sophia-build-64.apk",
     "minSupportedBuild": 0,
-    "publishedAt": "2026-12-21T15:02:27.504Z"
+    "publishedAt": "2026-12-21T19:16:05.810Z"
   },
   "ios": {
     "version": "1.0.0",
