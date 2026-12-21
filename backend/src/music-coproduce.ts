@@ -1,0 +1,403 @@
+/**
+ * Multi-section, multi-track co-production for Ambient Stay.
+ * AI is optional: every request has a deterministic local arrangement so the
+ * studio still updates when the model is missing, capped, or offline.
+ */
+
+import type { CompanionModelFn } from "./companion-service.js";
+
+export const COPRODUCE_DAILY_LIMIT = 16;
+
+export const MUSIC_GENRES = ["classical", "modern"] as const;
+export const MUSIC_SCALES = ["major", "minor", "dorian", "cinematic", "pentatonic"] as const;
+export const SECTION_IDS = ["intro", "verse", "chorus", "bridge", "outro"] as const;
+export const TRACK_IDS = ["voice", "lead", "chords", "bass", "drums", "ambience"] as const;
+export const CLASSICAL_KITS = ["piano", "strings", "harp", "choir", "timpani"] as const;
+export const MODERN_KITS = ["rhodes", "synth", "sub", "lofi", "pad"] as const;
+
+export type MusicGenre = (typeof MUSIC_GENRES)[number];
+export type MusicScale = (typeof MUSIC_SCALES)[number];
+export type SectionId = (typeof SECTION_IDS)[number];
+export type TrackId = (typeof TRACK_IDS)[number];
+export type ClassicalKit = (typeof CLASSICAL_KITS)[number];
+export type ModernKit = (typeof MODERN_KITS)[number];
+export type InstrumentKit = ClassicalKit | ModernKit;
+
+export type ArrangeNote = { note: string; beats: number; velocity: number };
+export type DrumHit = { step: number; voice: "kick" | "snare" | "hat" | "timpani" | "brush"; velocity: number };
+
+export type TrackMix = {
+  volume: number;
+  pan: number;
+  mute: boolean;
+  solo: boolean;
+  reverb: number;
+};
+
+export type ArrangementSection = {
+  id: SectionId;
+  bars: number;
+  chords: string[];
+  melody: ArrangeNote[];
+  bass: ArrangeNote[];
+  drums: DrumHit[];
+  lyrics: string | null;
+  cue: string | null;
+};
+
+export type MusicArrangement = {
+  title: string;
+  mood: string;
+  key: string;
+  scale: MusicScale;
+  bpm: number;
+  genre: MusicGenre;
+  kit: { lead: InstrumentKit; chords: InstrumentKit; bass: InstrumentKit; drums: InstrumentKit };
+  mixer: Record<TrackId, TrackMix>;
+  sections: ArrangementSection[];
+  lyrics: string | null;
+  source: "model" | "preset";
+};
+
+export type CoproduceResult = {
+  reply: string;
+  arrangement: MusicArrangement;
+};
+
+const NOTE_RE = /^[A-G](?:#|b)?[0-8]$/;
+const KEY_RE = /^[A-G](?:#|b)?(?:\s+(?:major|minor|dorian|cinematic|pentatonic|maj|min|m))?$/i;
+
+const DEFAULT_MIX: Record<TrackId, TrackMix> = {
+  voice: { volume: 0.86, pan: 0, mute: false, solo: false, reverb: 0.28 },
+  lead: { volume: 0.74, pan: -0.08, mute: false, solo: false, reverb: 0.22 },
+  chords: { volume: 0.62, pan: 0.12, mute: false, solo: false, reverb: 0.34 },
+  bass: { volume: 0.7, pan: 0, mute: false, solo: false, reverb: 0.08 },
+  drums: { volume: 0.58, pan: 0.04, mute: false, solo: false, reverb: 0.12 },
+  ambience: { volume: 0.42, pan: 0, mute: false, solo: false, reverb: 0.4 },
+};
+
+function clamp(value: number, min: number, max: number) {
+  return Math.min(max, Math.max(min, value));
+}
+
+function isGenre(value: string): value is MusicGenre {
+  return (MUSIC_GENRES as readonly string[]).includes(value);
+}
+function isScale(value: string): value is MusicScale {
+  return (MUSIC_SCALES as readonly string[]).includes(value);
+}
+function isSection(value: string): value is SectionId {
+  return (SECTION_IDS as readonly string[]).includes(value);
+}
+function isKit(value: string): value is InstrumentKit {
+  return (CLASSICAL_KITS as readonly string[]).includes(value) || (MODERN_KITS as readonly string[]).includes(value);
+}
+
+export function inferGenre(prompt: string, fallback: MusicGenre = "modern"): MusicGenre {
+  const text = prompt.toLowerCase();
+  if (/\b(classical|chopin|nocturne|orchestra|cello|harp|choir|piano sonata|timpani)\b/u.test(text) || /كلاسيك|تشيلو|قيثارة|جوقة/.test(prompt)) {
+    return "classical";
+  }
+  if (/\b(r&b|rnb|lo-?fi|trap|pop|modern|808|rhodes|synth|beat)\b/u.test(text) || /حديث|لو فاي|لو-فاي/.test(prompt)) {
+    return "modern";
+  }
+  return fallback;
+}
+
+function defaultKit(genre: MusicGenre): MusicArrangement["kit"] {
+  return genre === "classical"
+    ? { lead: "piano", chords: "strings", bass: "strings", drums: "timpani" }
+    : { lead: "rhodes", chords: "pad", bass: "sub", drums: "lofi" };
+}
+
+function mixCopy(): Record<TrackId, TrackMix> {
+  return {
+    voice: { ...DEFAULT_MIX.voice },
+    lead: { ...DEFAULT_MIX.lead },
+    chords: { ...DEFAULT_MIX.chords },
+    bass: { ...DEFAULT_MIX.bass },
+    drums: { ...DEFAULT_MIX.drums },
+    ambience: { ...DEFAULT_MIX.ambience },
+  };
+}
+
+function note(n: string, beats: number, velocity: number): ArrangeNote {
+  return { note: n, beats, velocity };
+}
+
+function drumsFor(genre: MusicGenre, bars: number, sparse: boolean): DrumHit[] {
+  const steps = bars * 8;
+  const hits: DrumHit[] = [];
+  for (let step = 0; step < steps; step++) {
+    if (genre === "classical") {
+      if (!sparse && step % 8 === 0) hits.push({ step, voice: "timpani", velocity: 0.55 });
+      if (step % 4 === 2) hits.push({ step, voice: "brush", velocity: 0.28 });
+    } else {
+      if (step % 8 === 0) hits.push({ step, voice: "kick", velocity: sparse ? 0.4 : 0.72 });
+      if (!sparse && step % 8 === 4) hits.push({ step, voice: "snare", velocity: 0.58 });
+      hits.push({ step, voice: "hat", velocity: step % 2 === 0 ? 0.32 : 0.18 });
+    }
+  }
+  return hits;
+}
+
+function section(
+  id: SectionId,
+  bars: number,
+  chords: string[],
+  melody: ArrangeNote[],
+  bass: ArrangeNote[],
+  genre: MusicGenre,
+  lyrics: string | null,
+  cue: string | null,
+  sparse = false,
+): ArrangementSection {
+  return { id, bars, chords, melody, bass, drums: drumsFor(genre, bars, sparse), lyrics, cue };
+}
+
+export function arrangementPreset(input: { prompt?: string; lang?: "en" | "ar"; genre?: MusicGenre; current?: MusicArrangement | null }): MusicArrangement {
+  const lang = input.lang === "ar" ? "ar" : "en";
+  const prompt = (input.prompt ?? "").trim();
+  const genre = input.genre ?? inferGenre(prompt, input.current?.genre ?? "modern");
+  const classical = genre === "classical";
+  const bpmMatch = /(\d{2,3})\s*bpm/i.exec(prompt);
+  const bpm = bpmMatch ? clamp(Number(bpmMatch[1]), 55, 150) : classical ? 68 : 86;
+  const key = classical ? "C minor" : "A minor";
+  const scale: MusicScale = classical ? "cinematic" : "minor";
+  const titleBit = prompt.slice(0, 42);
+  const title = titleBit
+    ? (lang === "ar" ? `جلسة: ${titleBit}` : `Session: ${titleBit}`)
+    : (lang === "ar" ? (classical ? "نوكتورن هادئ" : "ليل دافئ") : (classical ? "Quiet Nocturne" : "Warm Midnight"));
+  const verseLyric = lang === "ar" ? "أبحث عن سكينة بين الأنفاس." : "I look for peace between each breath.";
+  const chorusLyric = lang === "ar" ? "ابقَ هنا، فالليل يتّسع لنا." : "Stay here. The night is wide enough for us.";
+  const melodyVerse = classical
+    ? [note("C4", 1, 0.58), note("Eb4", 1, 0.54), note("G4", 1.5, 0.62), note("F4", 0.5, 0.48), note("Eb4", 2, 0.56), note("C4", 2, 0.52)]
+    : [note("A4", 0.75, 0.5), note("C5", 0.75, 0.48), note("E5", 1, 0.56), note("D5", 0.5, 0.44), note("C5", 1.5, 0.5), note("A4", 1.5, 0.46)];
+  const melodyChorus = classical
+    ? [note("G4", 1, 0.66), note("C5", 1, 0.7), note("Bb4", 1, 0.62), note("G4", 1, 0.58), note("F4", 2, 0.64), note("Eb4", 2, 0.6)]
+    : [note("E5", 1, 0.62), note("G5", 1, 0.66), note("A5", 1, 0.7), note("G5", 1, 0.58), note("E5", 2, 0.6), note("C5", 2, 0.54)];
+  const bassLine = classical
+    ? [note("C2", 2, 0.6), note("G2", 2, 0.55), note("Ab2", 2, 0.58), note("G2", 2, 0.52)]
+    : [note("A1", 2, 0.7), note("F1", 2, 0.66), note("C2", 2, 0.68), note("G1", 2, 0.64)];
+  const chordsA = classical ? ["Cm", "Ab", "Fm", "G"] : ["Am9", "Fmaj7", "Cmaj7", "Em7"];
+  const chordsB = classical ? ["Fm", "Cm", "G", "Cm"] : ["Fmaj7", "G6", "Am9", "Em7"];
+  return {
+    title,
+    mood: lang === "ar" ? "هادئ ودافئ" : classical ? "tender and spacious" : "warm and late-night",
+    key,
+    scale,
+    bpm,
+    genre,
+    kit: defaultKit(genre),
+    mixer: mixCopy(),
+    sections: [
+      section("intro", 4, chordsA, melodyVerse.slice(0, 4), bassLine, genre, null, lang === "ar" ? "مقدمة هادئة" : "soft intro", true),
+      section("verse", 8, chordsA, melodyVerse, bassLine, genre, verseLyric, lang === "ar" ? "مساحة لصوتك" : "space for your voice"),
+      section("chorus", 8, chordsB, melodyChorus, bassLine, genre, chorusLyric, lang === "ar" ? "الكورس يتّسع" : "open the chorus"),
+      section("bridge", 4, classical ? ["Ab", "G", "Cm", "G"] : ["Dm7", "G7", "Cmaj7", "E7"], melodyVerse, bassLine, genre, verseLyric, lang === "ar" ? "جسر أخف" : "lighter bridge", true),
+      section("outro", 4, chordsA, melodyVerse.slice(0, 3), bassLine.slice(0, 2), genre, null, lang === "ar" ? "ختام لطيف" : "gentle outro", true),
+    ],
+    lyrics: `${verseLyric} ${chorusLyric}`,
+    source: "preset",
+  };
+}
+
+function asNote(value: unknown): ArrangeNote | null {
+  if (!value || typeof value !== "object") return null;
+  const row = value as { note?: unknown; beats?: unknown; velocity?: unknown };
+  if (typeof row.note !== "string" || !NOTE_RE.test(row.note)) return null;
+  const beats = typeof row.beats === "number" ? row.beats : Number(row.beats);
+  if (!Number.isFinite(beats) || beats <= 0 || beats > 8) return null;
+  const velocity = typeof row.velocity === "number" ? row.velocity : 0.55;
+  return { note: row.note, beats, velocity: clamp(velocity, 0.1, 1) };
+}
+
+function asDrum(value: unknown): DrumHit | null {
+  if (!value || typeof value !== "object") return null;
+  const row = value as { step?: unknown; voice?: unknown; velocity?: unknown };
+  const step = typeof row.step === "number" ? row.step : Number(row.step);
+  if (!Number.isFinite(step) || step < 0 || step > 128) return null;
+  const voice = row.voice === "kick" || row.voice === "snare" || row.voice === "hat" || row.voice === "timpani" || row.voice === "brush" ? row.voice : null;
+  if (!voice) return null;
+  const velocity = typeof row.velocity === "number" ? row.velocity : 0.5;
+  return { step: Math.round(step), voice, velocity: clamp(velocity, 0.05, 1) };
+}
+
+function asMix(value: unknown, fallback: TrackMix): TrackMix {
+  if (!value || typeof value !== "object") return { ...fallback };
+  const row = value as Partial<TrackMix>;
+  return {
+    volume: typeof row.volume === "number" ? clamp(row.volume, 0, 1) : fallback.volume,
+    pan: typeof row.pan === "number" ? clamp(row.pan, -1, 1) : fallback.pan,
+    mute: typeof row.mute === "boolean" ? row.mute : fallback.mute,
+    solo: typeof row.solo === "boolean" ? row.solo : fallback.solo,
+    reverb: typeof row.reverb === "number" ? clamp(row.reverb, 0, 1) : fallback.reverb,
+  };
+}
+
+function asSection(value: unknown, fallback: ArrangementSection): ArrangementSection {
+  if (!value || typeof value !== "object") return fallback;
+  const row = value as Record<string, unknown>;
+  const id = typeof row.id === "string" && isSection(row.id) ? row.id : fallback.id;
+  const barsRaw = typeof row.bars === "number" ? row.bars : Number(row.bars);
+  const bars = Number.isFinite(barsRaw) ? clamp(Math.round(barsRaw), 2, 16) : fallback.bars;
+  const chords = Array.isArray(row.chords)
+    ? row.chords.filter((chord): chord is string => typeof chord === "string" && chord.trim().length > 0 && chord.length <= 12).slice(0, 8)
+    : [];
+  const melody = Array.isArray(row.melody) ? row.melody.map(asNote).filter((item): item is ArrangeNote => Boolean(item)).slice(0, 32) : [];
+  const bass = Array.isArray(row.bass) ? row.bass.map(asNote).filter((item): item is ArrangeNote => Boolean(item)).slice(0, 24) : [];
+  const drums = Array.isArray(row.drums) ? row.drums.map(asDrum).filter((item): item is DrumHit => Boolean(item)).slice(0, 96) : [];
+  return {
+    id,
+    bars,
+    chords: chords.length >= 2 ? chords : fallback.chords,
+    melody: melody.length >= 2 ? melody : fallback.melody,
+    bass: bass.length >= 1 ? bass : fallback.bass,
+    drums: drums.length >= 1 ? drums : fallback.drums,
+    lyrics: typeof row.lyrics === "string" && row.lyrics.trim() ? row.lyrics.trim().slice(0, 280) : fallback.lyrics,
+    cue: typeof row.cue === "string" && row.cue.trim() ? row.cue.trim().slice(0, 80) : fallback.cue,
+  };
+}
+
+export function parseArrangement(raw: unknown, fallback: MusicArrangement): MusicArrangement {
+  let data: unknown = raw;
+  if (typeof raw === "string") {
+    const trimmed = raw.trim().replace(/^```(?:json)?/i, "").replace(/```$/, "").trim();
+    try { data = JSON.parse(trimmed); } catch { return fallback; }
+  }
+  if (!data || typeof data !== "object") return fallback;
+  const row = data as Record<string, unknown>;
+  const genre = typeof row.genre === "string" && isGenre(row.genre) ? row.genre : fallback.genre;
+  const scale = typeof row.scale === "string" && isScale(row.scale) ? row.scale : fallback.scale;
+  const bpmRaw = typeof row.bpm === "number" ? row.bpm : Number(row.bpm);
+  const kitRow = row.kit && typeof row.kit === "object" ? row.kit as Record<string, unknown> : {};
+  const kit = {
+    lead: typeof kitRow.lead === "string" && isKit(kitRow.lead) ? kitRow.lead : fallback.kit.lead,
+    chords: typeof kitRow.chords === "string" && isKit(kitRow.chords) ? kitRow.chords : fallback.kit.chords,
+    bass: typeof kitRow.bass === "string" && isKit(kitRow.bass) ? kitRow.bass : fallback.kit.bass,
+    drums: typeof kitRow.drums === "string" && isKit(kitRow.drums) ? kitRow.drums : fallback.kit.drums,
+  };
+  const mixerRow = row.mixer && typeof row.mixer === "object" ? row.mixer as Record<string, unknown> : {};
+  const mixer = mixCopy();
+  for (const id of TRACK_IDS) mixer[id] = asMix(mixerRow[id], fallback.mixer[id] ?? DEFAULT_MIX[id]);
+  const fallbackById = new Map(fallback.sections.map((item) => [item.id, item]));
+  const incoming = Array.isArray(row.sections) ? row.sections : [];
+  const sections = SECTION_IDS.map((id, index) => {
+    const found = incoming.find((item) => item && typeof item === "object" && (item as { id?: string }).id === id) ?? incoming[index];
+    return asSection(found, fallbackById.get(id) ?? fallback.sections[0]!);
+  });
+  return {
+    title: typeof row.title === "string" && row.title.trim() ? row.title.trim().slice(0, 80) : fallback.title,
+    mood: typeof row.mood === "string" && row.mood.trim() ? row.mood.trim().slice(0, 80) : fallback.mood,
+    key: typeof row.key === "string" && KEY_RE.test(row.key.trim()) ? row.key.trim() : fallback.key,
+    scale,
+    bpm: Number.isFinite(bpmRaw) ? clamp(Math.round(bpmRaw), 55, 150) : fallback.bpm,
+    genre,
+    kit,
+    mixer,
+    sections,
+    lyrics: typeof row.lyrics === "string" && row.lyrics.trim() ? row.lyrics.trim().slice(0, 400) : fallback.lyrics,
+    source: "model",
+  };
+}
+
+export function parseCoproducePayload(raw: unknown, fallback: CoproduceResult): CoproduceResult {
+  let data: unknown = raw;
+  if (typeof raw === "string") {
+    const trimmed = raw.trim().replace(/^```(?:json)?/i, "").replace(/```$/, "").trim();
+    try { data = JSON.parse(trimmed); } catch { return fallback; }
+  }
+  if (!data || typeof data !== "object") return fallback;
+  const row = data as Record<string, unknown>;
+  const reply = typeof row.reply === "string" && row.reply.trim() ? row.reply.trim().slice(0, 400) : fallback.reply;
+  const arrangement = parseArrangement(row.arrangement ?? row, fallback.arrangement);
+  return { reply, arrangement };
+}
+
+function localReply(prompt: string, lang: "en" | "ar", arrangement: MusicArrangement): string {
+  if (lang === "ar") {
+    return `جهّزت «${arrangement.title}» على ${arrangement.bpm} نبضة. يمكننا تعديل أي مقطع معاً.`;
+  }
+  const bit = prompt.trim() ? " I kept space for your voice." : "";
+  return `I sketched “${arrangement.title}” at ${arrangement.bpm} BPM in ${arrangement.key}.${bit}`;
+}
+
+export function localCoproduce(input: {
+  prompt?: string;
+  lang?: "en" | "ar";
+  genre?: MusicGenre;
+  current?: MusicArrangement | null;
+}): CoproduceResult {
+  const lang = input.lang === "ar" ? "ar" : "en";
+  const prompt = (input.prompt ?? "").trim();
+  let arrangement = arrangementPreset({ prompt, lang, genre: input.genre, current: input.current });
+  const lower = prompt.toLowerCase();
+  if (input.current && /\b(chorus|bigger|strings|drums)\b/u.test(lower)) {
+    arrangement = {
+      ...input.current,
+      title: input.current.title,
+      mixer: {
+        ...input.current.mixer,
+        chords: { ...input.current.mixer.chords, volume: 0.78 },
+        drums: { ...input.current.mixer.drums, volume: 0.7, mute: false },
+      },
+      kit: input.current.genre === "classical"
+        ? { ...input.current.kit, chords: "strings", drums: "timpani" }
+        : { ...input.current.kit, chords: "pad", drums: "lofi" },
+      source: "preset",
+    };
+  } else if (input.current && /\b(slow|strip|piano and my voice|just piano)\b/u.test(lower)) {
+    arrangement = {
+      ...input.current,
+      bpm: clamp(input.current.bpm - 12, 55, 150),
+      kit: { lead: input.current.genre === "classical" ? "piano" : "rhodes", chords: input.current.genre === "classical" ? "piano" : "rhodes", bass: input.current.kit.bass, drums: input.current.kit.drums },
+      mixer: {
+        ...input.current.mixer,
+        drums: { ...input.current.mixer.drums, mute: true },
+        bass: { ...input.current.mixer.bass, volume: 0.28 },
+        chords: { ...input.current.mixer.chords, volume: 0.4 },
+      },
+      source: "preset",
+    };
+  } else if (input.current && prompt) {
+    arrangement = { ...arrangement, title: input.current.title, mixer: input.current.mixer };
+  }
+  return { reply: localReply(prompt, lang, arrangement), arrangement };
+}
+
+export async function generateCoproduce(
+  input: { prompt?: string; lang: "en" | "ar"; genre?: MusicGenre; current?: MusicArrangement | null; history?: Array<{ role: "user" | "sophia"; text: string }> },
+  model?: CompanionModelFn | null,
+): Promise<CoproduceResult> {
+  const fallback = localCoproduce(input);
+  if (!model) return fallback;
+  try {
+    const system = [
+      "You are Sophia, a warm co-producer. Return ONLY compact JSON with keys reply and arrangement.",
+      "reply is one or two short sentences.",
+      "arrangement has title, mood, key, scale, bpm, genre, kit, mixer, sections, lyrics.",
+      "genre is classical or modern. scale is major, minor, dorian, cinematic, or pentatonic. bpm 55-150.",
+      "kit lead/chords/bass/drums use piano, strings, harp, choir, timpani, rhodes, synth, sub, lofi, or pad.",
+      "sections is an array of intro, verse, chorus, bridge, outro with bars, chords, melody, bass, drums, lyrics, cue.",
+      "melody and bass notes are {note, beats, velocity} like A4. drums are {step, voice, velocity}.",
+      "Leave space for the user's sung vocal. No copyrighted songs.",
+      input.lang === "ar" ? "reply, title, mood, lyrics and cues in Modern Standard Arabic." : "reply, title, mood, lyrics and cues in English.",
+    ].join(" ");
+    const user = JSON.stringify({
+      prompt: (input.prompt ?? "").slice(0, 400),
+      genre: fallback.arrangement.genre,
+      current: input.current ?? null,
+      history: (input.history ?? []).slice(-6),
+    });
+    const text = await model({ purpose: "companion:music-coproduce", system, user, maxTokens: 1400 });
+    return parseCoproducePayload(text, fallback);
+  } catch {
+    return fallback;
+  }
+}
+
+export function isMusicArrangement(value: unknown): value is MusicArrangement {
+  if (!value || typeof value !== "object") return false;
+  const row = value as MusicArrangement;
+  return typeof row.title === "string" && typeof row.bpm === "number" && Array.isArray(row.sections) && row.sections.length >= 3;
+}

@@ -54,14 +54,14 @@ const LOAD_TIMEOUT_MS = 60_000;
 
 export type AvatarLoadPhase = "model" | "skin" | "stage";
 
-type PreparedModel = { glb: Uint8Array; plan: SkinPlan };
+export type PreparedModel = { glb: Uint8Array; plan: SkinPlan };
 
 let cachedModel: Promise<PreparedModel> | null = null;
 const cachedImages = new Map<string, Promise<DecodedImage>>();
 const decodedImages = new Map<string, DecodedImage>();
 
 /** Lets the JS thread breathe between multi-second decodes so the loader keeps animating. */
-const breathe = () => new Promise<void>((resolve) => setTimeout(resolve, 16));
+export const breathe = () => new Promise<void>((resolve) => setTimeout(resolve, 16));
 
 async function readBundledBytes(moduleId: number): Promise<Uint8Array> {
   const asset = Asset.fromModule(moduleId);
@@ -84,7 +84,7 @@ async function readBundledBytes(moduleId: number): Promise<Uint8Array> {
 }
 
 /** Reads and prepares the GLB once (prepareAvatarGlb rewrites it in place, so never prepare twice). */
-function loadModel() {
+export function loadModel() {
   cachedModel ??= readBundledBytes(MODEL_ASSET).then((bytes) => {
     const own = bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength ? bytes : bytes.slice();
     return prepareAvatarGlb(own);
@@ -130,7 +130,7 @@ function loadSkinImage(model: PreparedModel, image: SkinImage) {
   return pending;
 }
 
-async function loadSkin(model: PreparedModel, slots: readonly TextureSlot[]) {
+export async function loadSkin(model: PreparedModel, slots: readonly TextureSlot[]) {
   const decoded = new Map<number, DecodedImage>();
   for (const image of skinImagesFor(model.plan, slots)) {
     decoded.set(image.index, await loadSkinImage(model, image));
@@ -139,10 +139,10 @@ async function loadSkin(model: PreparedModel, slots: readonly TextureSlot[]) {
   return decoded;
 }
 
-const COLOUR_SLOTS: readonly TextureSlot[] = ["baseColor"];
+export const COLOUR_SLOTS: readonly TextureSlot[] = ["baseColor"];
 const DETAIL_SLOTS: readonly TextureSlot[] = ["normal", "metallicRoughness"];
 
-function toTextures(plan: SkinPlan, decoded: Map<number, DecodedImage>, into: SkinTextures = new Map()) {
+export function toTextures(plan: SkinPlan, decoded: Map<number, DecodedImage>, into: SkinTextures = new Map()) {
   for (const [index, image] of decoded) {
     if (into.has(index)) continue;
     const slot = plan.materials.flatMap((material) => Object.values(material.slots)).find((entry) => entry?.image === index);
@@ -174,7 +174,7 @@ export function preloadAvatar() {
     .catch(() => undefined);
 }
 
-function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+export function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
   return new Promise<T>((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error(`${label} took longer than ${Math.round(ms / 1000)} seconds.`)), ms);
     promise.then(
@@ -212,14 +212,14 @@ function configureCamera(model: Group, camera: PerspectiveCamera, width: number,
   camera.updateProjectionMatrix();
 }
 
-type LoadedAvatar = { scene: Group; animations: AnimationClip[] };
+export type LoadedAvatar = { scene: Group; animations: AnimationClip[] };
 
-function isLoadedAvatar(value: unknown): value is LoadedAvatar {
+export function isLoadedAvatar(value: unknown): value is LoadedAvatar {
   if (typeof value !== "object" || value === null || !("scene" in value) || !("animations" in value)) return false;
   return value.scene instanceof Group && Array.isArray(value.animations) && value.animations.every((clip) => clip instanceof AnimationClip);
 }
 
-function disposeAvatar(model: Group, mixer: AnimationMixer | null, renderer: Renderer | null) {
+export function disposeAvatar(model: Group, mixer: AnimationMixer | null, renderer: Renderer | null) {
   mixer?.stopAllAction();
   model.traverse((object) => {
     if (!(object instanceof Mesh)) return;
@@ -235,7 +235,7 @@ function disposeAvatar(model: Group, mixer: AnimationMixer | null, renderer: Ren
   renderer?.dispose();
 }
 
-function collectNames(model: Group) {
+export function collectNames(model: Group) {
   const bones: string[] = [];
   const morphs: string[] = [];
   const boneObjects = new Map<string, Bone>();
@@ -802,7 +802,7 @@ function StageOverlay({
 }
 
 /** Blink and mouth channels only; bone rotations come from AvatarRuntime. */
-function applyFace(
+export function applyFace(
   model: Group,
   bones: Map<string, Bone>,
   frame: MotionFrame,

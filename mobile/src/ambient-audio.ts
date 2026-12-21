@@ -2,9 +2,10 @@ import { createAudioPlayer, setAudioModeAsync, type AudioPlayer } from "expo-aud
 import { Directory, File, Paths } from "expo-file-system";
 import { encodeWav, synthesizeAmbient } from "./presence-model";
 import type { AmbientId } from "./presence-api";
-import type { MusicComposition, SpatialMode } from "./music-model";
+import type { MusicArrangement, MusicComposition, SpatialMode, TrackId, TrackMix, VocalFx } from "./music-model";
 
 type EngineSend = (payload: Record<string, unknown>) => void;
+type EngineListen = (payload: Record<string, unknown>) => void;
 
 let player: AudioPlayer | null = null;
 let current: AmbientId | null = null;
@@ -13,9 +14,19 @@ let spatial: SpatialMode = "wide";
 let ambientVol = 0.78;
 let musicVol = 0.72;
 let sendToEngine: EngineSend | null = null;
+const listeners = new Set<EngineListen>();
 
 export function bindAmbientEngine(send: EngineSend | null) {
   sendToEngine = send;
+}
+
+export function onAmbientEngine(listener: EngineListen) {
+  listeners.add(listener);
+  return () => { listeners.delete(listener); };
+}
+
+export function dispatchAmbientEngine(payload: Record<string, unknown>) {
+  for (const listener of listeners) listener(payload);
 }
 
 function folder() {
@@ -82,6 +93,11 @@ export function playMusic(composition: MusicComposition) {
   emit({ type: "playMusic", composition, musicVol });
 }
 
+export function playArrangement(arrangement: MusicArrangement) {
+  musicTitle = arrangement.title;
+  emit({ type: "playArrangement", arrangement });
+}
+
 export function stopMusic() {
   emit({ type: "stopMusic" });
   musicTitle = null;
@@ -94,12 +110,48 @@ export function stopAmbientAll() {
   musicTitle = null;
 }
 
-export function setAmbientMix(next: { ambientVol?: number; musicVol?: number; spatial?: SpatialMode }) {
+export function setAmbientMix(next: { ambientVol?: number; musicVol?: number; spatial?: SpatialMode; mixer?: Record<TrackId, TrackMix> }) {
   if (typeof next.ambientVol === "number") ambientVol = Math.max(0, Math.min(1, next.ambientVol));
   if (typeof next.musicVol === "number") musicVol = Math.max(0, Math.min(1, next.musicVol));
   if (next.spatial) spatial = next.spatial;
   if (player) player.volume = ambientVol;
-  emit({ type: "setMix", ambientVol, musicVol, spatial });
+  emit({ type: "setMix", ambientVol, musicVol, spatial, mixer: next.mixer });
+}
+
+export function setTrackMix(id: TrackId, patch: Partial<TrackMix>) {
+  emit({ type: "setTrack", id, patch });
+}
+
+export function setStudioBpm(bpm: number) {
+  emit({ type: "setBpm", bpm });
+}
+
+export function setStudioSection(index: number) {
+  emit({ type: "setSection", index });
+}
+
+export function playStudioPad(note: string, kit?: string) {
+  emit({ type: "pad", note, kit });
+}
+
+export function loadStudioVocal(base64: string) {
+  emit({ type: "loadVocal", base64 });
+}
+
+export function clearStudioVocal() {
+  emit({ type: "clearVocal" });
+}
+
+export function setStudioVocalFx(fx: VocalFx) {
+  emit({ type: "setVocalFx", fx });
+}
+
+export function pauseAmbientEngine() {
+  emit({ type: "pause" });
+}
+
+export function resumeAmbientEngine() {
+  emit({ type: "resume" });
 }
 
 export function ambientPlaying() {

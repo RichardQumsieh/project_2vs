@@ -1,5 +1,5 @@
 import { request } from "./api";
-import type { MusicResponse, MusicStyle } from "./music-model";
+import type { CoproduceResponse, MusicArrangement, MusicGenre, MusicResponse, MusicStyle } from "./music-model";
 
 export type AmbientId = "rain" | "cafe" | "fireplace" | "wind";
 export type ReliefIntent = "lonely" | "stress" | "overwhelm" | "bored" | "none";
@@ -89,6 +89,8 @@ export const presenceApi = {
   ambient: () => request<{ soundscapes: Array<{ id: AmbientId }>; tokenCost: number; spatial?: string[]; musicStyles?: MusicStyle[] }>("/companion/ambient"),
   music: (body: { style?: MusicStyle; prompt?: string; lang: "en" | "ar" }) =>
     request<MusicResponse>("/companion/music", { method: "POST", body: JSON.stringify(body) }),
+  coproduce: (body: { message?: string; prompt?: string; lang: "en" | "ar"; genre?: MusicGenre; arrangement?: MusicArrangement; history?: Array<{ role: "user" | "sophia"; text: string }> }) =>
+    request<CoproduceResponse>("/companion/music/coproduce", { method: "POST", body: JSON.stringify(body) }),
   voiceTurn: (body: { message: string; lang: "en" | "ar"; history?: Array<{ role: "user" | "sophia"; text: string }> }) =>
     request<VoiceTurnResponse>("/companion/voice-turn", { method: "POST", body: JSON.stringify(body) }),
   checkIn: (lang: "en" | "ar") => request<CheckInResponse>("/companion/check-in?lang=" + lang),

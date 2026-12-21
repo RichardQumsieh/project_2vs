@@ -1,8 +1,8 @@
 import React, { useEffect, useRef } from "react";
-import { StyleSheet, View } from "react-native";
+import { AppState, StyleSheet, View } from "react-native";
 import { WebView } from "react-native-webview";
 import { AMBIENT_ENGINE_HTML, ambientEngineCommand } from "./ambient-engine";
-import { bindAmbientEngine } from "./ambient-audio";
+import { bindAmbientEngine, dispatchAmbientEngine, pauseAmbientEngine, resumeAmbientEngine } from "./ambient-audio";
 
 const NativeWebView: any = WebView;
 type WebViewHandle = { injectJavaScript: (script: string) => void };
@@ -21,7 +21,14 @@ export function AmbientHost() {
       }
       ref.current.injectJavaScript(ambientEngineCommand(payload));
     });
-    return () => bindAmbientEngine(null);
+    const sub = AppState.addEventListener("change", (state) => {
+      if (state === "active") resumeAmbientEngine();
+      else pauseAmbientEngine();
+    });
+    return () => {
+      bindAmbientEngine(null);
+      sub.remove();
+    };
   }, []);
 
   function flush() {
@@ -38,12 +45,17 @@ export function AmbientHost() {
         originWhitelist={["*"]}
         source={{ html: AMBIENT_ENGINE_HTML }}
         onLoadEnd={flush}
+        onMessage={(event: { nativeEvent: { data: unknown } }) => {
+          const raw = event.nativeEvent.data;
+          if (typeof raw !== "string") return;
+          try { dispatchAmbientEngine(JSON.parse(raw) as Record<string, unknown>); } catch { /* ignore malformed engine posts */ }
+        }}
         javaScriptEnabled
         mediaPlaybackRequiresUserAction={false}
         allowsInlineMediaPlayback
         mixedContentMode="always"
         setSupportMultipleWindows={false}
-        androidLayerType="hardware"
+        androidLayerType="none"
         style={styles.web}
       />
     </View>

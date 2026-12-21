@@ -7,6 +7,13 @@ import {
   musicPreset,
   parseMusicComposition,
 } from "../src/music-service.js";
+import {
+  arrangementPreset,
+  generateCoproduce,
+  inferGenre,
+  localCoproduce,
+  parseArrangement,
+} from "../src/music-coproduce.js";
 
 test.before(async () => {
   process.env.DATABASE_URL ??= "postgresql://messenger:messenger@127.0.0.1:55432/messenger";
@@ -103,5 +110,46 @@ test("POST /companion/music always returns a composition and stays capped-safe",
   const bad = await app.inject({ method: "POST", url: "/companion/music", payload: { style: "jazz" } });
   assert.equal(bad.statusCode, 400);
 
+  await app.close();
+});
+
+test("co-produce presets cover classical and modern multi-section songs", async () => {
+  const classical = arrangementPreset({ prompt: "Chopin-style nocturne with cello and piano", lang: "en" });
+  assert.equal(classical.genre, "classical");
+  assert.equal(classical.sections.length, 5);
+  assert.ok(classical.sections.every((section) => section.chords.length >= 2 && section.melody.length >= 2));
+  const modern = localCoproduce({ prompt: "modern melancholic R&B beat at 86 BPM with space for my vocals", lang: "en" });
+  assert.equal(modern.arrangement.genre, "modern");
+  assert.equal(modern.arrangement.bpm, 86);
+  assert.match(modern.reply, /86 BPM/);
+  assert.equal(inferGenre("slow it down and strip everything back to piano"), "modern");
+  const generated = await generateCoproduce({ prompt: "late night rhodes", lang: "en" }, null);
+  assert.equal(generated.arrangement.source, "preset");
+  const parsed = parseArrangement("not json", classical);
+  assert.equal(parsed.source, "preset");
+});
+
+test("POST /companion/music/coproduce returns a reply and arrangement without a model", async () => {
+  const app = Fastify();
+  await app.register(presenceRoutes, {
+    authenticate: async () => ({ sub: "user-coproduce" }),
+    model: null,
+    now: () => new Date("2026-12-20T12:00:00Z"),
+  });
+  const first = await app.inject({
+    method: "POST",
+    url: "/companion/music/coproduce",
+    payload: { message: "Write a classical nocturne with cello", lang: "en" },
+  });
+  assert.equal(first.statusCode, 200);
+  assert.equal(first.json().arrangement.source, "preset");
+  assert.equal(first.json().arrangement.sections.length, 5);
+  assert.ok(first.json().reply.length > 8);
+  const cached = await app.inject({
+    method: "POST",
+    url: "/companion/music/coproduce",
+    payload: { message: "Write a classical nocturne with cello", lang: "en" },
+  });
+  assert.equal(cached.json().cached, true);
   await app.close();
 });

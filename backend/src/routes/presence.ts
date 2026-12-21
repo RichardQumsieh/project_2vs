@@ -40,6 +40,15 @@ import {
   type MusicComposition,
   type MusicStyle,
 } from "../music-service.js";
+import {
+  COPRODUCE_DAILY_LIMIT,
+  generateCoproduce,
+  isMusicArrangement,
+  localCoproduce,
+  type CoproduceResult,
+  type MusicArrangement,
+  type MusicGenre,
+} from "../music-coproduce.js";
 
 export type PresenceRouteOptions = {
   authenticate?: (request: FastifyRequest, reply: FastifyReply) => Promise<{ sub: string } | null>;
@@ -190,6 +199,15 @@ const musicBody = z.object({
   lang: langSchema,
 }).strict();
 
+const coproduceBody = z.object({
+  prompt: z.string().trim().max(400).optional(),
+  message: z.string().trim().max(400).optional(),
+  lang: langSchema,
+  genre: z.enum(["classical", "modern"]).optional(),
+  arrangement: z.unknown().optional(),
+  history: z.array(z.object({ role: z.enum(["user", "sophia"]), text: z.string().max(400) })).max(8).optional(),
+}).strict();
+
 export async function presenceRoutes(app: FastifyInstance, options: PresenceRouteOptions = {}) {
   const auth = options.authenticate ?? requireUser;
   const store = options.store ?? prismaPresenceStore();
@@ -204,9 +222,11 @@ export async function presenceRoutes(app: FastifyInstance, options: PresenceRout
   const reliefQuota = new DailyQuota(RELIEF_KIT_DAILY_LIMIT);
   const activityQuota = new DailyQuota(ACTIVITY_CREATE_DAILY_LIMIT);
   const musicQuota = new DailyQuota(MUSIC_DAILY_LIMIT);
+  const coproduceQuota = new DailyQuota(COPRODUCE_DAILY_LIMIT);
   const checkInCache = new TtlCache<ReturnType<typeof buildCheckIn>>(400);
   const reliefCache = new TtlCache<ReturnType<typeof buildReliefKit>>(300);
   const musicCache = new TtlCache<MusicComposition>(300);
+  const coproduceCache = new TtlCache<CoproduceResult>(200);
 
   app.get("/companion/ambient", async (request, reply) => {
     const session = await auth(request, reply);
@@ -216,6 +236,8 @@ export async function presenceRoutes(app: FastifyInstance, options: PresenceRout
       tokenCost: 0,
       spatial: ["stereo", "wide"] as const,
       musicStyles: ["humming", "piano", "lofi", "acoustic", "choir"] as const,
+      rooms: ["fireplace", "loft", "lounge", "observatory"] as const,
+      genres: ["classical", "modern"] as const,
     };
   });
 
@@ -244,6 +266,36 @@ export async function presenceRoutes(app: FastifyInstance, options: PresenceRout
       dailyLimit: quota.limit,
       capped: !quota.allowed,
       tokenCost: composition.source === "model" ? 1 : 0,
+    };
+  });
+
+  app.post("/companion/music/coproduce", { bodyLimit: 24 * 1024, config: { rateLimit: { max: 20, timeWindow: "1 minute" } } }, async (request, reply) => {
+    const session = await auth(request, reply);
+    if (!session) return;
+    const parsed = coproduceBody.safeParse(request.body ?? {});
+    if (!parsed.success) return reply.code(400).send({ error: "Tell Sophia what you want to make together." });
+    const prompt = (parsed.data.message ?? parsed.data.prompt ?? "").trim();
+    const current = isMusicArrangement(parsed.data.arrangement) ? parsed.data.arrangement as MusicArrangement : null;
+    const genre: MusicGenre | undefined = parsed.data.genre;
+    const cacheKey = `${session.sub}:${parsed.data.lang}:${genre ?? ""}:${prompt.toLowerCase()}:${current?.title ?? ""}:${current?.bpm ?? ""}`;
+    const cached = coproduceCache.get(cacheKey, now().getTime());
+    if (cached) {
+      return { ...cached, cached: true, remainingToday: coproduceQuota.remaining(session.sub, now()), dailyLimit: COPRODUCE_DAILY_LIMIT, tokenCost: cached.arrangement.source === "model" ? 1 : 0 };
+    }
+    const quota = coproduceQuota.consume(session.sub, now());
+    const model = quota.allowed ? getModel() : null;
+    const result = quota.allowed
+      ? await generateCoproduce({ prompt, lang: parsed.data.lang, genre, current, history: parsed.data.history }, model)
+      : localCoproduce({ prompt, lang: parsed.data.lang, genre, current });
+    coproduceCache.set(cacheKey, result, 30 * 60 * 1000, now().getTime());
+    return {
+      reply: result.reply,
+      arrangement: result.arrangement,
+      cached: false,
+      remainingToday: quota.allowed ? quota.remaining : 0,
+      dailyLimit: quota.limit,
+      capped: !quota.allowed,
+      tokenCost: result.arrangement.source === "model" ? 1 : 0,
     };
   });
 
