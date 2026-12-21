@@ -1,17 +1,17 @@
 {
   "android": {
     "version": "1.0.0",
-    "build": 63,
+    "build": 64,
     "notes": [
-      "Richer spatial Ambient Stay soundscapes with room reverb",
-      "AI humming and music composer inside Ambient Stay",
-      "Compact 3D avatar moved to top-left header with Sophia mark default",
-      "Pulse cleaned up with Articles front and center",
-      "Fixed keyboard hiding text input in Live Studio"
+      "Four live 3D Cozy Rooms with Sophia's 3D avatar inside",
+      "Lag fix: rebuilt lightweight Web Audio and WebGL engine for smooth mobile playback",
+      "Interactive 6-track Music and Voice Studio with mic singing and Classical/Modern kits",
+      "Co-Produce with Sophia agent to shape live arrangements, tempo, key, and lyrics",
+      "On-device song and vocal take library"
     ],
-    "downloadUrl": "https://github.com/RichardQumsieh/project_2vs/releases/download/build-59/Sophia-build-59.apk",
+    "downloadUrl": "https://github.com/RichardQumsieh/project_2vs/releases/download/build-60/Sophia-build-60.apk",
     "minSupportedBuild": 0,
-    "publishedAt": "2026-12-20T07:14:55.583Z"
+    "publishedAt": "2026-12-21T02:44:52.398Z"
   },
   "ios": {
     "version": "1.0.0",
