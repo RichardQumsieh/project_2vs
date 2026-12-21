@@ -153,3 +153,27 @@ test("POST /companion/music/coproduce returns a reply and arrangement without a 
   assert.equal(cached.json().cached, true);
   await app.close();
 });
+
+test("GET /companion/music/preferences defaults room audio off", async () => {
+  const app = Fastify();
+  await app.register(presenceRoutes, {
+    authenticate: async () => ({ sub: "user-prefs" }),
+    model: null,
+    loadMusicPrefs: async () => null,
+    saveMusicPrefs: async () => undefined,
+    now: () => new Date("2026-12-20T12:00:00Z"),
+  });
+  const fresh = await app.inject({ method: "GET", url: "/companion/music/preferences" });
+  assert.equal(fresh.statusCode, 200);
+  assert.equal(fresh.json().preferences.audioEnabled, false);
+  assert.equal(fresh.json().preferences.roomAmbienceEnabled, false);
+  assert.equal(fresh.json().preferences.autoResumeMusic, false);
+  const saved = await app.inject({
+    method: "PUT",
+    url: "/companion/music/preferences",
+    payload: { favoriteMoods: ["sleep"], favoriteInstruments: ["flute"], roomAmbienceEnabled: false },
+  });
+  assert.equal(saved.statusCode, 200);
+  assert.deepEqual(saved.json().preferences.favoriteMoods, ["sleep"]);
+  await app.close();
+});

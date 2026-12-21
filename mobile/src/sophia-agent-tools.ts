@@ -57,6 +57,7 @@ export type ToolDeps<Chat extends ChatCandidate = ChatCandidate> = {
   sendEmail?: (email: EmailPayload) => Promise<{ provider: string; id: string | null }>;
   /** Show the Connected apps button after a not-connected failure. */
   suggestConnect?: () => void;
+  controlMusic?: (args: Record<string, unknown>) => Promise<{ ok: boolean; summary: string; error?: string }>;
 };
 
 /** Error text from a failed request, with the not-connected case flagged. */
@@ -327,6 +328,11 @@ export function buildToolHandlers<Chat extends ChatCandidate>(deps: ToolDeps<Cha
         if (why.notConnected) deps.suggestConnect?.();
         return { ok: false, summary: "The event was not changed", error: why.message };
       }
+    },
+
+    control_music: async (args) => {
+      if (!deps.controlMusic) return { ok: false, summary: "Music control isn't available in this app version", error: "Update the app." };
+      return deps.controlMusic(args);
     },
 
     start_call: async (args) => {

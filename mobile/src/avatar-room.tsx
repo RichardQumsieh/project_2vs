@@ -114,6 +114,7 @@ const WORKING: Record<string, string> = {
   open_link: "Opening the page…",
   open_app: "Opening the app…",
   send_email: "Getting the email ready…",
+  control_music: "Updating the music…",
   list_events: "Checking your calendar…",
   find_free_time: "Finding a free slot…",
   create_event: "Adding it to your calendar…",
@@ -666,6 +667,18 @@ export function AvatarRoom({
     updateDeviceEvent,
     sendEmail: (email) => sophiaAgentApi.sendEmail(cookie, email),
     suggestConnect: () => setSuggestConnect(true),
+    controlMusic: async (args) => {
+      const { dispatchMusicAction } = await import("./music-controller");
+      const action = typeof args.action === "string" ? args.action : "play";
+      await dispatchMusicAction({
+        action: action as never,
+        prompt: typeof args.prompt === "string" ? args.prompt : undefined,
+        ambience: args.ambience === "rain" || args.ambience === "cafe" || args.ambience === "fireplace" || args.ambience === "wind" || args.ambience === "off" ? args.ambience : undefined,
+        twist: args.twist === "slower" || args.twist === "softer" || args.twist === "warmer" || args.twist === "add" || args.twist === "remove" || args.twist === "key" || args.twist === "mood" ? args.twist : undefined,
+        preference: typeof args.preference === "string" ? args.preference : undefined,
+      }, appLocale() === "ar" ? "ar" : "en");
+      return { ok: true, summary: `Music action ${action} ran on the phone` };
+    },
   };
 
   async function openInApp(url: string) {
@@ -725,6 +738,12 @@ export function AvatarRoom({
     const id = `${Date.now()}`;
     setLines((current) => [...current, { id, role: "user", text } satisfies Line].slice(-MAX_LINES));
     onDirectives([directiveFromSentiment(text)]);
+    void import("./music-intent").then(({ parseMusicAction }) => {
+      const music = parseMusicAction(text);
+      if (!music) return;
+      void import("./music-controller").then(({ dispatchMusicAction }) => dispatchMusicAction(music, appLocale() === "ar" ? "ar" : "en"));
+      onDirectives([{ emotion: "curious", gesture: "none", clip: music.action === "hum" ? "listen" : "talk", lookAt: "user", moveTo: null, intensity: 0.55, procedural: [] }]);
+    }).catch(() => undefined);
     setBusy(true);
     setWorking("");
     try {

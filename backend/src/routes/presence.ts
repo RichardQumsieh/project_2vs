@@ -49,6 +49,7 @@ import {
   type MusicArrangement,
   type MusicGenre,
 } from "../music-coproduce.js";
+import { parseMusicAction, serializeMusicPreferences, type MusicPreferenceHint } from "../music-intent.js";
 import {
   HUM_DAILY_LIMIT,
   generateHumToMusic,
@@ -65,6 +66,8 @@ export type PresenceRouteOptions = {
   model?: CompanionModelFn | null;
   loadPlaces?: (input: { city?: string; lat?: number; lng?: number; lang: "en" | "ar" }) => Promise<{ places: RealPlace[]; needsLocation: boolean }>;
   loadMemory?: (userId: string) => Promise<string | null>;
+  loadMusicPrefs?: (userId: string) => Promise<Record<string, unknown> | null>;
+  saveMusicPrefs?: (userId: string, prefs: Record<string, unknown>) => Promise<void>;
   now?: () => Date;
   encryptionKey?: string;
 };
@@ -120,6 +123,46 @@ async function defaultLoadMemory(userId: string) {
   } catch {
     return null;
   }
+}
+
+const MUSIC_PREF_KEY = "preferences.music_audio";
+
+async function defaultLoadMusicPrefs(userId: string): Promise<Record<string, unknown> | null> {
+  try {
+    const store = prismaProfileStore(env.TOTP_ENCRYPTION_KEY);
+    const facts = await store.listFacts(userId);
+    const row = facts.find((fact) => fact.key === MUSIC_PREF_KEY);
+    if (!row) return null;
+    const parsed = JSON.parse(row.value) as unknown;
+    return parsed && typeof parsed === "object" ? parsed as Record<string, unknown> : null;
+  } catch {
+    return null;
+  }
+}
+
+async function defaultSaveMusicPrefs(userId: string, prefs: Record<string, unknown>) {
+  const store = prismaProfileStore(env.TOTP_ENCRYPTION_KEY);
+  await store.upsertFacts(userId, [{
+    key: MUSIC_PREF_KEY,
+    category: "preferences",
+    value: serializeMusicPreferences(prefs),
+    question: null,
+    confidence: 0.9,
+    source: "chat",
+    share: "private",
+    shareForDiscovery: false,
+  }]);
+}
+
+function preferenceHint(raw: Record<string, unknown> | null): MusicPreferenceHint | null {
+  if (!raw) return null;
+  const list = (value: unknown) => Array.isArray(value) ? value.filter((item): item is string => typeof item === "string").slice(0, 8) : undefined;
+  return {
+    favoriteMoods: list(raw.favoriteMoods),
+    favoriteInstruments: list(raw.favoriteInstruments),
+    favoriteStyles: list(raw.favoriteStyles),
+    disliked: list(raw.disliked),
+  };
 }
 
 function serializeActivity(row: ActivityRow, userId: string) {
@@ -215,6 +258,23 @@ const coproduceBody = z.object({
   genre: z.enum(["classical", "cinematic", "modern", "acoustic", "synth"]).optional(),
   arrangement: z.unknown().optional(),
   history: z.array(z.object({ role: z.enum(["user", "sophia"]), text: z.string().max(400) })).max(8).optional(),
+  preferences: z.unknown().optional(),
+}).strict();
+
+const musicPrefsBody = z.object({
+  audioEnabled: z.boolean().optional(),
+  roomAmbienceEnabled: z.boolean().optional(),
+  autoResumeMusic: z.boolean().optional(),
+  autoRecallOnOpen: z.boolean().optional(),
+  room: z.enum(["fireplace", "loft", "lounge", "observatory"]).optional(),
+  ambienceVolume: z.number().min(0).max(0.28).optional(),
+  favoriteMoods: z.array(z.string().max(40)).max(8).optional(),
+  favoriteInstruments: z.array(z.string().max(40)).max(8).optional(),
+  favoriteStyles: z.array(z.string().max(40)).max(8).optional(),
+  disliked: z.array(z.string().max(40)).max(8).optional(),
+  favoriteSongIds: z.array(z.string().max(80)).max(12).optional(),
+  vocal: z.record(z.string(), z.unknown()).optional(),
+  aiPitchAuto: z.boolean().optional(),
 }).strict();
 
 const humBody = z.object({
@@ -239,6 +299,8 @@ export async function presenceRoutes(app: FastifyInstance, options: PresenceRout
   const getModel = () => (options.model !== undefined ? options.model : defaultModel());
   const loadPlaces = options.loadPlaces ?? defaultLoadPlaces;
   const loadMemory = options.loadMemory ?? defaultLoadMemory;
+  const loadMusicPrefs = options.loadMusicPrefs ?? defaultLoadMusicPrefs;
+  const saveMusicPrefs = options.saveMusicPrefs ?? defaultSaveMusicPrefs;
   const now = options.now ?? (() => new Date());
   const encryptionKey = options.encryptionKey ?? env.TOTP_ENCRYPTION_KEY;
 
@@ -309,11 +371,14 @@ export async function presenceRoutes(app: FastifyInstance, options: PresenceRout
     if (cached) {
       return { ...cached, cached: true, remainingToday: coproduceQuota.remaining(session.sub, now()), dailyLimit: COPRODUCE_DAILY_LIMIT, tokenCost: cached.arrangement.source === "model" ? 1 : 0 };
     }
+    const stored = preferenceHint(await loadMusicPrefs(session.sub));
+    const incoming = preferenceHint(parsed.data.preferences && typeof parsed.data.preferences === "object" ? parsed.data.preferences as Record<string, unknown> : null);
+    const preferences = { ...stored, ...incoming };
     const quota = coproduceQuota.consume(session.sub, now());
     const model = quota.allowed ? getModel() : null;
     const result = quota.allowed
-      ? await generateCoproduce({ prompt, lang: parsed.data.lang, genre, current, history: parsed.data.history }, model)
-      : localCoproduce({ prompt, lang: parsed.data.lang, genre, current });
+      ? await generateCoproduce({ prompt, lang: parsed.data.lang, genre, current, history: parsed.data.history, preferences }, model)
+      : localCoproduce({ prompt, lang: parsed.data.lang, genre, current, preferences });
     coproduceCache.set(cacheKey, result, 30 * 60 * 1000, now().getTime());
     return {
       reply: result.reply,
@@ -370,7 +435,35 @@ export async function presenceRoutes(app: FastifyInstance, options: PresenceRout
       return reply.code(429).send({ error: "Voice turns for today are used up. Ambient co-presence is still free.", remainingToday: 0, dailyLimit: quota.limit });
     }
     const result = await generateVoiceTurn(parsed.data, getModel());
-    return { ...result, remainingToday: quota.remaining, dailyLimit: quota.limit, intent: detectReliefIntent(parsed.data.message) };
+    return { ...result, remainingToday: quota.remaining, dailyLimit: quota.limit, intent: detectReliefIntent(parsed.data.message), musicAction: parseMusicAction(parsed.data.message) };
+  });
+
+  app.get("/companion/music/preferences", async (request, reply) => {
+    const session = await auth(request, reply);
+    if (!session) return;
+    const prefs = await loadMusicPrefs(session.sub);
+    return {
+      preferences: prefs ?? {
+        audioEnabled: false,
+        roomAmbienceEnabled: false,
+        autoResumeMusic: false,
+        autoRecallOnOpen: false,
+        ambienceVolume: 0.12,
+        aiPitchAuto: true,
+      },
+      tokenCost: 0,
+    };
+  });
+
+  app.put("/companion/music/preferences", { bodyLimit: 8 * 1024, config: { rateLimit: { max: 30, timeWindow: "1 minute" } } }, async (request, reply) => {
+    const session = await auth(request, reply);
+    if (!session) return;
+    const parsed = musicPrefsBody.safeParse(request.body ?? {});
+    if (!parsed.success) return reply.code(400).send({ error: "Those music preferences aren't valid." });
+    const current = (await loadMusicPrefs(session.sub)) ?? {};
+    const next = { ...current, ...parsed.data };
+    await saveMusicPrefs(session.sub, next);
+    return { ok: true, preferences: next, tokenCost: 0 };
   });
 
   app.get("/companion/check-in", async (request, reply) => {

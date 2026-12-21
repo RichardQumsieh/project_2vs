@@ -253,6 +253,17 @@ export const TOOL_SPECS = {
     description: "Open a web link for the person in the in-app browser over the studio (e.g. a search result, article or post). They close it to come back.",
     schema: z.object({ url: z.string().trim().url().max(2000), title: z.string().trim().max(120).optional() }).strict(),
   },
+  control_music: {
+    where: "client",
+    description: "Control Sophia's music studio on the phone: play, pause, mute, stop, change or turn off room ambience, create music from a prompt (including custom ensembles like 3 flutes and 2 violins), twist the current track (slower, softer, warmer, add/remove instruments), start hum-to-music, or save a music preference. Use whenever they ask to play, change, create, or remember music.",
+    schema: z.object({
+      action: z.enum(["play", "pause", "mute", "stop", "ambience", "create", "twist", "hum", "save_pref", "recall"]),
+      prompt: z.string().trim().max(400).optional(),
+      ambience: z.enum(["rain", "cafe", "fireplace", "wind", "off"]).optional(),
+      twist: z.enum(["slower", "softer", "warmer", "add", "remove", "key", "mood"]).optional(),
+      preference: z.string().trim().max(160).optional(),
+    }).strict(),
+  },
   open_app: {
     where: "client",
     description: "Open another app on the phone, prefilled where the app supports it: whatsapp (chat with phone + text), youtube (search or video), maps (directions or search), phone (dialer, confirmed first), sms (compose), email (compose), calendar, camera, settings, spotify (search), x (profile or search), instagram (profile), browser (url), playstore (an app's page). Falls back to the web or the Play Store when the app isn't installed. You can open and prefill; you cannot press buttons inside other apps, so they finish there (e.g. tap Send in WhatsApp).",

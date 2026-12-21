@@ -5,8 +5,19 @@
  */
 
 import type { CompanionModelFn } from "./companion-service.js";
+import {
+  inferMusicIntent,
+  parseEnsemble,
+  parseEnsembleVoices,
+  pitchAutoForMood,
+  type EnsembleVoice,
+  type MusicIntent,
+  type MusicPreferenceHint,
+  type PitchAutoParams,
+} from "./music-intent.js";
 
 export const COPRODUCE_DAILY_LIMIT = 16;
+export type { EnsembleVoice, MusicIntent, MusicPreferenceHint, PitchAutoParams };
 
 export const MUSIC_GENRES = ["classical", "cinematic", "modern", "acoustic", "synth"] as const;
 export const MUSIC_SCALES = ["major", "minor", "harmonic", "dorian", "phrygian", "cinematic", "pentatonic"] as const;
@@ -67,6 +78,14 @@ export type MusicArrangement = {
   lyrics: string | null;
   vowel?: VocalVowel;
   source: "model" | "preset";
+  ensemble?: EnsembleVoice[];
+  instruments?: EnsembleVoice[];
+  warmth?: number;
+  cutoff?: number;
+  drumPresence?: number;
+  dynamics?: MusicIntent["dynamics"];
+  moodIntent?: MusicIntent["mood"];
+  pitch?: PitchAutoParams;
 };
 
 export type CoproduceResult = {
@@ -142,17 +161,19 @@ function note(n: string, beats: number, velocity: number): ArrangeNote {
   return { note: n, beats, velocity };
 }
 
-function drumsFor(genre: MusicGenre, bars: number, sparse: boolean): DrumHit[] {
+function drumsFor(genre: MusicGenre, bars: number, sparse: boolean, enabled = true, presence = 0.55): DrumHit[] {
+  if (!enabled || presence <= 0.02) return [];
   const steps = bars * 8;
   const hits: DrumHit[] = [];
+  const scale = clamp(presence, 0.08, 1);
   for (let step = 0; step < steps; step++) {
     if (genre === "classical" || genre === "cinematic" || genre === "acoustic") {
-      if (!sparse && step % 8 === 0) hits.push({ step, voice: "timpani", velocity: 0.55 });
-      if (step % 4 === 2) hits.push({ step, voice: "brush", velocity: 0.28 });
+      if (!sparse && step % 8 === 0) hits.push({ step, voice: "timpani", velocity: 0.42 * scale + 0.12 });
+      if (!sparse && step % 4 === 2) hits.push({ step, voice: "brush", velocity: 0.18 * scale + 0.08 });
     } else {
-      if (step % 8 === 0) hits.push({ step, voice: "kick", velocity: sparse ? 0.4 : 0.72 });
-      if (!sparse && step % 8 === 4) hits.push({ step, voice: "snare", velocity: 0.58 });
-      hits.push({ step, voice: "hat", velocity: step % 2 === 0 ? 0.32 : 0.18 });
+      if (step % 8 === 0) hits.push({ step, voice: "kick", velocity: (sparse ? 0.4 : 0.72) * scale });
+      if (!sparse && step % 8 === 4) hits.push({ step, voice: "snare", velocity: 0.58 * scale });
+      if (presence > 0.28) hits.push({ step, voice: "hat", velocity: (step % 2 === 0 ? 0.32 : 0.18) * scale });
     }
   }
   return hits;
@@ -168,55 +189,129 @@ function section(
   lyrics: string | null,
   cue: string | null,
   sparse = false,
+  drumsOn = true,
+  presence = 0.55,
 ): ArrangementSection {
-  return { id, bars, chords, melody, bass, drums: drumsFor(genre, bars, sparse), lyrics, cue };
+  return { id, bars, chords, melody, bass, drums: drumsFor(genre, bars, sparse, drumsOn, presence), lyrics, cue };
 }
 
-export function arrangementPreset(input: { prompt?: string; lang?: "en" | "ar"; genre?: MusicGenre; current?: MusicArrangement | null }): MusicArrangement {
+function melodyFor(intent: MusicIntent, chorus: boolean): ArrangeNote[] {
+  const vel = intent.mood === "sleep" ? 0.38 : intent.mood === "energetic" ? 0.7 : 0.54;
+  if (intent.mood === "sleep" || intent.scale === "major") {
+    return chorus
+      ? [note("A4", 2, vel + 0.08), note("C5", 2, vel + 0.1), note("D5", 2, vel + 0.06), note("C5", 2, vel)]
+      : [note("F4", 2, vel), note("A4", 2, vel + 0.04), note("C5", 2, vel + 0.02), note("A4", 2, vel)];
+  }
+  if (intent.genre === "classical" || intent.genre === "cinematic" || intent.genre === "acoustic") {
+    return chorus
+      ? [note("G4", 1, vel + 0.1), note("C5", 1, vel + 0.12), note("Bb4", 1, vel + 0.06), note("G4", 1, vel), note("F4", 2, vel + 0.06), note("Eb4", 2, vel)]
+      : [note("C4", 1, vel), note("Eb4", 1, vel), note("G4", 1.5, vel + 0.06), note("F4", 0.5, vel - 0.04), note("Eb4", 2, vel), note("C4", 2, vel)];
+  }
+  return chorus
+    ? [note("E5", 1, vel + 0.08), note("G5", 1, vel + 0.1), note("A5", 1, vel + 0.12), note("G5", 1, vel), note("E5", 2, vel), note("C5", 2, vel - 0.04)]
+    : [note("A4", 0.75, vel), note("C5", 0.75, vel), note("E5", 1, vel + 0.06), note("D5", 0.5, vel - 0.04), note("C5", 1.5, vel), note("A4", 1.5, vel - 0.04)];
+}
+
+function bassFor(intent: MusicIntent): ArrangeNote[] {
+  const vel = intent.mood === "sleep" ? 0.4 : 0.62;
+  if (intent.mood === "sleep" || intent.key.startsWith("F")) {
+    return [note("F2", 2, vel), note("D2", 2, vel - 0.04), note("Bb1", 2, vel), note("C2", 2, vel - 0.04)];
+  }
+  if (intent.genre === "classical" || intent.genre === "cinematic" || intent.genre === "acoustic") {
+    return [note("C2", 2, vel), note("G2", 2, vel - 0.04), note("Ab2", 2, vel), note("G2", 2, vel - 0.04)];
+  }
+  return [note("A1", 2, vel + 0.06), note("F1", 2, vel), note("C2", 2, vel + 0.04), note("G1", 2, vel)];
+}
+
+function kitForIntent(intent: MusicIntent): MusicArrangement["kit"] {
+  const lead = intent.ensemble.find((voice) => voice.role === "lead")?.instrument;
+  if (lead === "flute" || lead === "clarinet" || lead === "violin") {
+    return { lead: lead === "violin" ? "strings" : "harp", chords: "strings", bass: "strings", drums: "timpani" };
+  }
+  if (intent.ensemble.some((voice) => voice.instrument === "felt_piano")) return { lead: "piano", chords: "piano", bass: "strings", drums: "timpani" };
+  if (intent.ensemble.some((voice) => voice.instrument === "electric_piano")) return { lead: "rhodes", chords: "rhodes", bass: "sub", drums: "lofi" };
+  return defaultKit(intent.genre);
+}
+
+export function applyIntentToArrangement(arrangement: MusicArrangement, intent: MusicIntent): MusicArrangement {
+  const mixer = mixCopy();
+  for (const id of TRACK_IDS) mixer[id] = { ...(arrangement.mixer[id] ?? mixer[id]) };
+  if (!intent.drums) {
+    mixer.drums = { ...mixer.drums, mute: true, volume: 0 };
+  } else {
+    mixer.drums = { ...mixer.drums, mute: false, volume: clamp(0.28 + intent.drumPresence * 0.5, 0.2, 0.78) };
+  }
+  mixer.lead = { ...mixer.lead, volume: intent.mood === "sleep" ? 0.58 : mixer.lead.volume };
+  mixer.chords = { ...mixer.chords, volume: intent.mood === "sleep" ? 0.46 : mixer.chords.volume, reverb: intent.mood === "sleep" ? 0.48 : mixer.chords.reverb };
+  const ensemble = intent.ensemble.length ? intent.ensemble : arrangement.ensemble ?? [];
+  return {
+    ...arrangement,
+    key: intent.key,
+    scale: intent.scale,
+    bpm: intent.bpm,
+    genre: intent.genre,
+    kit: kitForIntent(intent),
+    mixer,
+    ensemble,
+    instruments: ensemble,
+    warmth: intent.warmth,
+    cutoff: intent.cutoff,
+    drumPresence: intent.drumPresence,
+    dynamics: intent.dynamics,
+    moodIntent: intent.mood,
+    vowel: intent.vowel,
+    pitch: pitchAutoForMood(intent.mood),
+    sections: arrangement.sections.map((section) => ({
+      ...section,
+      chords: intent.mood === "default" ? section.chords : (section.id === "chorus" ? intent.chords.slice().reverse() : intent.chords),
+      drums: intent.drums ? (section.drums.length ? section.drums : drumsFor(intent.genre, section.bars, section.id === "intro" || section.id === "outro", true, intent.drumPresence)) : [],
+      melody: intent.mood === "sleep" ? section.melody.map((row) => ({ ...row, velocity: Math.min(row.velocity, 0.48), beats: Math.max(row.beats, 1.25) })) : section.melody,
+    })),
+  };
+}
+
+export function arrangementPreset(input: { prompt?: string; lang?: "en" | "ar"; genre?: MusicGenre; current?: MusicArrangement | null; preferences?: MusicPreferenceHint | null }): MusicArrangement {
   const lang = input.lang === "ar" ? "ar" : "en";
   const prompt = (input.prompt ?? "").trim();
-  const genre = input.genre ?? inferGenre(prompt, input.current?.genre ?? "modern");
+  const intent = inferMusicIntent(prompt, input.preferences);
+  const genre = input.genre && intent.mood === "default" ? input.genre : intent.genre;
+  const resolved = { ...intent, genre };
   const classical = genre === "classical" || genre === "cinematic" || genre === "acoustic";
-  const bpmMatch = /(\d{2,3})\s*bpm/i.exec(prompt);
-  const bpm = bpmMatch ? clamp(Number(bpmMatch[1]), 55, 150) : classical ? 68 : 86;
-  const key = classical ? "C minor" : "A minor";
-  const scale: MusicScale = classical ? "cinematic" : "minor";
   const titleBit = prompt.slice(0, 42);
   const title = titleBit
     ? (lang === "ar" ? `جلسة: ${titleBit}` : `Session: ${titleBit}`)
-    : (lang === "ar" ? (classical ? "نوكتورن هادئ" : "ليل دافئ") : (classical ? "Quiet Nocturne" : "Warm Midnight"));
+    : (lang === "ar" ? (intent.mood === "sleep" ? "تهويدة هادئة" : classical ? "نوكتورن هادئ" : "ليل دافئ") : (intent.mood === "sleep" ? "Sleep Lullaby" : classical ? "Quiet Nocturne" : "Warm Midnight"));
   const verseLyric = lang === "ar" ? "أبحث عن سكينة بين الأنفاس." : "I look for peace between each breath.";
   const chorusLyric = lang === "ar" ? "ابقَ هنا، فالليل يتّسع لنا." : "Stay here. The night is wide enough for us.";
-  const melodyVerse = classical
-    ? [note("C4", 1, 0.58), note("Eb4", 1, 0.54), note("G4", 1.5, 0.62), note("F4", 0.5, 0.48), note("Eb4", 2, 0.56), note("C4", 2, 0.52)]
-    : [note("A4", 0.75, 0.5), note("C5", 0.75, 0.48), note("E5", 1, 0.56), note("D5", 0.5, 0.44), note("C5", 1.5, 0.5), note("A4", 1.5, 0.46)];
-  const melodyChorus = classical
-    ? [note("G4", 1, 0.66), note("C5", 1, 0.7), note("Bb4", 1, 0.62), note("G4", 1, 0.58), note("F4", 2, 0.64), note("Eb4", 2, 0.6)]
-    : [note("E5", 1, 0.62), note("G5", 1, 0.66), note("A5", 1, 0.7), note("G5", 1, 0.58), note("E5", 2, 0.6), note("C5", 2, 0.54)];
-  const bassLine = classical
-    ? [note("C2", 2, 0.6), note("G2", 2, 0.55), note("Ab2", 2, 0.58), note("G2", 2, 0.52)]
-    : [note("A1", 2, 0.7), note("F1", 2, 0.66), note("C2", 2, 0.68), note("G1", 2, 0.64)];
-  const chordsA = classical ? ["Cm", "Ab", "Fm", "G"] : ["Am9", "Fmaj7", "Cmaj7", "Em7"];
-  const chordsB = classical ? ["Fm", "Cm", "G", "Cm"] : ["Fmaj7", "G6", "Am9", "Em7"];
-  return {
+  const melodyVerse = melodyFor(resolved, false);
+  const melodyChorus = melodyFor(resolved, true);
+  const bassLine = bassFor(resolved);
+  const chordsA = resolved.chords;
+  const chordsB = resolved.chords.slice().reverse();
+  const moodLabel = intent.mood === "sleep" ? (lang === "ar" ? "هادئ للنوم" : "soft sleep warmth")
+    : intent.mood === "focus" ? (lang === "ar" ? "تركيز لطيف" : "steady focus")
+      : intent.mood === "energetic" ? (lang === "ar" ? "حيوي" : "bright and moving")
+        : lang === "ar" ? "هادئ ودافئ" : classical ? "tender and spacious" : "warm and late-night";
+  const preset: MusicArrangement = {
     title,
-    mood: lang === "ar" ? "هادئ ودافئ" : classical ? "tender and spacious" : "warm and late-night",
-    key,
-    scale,
-    bpm,
+    mood: moodLabel,
+    key: resolved.key,
+    scale: resolved.scale,
+    bpm: resolved.bpm,
     genre,
-    kit: defaultKit(genre),
+    kit: kitForIntent(resolved),
     mixer: mixCopy(),
     sections: [
-      section("intro", 4, chordsA, melodyVerse.slice(0, 4), bassLine, genre, null, lang === "ar" ? "مقدمة هادئة" : "soft intro", true),
-      section("verse", 8, chordsA, melodyVerse, bassLine, genre, verseLyric, lang === "ar" ? "مساحة لصوتك" : "space for your voice"),
-      section("chorus", 8, chordsB, melodyChorus, bassLine, genre, chorusLyric, lang === "ar" ? "الكورس يتّسع" : "open the chorus"),
-      section("bridge", 4, classical ? ["Ab", "G", "Cm", "G"] : ["Dm7", "G7", "Cmaj7", "E7"], melodyVerse, bassLine, genre, verseLyric, lang === "ar" ? "جسر أخف" : "lighter bridge", true),
-      section("outro", 4, chordsA, melodyVerse.slice(0, 3), bassLine.slice(0, 2), genre, null, lang === "ar" ? "ختام لطيف" : "gentle outro", true),
+      section("intro", 4, chordsA, melodyVerse.slice(0, 4), bassLine, genre, null, lang === "ar" ? "مقدمة هادئة" : "soft intro", true, resolved.drums, resolved.drumPresence),
+      section("verse", 8, chordsA, melodyVerse, bassLine, genre, verseLyric, lang === "ar" ? "مساحة لصوتك" : "space for your voice", false, resolved.drums, resolved.drumPresence),
+      section("chorus", 8, chordsB, melodyChorus, bassLine, genre, chorusLyric, lang === "ar" ? "الكورس يتّسع" : "open the chorus", false, resolved.drums, resolved.drumPresence),
+      section("bridge", 4, chordsB, melodyVerse, bassLine, genre, verseLyric, lang === "ar" ? "جسر أخف" : "lighter bridge", true, resolved.drums, resolved.drumPresence * 0.6),
+      section("outro", 4, chordsA, melodyVerse.slice(0, 3), bassLine.slice(0, 2), genre, null, lang === "ar" ? "ختام لطيف" : "gentle outro", true, resolved.drums, resolved.drumPresence * 0.4),
     ],
     lyrics: `${verseLyric} ${chorusLyric}`,
     source: "preset",
   };
+  return applyIntentToArrangement(preset, resolved);
 }
 
 function asNote(value: unknown): ArrangeNote | null {
@@ -276,7 +371,7 @@ function asSection(value: unknown, fallback: ArrangementSection): ArrangementSec
     chords: chords.length >= 2 ? chords : fallback.chords,
     melody: melody.length >= 2 ? melody : fallback.melody,
     bass: bass.length >= 1 ? bass : fallback.bass,
-    drums: drums.length >= 1 ? drums : fallback.drums,
+    drums: Array.isArray(row.drums) ? drums : fallback.drums,
     lyrics: typeof row.lyrics === "string" && row.lyrics.trim() ? row.lyrics.trim().slice(0, 280) : fallback.lyrics,
     cue: typeof row.cue === "string" && row.cue.trim() ? row.cue.trim().slice(0, 80) : fallback.cue,
     harmonies: asHarmonies(row.harmonies, fallback.harmonies),
@@ -339,7 +434,7 @@ export function parseArrangement(raw: unknown, fallback: MusicArrangement): Musi
     mood: typeof row.mood === "string" && row.mood.trim() ? row.mood.trim().slice(0, 80) : fallback.mood,
     key: typeof row.key === "string" && KEY_RE.test(row.key.trim()) ? row.key.trim() : fallback.key,
     scale,
-    bpm: Number.isFinite(bpmRaw) ? clamp(Math.round(bpmRaw), 55, 150) : fallback.bpm,
+    bpm: Number.isFinite(bpmRaw) ? clamp(Math.round(bpmRaw), 48, 150) : fallback.bpm,
     genre,
     kit,
     mixer,
@@ -347,6 +442,14 @@ export function parseArrangement(raw: unknown, fallback: MusicArrangement): Musi
     lyrics: typeof row.lyrics === "string" && row.lyrics.trim() ? row.lyrics.trim().slice(0, 400) : fallback.lyrics,
     vowel: asVocalVowel(row.vowel, fallback.vowel ?? "ooh"),
     source: "model",
+    ensemble: parseEnsembleVoices(row.ensemble ?? row.instruments).length ? parseEnsembleVoices(row.ensemble ?? row.instruments) : fallback.ensemble,
+    instruments: parseEnsembleVoices(row.instruments ?? row.ensemble).length ? parseEnsembleVoices(row.instruments ?? row.ensemble) : fallback.instruments,
+    warmth: typeof row.warmth === "number" ? clamp(row.warmth, 0, 1) : fallback.warmth,
+    cutoff: typeof row.cutoff === "number" ? clamp(row.cutoff, 400, 6000) : fallback.cutoff,
+    drumPresence: typeof row.drumPresence === "number" ? clamp(row.drumPresence, 0, 1) : fallback.drumPresence,
+    dynamics: row.dynamics === "breathing" || row.dynamics === "steady" || row.dynamics === "swell" || row.dynamics === "pulse" ? row.dynamics : fallback.dynamics,
+    moodIntent: typeof row.moodIntent === "string" ? fallback.moodIntent : fallback.moodIntent,
+    pitch: fallback.pitch,
   };
 }
 
@@ -376,13 +479,15 @@ export function localCoproduce(input: {
   lang?: "en" | "ar";
   genre?: MusicGenre;
   current?: MusicArrangement | null;
+  preferences?: MusicPreferenceHint | null;
 }): CoproduceResult {
   const lang = input.lang === "ar" ? "ar" : "en";
   const prompt = (input.prompt ?? "").trim();
-  let arrangement = arrangementPreset({ prompt, lang, genre: input.genre, current: input.current });
+  const intent = inferMusicIntent(prompt, input.preferences);
+  let arrangement = arrangementPreset({ prompt, lang, genre: input.genre, current: input.current, preferences: input.preferences });
   const lower = prompt.toLowerCase();
-  if (input.current && /\b(chorus|bigger|strings|drums)\b/u.test(lower)) {
-    arrangement = {
+  if (input.current && /\b(chorus|bigger|strings|drums)\b/u.test(lower) && intent.mood === "default") {
+    arrangement = applyIntentToArrangement({
       ...input.current,
       title: input.current.title,
       mixer: {
@@ -394,52 +499,55 @@ export function localCoproduce(input: {
         ? { ...input.current.kit, chords: "strings", drums: "timpani" }
         : { ...input.current.kit, chords: "pad", drums: "lofi" },
       source: "preset",
-    };
-  } else if (input.current && /\b(slow|strip|piano and my voice|just piano)\b/u.test(lower)) {
-    arrangement = {
-      ...input.current,
-      bpm: clamp(input.current.bpm - 12, 55, 150),
-      kit: { lead: input.current.genre === "classical" ? "piano" : "rhodes", chords: input.current.genre === "classical" ? "piano" : "rhodes", bass: input.current.kit.bass, drums: input.current.kit.drums },
-      mixer: {
-        ...input.current.mixer,
-        drums: { ...input.current.mixer.drums, mute: true },
-        bass: { ...input.current.mixer.bass, volume: 0.28 },
-        chords: { ...input.current.mixer.chords, volume: 0.4 },
-      },
-      source: "preset",
-    };
-  } else if (input.current && prompt) {
-    arrangement = { ...arrangement, title: input.current.title, mixer: input.current.mixer };
+    }, { ...intent, drums: true, drumPresence: 0.7 });
+  } else if (input.current && /\b(slow|strip|piano and my voice|just piano|softer|sleep)\b/u.test(lower)) {
+    arrangement = applyIntentToArrangement({
+      ...arrangement,
+      bpm: intent.mood === "sleep" ? intent.bpm : clamp(input.current.bpm - 12, 48, 150),
+    }, intent.mood === "default" ? { ...intent, mood: "sleep", bpm: clamp(input.current.bpm - 12, 52, 64), drums: false, drumPresence: 0, warmth: 0.84, cutoff: 1400, dynamics: "breathing", vowel: "ooh" } : intent);
+  } else if (input.current && prompt && intent.mood === "default" && intent.ensemble.length === 0) {
+    arrangement = { ...arrangement, title: input.current.title };
   }
+  if (intent.ensemble.length) arrangement = { ...arrangement, ensemble: intent.ensemble, instruments: intent.ensemble };
   return { reply: localReply(prompt, lang, arrangement), arrangement };
 }
 
 export async function generateCoproduce(
-  input: { prompt?: string; lang: "en" | "ar"; genre?: MusicGenre; current?: MusicArrangement | null; history?: Array<{ role: "user" | "sophia"; text: string }> },
+  input: { prompt?: string; lang: "en" | "ar"; genre?: MusicGenre; current?: MusicArrangement | null; history?: Array<{ role: "user" | "sophia"; text: string }>; preferences?: MusicPreferenceHint | null },
   model?: CompanionModelFn | null,
 ): Promise<CoproduceResult> {
   const fallback = localCoproduce(input);
+  const intent = inferMusicIntent(input.prompt ?? "", input.preferences);
   if (!model) return fallback;
   try {
     const system = [
       "You are Sophia, a warm co-producer. Return ONLY compact JSON with keys reply and arrangement.",
       "reply is one or two short sentences.",
-      "arrangement has title, mood, key, scale, bpm, genre, kit, mixer, sections, lyrics.",
-      "genre is classical, cinematic, modern, acoustic, or synth. scale is major, minor, harmonic, dorian, phrygian, cinematic, or pentatonic. bpm 55-150.",
+      "arrangement has title, mood, key, scale, bpm, genre, kit, mixer, sections, lyrics, ensemble.",
+      "genre is classical, cinematic, modern, acoustic, or synth. scale is major, minor, harmonic, dorian, phrygian, cinematic, or pentatonic. bpm 48-150.",
+      "Sleep/lullaby: 54-62 BPM, major-7/add9 or warm minor-9, zero drums, warm low-pass. Focus: steady gentle pulse. Cinematic: swelling strings.",
+      "ensemble is [{instrument, count, role, panSpread, gain}] using flute, violin, viola, cello, harp, felt_piano, electric_piano, acoustic_guitar, choir, warm_pad, sub_bass, soft_percussion, celesta, clarinet.",
       "kit lead/chords/bass/drums use piano, strings, harp, choir, timpani, rhodes, synth, sub, lofi, or pad.",
       "sections is an array of intro, verse, chorus, bridge, outro with bars, chords, melody, bass, drums, lyrics, cue.",
-      "melody and bass notes are {note, beats, velocity} like A4. drums are {step, voice, velocity}.",
+      "melody and bass notes are {note, beats, velocity} like A4. drums are {step, voice, velocity} or [] when drums are off.",
       "Leave space for the user's sung vocal. No copyrighted songs.",
       input.lang === "ar" ? "reply, title, mood, lyrics and cues in Modern Standard Arabic." : "reply, title, mood, lyrics and cues in English.",
     ].join(" ");
     const user = JSON.stringify({
       prompt: (input.prompt ?? "").slice(0, 400),
+      intent: { mood: intent.mood, bpm: intent.bpm, drums: intent.drums, ensemble: intent.ensemble, chords: intent.chords },
+      preferences: input.preferences ?? null,
       genre: fallback.arrangement.genre,
       current: input.current ?? null,
       history: (input.history ?? []).slice(-6),
     });
     const text = await model({ purpose: "companion:music-coproduce", system, user, maxTokens: 1400 });
-    return parseCoproducePayload(text, fallback);
+    const parsed = parseCoproducePayload(text, fallback);
+    const ensemble = intent.ensemble.length ? intent.ensemble : parsed.arrangement.ensemble ?? parseEnsemble(input.prompt ?? "");
+    return {
+      reply: parsed.reply,
+      arrangement: applyIntentToArrangement({ ...parsed.arrangement, ensemble, instruments: ensemble, source: parsed.arrangement.source }, intent),
+    };
   } catch {
     return fallback;
   }

@@ -158,6 +158,14 @@ export function setStudioVowel(vowel: "ooh" | "aah" | "mmh") {
   emit({ type: "setVowel", vowel });
 }
 
+export function setStudioPitch(pitch: Record<string, unknown>) {
+  emit({ type: "setPitch", pitch });
+}
+
+export function setAmbienceGain(gain: number) {
+  emit({ type: "setAmbienceGain", gain });
+}
+
 export function pauseAmbientEngine() {
   emit({ type: "pause" });
 }

@@ -25,7 +25,7 @@ export type SophiaAppState = {
 export type ClientToolName =
   | "list_chats" | "open_chat" | "close_chat" | "read_chat" | "draft_message"
   | "send_message" | "send_media" | "wait_for_media" | "change_setting" | "start_call"
-  | "open_link" | "open_app" | "send_email" | "list_events" | "find_free_time" | "create_event" | "update_event";
+  | "open_link" | "open_app" | "control_music" | "send_email" | "list_events" | "find_free_time" | "create_event" | "update_event";
 
 export type PendingClientCall = { id: string; name: ClientToolName; args: Record<string, unknown> };
 
