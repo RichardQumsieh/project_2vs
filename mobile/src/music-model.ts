@@ -72,6 +72,207 @@ export function isMusicComposition(value: unknown): value is MusicComposition {
   return typeof row.title === "string" && Array.isArray(row.melody) && Array.isArray(row.chordProgression) && typeof row.bpm === "number";
 }
 
+export const ROOM_IDS = ["fireplace", "loft", "lounge", "observatory"] as const;
+export type RoomId = (typeof ROOM_IDS)[number];
+export const TRACK_IDS = ["voice", "lead", "chords", "bass", "drums", "ambience"] as const;
+export type TrackId = (typeof TRACK_IDS)[number];
+export const SECTION_IDS = ["intro", "verse", "chorus", "bridge", "outro"] as const;
+export type SectionId = (typeof SECTION_IDS)[number];
+export const MUSIC_SCALES = ["major", "minor", "dorian", "cinematic", "pentatonic"] as const;
+export type MusicScale = (typeof MUSIC_SCALES)[number];
+export type MusicGenre = "classical" | "modern";
+export type InstrumentKit = "piano" | "strings" | "harp" | "choir" | "timpani" | "rhodes" | "synth" | "sub" | "lofi" | "pad";
+export type VocalFx = "clean" | "warmth" | "hall" | "doubler";
+
+export type ArrangeNote = { note: string; beats: number; velocity: number };
+export type DrumHit = { step: number; voice: "kick" | "snare" | "hat" | "timpani" | "brush"; velocity: number };
+export type TrackMix = { volume: number; pan: number; mute: boolean; solo: boolean; reverb: number };
+
+export type ArrangementSection = {
+  id: SectionId;
+  bars: number;
+  chords: string[];
+  melody: ArrangeNote[];
+  bass: ArrangeNote[];
+  drums: DrumHit[];
+  lyrics: string | null;
+  cue: string | null;
+};
+
+export type MusicArrangement = {
+  title: string;
+  mood: string;
+  key: string;
+  scale: MusicScale;
+  bpm: number;
+  genre: MusicGenre;
+  kit: { lead: InstrumentKit; chords: InstrumentKit; bass: InstrumentKit; drums: InstrumentKit };
+  mixer: Record<TrackId, TrackMix>;
+  sections: ArrangementSection[];
+  lyrics: string | null;
+  source: "model" | "preset";
+};
+
+export type CoproduceResponse = {
+  reply: string;
+  arrangement: MusicArrangement;
+  cached: boolean;
+  remainingToday: number;
+  dailyLimit: number;
+  capped?: boolean;
+  tokenCost: number;
+};
+
+export type SavedSong = {
+  id: string;
+  title: string;
+  updatedAt: string;
+  arrangement: MusicArrangement;
+  vocalUri: string | null;
+};
+
+const SCALE_STEPS: Record<MusicScale, number[]> = {
+  major: [0, 2, 4, 5, 7, 9, 11],
+  minor: [0, 2, 3, 5, 7, 8, 10],
+  dorian: [0, 2, 3, 5, 7, 9, 10],
+  cinematic: [0, 2, 3, 5, 7, 8, 11],
+  pentatonic: [0, 2, 4, 7, 9],
+};
+
+const KEY_ROOT: Record<string, number> = { C: 0, "C#": 1, Db: 1, D: 2, "D#": 3, Eb: 3, E: 4, F: 5, "F#": 6, Gb: 6, G: 7, "G#": 8, Ab: 8, A: 9, "A#": 10, Bb: 10, B: 11 };
+const NOTE_NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
+
+export function roomForAmbient(kind: "rain" | "cafe" | "fireplace" | "wind"): RoomId {
+  if (kind === "fireplace") return "fireplace";
+  if (kind === "cafe") return "lounge";
+  if (kind === "wind") return "observatory";
+  return "loft";
+}
+
+export function ambientForRoom(room: RoomId): "rain" | "cafe" | "fireplace" | "wind" {
+  if (room === "fireplace") return "fireplace";
+  if (room === "lounge") return "cafe";
+  if (room === "observatory") return "wind";
+  return "rain";
+}
+
+export function keyRootSemitone(key: string): number {
+  const match = /^([A-G](?:#|b)?)/.exec(key.trim());
+  return match ? (KEY_ROOT[match[1]!] ?? 9) : 9;
+}
+
+export function scaleNotes(key: string, scale: MusicScale, octave = 4): string[] {
+  const root = keyRootSemitone(key);
+  return (SCALE_STEPS[scale] ?? SCALE_STEPS.minor).map((step) => {
+    const midi = root + step;
+    return NOTE_NAMES[midi % 12]! + String(octave + Math.floor(midi / 12));
+  });
+}
+
+export function defaultMixer(): Record<TrackId, TrackMix> {
+  return {
+    voice: { volume: 0.86, pan: 0, mute: false, solo: false, reverb: 0.28 },
+    lead: { volume: 0.74, pan: -0.08, mute: false, solo: false, reverb: 0.22 },
+    chords: { volume: 0.62, pan: 0.12, mute: false, solo: false, reverb: 0.34 },
+    bass: { volume: 0.7, pan: 0, mute: false, solo: false, reverb: 0.08 },
+    drums: { volume: 0.58, pan: 0.04, mute: false, solo: false, reverb: 0.12 },
+    ambience: { volume: 0.42, pan: 0, mute: false, solo: false, reverb: 0.4 },
+  };
+}
+
+function drumPattern(genre: MusicGenre, bars: number, sparse: boolean): DrumHit[] {
+  const hits: DrumHit[] = [];
+  for (let step = 0; step < bars * 8; step++) {
+    if (genre === "classical") {
+      if (!sparse && step % 8 === 0) hits.push({ step, voice: "timpani", velocity: 0.55 });
+      if (step % 4 === 2) hits.push({ step, voice: "brush", velocity: 0.28 });
+    } else {
+      if (step % 8 === 0) hits.push({ step, voice: "kick", velocity: sparse ? 0.4 : 0.72 });
+      if (!sparse && step % 8 === 4) hits.push({ step, voice: "snare", velocity: 0.58 });
+      hits.push({ step, voice: "hat", velocity: step % 2 === 0 ? 0.32 : 0.18 });
+    }
+  }
+  return hits;
+}
+
+export function inferGenre(prompt: string, fallback: MusicGenre = "modern"): MusicGenre {
+  const text = prompt.toLowerCase();
+  if (/\b(classical|chopin|nocturne|orchestra|cello|harp|choir|timpani)\b/u.test(text) || /كلاسيك|تشيلو|قيثارة|جوقة/.test(prompt)) return "classical";
+  if (/\b(r&b|rnb|lo-?fi|trap|pop|modern|808|rhodes|synth|beat)\b/u.test(text) || /حديث|لو فاي|لو-فاي/.test(prompt)) return "modern";
+  return fallback;
+}
+
+export function localArrangement(lang: "en" | "ar", prompt = "", genre?: MusicGenre): MusicArrangement {
+  const resolved = genre ?? inferGenre(prompt, "modern");
+  const classical = resolved === "classical";
+  const bpmMatch = /(\d{2,3})\s*bpm/i.exec(prompt);
+  const bpm = bpmMatch ? Math.max(55, Math.min(150, Number(bpmMatch[1]))) : classical ? 68 : 86;
+  const melody = classical
+    ? [{ note: "C4", beats: 1, velocity: 0.58 }, { note: "Eb4", beats: 1, velocity: 0.54 }, { note: "G4", beats: 1.5, velocity: 0.62 }, { note: "C4", beats: 2, velocity: 0.52 }]
+    : [{ note: "A4", beats: 0.75, velocity: 0.5 }, { note: "C5", beats: 0.75, velocity: 0.48 }, { note: "E5", beats: 1, velocity: 0.56 }, { note: "A4", beats: 1.5, velocity: 0.46 }];
+  const bass = classical
+    ? [{ note: "C2", beats: 2, velocity: 0.6 }, { note: "G2", beats: 2, velocity: 0.55 }, { note: "Ab2", beats: 2, velocity: 0.58 }, { note: "G2", beats: 2, velocity: 0.52 }]
+    : [{ note: "A1", beats: 2, velocity: 0.7 }, { note: "F1", beats: 2, velocity: 0.66 }, { note: "C2", beats: 2, velocity: 0.68 }, { note: "G1", beats: 2, velocity: 0.64 }];
+  const chords = classical ? ["Cm", "Ab", "Fm", "G"] : ["Am9", "Fmaj7", "Cmaj7", "Em7"];
+  const lyric = lang === "ar" ? "أبحث عن سكينة بين الأنفاس." : "I look for peace between each breath.";
+  const make = (id: SectionId, bars: number, sparse: boolean, line: string | null): ArrangementSection => ({
+    id, bars, chords, melody, bass, drums: drumPattern(resolved, bars, sparse), lyrics: line, cue: line,
+  });
+  const titleBit = prompt.trim().slice(0, 42);
+  return {
+    title: titleBit ? ((lang === "ar" ? "جلسة: " : "Session: ") + titleBit) : (lang === "ar" ? (classical ? "نوكتورن هادئ" : "ليل دافئ") : (classical ? "Quiet Nocturne" : "Warm Midnight")),
+    mood: lang === "ar" ? "هادئ ودافئ" : classical ? "tender and spacious" : "warm and late-night",
+    key: classical ? "C minor" : "A minor",
+    scale: classical ? "cinematic" : "minor",
+    bpm,
+    genre: resolved,
+    kit: classical
+      ? { lead: "piano", chords: "strings", bass: "strings", drums: "timpani" }
+      : { lead: "rhodes", chords: "pad", bass: "sub", drums: "lofi" },
+    mixer: defaultMixer(),
+    sections: [
+      make("intro", 4, true, null),
+      make("verse", 8, false, lyric),
+      make("chorus", 8, false, lyric),
+      make("bridge", 4, true, lyric),
+      make("outro", 4, true, null),
+    ],
+    lyrics: lyric,
+    source: "preset",
+  };
+}
+
+export function localCoproduce(lang: "en" | "ar", prompt: string, current?: MusicArrangement | null): { reply: string; arrangement: MusicArrangement } {
+  const arrangement = current && prompt.trim()
+    ? { ...localArrangement(lang, prompt, inferGenre(prompt, current.genre)), mixer: current.mixer, title: current.title }
+    : localArrangement(lang, prompt, current?.genre);
+  const reply = lang === "ar"
+    ? `جهّزت «${arrangement.title}» على ${arrangement.bpm} نبضة. يمكننا تعديل أي مقطع معاً.`
+    : `I sketched “${arrangement.title}” at ${arrangement.bpm} BPM in ${arrangement.key}. I kept space for your voice.`;
+  return { reply, arrangement };
+}
+
+export function isMusicArrangement(value: unknown): value is MusicArrangement {
+  if (!value || typeof value !== "object") return false;
+  const row = value as MusicArrangement;
+  return typeof row.title === "string" && typeof row.bpm === "number" && Array.isArray(row.sections) && row.sections.length >= 3;
+}
+
+export function arrangementFromComposition(piece: MusicComposition, lang: "en" | "ar"): MusicArrangement {
+  const genre: MusicGenre = piece.style === "piano" || piece.style === "choir" ? "classical" : "modern";
+  const base = localArrangement(lang, piece.title, genre);
+  return {
+    ...base,
+    title: piece.title,
+    mood: piece.mood,
+    key: piece.key,
+    bpm: Math.max(55, Math.min(150, piece.bpm)),
+    lyrics: piece.lyrics,
+    sections: base.sections.map((section, index) => index === 1 ? { ...section, chords: piece.chordProgression, melody: piece.melody, lyrics: piece.lyrics } : section),
+    source: piece.source,
+  };
+}
+
 export function localMusicPreset(style: MusicStyle, lang: "en" | "ar", prompt = ""): MusicComposition {
   const titles = {
     humming: lang === "ar" ? "همهمة لطيفة" : "Gentle Humming",
