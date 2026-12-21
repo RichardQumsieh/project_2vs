@@ -81,25 +81,22 @@ export function synthesizeAmbient(kind: "rain" | "cafe" | "fireplace" | "wind", 
     lp = lp + 0.08 * (white - lp);
     rumble = rumble + 0.012 * (white - rumble);
     if (kind === "rain") {
-      const drop = Math.random() < 0.018 ? noise() * 0.42 : 0;
-      const close = Math.random() < 0.004 ? Math.sin(t * 2400) * 0.16 : 0;
-      const thunder = rumble * 0.55 * (0.55 + 0.45 * Math.sin(t * 0.17));
-      out[i] = lp * 0.2 + drop + close + thunder;
+      const drop = Math.random() < 0.01 ? noise() * 0.08 : 0;
+      const thunder = rumble * 0.22 * (0.55 + 0.45 * Math.sin(t * 0.17));
+      out[i] = lp * 0.08 + brown * 0.28 + drop + thunder;
     } else if (kind === "wind") {
       const sweep = 0.5 + 0.5 * Math.sin(t * 0.28);
-      const high = lp * 0.18 * (0.4 + 0.6 * Math.sin(t * 0.41 + 1.2));
-      const pad = Math.sin(t * 110) * 0.03 + Math.sin(t * 164.8) * 0.02;
-      out[i] = brown * 1.55 * sweep + high + pad;
+      const high = lp * 0.06 * (0.4 + 0.6 * Math.sin(t * 0.41 + 1.2));
+      out[i] = brown * 0.42 * sweep + high;
     } else if (kind === "fireplace") {
-      const crackle = Math.random() < 0.012 ? noise() * 0.62 : 0;
-      const pop = Math.random() < 0.003 ? noise() * 0.85 : 0;
-      out[i] = brown * 0.95 + rumble * 0.35 + crackle + pop + Math.sin(t * 48) * 0.018;
+      const crackle = Math.random() < 0.006 ? noise() * 0.08 : 0;
+      out[i] = brown * 0.32 + rumble * 0.12 + crackle + Math.sin(t * 48) * 0.008;
     } else {
-      const murmur = Math.sin(t * 2.1) * 0.035 + Math.sin(t * 3.7) * 0.028;
-      const chord = Math.sin(t * 196) * 0.025 + Math.sin(t * 246.9) * 0.02 + Math.sin(t * 293.7) * 0.018;
-      const clink = Math.random() < 0.0024 ? Math.sin(t * 2100) * 0.16 : 0;
-      out[i] = lp * 0.1 + murmur + chord + clink + brown * 0.22;
+      const murmur = Math.sin(t * 2.1) * 0.016 + Math.sin(t * 3.7) * 0.012;
+      const chord = Math.sin(t * 196) * 0.012 + Math.sin(t * 246.9) * 0.01;
+      out[i] = lp * 0.05 + murmur + chord + brown * 0.1;
     }
+    out[i] = Math.max(-0.18, Math.min(0.18, out[i] ?? 0));
   }
   // Crossfade ends so the loop is seamless.
   const fade = Math.min(Math.floor(sampleRate * 0.25), Math.floor(n / 4));

@@ -28,6 +28,7 @@ export type VoiceTurnResponse = {
   remainingToday: number;
   dailyLimit: number;
   intent: ReliefIntent;
+  musicAction?: { action: string; prompt?: string; ambience?: string; twist?: string; preference?: string } | null;
 };
 
 export type CheckInResponse = {
@@ -89,8 +90,11 @@ export const presenceApi = {
   ambient: () => request<{ soundscapes: Array<{ id: AmbientId }>; tokenCost: number; spatial?: string[]; musicStyles?: MusicStyle[] }>("/companion/ambient"),
   music: (body: { style?: MusicStyle; prompt?: string; lang: "en" | "ar" }) =>
     request<MusicResponse>("/companion/music", { method: "POST", body: JSON.stringify(body) }),
-  coproduce: (body: { message?: string; prompt?: string; lang: "en" | "ar"; genre?: MusicGenre; arrangement?: MusicArrangement; history?: Array<{ role: "user" | "sophia"; text: string }> }) =>
+  coproduce: (body: { message?: string; prompt?: string; lang: "en" | "ar"; genre?: MusicGenre; arrangement?: MusicArrangement; history?: Array<{ role: "user" | "sophia"; text: string }>; preferences?: Record<string, unknown> }) =>
     request<CoproduceResponse>("/companion/music/coproduce", { method: "POST", body: JSON.stringify(body) }),
+  musicPreferences: () => request<{ preferences: Record<string, unknown>; tokenCost: number }>("/companion/music/preferences"),
+  saveMusicPreferences: (body: Record<string, unknown>) =>
+    request<{ ok: true; preferences: Record<string, unknown> }>("/companion/music/preferences", { method: "PUT", body: JSON.stringify(body) }),
   humToMusic: (body: { melody: HumMelodyNote[]; key: string; scale: string; bpm: number; genre?: MusicGenre; room?: string; lang: "en" | "ar" }) =>
     request<HumToMusicResponse>("/companion/music/hum-to-music", { method: "POST", body: JSON.stringify(body) }),
   voiceTurn: (body: { message: string; lang: "en" | "ar"; history?: Array<{ role: "user" | "sophia"; text: string }> }) =>

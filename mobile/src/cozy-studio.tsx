@@ -13,6 +13,7 @@ import {
   ScrollView,
   StatusBar,
   StyleSheet,
+  Switch,
   Text,
   TextInput,
   View,
@@ -28,10 +29,18 @@ import {
   playAmbient,
   playArrangement,
   setStudioBpm,
+  setStudioPitch,
   setStudioVowel,
   setTrackMix,
+  stopAmbient,
   stopAmbientAll,
+  stopMusic,
 } from "./ambient-audio";
+import { RotaryKnob } from "./components/RotaryKnob";
+import { HUM_HOLD_MS, createHumHold, humHoldMove, humHoldPressIn, humHoldRelease, humHoldTick, type HumHoldSnapshot } from "./hum-hold";
+import { clearHumRequest, onMusicRuntime, setStudioOpen } from "./music-controller";
+import { currentMusicPrefs, loadMusicPrefs, saveMusicPrefs } from "./music-prefs-store";
+import { clampVocalKnobs, vocalKnobsForPrompt, type VocalKnobs } from "./pitch-engine";
 import { PhotoRoomStage } from "./photo-room-stage";
 import { ROOM_PHOTOS } from "./room-photos";
 import {
@@ -73,7 +82,7 @@ import { useColors } from "./theme";
 
 const EASE = Easing.bezier(0.22, 1, 0.36, 1);
 const lang = appLocale() === "ar" ? "ar" : "en";
-const HOLD_MS = 250;
+const HOLD_MS = HUM_HOLD_MS;
 
 const ROOM_LABEL: Record<RoomId, CopyKey> = {
   fireplace: "ambient.room.fireplace",
@@ -103,13 +112,19 @@ export function CozyStudio({ visible, onClose }: { visible: boolean; onClose: ()
   const insets = useSafeAreaInsets();
   const chunks = useRef<Float32Array[]>([]);
   const holdTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const holdState = useRef<HumHoldSnapshot>(createHumHold());
   const holding = useRef(false);
   const humming = useRef(false);
   const humArmed = useRef(false);
   const humStartedAt = useRef(0);
+  const finishing = useRef(false);
+  const prefsReady = useRef(false);
   const energyRef = useRef(0);
   const energyAt = useRef(0);
-  const [room, setRoom] = useState<RoomId>("fireplace");
+  const [room, setRoom] = useState<RoomId>("loft");
+  const [roomAudio, setRoomAudio] = useState(false);
+  const [knobs, setKnobs] = useState<VocalKnobs>(() => clampVocalKnobs(null));
+  const [humElapsed, setHumElapsed] = useState(0);
   const [genre, setGenre] = useState<MusicGenre>("classical");
   const [arrangement, setArrangement] = useState<MusicArrangement>(() => localCoproduce(lang, "", null).arrangement);
   const [mixer, setMixer] = useState<Record<TrackId, TrackMix>>(defaultMixer);
@@ -162,7 +177,17 @@ export function CozyStudio({ visible, onClose }: { visible: boolean; onClose: ()
 
   useEffect(() => {
     if (!visible) return;
-    void playAmbient(ambientForRoom(room));
+    setStudioOpen(true);
+    prefsReady.current = false;
+    void loadMusicPrefs().then((prefs) => {
+      setRoom(prefs.room);
+      setRoomAudio(prefs.roomAmbienceEnabled);
+      setKnobs(clampVocalKnobs({ ...prefs.vocal, aiAuto: prefs.aiPitchAuto }));
+      setStudioPitch(prefs.vocal);
+      if (prefs.roomAmbienceEnabled) void playAmbient(ambientForRoom(prefs.room));
+      if (prefs.lastArrangement) applyArrangement(prefs.lastArrangement);
+      prefsReady.current = true;
+    }).catch(() => { prefsReady.current = true; });
     void listSavedSongs().then(setLibrary).catch(() => setLibrary([]));
     const app = AppState.addEventListener("change", (state) => {
       if (state === "active") return;
@@ -170,6 +195,8 @@ export function CozyStudio({ visible, onClose }: { visible: boolean; onClose: ()
     });
     return () => {
       app.remove();
+      prefsReady.current = false;
+      setStudioOpen(false);
       stopAmbientAll();
       void endHumSession(async () => {
         try { await stream.stopFileRecordingAsync(); } catch { /* already closed */ }
@@ -179,9 +206,27 @@ export function CozyStudio({ visible, onClose }: { visible: boolean; onClose: ()
   }, [visible]);
 
   useEffect(() => {
-    if (!visible) return;
-    void playAmbient(ambientForRoom(room));
-  }, [room, visible]);
+    if (!visible || !prefsReady.current) return;
+    if (roomAudio) void playAmbient(ambientForRoom(room));
+    else stopAmbient();
+    void saveMusicPrefs({ room, roomAmbienceEnabled: roomAudio });
+  }, [room, roomAudio, visible]);
+
+  useEffect(() => onMusicRuntime((runtime) => {
+    if (runtime.humRequested && visible) {
+      clearHumRequest();
+      holdState.current = humHoldPressIn(createHumHold(), Date.now() - HOLD_MS - 1);
+      holding.current = true;
+      humArmed.current = true;
+      void startHum().catch(() => setNotice(t("ambient.needMic")));
+    }
+  }), [visible]);
+
+  useEffect(() => {
+    if (!hummingUi) { setHumElapsed(0); return; }
+    const timer = setInterval(() => setHumElapsed(Date.now() - humStartedAt.current), 200);
+    return () => clearInterval(timer);
+  }, [hummingUi]);
 
   useEffect(() => onAmbientEngine((payload) => {
     if (payload.type === "energy" && typeof payload.value === "number") {
@@ -213,6 +258,16 @@ export function CozyStudio({ visible, onClose }: { visible: boolean; onClose: ()
     setDetected(`${next.key} · ${next.bpm} BPM · ${t(GENRE_LABEL[next.genre])}`);
   }
 
+  function patchKnobs(patch: Partial<VocalKnobs>) {
+    setKnobs((current) => {
+      const next = clampVocalKnobs({ ...current, ...patch });
+      setStudioPitch(next);
+      if (patch.formant !== undefined) setStudioVowel(next.vowel);
+      void saveMusicPrefs({ vocal: next, aiPitchAuto: next.aiAuto });
+      return next;
+    });
+  }
+
   function patchTrack(id: TrackId, patch: Partial<TrackMix>) {
     setMixer((current) => {
       const next = { ...current, [id]: { ...current[id], ...patch } };
@@ -223,14 +278,17 @@ export function CozyStudio({ visible, onClose }: { visible: boolean; onClose: ()
 
   async function togglePlay() {
     if (playing) {
-      stopAmbientAll();
+      stopMusic();
       setPlaying(false);
-      void playAmbient(ambientForRoom(room));
+      if (roomAudio) void playAmbient(ambientForRoom(room));
+      void saveMusicPrefs({ audioEnabled: false });
       return;
     }
-    playArrangement({ ...arrangement, mixer, genre });
+    playArrangement({ ...arrangement, mixer, genre, pitch: knobs });
+    setStudioPitch(knobs);
     setPlaying(true);
     setSongActive(true);
+    void saveMusicPrefs({ lastArrangement: { ...arrangement, mixer }, audioEnabled: true, vocal: knobs, aiPitchAuto: knobs.aiAuto });
   }
 
   async function startHum() {
@@ -259,6 +317,8 @@ export function CozyStudio({ visible, onClose }: { visible: boolean; onClose: ()
   }
 
   async function finishHum() {
+    if (finishing.current) return;
+    finishing.current = true;
     humming.current = false;
     setHummingUi(false);
     setHumLevel(0);
@@ -277,6 +337,7 @@ export function CozyStudio({ visible, onClose }: { visible: boolean; onClose: ()
     const durationMs = Date.now() - humStartedAt.current;
     if (!humTakeIsUsable(durationMs, pcm.length)) {
       setNotice(t("ambient.humTooShort"));
+      finishing.current = false;
       return;
     }
     let analyzed = analyzeHumPcm(pcm, HUM_STREAM_RATE);
@@ -288,6 +349,7 @@ export function CozyStudio({ visible, onClose }: { visible: boolean; onClose: ()
     }
     if (!analyzed || analyzed.notes.length === 0) {
       setNotice(t("ambient.humTooShort"));
+      finishing.current = false;
       return;
     }
 
@@ -338,20 +400,32 @@ export function CozyStudio({ visible, onClose }: { visible: boolean; onClose: ()
       setNotice(t("ambient.musicFallback"));
     } finally {
       setBusy(false);
+      finishing.current = false;
     }
   }
 
-  function onHeroPressIn() {
+  function armHum() {
+    if (!holding.current) return;
+    const tick = humHoldTick(holdState.current, Date.now(), HOLD_MS);
+    holdState.current = tick.state;
+    if (!tick.startHum && holdState.current.phase !== "humming") return;
+    humArmed.current = true;
+    void startHum().catch(() => {
+      humming.current = false;
+      setHummingUi(false);
+      setNotice(t("ambient.needMic"));
+    });
+  }
+
+  function onHeroPressIn(x = 0, y = 0) {
     holding.current = true;
-    holdTimer.current = setTimeout(() => {
-      if (!holding.current) return;
-      humArmed.current = true;
-      void startHum().catch(() => {
-        humming.current = false;
-        setHummingUi(false);
-        setNotice(t("ambient.needMic"));
-      });
-    }, HOLD_MS);
+    finishing.current = false;
+    holdState.current = humHoldPressIn(createHumHold(), Date.now(), x, y);
+    holdTimer.current = setTimeout(armHum, HOLD_MS);
+  }
+
+  function onHeroMove(x: number, y: number) {
+    holdState.current = humHoldMove(holdState.current, x, y);
   }
 
   function onHeroPressOut() {
@@ -360,26 +434,45 @@ export function CozyStudio({ visible, onClose }: { visible: boolean; onClose: ()
       clearTimeout(holdTimer.current);
       holdTimer.current = null;
     }
-    if (humArmed.current || humming.current || hummingUi) void finishHum().catch(() => setNotice(t("ambient.humTooShort")));
-    else void togglePlay().catch(() => undefined);
+    const released = humHoldRelease(holdState.current.phase === "pressing" && humArmed.current ? { ...holdState.current, phase: "humming" } : holdState.current, Date.now(), HOLD_MS);
+    holdState.current = released.state;
+    if (released.action === "hum-release" || humArmed.current || humming.current || hummingUi) {
+      void finishHum().catch(() => setNotice(t("ambient.humTooShort")));
+    } else if (released.action === "tap") {
+      void togglePlay().catch(() => undefined);
+    }
   }
 
   async function coproduce() {
     if (busy) return;
     setBusy(true);
     try {
-      const result = await presenceApi.coproduce({ message: prompt.trim() || undefined, lang, genre, arrangement });
+      const prefs = currentMusicPrefs();
+      const result = await presenceApi.coproduce({
+        message: prompt.trim() || undefined,
+        lang,
+        genre,
+        arrangement,
+        preferences: { favoriteMoods: prefs.favoriteMoods, favoriteInstruments: prefs.favoriteInstruments, favoriteStyles: prefs.favoriteStyles, disliked: prefs.disliked },
+      });
       applyArrangement(result.arrangement);
       setReply(result.reply);
-      playArrangement(result.arrangement);
+      const nextKnobs = vocalKnobsForPrompt(prompt, knobs);
+      setKnobs(nextKnobs);
+      setStudioPitch(nextKnobs);
+      playArrangement({ ...result.arrangement, pitch: nextKnobs });
       setPlaying(true);
+      void saveMusicPrefs({ lastArrangement: result.arrangement, audioEnabled: true, vocal: nextKnobs });
     } catch {
       const local = localCoproduce(lang, prompt, arrangement);
       applyArrangement(local.arrangement);
       setReply(local.reply);
-      playArrangement(local.arrangement);
+      const nextKnobs = vocalKnobsForPrompt(prompt, knobs);
+      setKnobs(nextKnobs);
+      playArrangement({ ...local.arrangement, pitch: nextKnobs });
       setPlaying(true);
       setNotice(t("ambient.musicFallback"));
+      void saveMusicPrefs({ lastArrangement: local.arrangement, audioEnabled: true, vocal: nextKnobs });
     } finally {
       setBusy(false);
     }
@@ -421,8 +514,8 @@ export function CozyStudio({ visible, onClose }: { visible: boolean; onClose: ()
 
         {hummingUi ? (
           <View style={styles.humHint}>
-            <Text style={styles.humTitle}>{t("ambient.humHold")}</Text>
-            <Text style={styles.humMeta}>{humPitch ? `${t("ambient.humPitch")} ${humPitch}` : t("ambient.humListen")}</Text>
+            <Text style={styles.humTitle}>{t("ambient.humListening")}</Text>
+            <Text style={styles.humMeta}>{humPitch ? `${t("ambient.humPitch")} ${humPitch}` : t("ambient.humListen")} · {(humElapsed / 1000).toFixed(1)}s</Text>
             <View style={styles.levelTrack}><View style={[styles.levelFill, { width: `${Math.round(humLevel * 100)}%` }]} /></View>
           </View>
         ) : null}
@@ -432,14 +525,20 @@ export function CozyStudio({ visible, onClose }: { visible: boolean; onClose: ()
 
         <View style={[styles.heroWrap, { paddingBottom: Math.max(insets.bottom, 16) + 10 }]}>
           <Animated.View style={[styles.halo, haloStyle]} />
-          <Pressable
+          <View
             accessibilityLabel={playing ? t("ambient.stopMusic") : t("ambient.playMusic")}
-            onPressIn={onHeroPressIn}
-            onPressOut={onHeroPressOut}
-            style={styles.hero}
+            onStartShouldSetResponder={() => true}
+            onMoveShouldSetResponder={() => true}
+            onResponderGrant={(event) => onHeroPressIn(event.nativeEvent.pageX, event.nativeEvent.pageY)}
+            onResponderMove={(event) => onHeroMove(event.nativeEvent.pageX, event.nativeEvent.pageY)}
+            onResponderRelease={onHeroPressOut}
+            onResponderTerminate={onHeroPressOut}
+            style={styles.heroHit}
           >
+          <View style={styles.hero}>
             <Ionicons name={hummingUi ? "mic" : playing ? "pause" : "play"} size={30} color="#1A120C" />
-          </Pressable>
+          </View>
+          </View>
           <Text style={styles.heroHint}>{hummingUi ? t("ambient.humRelease") : t("ambient.heroHint")}</Text>
         </View>
 
@@ -467,6 +566,35 @@ export function CozyStudio({ visible, onClose }: { visible: boolean; onClose: ()
                     <Text style={{ color: colors.ink, fontSize: 12, fontWeight: "700" }}>{t(GENRE_LABEL[id])}</Text>
                   </Pressable>
                 ))}
+              </View>
+
+              <Text style={[styles.sheetLabel, { color: colors.muted }]}>{t("ambient.roomAudio")}</Text>
+              <View style={[styles.row, { alignItems: "center" }]}>
+                <Switch value={roomAudio} onValueChange={setRoomAudio} />
+                <Text style={{ color: colors.muted, fontSize: 12, flex: 1 }}>{t("ambient.roomAudioOff")}</Text>
+              </View>
+
+              <Text style={[styles.sheetLabel, { color: colors.muted }]}>{t("ambient.voiceKnobs")}</Text>
+              <View style={[styles.row, { alignItems: "center" }]}>
+                <Switch
+                  value={knobs.aiAuto}
+                  onValueChange={(value) => {
+                    const next = clampVocalKnobs({ ...knobs, aiAuto: value });
+                    setKnobs(next);
+                    setStudioPitch(next);
+                    void saveMusicPrefs({ vocal: next, aiPitchAuto: value });
+                  }}
+                />
+                <Text style={{ color: colors.ink, fontSize: 12, fontWeight: "700" }}>{t("ambient.aiPitchAuto")}</Text>
+              </View>
+              <View style={styles.knobRow}>
+                <RotaryKnob label={t("ambient.knob.vocalLevel")} value={knobs.vocalLevel} min={0} max={1} defaultValue={0.86} onChange={(vocalLevel) => patchKnobs({ vocalLevel })} format={(value) => `${Math.round(value * 100)}`} />
+                <RotaryKnob label={t("ambient.knob.retune")} value={knobs.retuneMs} min={0} max={120} defaultValue={36} onChange={(retuneMs) => patchKnobs({ retuneMs, aiAuto: false })} format={(value) => `${Math.round(value)}ms`} />
+                <RotaryKnob label={t("ambient.knob.flex")} value={knobs.flexTune} min={0} max={1} defaultValue={0.45} onChange={(flexTune) => patchKnobs({ flexTune, aiAuto: false })} />
+                <RotaryKnob label={t("ambient.knob.formant")} value={knobs.formant} min={0} max={1} defaultValue={0.5} onChange={(formant) => patchKnobs({ formant, aiAuto: false })} />
+                <RotaryKnob label={t("ambient.knob.spread")} value={knobs.harmonySpread} min={0} max={1} defaultValue={0.55} onChange={(harmonySpread) => patchKnobs({ harmonySpread })} />
+                <RotaryKnob label={t("ambient.knob.vibrato")} value={knobs.vibrato} min={0} max={1} defaultValue={0.26} onChange={(vibrato) => patchKnobs({ vibrato })} />
+                <RotaryKnob label={t("ambient.knob.space")} value={knobs.space} min={0} max={1} defaultValue={0.36} onChange={(space) => patchKnobs({ space })} />
               </View>
 
               <Text style={[styles.sheetLabel, { color: colors.muted }]}>{t("ambient.mixer")}</Text>
@@ -563,7 +691,9 @@ const styles = StyleSheet.create({
   notice: { position: "absolute", left: 24, right: 24, bottom: 148, textAlign: "center", color: "rgba(247,241,230,0.86)", fontSize: 12 },
   heroWrap: { position: "absolute", left: 0, right: 0, bottom: 0, alignItems: "center" },
   halo: { position: "absolute", bottom: 52, width: 108, height: 108, borderRadius: 54, backgroundColor: "rgba(240,194,122,0.55)" },
+  heroHit: { width: 112, height: 112, borderRadius: 56, alignItems: "center", justifyContent: "center" },
   hero: { width: 78, height: 78, borderRadius: 39, backgroundColor: "#F3E6D0", alignItems: "center", justifyContent: "center" },
+  knobRow: { flexDirection: "row", flexWrap: "wrap", gap: 8, paddingHorizontal: 12, marginTop: 8 },
   heroHint: { marginTop: 10, color: "rgba(247,241,230,0.78)", fontSize: 12 },
   scrim: { ...StyleSheet.absoluteFill, backgroundColor: "rgba(0,0,0,0.28)" },
   sheet: { position: "absolute", left: 0, right: 0, bottom: 0, maxHeight: "74%", borderTopLeftRadius: 24, borderTopRightRadius: 24, backgroundColor: "rgba(18,16,22,0.94)", paddingHorizontal: 8, paddingTop: 8 },

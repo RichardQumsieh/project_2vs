@@ -107,6 +107,9 @@ import { ConnectedAppsScreen } from "./src/connected-apps-screen";
 import { LoadingExperience } from "./src/loading-experience";
 import { LivingStudio } from "./src/living-studio";
 import { AmbientHost } from "./src/ambient-host";
+import { MusicQuickBar } from "./src/music-quick-bar";
+import { CozyStudio } from "./src/cozy-studio";
+import { bootMusicRuntime, onMusicRuntime } from "./src/music-controller";
 import { LivingStudioBuilder } from "./src/studio-screen";
 import { requestOpenStudio, subscribeOpenStudio } from "./src/studio-nav";
 import { requestChatInfo, type InfoTabRequest } from "./src/chat-info-bridge";
@@ -185,6 +188,11 @@ function AppContent() {
   const [deck, setDeck] = useState<DeckSide>("home");
   const [activeConversation, setActiveConversation] = useState<Conversation | null>(null);
   const [chatOpen, setChatOpen] = useState(false);
+  const [musicStudioOpen, setMusicStudioOpen] = useState(false);
+  useEffect(() => { void bootMusicRuntime().catch(() => undefined); }, []);
+  useEffect(() => onMusicRuntime((runtime) => {
+    if (runtime.studioOpen || runtime.humRequested) setMusicStudioOpen(true);
+  }), []);
   // Chat cards, the attach menu and You → Living Studio open the Studio page from anywhere.
   const openStudioRef = useRef<() => void>(() => undefined);
   openStudioRef.current = () => { setChatOpen(false); setDeck("app"); navigate("studio"); };
@@ -507,6 +515,7 @@ const token = currentPushToken();
           <View style={styles.avatarHeaderSlot} />
         </View>
         <View style={[styles.headerRightCluster, { top: insets.top + 7 }]}>
+          <MusicQuickBar onOpenStudio={() => setMusicStudioOpen(true)} />
           <PressableScale
             accessibilityRole="button"
             accessibilityLabel={t("you.openProfile")}
@@ -567,6 +576,7 @@ const token = currentPushToken();
     <View style={[styles.fill, { backgroundColor: colors.bg }]}>
       <StatusBar barStyle={colors.statusBar} />
       <AmbientHost />
+      <CozyStudio visible={musicStudioOpen} onClose={() => setMusicStudioOpen(false)} />
       <PageDeck
         side={deck}
         onSideChange={setDeck}
@@ -1078,8 +1088,8 @@ const styles = StyleSheet.create({
   authScrollContent: { flexGrow: 1 }, authenticatorCard: { gap: 12, padding: 14 }, authenticatorTitle: { color: C.ink, fontSize: 14, fontWeight: "700" }, authenticatorCopy: { color: C.muted, fontSize: 12, lineHeight: 18 }, authenticatorSecret: { color: C.purple, backgroundColor: C.lilac, borderRadius: 12, padding: 13, textAlign: "center", fontFamily: Platform.OS === "ios" ? "Menlo" : "monospace", fontWeight: "700", letterSpacing: 1 }, recoveryCodesCard: { gap: 14, padding: 15 }, recoveryCodes: { color: C.ink, fontFamily: Platform.OS === "ios" ? "Menlo" : "monospace", fontSize: 13, lineHeight: 24, textAlign: "center" }, recoverySavedRow: { flexDirection: "row", alignItems: "center", gap: 10, paddingVertical: 4 }, recoverySavedText: { color: C.ink, fontSize: 12, lineHeight: 18, flex: 1 },
   appHeader: { minHeight: 59, paddingHorizontal: 20, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: C.line, position: "relative" },
   headerRow: { width: "100%", minHeight: 58, flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 12 },
-  avatarHeaderSlot: { width: 36, height: 48 },
-  headerRightCluster: { position: "absolute", end: 16, top: 7, flexDirection: "row", alignItems: "center", gap: 8 },
+  avatarHeaderSlot: { width: 80, height: 48 },
+  headerRightCluster: { position: "absolute", end: 16, top: 7, flexDirection: "row", alignItems: "center", gap: 8, zIndex: 30, overflow: "visible" },
   sophiaHeaderBtn: { width: 36, height: 36 },
   youHeaderBtn: { width: 36, height: 36, borderRadius: 18, overflow: "hidden" },
   avatarHeaderStage: { position: "absolute", right: 20, top: 7, width: 44, height: 44 },

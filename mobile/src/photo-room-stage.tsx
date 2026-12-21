@@ -28,7 +28,7 @@ export function PhotoRoomStage({
   }, [active, room, scale]);
 
   const responder = useRef(PanResponder.create({
-    onStartShouldSetPanResponder: () => true,
+    onStartShouldSetPanResponder: () => false,
     onMoveShouldSetPanResponder: (_event, gesture) => Math.abs(gesture.dx) + Math.abs(gesture.dy) > 2,
     onPanResponderMove: (_event, gesture) => {
       panX.value = withTiming(Math.max(-14, Math.min(14, gesture.dx * 0.08)), { duration: 180, easing: EASE });
