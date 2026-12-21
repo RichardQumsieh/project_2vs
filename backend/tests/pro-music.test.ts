@@ -48,6 +48,7 @@ test("neural music adapter stays on the studio synth without a provider key", as
     }),
   });
   assert.equal(failed.engine, "studio");
+  assert.match(failed.detail, /ElevenLabs 401/);
 });
 
 test("iTunes reference mapping includes preview and copyright notice", async () => {

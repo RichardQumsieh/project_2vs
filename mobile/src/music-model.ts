@@ -146,7 +146,7 @@ export type CoproduceResponse = {
   capped?: boolean;
   tokenCost: number;
   engine?: "studio" | "neural";
-  neural?: { engine: "studio" | "neural"; provider: string; audioBase64: string | null; mimeType: string | null; detail: string };
+  neural?: { engine: "studio" | "neural"; provider: string; audioBase64: string | null; mimeType: string | null; detail: string; modelId?: string | null };
 };
 
 export type HumMelodyNote = {
@@ -173,6 +173,9 @@ export type SavedSong = {
   updatedAt: string;
   arrangement: MusicArrangement;
   vocalUri: string | null;
+  neuralUri?: string | null;
+  engine?: "studio" | "neural";
+  modelId?: string | null;
 };
 
 const SCALE_STEPS: Record<MusicScale, number[]> = {
@@ -366,7 +369,7 @@ export function localArrangement(lang: "en" | "ar", prompt = "", genre?: MusicGe
   if (!intent.drums) mixer.drums = { ...mixer.drums, mute: true, volume: 0 };
   const ensemble = intent.ensemble.length ? intent.ensemble : parseEnsemble(prompt);
   return {
-    title: titleBit ? ((lang === "ar" ? "جلسة: " : "Session: ") + titleBit) : (lang === "ar" ? (intent.mood === "sleep" ? "تهويدة هادئة" : classical ? "نوكتورن هادئ" : "ليل دافئ") : (intent.mood === "sleep" ? "Sleep Lullaby" : classical ? "Quiet Nocturne" : "Warm Midnight")),
+    title: titleBit ? ((lang === "ar" ? "جلسة: " : "Session: ") + titleBit) : (lang === "ar" ? (intent.mood === "sleep" ? "مشهد نوم عميق" : classical ? "نوكتورن هادئ" : "ليل دافئ") : (intent.mood === "sleep" ? "Deep Sleep Soundscape" : classical ? "Quiet Nocturne" : "Warm Midnight")),
     mood: lang === "ar" ? "هادئ ودافئ" : intent.mood === "sleep" ? "soft sleep warmth" : classical ? "tender and spacious" : "warm and late-night",
     key: intent.mood === "default" ? original.key : intent.key,
     scale: intent.mood === "default" ? original.scale : intent.scale,
