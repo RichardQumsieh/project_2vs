@@ -27,7 +27,7 @@ export const DEFAULT_MUSIC_PREFS: MusicPreferences = {
   autoResumeMusic: false,
   autoRecallOnOpen: false,
   room: "loft",
-  ambienceVolume: 0.12,
+  ambienceVolume: 0,
   favoriteMoods: [],
   favoriteInstruments: [],
   favoriteStyles: [],
@@ -45,7 +45,7 @@ function strings(value: unknown, max = 8): string[] {
 export function parseMusicPreferences(raw: unknown): MusicPreferences {
   const row = raw && typeof raw === "object" ? raw as Record<string, unknown> : {};
   const room = typeof row.room === "string" && (ROOM_IDS as readonly string[]).includes(row.room) ? row.room as RoomId : DEFAULT_MUSIC_PREFS.room;
-  const volume = typeof row.ambienceVolume === "number" ? Math.min(0.18, Math.max(0.04, row.ambienceVolume)) : DEFAULT_MUSIC_PREFS.ambienceVolume;
+  const volume = typeof row.ambienceVolume === "number" ? Math.min(0.18, Math.max(0, row.ambienceVolume)) : DEFAULT_MUSIC_PREFS.ambienceVolume;
   return {
     audioEnabled: row.audioEnabled === true,
     roomAmbienceEnabled: row.roomAmbienceEnabled === true,

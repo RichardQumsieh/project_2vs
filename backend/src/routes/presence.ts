@@ -59,6 +59,8 @@ import {
   sanitizeMelody,
   type HumToMusicResult,
 } from "../music-hum.js";
+import { renderNeuralMusic } from "../music-neural.js";
+import { searchItunesReference } from "../music-reference.js";
 
 export type PresenceRouteOptions = {
   authenticate?: (request: FastifyRequest, reply: FastifyReply) => Promise<{ sub: string } | null>;
@@ -68,6 +70,10 @@ export type PresenceRouteOptions = {
   loadMemory?: (userId: string) => Promise<string | null>;
   loadMusicPrefs?: (userId: string) => Promise<Record<string, unknown> | null>;
   saveMusicPrefs?: (userId: string, prefs: Record<string, unknown>) => Promise<void>;
+  loadMusicSongs?: (userId: string) => Promise<unknown[]>;
+  saveMusicSongs?: (userId: string, songs: unknown[]) => Promise<void>;
+  searchReference?: (query: string) => Promise<unknown>;
+  renderNeural?: (prompt: string) => Promise<unknown>;
   now?: () => Date;
   encryptionKey?: string;
 };
@@ -76,7 +82,7 @@ function defaultModel(): CompanionModelFn | null {
   const cfg = {
     apiKey: env.SOPHIA_MODEL_API_KEY,
     baseUrl: env.SOPHIA_MODEL_BASE_URL,
-    model: env.SOPHIA_SEARCH_MODEL || env.SOPHIA_MODEL_NAME,
+    model: env.SOPHIA_MUSIC_MODEL || env.SOPHIA_MODEL_NAME,
   };
   if (!isSophiaModelConfigured(cfg)) return null;
   return async ({ purpose, system, user, maxTokens }) => {
@@ -126,6 +132,7 @@ async function defaultLoadMemory(userId: string) {
 }
 
 const MUSIC_PREF_KEY = "preferences.music_audio";
+const MUSIC_SONGS_KEY = "preferences.music_songs";
 
 async function defaultLoadMusicPrefs(userId: string): Promise<Record<string, unknown> | null> {
   try {
@@ -138,6 +145,33 @@ async function defaultLoadMusicPrefs(userId: string): Promise<Record<string, unk
   } catch {
     return null;
   }
+}
+
+async function defaultLoadMusicSongs(userId: string): Promise<unknown[]> {
+  try {
+    const store = prismaProfileStore(env.TOTP_ENCRYPTION_KEY);
+    const facts = await store.listFacts(userId);
+    const row = facts.find((fact) => fact.key === MUSIC_SONGS_KEY);
+    if (!row) return [];
+    const parsed = JSON.parse(row.value) as unknown;
+    return Array.isArray(parsed) ? parsed.slice(0, 40) : [];
+  } catch {
+    return [];
+  }
+}
+
+async function defaultSaveMusicSongs(userId: string, songs: unknown[]) {
+  const store = prismaProfileStore(env.TOTP_ENCRYPTION_KEY);
+  await store.upsertFacts(userId, [{
+    key: MUSIC_SONGS_KEY,
+    category: "preferences",
+    value: JSON.stringify(songs).slice(0, 24000),
+    question: null,
+    confidence: 0.9,
+    source: "chat",
+    share: "private",
+    shareForDiscovery: false,
+  }]);
 }
 
 async function defaultSaveMusicPrefs(userId: string, prefs: Record<string, unknown>) {
@@ -301,6 +335,8 @@ export async function presenceRoutes(app: FastifyInstance, options: PresenceRout
   const loadMemory = options.loadMemory ?? defaultLoadMemory;
   const loadMusicPrefs = options.loadMusicPrefs ?? defaultLoadMusicPrefs;
   const saveMusicPrefs = options.saveMusicPrefs ?? defaultSaveMusicPrefs;
+  const loadMusicSongs = options.loadMusicSongs ?? defaultLoadMusicSongs;
+  const saveMusicSongs = options.saveMusicSongs ?? defaultSaveMusicSongs;
   const now = options.now ?? (() => new Date());
   const encryptionKey = options.encryptionKey ?? env.TOTP_ENCRYPTION_KEY;
 
@@ -314,7 +350,7 @@ export async function presenceRoutes(app: FastifyInstance, options: PresenceRout
   const checkInCache = new TtlCache<ReturnType<typeof buildCheckIn>>(400);
   const reliefCache = new TtlCache<ReturnType<typeof buildReliefKit>>(300);
   const musicCache = new TtlCache<MusicComposition>(300);
-  const coproduceCache = new TtlCache<CoproduceResult>(200);
+  const coproduceCache = new TtlCache<CoproduceResult & { neural?: unknown; engine?: string }>(200);
   const humCache = new TtlCache<HumToMusicResult>(200);
 
   app.get("/companion/ambient", async (request, reply) => {
@@ -358,7 +394,7 @@ export async function presenceRoutes(app: FastifyInstance, options: PresenceRout
     };
   });
 
-  app.post("/companion/music/coproduce", { bodyLimit: 24 * 1024, config: { rateLimit: { max: 20, timeWindow: "1 minute" } } }, async (request, reply) => {
+  app.post("/companion/music/coproduce", { bodyLimit: 48 * 1024, config: { rateLimit: { max: 20, timeWindow: "1 minute" } } }, async (request, reply) => {
     const session = await auth(request, reply);
     if (!session) return;
     const parsed = coproduceBody.safeParse(request.body ?? {});
@@ -379,16 +415,55 @@ export async function presenceRoutes(app: FastifyInstance, options: PresenceRout
     const result = quota.allowed
       ? await generateCoproduce({ prompt, lang: parsed.data.lang, genre, current, history: parsed.data.history, preferences }, model)
       : localCoproduce({ prompt, lang: parsed.data.lang, genre, current, preferences });
-    coproduceCache.set(cacheKey, result, 30 * 60 * 1000, now().getTime());
+    const neural = options.renderNeural
+      ? await options.renderNeural(prompt || result.arrangement.title)
+      : await renderNeuralMusic({ prompt: prompt || result.arrangement.title }, { provider: env.SOPHIA_MUSIC_GEN_PROVIDER, apiKey: env.SOPHIA_MUSIC_GEN_API_KEY });
+    const payload = { ...result, neural };
+    coproduceCache.set(cacheKey, payload, 30 * 60 * 1000, now().getTime());
     return {
       reply: result.reply,
       arrangement: result.arrangement,
+      neural,
+      engine: (neural as { engine?: string }).engine === "neural" ? "neural" : "studio",
       cached: false,
       remainingToday: quota.allowed ? quota.remaining : 0,
       dailyLimit: quota.limit,
       capped: !quota.allowed,
       tokenCost: result.arrangement.source === "model" ? 1 : 0,
     };
+  });
+
+  app.get("/companion/music/reference", { config: { rateLimit: { max: 30, timeWindow: "1 minute" } } }, async (request, reply) => {
+    const session = await auth(request, reply);
+    if (!session) return;
+    const query = typeof (request.query as { q?: string }).q === "string" ? (request.query as { q?: string }).q!.trim() : "";
+    if (!query) return reply.code(400).send({ error: "Search for a song, artist, or film score." });
+    const result = options.searchReference ? await options.searchReference(query) : await searchItunesReference(query);
+    return { ...(result as object), tokenCost: 0 };
+  });
+
+  app.get("/companion/music/songs", async (request, reply) => {
+    const session = await auth(request, reply);
+    if (!session) return;
+    return { songs: await loadMusicSongs(session.sub), tokenCost: 0 };
+  });
+
+  app.put("/companion/music/songs", { bodyLimit: 48 * 1024, config: { rateLimit: { max: 30, timeWindow: "1 minute" } } }, async (request, reply) => {
+    const session = await auth(request, reply);
+    if (!session) return;
+    const body = request.body && typeof request.body === "object" ? request.body as { songs?: unknown } : {};
+    const songs = Array.isArray(body.songs) ? body.songs.slice(0, 40) : [];
+    await saveMusicSongs(session.sub, songs);
+    return { ok: true, songs, tokenCost: 0 };
+  });
+
+  app.delete("/companion/music/songs/:id", { config: { rateLimit: { max: 30, timeWindow: "1 minute" } } }, async (request, reply) => {
+    const session = await auth(request, reply);
+    if (!session) return;
+    const id = String((request.params as { id?: string }).id ?? "");
+    const songs = (await loadMusicSongs(session.sub)).filter((row) => !(row && typeof row === "object" && (row as { id?: string }).id === id));
+    await saveMusicSongs(session.sub, songs);
+    return { ok: true, songs, tokenCost: 0 };
   });
 
   app.post("/companion/music/hum-to-music", { bodyLimit: 24 * 1024, config: { rateLimit: { max: 20, timeWindow: "1 minute" } } }, async (request, reply) => {

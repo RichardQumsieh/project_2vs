@@ -95,6 +95,13 @@ export const presenceApi = {
   musicPreferences: () => request<{ preferences: Record<string, unknown>; tokenCost: number }>("/companion/music/preferences"),
   saveMusicPreferences: (body: Record<string, unknown>) =>
     request<{ ok: true; preferences: Record<string, unknown> }>("/companion/music/preferences", { method: "PUT", body: JSON.stringify(body) }),
+  musicReference: (q: string) =>
+    request<{ query: string; tracks: Array<{ trackId: number; title: string; artist: string; album: string; year: string; artworkUrl: string; previewUrl: string; trackViewUrl: string; genre: string; copyright: string }>; source: string; tokenCost: number }>(`/companion/music/reference?q=${encodeURIComponent(q)}`),
+  listMusicSongs: () => request<{ songs: unknown[]; tokenCost: number }>("/companion/music/songs"),
+  saveMusicSongs: (songs: unknown[]) =>
+    request<{ ok: true; songs: unknown[] }>("/companion/music/songs", { method: "PUT", body: JSON.stringify({ songs }) }),
+  deleteMusicSong: (id: string) =>
+    request<{ ok: true; songs: unknown[] }>(`/companion/music/songs/${encodeURIComponent(id)}`, { method: "DELETE" }),
   humToMusic: (body: { melody: HumMelodyNote[]; key: string; scale: string; bpm: number; genre?: MusicGenre; room?: string; lang: "en" | "ar" }) =>
     request<HumToMusicResponse>("/companion/music/hum-to-music", { method: "POST", body: JSON.stringify(body) }),
   voiceTurn: (body: { message: string; lang: "en" | "ar"; history?: Array<{ role: "user" | "sophia"; text: string }> }) =>

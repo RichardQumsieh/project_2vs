@@ -11,7 +11,7 @@ export const ENSEMBLE_INSTRUMENTS = [
 export const ENSEMBLE_ROLES = ["lead", "countermelody", "harmony", "ostinato", "bass", "pad"] as const;
 export const MUSIC_MOODS = ["sleep", "focus", "uplift", "cinematic", "energetic", "ambient", "default"] as const;
 export const MUSIC_ACTIONS = [
-  "play", "pause", "mute", "stop", "ambience", "create", "twist", "hum", "save_pref", "recall",
+  "play", "pause", "mute", "stop", "ambience", "create", "twist", "hum", "save_pref", "recall", "reference",
 ] as const;
 
 export type EnsembleInstrument = (typeof ENSEMBLE_INSTRUMENTS)[number];
@@ -286,6 +286,8 @@ export function parseMusicAction(prompt: string): MusicAction | null {
     return { action: "twist", prompt: text, twist };
   }
   if (/\b(play|resume|start)\b.{0,16}\b(music|song|saved)\b/u.test(lower) || /\bplay my (music|song)\b/u.test(lower)) return { action: "play" };
+  if (/\b(reference|preview|soundtrack|look up|search)\b/u.test(lower) && /\b(music|song|track|score)\b/u.test(lower)) return { action: "reference", prompt: text };
+  if (/\bmusic\b/u.test(lower) && /'s music\b/u.test(lower)) return { action: "reference", prompt: text };
   return null;
 }
 

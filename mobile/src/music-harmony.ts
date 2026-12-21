@@ -543,15 +543,7 @@ export function localHumArrangement(input: {
   bpm: number;
   genre: HarmonyGenre;
   kit: ReturnType<typeof localHarmonize>["kit"];
-  mixer: {
-    voice: { volume: number; pan: number; mute: boolean; solo: boolean; reverb: number };
-    lead: { volume: number; pan: number; mute: boolean; solo: boolean; reverb: number };
-    chords: { volume: number; pan: number; mute: boolean; solo: boolean; reverb: number };
-    bass: { volume: number; pan: number; mute: boolean; solo: boolean; reverb: number };
-    drums: { volume: number; pan: number; mute: boolean; solo: boolean; reverb: number };
-    harmony: { volume: number; pan: number; mute: boolean; solo: boolean; reverb: number };
-    ambience: { volume: number; pan: number; mute: boolean; solo: boolean; reverb: number };
-  };
+    mixer: Record<string, { volume: number; pan: number; mute: boolean; solo: boolean; reverb: number }>;
   sections: ReturnType<typeof localHarmonize>["sections"];
   lyrics: string | null;
   vowel: VocalVowel;
@@ -568,7 +560,10 @@ export function localHumArrangement(input: {
       bass: { volume: 0.7, pan: 0, mute: false, solo: false, reverb: 0.08 },
       drums: { volume: 0.56, pan: 0.04, mute: false, solo: false, reverb: 0.12 },
       harmony: { volume: 0.74, pan: 0, mute: false, solo: false, reverb: 0.4 },
+      ensemble: { volume: 0.68, pan: 0.06, mute: false, solo: false, reverb: 0.3 },
+      import: { volume: 0.8, pan: 0, mute: false, solo: false, reverb: 0.18 },
       ambience: { volume: 0.4, pan: 0, mute: false, solo: false, reverb: 0.42 },
+      master: { volume: 1, pan: 0, mute: false, solo: false, reverb: 0.22 },
     },
     vowel: local.sections[0]?.harmonies.vowel ?? "ooh",
     source: "preset",

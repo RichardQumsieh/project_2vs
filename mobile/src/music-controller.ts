@@ -7,7 +7,8 @@ import { playAmbient, playArrangement, setAmbientMix, setStudioPitch, stopAmbien
 import { inferMusicIntent, parseMusicAction, type MusicAction } from "./music-intent";
 import { localCoproduce, type MusicArrangement } from "./music-model";
 import { rememberMusicPreference, startupAudioState } from "./music-prefs";
-import { currentMusicPrefs, loadMusicPrefs, saveMusicPrefs } from "./music-prefs-store";
+import { currentMusicPrefs, loadMusicPrefs, musicPrefsHydrated, saveMusicPrefs } from "./music-prefs-store";
+import { shouldPlayRoomAmbience } from "./cold-start-audio";
 import { vocalKnobsForPrompt } from "./pitch-engine";
 import { presenceApi } from "./presence-api";
 import { ambientForRoom } from "./music-model";
@@ -62,10 +63,13 @@ export function setStudioOpen(open: boolean) {
 export async function bootMusicRuntime() {
   const prefs = await loadMusicPrefs();
   const start = startupAudioState(prefs);
-  if (start.shouldPlayAmbience) {
+  if (musicPrefsHydrated() && start.shouldPlayAmbience && shouldPlayRoomAmbience(true, prefs.roomAmbienceEnabled) && prefs.ambienceVolume > 0) {
     await playAmbient(ambientForRoom(prefs.room));
     setAmbientMix({ ambientVol: prefs.ambienceVolume });
     setState({ ambience: prefs.room });
+  } else {
+    stopAmbient();
+    setState({ ambience: null });
   }
   if (start.shouldPlayMusic && prefs.lastArrangement) {
     arrangement = prefs.lastArrangement;
@@ -145,7 +149,7 @@ export async function setRoomAmbience(kind: "rain" | "cafe" | "fireplace" | "win
   if (kind === "off") {
     stopAmbient();
     setState({ ambience: null });
-    await saveMusicPrefs({ roomAmbienceEnabled: false });
+    await saveMusicPrefs({ roomAmbienceEnabled: false, ambienceVolume: 0 });
     return;
   }
   await playAmbient(kind);
@@ -186,6 +190,9 @@ export async function dispatchMusicAction(action: MusicAction, lang: "en" | "ar"
     } else if (action.action === "save_pref" && action.preference) {
       const next = rememberMusicPreference(currentMusicPrefs(), action.preference);
       await saveMusicPrefs(next);
+    } else if (action.action === "reference") {
+      setState({ studioOpen: true, conducting: true });
+      try { await presenceApi.musicReference(action.prompt ?? "music"); } catch { /* studio reference panel can retry */ }
     }
   } finally {
     if (action.action !== "hum") setState({ conducting: state.playing });

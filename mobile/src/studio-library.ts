@@ -64,3 +64,8 @@ export async function deleteSong(id: string) {
   const rows = await readIndex();
   await writeIndex(rows.filter((row) => row.id !== id));
 }
+
+export async function syncSongsToBackend(save: (songs: Array<Pick<SavedSong, "id" | "title" | "updatedAt" | "arrangement">>) => Promise<unknown>, rows?: SavedSong[]) {
+  const songs = rows ?? await readIndex();
+  await save(songs.map((song) => ({ id: song.id, title: song.title, updatedAt: song.updatedAt, arrangement: song.arrangement })));
+}
