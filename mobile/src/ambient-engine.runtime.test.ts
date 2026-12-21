@@ -118,6 +118,7 @@ function createHarness(options?: { throwOnStart?: boolean; state?: string }) {
     createStereoPanner() { return audioNode(); }
     createConvolver() { return audioNode(); }
     createBiquadFilter() { return audioNode(); }
+    createWaveShaper() { return audioNode(); }
     createDelay() { return audioNode(); }
     createOscillator() {
       return Object.assign(source(), audioNode());

@@ -36,13 +36,24 @@ export const AMBIENT_ENGINE_HTML = `<!DOCTYPE html>
   var mixState = {
     voice: { volume: 0.86, pan: 0, mute: false, solo: false, reverb: 0.28 },
     lead: { volume: 0.74, pan: -0.08, mute: false, solo: false, reverb: 0.22 },
+    ensemble: { volume: 0.68, pan: 0.06, mute: false, solo: false, reverb: 0.3 },
     chords: { volume: 0.62, pan: 0.12, mute: false, solo: false, reverb: 0.34 },
     bass: { volume: 0.7, pan: 0, mute: false, solo: false, reverb: 0.08 },
     drums: { volume: 0.58, pan: 0.04, mute: false, solo: false, reverb: 0.12 },
     harmony: { volume: 0.72, pan: 0, mute: false, solo: false, reverb: 0.38 },
-    ambience: { volume: 0.42, pan: 0, mute: false, solo: false, reverb: 0.4 }
+    import: { volume: 0.8, pan: 0, mute: false, solo: false, reverb: 0.18 },
+    ambience: { volume: 0.42, pan: 0, mute: false, solo: false, reverb: 0.4 },
+    master: { volume: 1, pan: 0, mute: false, solo: false, reverb: 0.22 }
   };
-  var TRACKS = ["voice", "lead", "chords", "bass", "drums", "harmony", "ambience"];
+  var TRACKS = ["voice", "lead", "ensemble", "chords", "bass", "drums", "harmony", "import", "ambience"];
+  var importStem = { buffer: null, source: null, loop: true, speed: 1, pitch: 0 };
+  var masterFx = { warmth: 0.28, low: 0, mid: 0, high: 0, space: 0.28, limiter: 0.86 };
+  var warmthNode = null;
+  var eqLow = null;
+  var eqMid = null;
+  var eqHigh = null;
+  var limiter = null;
+  var masterGain = null;
   var vocalBus = null;
   var ambienceBus = null;
   var stringBus = null;
@@ -178,17 +189,44 @@ export const AMBIENT_ENGINE_HTML = `<!DOCTYPE html>
       ctx = new AC();
       master = ctx.createGain();
       safeParam(master.gain, 0.86);
+      masterGain = ctx.createGain();
+      safeParam(masterGain.gain, 1);
+      warmthNode = ctx.createWaveShaper ? ctx.createWaveShaper() : ctx.createGain();
+      if (warmthNode.curve !== undefined) warmthNode.curve = warmthCurve(0.28);
+      if (warmthNode.oversample !== undefined) warmthNode.oversample = "2x";
+      eqLow = ctx.createBiquadFilter();
+      eqLow.type = "lowshelf";
+      eqLow.frequency.value = 140;
+      eqMid = ctx.createBiquadFilter();
+      eqMid.type = "peaking";
+      eqMid.frequency.value = 1200;
+      eqMid.Q.value = 0.8;
+      eqHigh = ctx.createBiquadFilter();
+      eqHigh.type = "highshelf";
+      eqHigh.frequency.value = 4200;
       compressor = ctx.createDynamicsCompressor();
       safeParam(compressor.threshold, -18);
       safeParam(compressor.knee, 14);
       safeParam(compressor.ratio, 8);
       safeParam(compressor.attack, 0.003);
       safeParam(compressor.release, 0.18);
+      limiter = ctx.createDynamicsCompressor();
+      safeParam(limiter.threshold, -2.5);
+      safeParam(limiter.knee, 0.4);
+      safeParam(limiter.ratio, 20);
+      safeParam(limiter.attack, 0.001);
+      safeParam(limiter.release, 0.08);
       analyser = ctx.createAnalyser();
       analyser.fftSize = 256;
       meter = new Uint8Array(analyser.frequencyBinCount);
-      master.connect(compressor);
-      compressor.connect(analyser);
+      master.connect(masterGain);
+      masterGain.connect(eqLow);
+      eqLow.connect(eqMid);
+      eqMid.connect(eqHigh);
+      eqHigh.connect(warmthNode);
+      warmthNode.connect(compressor);
+      compressor.connect(limiter);
+      limiter.connect(analyser);
       analyser.connect(ctx.destination);
       room = makeRoom(ctx);
       TRACKS.forEach(function (id) { tracks[id] = makeTrack(ctx, id); });
@@ -303,17 +341,41 @@ export const AMBIENT_ENGINE_HTML = `<!DOCTYPE html>
     return { input: input, body: body };
   }
 
+  function warmthCurve(amount) {
+    var n = 2048;
+    var curve = new Float32Array(n);
+    var k = 1 + Math.max(0, Math.min(1, amount)) * 2.4;
+    for (var i = 0; i < n; i++) {
+      var x = (i * 2) / n - 1;
+      curve[i] = Math.tanh(k * x) / Math.tanh(k);
+    }
+    return curve;
+  }
+
   function makeTrack(audio, id) {
     var input = audio.createGain();
+    var hpf = audio.createBiquadFilter();
+    hpf.type = "highpass";
+    hpf.frequency.value = id === "bass" ? 28 : id === "drums" ? 40 : id === "ambience" ? 80 : 90;
+    var lpf = audio.createBiquadFilter();
+    lpf.type = "lowpass";
+    lpf.frequency.value = id === "bass" ? 420 : id === "harmony" ? 5200 : id === "lead" ? 6400 : 7800;
+    var presence = audio.createBiquadFilter();
+    presence.type = "peaking";
+    presence.frequency.value = id === "lead" || id === "voice" ? 2800 : 1800;
+    presence.gain.value = id === "lead" || id === "voice" ? 1.6 : 0.6;
     var dry = audio.createGain();
     var send = audio.createGain();
     var pan = audio.createStereoPanner ? audio.createStereoPanner() : audio.createGain();
-    input.connect(dry);
-    input.connect(send);
+    input.connect(hpf);
+    hpf.connect(lpf);
+    lpf.connect(presence);
+    presence.connect(dry);
+    presence.connect(send);
     dry.connect(pan);
     pan.connect(master);
     send.connect(room.input);
-    return { id: id, input: input, dry: dry, send: send, pan: pan };
+    return { id: id, input: input, dry: dry, send: send, pan: pan, hpf: hpf, lpf: lpf };
   }
 
   function makeRoom(audio) {
@@ -837,7 +899,7 @@ export const AMBIENT_ENGINE_HTML = `<!DOCTYPE html>
       if (harmonyVoices.length) {
         var tones = chordTones(chord);
         for (var hv = 0; hv < harmonyVoices.length; hv++) {
-          playEnsembleNote(harmonyVoices[hv], tones[hv % tones.length], when, beat * 3.5, 0.4, tracks.chords.input);
+          playEnsembleNote(harmonyVoices[hv], tones[hv % tones.length], when, beat * 3.5, 0.4, (tracks.ensemble && tracks.ensemble.input) || tracks.chords.input);
         }
       } else {
         playChord(chord, when, beat * 3.6, (arrangement.kit && arrangement.kit.chords) || "pad");
@@ -856,11 +918,11 @@ export const AMBIENT_ENGINE_HTML = `<!DOCTYPE html>
         for (var em = 0; em < melody.length; em++) {
           var estart = melody[em].startBeat || 0;
           if (estart >= sectionBeat && estart < sectionBeat + 0.5) {
-            for (var lv = 0; lv < leadVoices.length; lv++) playEnsembleNote(leadVoices[lv], noteHz(melody[em].note), when, Math.max(0.12, (melody[em].beats || 1) * beat * 0.94), melody[em].velocity || 0.5, tracks.lead.input);
+            for (var lv = 0; lv < leadVoices.length; lv++) playEnsembleNote(leadVoices[lv], noteHz(melody[em].note), when, Math.max(0.12, (melody[em].beats || 1) * beat * 0.94), melody[em].velocity || 0.5, (tracks.ensemble && tracks.ensemble.input) || tracks.lead.input);
           }
         }
       } else if (noteRow) {
-        for (var lv2 = 0; lv2 < leadVoices.length; lv2++) playEnsembleNote(leadVoices[lv2], noteHz(noteRow.note), when, Math.max(0.12, (noteRow.beats || 1) * beat * 0.92), noteRow.velocity || 0.5, tracks.lead.input);
+        for (var lv2 = 0; lv2 < leadVoices.length; lv2++) playEnsembleNote(leadVoices[lv2], noteHz(noteRow.note), when, Math.max(0.12, (noteRow.beats || 1) * beat * 0.92), noteRow.velocity || 0.5, (tracks.ensemble && tracks.ensemble.input) || tracks.lead.input);
       }
     } else if (timed) {
       for (var m = 0; m < melody.length; m++) {
@@ -947,6 +1009,7 @@ export const AMBIENT_ENGINE_HTML = `<!DOCTYPE html>
     voiceGroups = [];
     liveSources = 0;
     stopVocal();
+    stopImportStem();
     post({ type: "music", playing: false });
   }
 
@@ -961,6 +1024,9 @@ export const AMBIENT_ENGINE_HTML = `<!DOCTYPE html>
     if (arrangement.mixer) {
       mixState = arrangement.mixer;
       if (!mixState.harmony) mixState.harmony = { volume: 0.72, pan: 0, mute: false, solo: false, reverb: 0.38 };
+      if (!mixState.ensemble) mixState.ensemble = { volume: 0.68, pan: 0.06, mute: false, solo: false, reverb: 0.3 };
+      if (!mixState.import) mixState.import = { volume: 0.8, pan: 0, mute: false, solo: false, reverb: 0.18 };
+      if (!mixState.master) mixState.master = { volume: 1, pan: 0, mute: false, solo: false, reverb: 0.22 };
     }
     if (arrangement.vowel) setVowel(arrangement.vowel);
     else if (arrangement.sections && arrangement.sections[0] && arrangement.sections[0].harmonies) setVowel(arrangement.sections[0].harmonies.vowel);
@@ -973,6 +1039,7 @@ export const AMBIENT_ENGINE_HTML = `<!DOCTYPE html>
     scheduler();
     schedTimer = setInterval(scheduler, 25);
     if (vocal.buffer) playVocal(audio.currentTime + 0.06);
+    if (importStem.buffer) playImportStem(audio.currentTime + 0.06);
     post({ type: "music", playing: true, title: arrangement.title || "" });
   }
 
@@ -1008,11 +1075,18 @@ export const AMBIENT_ENGINE_HTML = `<!DOCTYPE html>
       var track = tracks[id];
       if (!track) return;
       var audible = !row.mute && (!solo || row.solo);
-      var vol = audible ? row.volume : 0;
+      var vol = audible ? Math.max(0, Math.min(1.42, row.volume)) : 0;
       safeTarget(track.dry.gain, vol, ctx.currentTime, 0.04);
       safeTarget(track.send.gain, vol * (row.reverb || 0), ctx.currentTime, 0.05);
       if (track.pan.pan) safeTarget(track.pan.pan, row.pan || 0, ctx.currentTime, 0.04);
     });
+    var masterRow = mixState.master || { volume: 1, mute: false };
+    if (masterGain) safeTarget(masterGain.gain, masterRow.mute ? 0 : Math.max(0, Math.min(1.42, masterRow.volume || 1)), ctx.currentTime, 0.04);
+    if (room && room.wet) safeTarget(room.wet.gain, 0.12 + (masterFx.space || 0.28) * 0.4, ctx.currentTime, 0.08);
+    if (eqLow) safeTarget(eqLow.gain, masterFx.low || 0, ctx.currentTime, 0.08);
+    if (eqMid) safeTarget(eqMid.gain, masterFx.mid || 0, ctx.currentTime, 0.08);
+    if (eqHigh) safeTarget(eqHigh.gain, masterFx.high || 0, ctx.currentTime, 0.08);
+    if (limiter) safeParam(limiter.threshold, -1.2 - (1 - (masterFx.limiter || 0.86)) * 8);
   }
 
   function setTrack(id, patch) {
@@ -1052,6 +1126,50 @@ export const AMBIENT_ENGINE_HTML = `<!DOCTYPE html>
       input.connect(dest); input.connect(delay); delay.connect(g); g.connect(dest);
     } else input.connect(dest);
     return input;
+  }
+
+  function stopImportStem() {
+    try { importStem.source && importStem.source.stop(); } catch (e) {}
+    try { importStem.source && importStem.source.disconnect(); } catch (e) {}
+    importStem.source = null;
+  }
+
+  function playImportStem(when) {
+    if (!importStem.buffer || !ctx || !tracks.import) return;
+    stopImportStem();
+    var src = ctx.createBufferSource();
+    src.buffer = importStem.buffer;
+    src.loop = !!importStem.loop;
+    src.playbackRate.value = Math.max(0.5, Math.min(1.5, (importStem.speed || 1) * Math.pow(2, (importStem.pitch || 0) / 12)));
+    src.connect(tracks.import.input);
+    safeStart(src, when || ctx.currentTime);
+    importStem.source = src;
+    claimVoice([src]);
+  }
+
+  function loadImportStem(b64, opts) {
+    try {
+      ensure();
+      if (!b64) { importStem.buffer = null; stopImportStem(); return; }
+      if (opts) {
+        if (typeof opts.loop === "boolean") importStem.loop = opts.loop;
+        if (typeof opts.speed === "number") importStem.speed = opts.speed;
+        if (typeof opts.pitch === "number") importStem.pitch = opts.pitch;
+      }
+      var raw = atob(b64);
+      var bytes = new Uint8Array(raw.length);
+      for (var i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+      var decoded = ctx.decodeAudioData(bytes.buffer.slice(0), function (buffer) {
+        importStem.buffer = buffer;
+        post({ type: "import", ready: true, duration: buffer.duration });
+        if (playingMusic) playImportStem(ctx.currentTime + 0.02);
+      }, function () {
+        post({ type: "import", ready: false });
+      });
+      if (decoded && decoded.catch) decoded.catch(function () { post({ type: "import", ready: false }); });
+    } catch (e) {
+      post({ type: "import", ready: false });
+    }
   }
 
   function playVocal(when) {
@@ -1155,7 +1273,25 @@ export const AMBIENT_ENGINE_HTML = `<!DOCTYPE html>
     else if (msg.type === "setVowel") { ensure(); setVowel(msg.vowel); }
     else if (msg.type === "setPitch") { ensure(); applyPitch(msg.pitch || msg); }
     else if (msg.type === "setAmbienceGain") {
-      if (ambienceBus && ctx) safeTarget(ambienceBus.gain.gain, Math.max(0.04, Math.min(0.18, msg.gain || 0.12)), ctx.currentTime, 0.08);
+      if (ambienceBus && ctx) safeTarget(ambienceBus.gain.gain, Math.max(0, Math.min(0.18, msg.gain || 0)), ctx.currentTime, 0.08);
+    }
+    else if (msg.type === "setMasterFx") {
+      if (typeof msg.warmth === "number") masterFx.warmth = Math.max(0, Math.min(1, msg.warmth));
+      if (typeof msg.low === "number") masterFx.low = Math.max(-8, Math.min(8, msg.low));
+      if (typeof msg.mid === "number") masterFx.mid = Math.max(-8, Math.min(8, msg.mid));
+      if (typeof msg.high === "number") masterFx.high = Math.max(-8, Math.min(8, msg.high));
+      if (typeof msg.space === "number") masterFx.space = Math.max(0, Math.min(1, msg.space));
+      if (typeof msg.limiter === "number") masterFx.limiter = Math.max(0, Math.min(1, msg.limiter));
+      if (warmthNode && warmthNode.curve !== undefined) warmthNode.curve = warmthCurve(masterFx.warmth);
+      applyMix();
+    }
+    else if (msg.type === "loadImport") loadImportStem(msg.base64 || "", msg);
+    else if (msg.type === "clearImport") stopImportStem();
+    else if (msg.type === "setImport") {
+      if (typeof msg.loop === "boolean") importStem.loop = msg.loop;
+      if (typeof msg.speed === "number") importStem.speed = Math.max(0.5, Math.min(1.5, msg.speed));
+      if (typeof msg.pitch === "number") importStem.pitch = Math.max(-12, Math.min(12, msg.pitch));
+      if (playingMusic) playImportStem(ctx.currentTime + 0.02);
     }
     else if (msg.type === "unlock") { ensure(); resumeIfNeeded(); }
     } catch (e) {}

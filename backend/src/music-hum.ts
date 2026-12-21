@@ -45,11 +45,14 @@ export type HumToMusicResult = {
 const DEFAULT_MIX: Record<TrackId, TrackMix> = {
   voice: { volume: 0.88, pan: 0, mute: false, solo: false, reverb: 0.26 },
   lead: { volume: 0.76, pan: -0.06, mute: false, solo: false, reverb: 0.22 },
+  ensemble: { volume: 0.68, pan: 0.06, mute: false, solo: false, reverb: 0.3 },
   chords: { volume: 0.64, pan: 0.12, mute: false, solo: false, reverb: 0.36 },
   bass: { volume: 0.7, pan: 0, mute: false, solo: false, reverb: 0.08 },
   drums: { volume: 0.56, pan: 0.04, mute: false, solo: false, reverb: 0.12 },
   harmony: { volume: 0.74, pan: 0, mute: false, solo: false, reverb: 0.4 },
+  import: { volume: 0.8, pan: 0, mute: false, solo: false, reverb: 0.18 },
   ambience: { volume: 0.4, pan: 0, mute: false, solo: false, reverb: 0.42 },
+  master: { volume: 1, pan: 0, mute: false, solo: false, reverb: 0.22 },
 };
 
 function clamp(value: number, min: number, max: number) {
@@ -99,11 +102,14 @@ function mixCopy(): Record<TrackId, TrackMix> {
   return {
     voice: { ...DEFAULT_MIX.voice },
     lead: { ...DEFAULT_MIX.lead },
+    ensemble: { ...DEFAULT_MIX.ensemble },
     chords: { ...DEFAULT_MIX.chords },
     bass: { ...DEFAULT_MIX.bass },
     drums: { ...DEFAULT_MIX.drums },
     harmony: { ...DEFAULT_MIX.harmony },
+    import: { ...DEFAULT_MIX.import },
     ambience: { ...DEFAULT_MIX.ambience },
+    master: { ...DEFAULT_MIX.master },
   };
 }
 

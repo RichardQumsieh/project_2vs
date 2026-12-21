@@ -1,6 +1,7 @@
 /** Shared music types and tiny helpers for Ambient Stay playback. No React Native. */
 
 import { inferMusicIntent, parseEnsemble, type EnsembleVoice, type MusicIntent, type PitchAutoParams } from "./music-intent";
+import { matchPublicDomainMelody, type PublicDomainMelody } from "./public-domain-melodies";
 
 export type { EnsembleVoice, MusicIntent, PitchAutoParams };
 
@@ -78,7 +79,7 @@ export function isMusicComposition(value: unknown): value is MusicComposition {
 
 export const ROOM_IDS = ["fireplace", "loft", "lounge", "observatory"] as const;
 export type RoomId = (typeof ROOM_IDS)[number];
-export const TRACK_IDS = ["voice", "lead", "chords", "bass", "drums", "harmony", "ambience"] as const;
+export const TRACK_IDS = ["voice", "lead", "ensemble", "chords", "bass", "drums", "harmony", "import", "ambience", "master"] as const;
 export type TrackId = (typeof TRACK_IDS)[number];
 export const SECTION_IDS = ["intro", "verse", "chorus", "bridge", "outro"] as const;
 export type SectionId = (typeof SECTION_IDS)[number];
@@ -144,6 +145,8 @@ export type CoproduceResponse = {
   dailyLimit: number;
   capped?: boolean;
   tokenCost: number;
+  engine?: "studio" | "neural";
+  neural?: { engine: "studio" | "neural"; provider: string; audioBase64: string | null; mimeType: string | null; detail: string };
 };
 
 export type HumMelodyNote = {
@@ -216,12 +219,25 @@ export function defaultMixer(): Record<TrackId, TrackMix> {
   return {
     voice: { volume: 0.86, pan: 0, mute: false, solo: false, reverb: 0.28 },
     lead: { volume: 0.74, pan: -0.08, mute: false, solo: false, reverb: 0.22 },
+    ensemble: { volume: 0.68, pan: 0.06, mute: false, solo: false, reverb: 0.3 },
     chords: { volume: 0.62, pan: 0.12, mute: false, solo: false, reverb: 0.34 },
     bass: { volume: 0.7, pan: 0, mute: false, solo: false, reverb: 0.08 },
     drums: { volume: 0.58, pan: 0.04, mute: false, solo: false, reverb: 0.12 },
     harmony: { volume: 0.72, pan: 0, mute: false, solo: false, reverb: 0.38 },
+    import: { volume: 0.8, pan: 0, mute: false, solo: false, reverb: 0.18 },
     ambience: { volume: 0.42, pan: 0, mute: false, solo: false, reverb: 0.4 },
+    master: { volume: 1, pan: 0, mute: false, solo: false, reverb: 0.22 },
   };
+}
+
+export function completeMixer(mixer?: Partial<Record<TrackId, TrackMix>> | Record<string, TrackMix> | null): Record<TrackId, TrackMix> {
+  const base = defaultMixer();
+  const next = { ...base };
+  for (const id of TRACK_IDS) {
+    const row = mixer?.[id];
+    if (row) next[id] = { ...base[id], ...row };
+  }
+  return next;
 }
 
 function drumPattern(genre: MusicGenre, bars: number, sparse: boolean, enabled = true): DrumHit[] {
@@ -250,22 +266,97 @@ export function inferGenre(prompt: string, fallback: MusicGenre = "modern"): Mus
   return fallback;
 }
 
+function hashPrompt(prompt: string) {
+  let hash = 2166136261;
+  for (let i = 0; i < prompt.length; i++) hash = Math.imul(hash ^ prompt.charCodeAt(i), 16777619);
+  return hash >>> 0;
+}
+
+function originalMelodyFromPrompt(prompt: string, classical: boolean, sleep: boolean): { melody: ArrangeNote[]; bass: ArrangeNote[]; chords: string[]; key: string; scale: MusicScale } {
+  const seed = hashPrompt(prompt || "original");
+  const roots = classical ? ["C", "G", "D", "A", "F"] : ["A", "E", "D", "G", "C"];
+  const root = roots[seed % roots.length]!;
+  const scale: MusicScale = sleep ? "major" : classical ? "cinematic" : ((seed >> 3) % 2 === 0 ? "minor" : "dorian");
+  const notes = scaleNotes(`${root} ${scale === "major" ? "major" : "minor"}`, scale === "cinematic" ? "minor" : scale, 4);
+  const melody: ArrangeNote[] = [];
+  let t = 0;
+  for (let i = 0; i < 8; i++) {
+    const pick = notes[(seed + i * 3) % notes.length]!;
+    const beats = sleep ? 2 : ((seed >> i) & 1) === 0 ? 1 : 0.5;
+    melody.push({ note: pick, beats, velocity: sleep ? 0.4 : 0.52 + ((seed >> i) % 5) * 0.04, startBeat: t });
+    t += beats;
+  }
+  const bassRoot = notes[0]!.replace(/\d/, "2");
+  const bass = [
+    { note: bassRoot, beats: 2, velocity: 0.55, startBeat: 0 },
+    { note: notes[4]?.replace(/\d/, "2") ?? bassRoot, beats: 2, velocity: 0.52, startBeat: 2 },
+    { note: notes[3]?.replace(/\d/, "2") ?? bassRoot, beats: 2, velocity: 0.54, startBeat: 4 },
+    { note: notes[4]?.replace(/\d/, "2") ?? bassRoot, beats: 2, velocity: 0.5, startBeat: 6 },
+  ];
+  const chords = sleep ? [`${root}maj7`, `${root}add9`, "Fmaj7", "Cmaj7"] : classical ? [`${root}m`, "Ab", "Fm", "G"] : [`${root}m9`, "Fmaj7", "Cmaj7", "Em7"];
+  return { melody, bass, chords, key: `${root} ${scale === "major" ? "major" : "minor"}`, scale };
+}
+
+function kitForPrompt(prompt: string, resolved: MusicGenre, ensemble: EnsembleVoice[]): MusicArrangement["kit"] {
+  const text = prompt.toLowerCase();
+  if (/\b(lullaby|harp|celesta)\b/u.test(text)) return { lead: "harp", chords: "harp", bass: "strings", drums: "timpani" };
+  if (/\b(choir|cinematic piano)\b/u.test(text)) return { lead: "piano", chords: "choir", bass: "sub", drums: "timpani" };
+  if (/\b(strings?|flute|orchestra)\b/u.test(text)) return { lead: "strings", chords: "strings", bass: "strings", drums: "timpani" };
+  if (ensemble.some((voice) => voice.instrument === "violin")) return { lead: "strings", chords: "strings", bass: "strings", drums: "timpani" };
+  if (resolved === "cinematic") return { lead: "strings", chords: "choir", bass: "sub", drums: "timpani" };
+  if (resolved === "acoustic") return { lead: "piano", chords: "harp", bass: "strings", drums: "timpani" };
+  if (resolved === "synth") return { lead: "synth", chords: "pad", bass: "sub", drums: "lofi" };
+  if (resolved === "classical") return { lead: "piano", chords: "strings", bass: "strings", drums: "timpani" };
+  return { lead: "rhodes", chords: "pad", bass: "sub", drums: "lofi" };
+}
+
+function arrangementFromPublicDomain(lang: "en" | "ar", prompt: string, piece: PublicDomainMelody, genre?: MusicGenre): MusicArrangement {
+  const intent = inferMusicIntent(prompt);
+  const resolved = genre ?? piece.genre;
+  const ensemble = intent.ensemble.length ? intent.ensemble : parseEnsemble(prompt);
+  const mixer = defaultMixer();
+  if (/\b(lullaby|sleep)\b/u.test(prompt.toLowerCase()) || intent.mood === "sleep") {
+    mixer.drums = { ...mixer.drums, mute: true, volume: 0 };
+  }
+  const melody = piece.melody.map((row) => ({ note: row.note, beats: row.beats, velocity: row.velocity, startBeat: row.startBeat }));
+  const bass = piece.bass.map((row) => ({ note: row.note, beats: row.beats, velocity: row.velocity, startBeat: row.startBeat }));
+  const make = (id: SectionId, bars: number, sparse: boolean): ArrangementSection => ({
+    id, bars, chords: piece.chords, melody, bass, drums: drumPattern(resolved, bars, sparse, intent.mood !== "sleep"), lyrics: null, cue: piece.title,
+  });
+  return {
+    title: piece.title,
+    mood: lang === "ar" ? "لحن معروف بتوزيع جديد" : "faithful public-domain melody, new arrangement",
+    key: piece.key,
+    scale: piece.scale,
+    bpm: piece.bpm,
+    genre: resolved,
+    kit: kitForPrompt(prompt, resolved, ensemble),
+    mixer,
+    sections: [make("intro", 4, true), make("verse", 8, false), make("chorus", 8, false), make("bridge", 4, true), make("outro", 4, true)],
+    lyrics: null,
+    source: "preset",
+    ensemble,
+    instruments: ensemble,
+    warmth: intent.warmth,
+    cutoff: intent.cutoff,
+    drumPresence: intent.drumPresence,
+    dynamics: intent.dynamics,
+    moodIntent: intent.mood,
+    vowel: intent.vowel,
+  };
+}
+
 export function localArrangement(lang: "en" | "ar", prompt = "", genre?: MusicGenre): MusicArrangement {
+  const matched = matchPublicDomainMelody(prompt);
+  if (matched) return arrangementFromPublicDomain(lang, prompt, matched, genre);
   const intent = inferMusicIntent(prompt);
   const resolved = genre && intent.mood === "default" ? genre : intent.genre;
   const classical = resolved === "classical" || resolved === "cinematic" || resolved === "acoustic";
+  const original = originalMelodyFromPrompt(prompt, classical, intent.mood === "sleep");
   const bpm = intent.bpm;
-  const melody = intent.mood === "sleep"
-    ? [{ note: "F4", beats: 2, velocity: 0.4 }, { note: "A4", beats: 2, velocity: 0.42 }, { note: "C5", beats: 2, velocity: 0.44 }, { note: "A4", beats: 2, velocity: 0.38 }]
-    : classical
-      ? [{ note: "C4", beats: 1, velocity: 0.58 }, { note: "Eb4", beats: 1, velocity: 0.54 }, { note: "G4", beats: 1.5, velocity: 0.62 }, { note: "C4", beats: 2, velocity: 0.52 }]
-      : [{ note: "A4", beats: 0.75, velocity: 0.5 }, { note: "C5", beats: 0.75, velocity: 0.48 }, { note: "E5", beats: 1, velocity: 0.56 }, { note: "A4", beats: 1.5, velocity: 0.46 }];
-  const bass = intent.mood === "sleep"
-    ? [{ note: "F2", beats: 2, velocity: 0.4 }, { note: "D2", beats: 2, velocity: 0.38 }, { note: "Bb1", beats: 2, velocity: 0.4 }, { note: "C2", beats: 2, velocity: 0.36 }]
-    : classical
-      ? [{ note: "C2", beats: 2, velocity: 0.6 }, { note: "G2", beats: 2, velocity: 0.55 }, { note: "Ab2", beats: 2, velocity: 0.58 }, { note: "G2", beats: 2, velocity: 0.52 }]
-      : [{ note: "A1", beats: 2, velocity: 0.7 }, { note: "F1", beats: 2, velocity: 0.66 }, { note: "C2", beats: 2, velocity: 0.68 }, { note: "G1", beats: 2, velocity: 0.64 }];
-  const chords = intent.mood === "default" ? (classical ? ["Cm", "Ab", "Fm", "G"] : ["Am9", "Fmaj7", "Cmaj7", "Em7"]) : intent.chords;
+  const melody = original.melody;
+  const bass = original.bass;
+  const chords = intent.mood === "default" ? original.chords : intent.chords;
   const lyric = lang === "ar" ? "أبحث عن سكينة بين الأنفاس." : "I look for peace between each breath.";
   const make = (id: SectionId, bars: number, sparse: boolean, line: string | null): ArrangementSection => ({
     id, bars, chords, melody, bass, drums: drumPattern(resolved, bars, sparse, intent.drums), lyrics: line, cue: line,
@@ -277,21 +368,11 @@ export function localArrangement(lang: "en" | "ar", prompt = "", genre?: MusicGe
   return {
     title: titleBit ? ((lang === "ar" ? "جلسة: " : "Session: ") + titleBit) : (lang === "ar" ? (intent.mood === "sleep" ? "تهويدة هادئة" : classical ? "نوكتورن هادئ" : "ليل دافئ") : (intent.mood === "sleep" ? "Sleep Lullaby" : classical ? "Quiet Nocturne" : "Warm Midnight")),
     mood: lang === "ar" ? "هادئ ودافئ" : intent.mood === "sleep" ? "soft sleep warmth" : classical ? "tender and spacious" : "warm and late-night",
-    key: intent.mood === "default" ? (classical ? "C minor" : "A minor") : intent.key,
-    scale: intent.mood === "default" ? (classical ? "cinematic" : "minor") : intent.scale,
+    key: intent.mood === "default" ? original.key : intent.key,
+    scale: intent.mood === "default" ? original.scale : intent.scale,
     bpm,
     genre: resolved,
-    kit: ensemble.some((voice) => voice.instrument === "violin")
-      ? { lead: "strings", chords: "strings", bass: "strings", drums: "timpani" }
-      : resolved === "cinematic"
-        ? { lead: "strings", chords: "choir", bass: "sub", drums: "timpani" }
-        : resolved === "acoustic"
-          ? { lead: "piano", chords: "harp", bass: "strings", drums: "timpani" }
-          : resolved === "synth"
-            ? { lead: "synth", chords: "pad", bass: "sub", drums: "lofi" }
-            : classical
-              ? { lead: "piano", chords: "strings", bass: "strings", drums: "timpani" }
-              : { lead: "rhodes", chords: "pad", bass: "sub", drums: "lofi" },
+    kit: kitForPrompt(prompt, resolved, ensemble),
     mixer,
     sections: [
       make("intro", 4, true, null),
@@ -315,8 +396,9 @@ export function localArrangement(lang: "en" | "ar", prompt = "", genre?: MusicGe
 
 export function localCoproduce(lang: "en" | "ar", prompt: string, current?: MusicArrangement | null): { reply: string; arrangement: MusicArrangement } {
   const intent = inferMusicIntent(prompt);
-  const arrangement = current && prompt.trim() && intent.mood === "default" && intent.ensemble.length === 0
-    ? { ...localArrangement(lang, prompt, inferGenre(prompt, current.genre)), title: current.title }
+  const remix = Boolean(current && /\b(remix|twist|warmer|softer|slower|bigger chorus)\b/i.test(prompt));
+  const arrangement = remix && current
+    ? { ...localArrangement(lang, prompt, inferGenre(prompt, current.genre)), title: matchPublicDomainMelody(prompt)?.title ?? current.title }
     : localArrangement(lang, prompt, intent.mood === "default" ? current?.genre : intent.genre);
   const reply = lang === "ar"
     ? `جهّزت «${arrangement.title}» على ${arrangement.bpm} نبضة. يمكننا تعديل أي مقطع معاً.`

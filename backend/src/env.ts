@@ -179,6 +179,17 @@ const envSchema = z.object({
     (value) => typeof value !== "string" || value.trim() === "" ? "grok-4.7" : value.trim().replace(/^["']+|["']+$/g, ""),
     z.string().min(1),
   ),
+  /** Optional higher-rank model for Co-Produce / remix. Defaults to SOPHIA_MODEL_NAME. */
+  SOPHIA_MUSIC_MODEL: z.preprocess(
+    (value) => typeof value !== "string" || value.trim() === "" ? undefined : value.trim().replace(/^["']+|["']+$/g, ""),
+    z.string().min(1).optional(),
+  ),
+  /** Optional commercial neural music renderer: elevenlabs | replicate | stable_audio | none. */
+  SOPHIA_MUSIC_GEN_PROVIDER: z.preprocess(
+    (value) => typeof value !== "string" || value.trim() === "" ? "none" : value.trim().toLowerCase(),
+    z.enum(["elevenlabs", "replicate", "stable_audio", "none"]).catch("none"),
+  ),
+  SOPHIA_MUSIC_GEN_API_KEY: optionalEnvironmentValue,
   /** Optional image-capable model for Sketch to 3D. Defaults to SOPHIA_MODEL_NAME (Grok 4 models read images). */
   SOPHIA_VISION_MODEL: z.preprocess(
     (value) => typeof value !== "string" || value.trim() === "" ? undefined : value.trim().replace(/^["']+|["']+$/g, ""),

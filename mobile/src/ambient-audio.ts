@@ -166,6 +166,22 @@ export function setAmbienceGain(gain: number) {
   emit({ type: "setAmbienceGain", gain });
 }
 
+export function setMasterFx(fx: { warmth?: number; low?: number; mid?: number; high?: number; space?: number; limiter?: number }) {
+  emit({ type: "setMasterFx", ...fx });
+}
+
+export function loadImportStem(base64: string, opts?: { loop?: boolean; speed?: number; pitch?: number }) {
+  emit({ type: "loadImport", base64, ...(opts ?? {}) });
+}
+
+export function clearImportStem() {
+  emit({ type: "clearImport" });
+}
+
+export function setImportStem(opts: { loop?: boolean; speed?: number; pitch?: number }) {
+  emit({ type: "setImport", ...opts });
+}
+
 export function pauseAmbientEngine() {
   emit({ type: "pause" });
 }

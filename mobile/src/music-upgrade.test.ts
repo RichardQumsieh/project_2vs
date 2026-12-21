@@ -74,6 +74,7 @@ describe("gentle ambience and saved preferences", () => {
     expect(startupAudioState(parsed).shouldPlayAmbience).toBe(true);
     expect(startupAudioState({ roomAmbienceEnabled: true, audioEnabled: true, autoResumeMusic: true, autoRecallOnOpen: false }).shouldPlayAmbience).toBe(false);
     expect(startupAudioState({ roomAmbienceEnabled: true, audioEnabled: true, autoResumeMusic: true, autoRecallOnOpen: false }).shouldPlayMusic).toBe(false);
+    expect(parseMusicPreferences({ roomAmbienceEnabled: false, ambienceVolume: 0 }).ambienceVolume).toBe(0);
     const remembered = rememberMusicPreference(DEFAULT_MUSIC_PREFS, "I love sleep music with flutes");
     expect(remembered.favoriteMoods).toContain("sleep");
     expect(remembered.favoriteInstruments).toContain("flute");
