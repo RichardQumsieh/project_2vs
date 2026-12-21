@@ -39,31 +39,224 @@ export const AMBIENT_ENGINE_HTML = `<!DOCTYPE html>
     chords: { volume: 0.62, pan: 0.12, mute: false, solo: false, reverb: 0.34 },
     bass: { volume: 0.7, pan: 0, mute: false, solo: false, reverb: 0.08 },
     drums: { volume: 0.58, pan: 0.04, mute: false, solo: false, reverb: 0.12 },
+    harmony: { volume: 0.72, pan: 0, mute: false, solo: false, reverb: 0.38 },
     ambience: { volume: 0.42, pan: 0, mute: false, solo: false, reverb: 0.4 }
   };
-  var TRACKS = ["voice", "lead", "chords", "bass", "drums", "ambience"];
+  var TRACKS = ["voice", "lead", "chords", "bass", "drums", "harmony", "ambience"];
+  var vocalBus = null;
+  var vowel = "ooh";
+  var lastLeadHz = 0;
+  var FORMANTS = { ooh: [320, 870, 2240], aah: [800, 1150, 2900], mmh: [270, 850, 2250] };
   var paused = false;
+  var hidden = false;
+  var compressor = null;
+  var MAX_VOICES = 22;
+  var MAX_SOURCES = 24;
+  var voiceGroups = [];
+  var liveSources = 0;
 
   function post(msg) {
     try { window.ReactNativeWebView && window.ReactNativeWebView.postMessage(JSON.stringify(msg)); } catch (e) {}
   }
 
+  function finite(value, fallback) {
+    var n = Number(value);
+    return isFinite(n) ? n : (fallback || 0);
+  }
+
+  function safeTime(when) {
+    if (!ctx) return 0;
+    return Math.max(ctx.currentTime + 0.005, finite(when, ctx.currentTime));
+  }
+
+  function safeStart(node, when) {
+    try {
+      if (!node || !node.start) return;
+      if (when == null) node.start();
+      else node.start(safeTime(when));
+    } catch (e) {}
+  }
+
+  function safeStop(node, when) {
+    try { if (!node || !node.stop) return; if (when == null) node.stop(); else node.stop(safeTime(when)); } catch (e) {}
+  }
+
+  function safeDisconnect(node) {
+    try { node && node.disconnect && node.disconnect(); } catch (e) {}
+  }
+
+  function safeConnect(node, dest) {
+    try { if (node && dest) node.connect(dest); } catch (e) {}
+  }
+
+  function safeRamp(param, value, when) {
+    try { param.exponentialRampToValueAtTime(Math.max(0.0001, finite(value, 0.0001)), safeTime(when)); } catch (e) {}
+  }
+
+  function safeSet(param, value, when) {
+    try { param.setValueAtTime(finite(value, 0), safeTime(when)); } catch (e) {}
+  }
+
+  function safeTarget(param, value, when, tau) {
+    try { param.setTargetAtTime(finite(value, 0), safeTime(when), Math.max(0.01, finite(tau, 0.04))); } catch (e) {}
+  }
+
+  function safeParam(param, value) {
+    try { if (param) param.value = finite(value, 0); } catch (e) {}
+  }
+
+  function sourceCount(group) {
+    var nodes = (group && group.nodes) || group || [];
+    var count = 0;
+    for (var i = 0; i < nodes.length; i++) if (nodes[i] && nodes[i].start) count += 1;
+    return count;
+  }
+
+  function stealOldest() {
+    var stolen = voiceGroups.shift();
+    if (!stolen) return;
+    var nodes = stolen.nodes || stolen;
+    for (var i = 0; i < nodes.length; i++) {
+      safeStop(nodes[i]);
+      safeDisconnect(nodes[i]);
+    }
+    liveSources = Math.max(0, liveSources - (stolen.sources || sourceCount(stolen)));
+  }
+
+  function claimVoice(nodes) {
+    var group = { nodes: nodes || [], sources: sourceCount(nodes || []) };
+    voiceGroups.push(group);
+    liveSources += group.sources;
+    while (voiceGroups.length > MAX_VOICES || liveSources > MAX_SOURCES) stealOldest();
+  }
+
+  function safeResume() {
+    if (!ctx) return;
+    if (ctx.state === "suspended" || ctx.state === "interrupted") {
+      try {
+        var pending = ctx.resume();
+        if (pending && pending.catch) pending.catch(function () {});
+      } catch (e) {}
+    }
+  }
+
+  function resumeIfNeeded() {
+    safeResume();
+  }
+
+  function rebuildContext() {
+    try { ctx && ctx.close && ctx.close(); } catch (e) {}
+    ctx = null;
+    master = null;
+    analyser = null;
+    compressor = null;
+    room = null;
+    tracks = {};
+    vocalBus = null;
+    pools = { noise: {}, ir: {} };
+    voiceGroups = [];
+    liveSources = 0;
+    liveNodes = [];
+    ambientNodes = [];
+  }
+
   function ensure() {
-    if (ctx) return ctx;
-    var AC = window.AudioContext || window.webkitAudioContext;
-    ctx = new AC();
-    master = ctx.createGain();
-    master.gain.value = 0.9;
-    analyser = ctx.createAnalyser();
-    analyser.fftSize = 256;
-    meter = new Uint8Array(analyser.frequencyBinCount);
-    master.connect(analyser);
-    analyser.connect(ctx.destination);
-    room = makeRoom(ctx);
-    TRACKS.forEach(function (id) { tracks[id] = makeTrack(ctx, id); });
-    applyMix();
-    startEnergy();
-    return ctx;
+    try {
+      if (ctx && ctx.state === "closed") rebuildContext();
+      if (ctx) {
+        resumeIfNeeded();
+        return ctx;
+      }
+      var AC = window.AudioContext || window.webkitAudioContext;
+      ctx = new AC();
+      master = ctx.createGain();
+      safeParam(master.gain, 0.86);
+      compressor = ctx.createDynamicsCompressor();
+      safeParam(compressor.threshold, -18);
+      safeParam(compressor.knee, 14);
+      safeParam(compressor.ratio, 8);
+      safeParam(compressor.attack, 0.003);
+      safeParam(compressor.release, 0.18);
+      analyser = ctx.createAnalyser();
+      analyser.fftSize = 256;
+      meter = new Uint8Array(analyser.frequencyBinCount);
+      master.connect(compressor);
+      compressor.connect(analyser);
+      analyser.connect(ctx.destination);
+      room = makeRoom(ctx);
+      TRACKS.forEach(function (id) { tracks[id] = makeTrack(ctx, id); });
+      vocalBus = makeVocalBus(ctx);
+      applyMix();
+      startEnergy();
+      try {
+        ctx.onstatechange = function () {
+          if (!ctx) return;
+          if (ctx.state === "interrupted" || ctx.state === "suspended") {
+            if (!paused) resumeIfNeeded();
+          }
+        };
+      } catch (e) {}
+      resumeIfNeeded();
+      return ctx;
+    } catch (e) {
+      rebuildContext();
+      return ctx;
+    }
+  }
+
+  function makeVocalBus(audio) {
+    var input = audio.createGain();
+    safeParam(input.gain, 1);
+    var sum = audio.createGain();
+    var formants = [];
+    var freqs = FORMANTS[vowel] || FORMANTS.ooh;
+    for (var i = 0; i < 3; i++) {
+      var bp = audio.createBiquadFilter();
+      bp.type = "bandpass";
+      safeParam(bp.frequency, freqs[i]);
+      safeParam(bp.Q, i === 0 ? 6.5 : 8);
+      var g = audio.createGain();
+      safeParam(g.gain, i === 0 ? 0.72 : i === 1 ? 0.42 : 0.2);
+      safeConnect(input, bp);
+      safeConnect(bp, g);
+      safeConnect(g, sum);
+      formants.push(bp);
+    }
+    var air = audio.createBufferSource();
+    air.buffer = noiseBuffer(audio, 1.5, "white");
+    air.loop = true;
+    var airFilter = audio.createBiquadFilter();
+    airFilter.type = "highpass";
+    safeParam(airFilter.frequency, 2500);
+    var airGain = audio.createGain();
+    safeParam(airGain.gain, 0.028);
+    safeConnect(air, airFilter);
+    safeConnect(airFilter, airGain);
+    safeConnect(airGain, sum);
+    safeStart(air);
+    var lfo = audio.createOscillator();
+    var lfoGain = audio.createGain();
+    safeParam(lfo.frequency, 5.1);
+    safeParam(lfoGain.gain, 0);
+    safeConnect(lfo, lfoGain);
+    safeStart(lfo);
+    safeTarget(lfoGain.gain, 3.2, audio.currentTime + 0.22, 0.18);
+    var wide = audio.createStereoPanner ? audio.createStereoPanner() : audio.createGain();
+    if (wide.pan) safeParam(wide.pan, 0.28);
+    safeConnect(sum, tracks.harmony.input);
+    safeConnect(sum, wide);
+    safeConnect(wide, tracks.harmony.input);
+    ambientNodes.push(air, lfo);
+    return { input: input, formants: formants, lfoGain: lfoGain };
+  }
+
+  function setVowel(next) {
+    vowel = next === "aah" || next === "mmh" ? next : "ooh";
+    if (!vocalBus || !ctx) return;
+    var freqs = FORMANTS[vowel];
+    for (var i = 0; i < vocalBus.formants.length && i < freqs.length; i++) {
+      safeSet(vocalBus.formants[i].frequency, freqs[i], ctx.currentTime);
+    }
   }
 
   function makeTrack(audio, id) {
@@ -135,8 +328,8 @@ export const AMBIENT_ENGINE_HTML = `<!DOCTYPE html>
 
   function stopList(list) {
     for (var i = 0; i < list.length; i++) {
-      try { list[i].stop && list[i].stop(); } catch (e) {}
-      try { list[i].disconnect && list[i].disconnect(); } catch (e) {}
+      safeStop(list[i]);
+      safeDisconnect(list[i]);
     }
     list.length = 0;
   }
@@ -153,51 +346,58 @@ export const AMBIENT_ENGINE_HTML = `<!DOCTYPE html>
     src.connect(filter);
     filter.connect(g);
     g.connect(dest);
-    src.start();
+    safeStart(src);
     ambientNodes.push(src, filter, g);
     return src;
   }
 
   function startRain(audio) {
-    loopNoise(audio, "pink", 2.4, tracks.ambience.input, 0.22, "bandpass", 1800);
-    loopNoise(audio, "white", 1.6, tracks.ambience.input, 0.07, "highpass", 2400);
-    loopNoise(audio, "brown", 2.8, tracks.ambience.input, 0.24, "lowpass", 140);
+    loopNoise(audio, "pink", 2.8, tracks.ambience.input, 0.2, "bandpass", 1650);
+    loopNoise(audio, "white", 1.8, tracks.ambience.input, 0.055, "highpass", 2800);
+    loopNoise(audio, "brown", 3.2, tracks.ambience.input, 0.2, "lowpass", 120);
+    loopNoise(audio, "pink", 2.2, tracks.ambience.input, 0.04, "bandpass", 420);
   }
   function startCafe(audio) {
-    loopNoise(audio, "pink", 2.6, tracks.ambience.input, 0.16, "lowpass", 900);
-    loopNoise(audio, "brown", 2.2, tracks.ambience.input, 0.11, "bandpass", 420);
+    loopNoise(audio, "pink", 2.8, tracks.ambience.input, 0.13, "lowpass", 780);
+    loopNoise(audio, "brown", 2.4, tracks.ambience.input, 0.1, "bandpass", 360);
+    loopNoise(audio, "pink", 2.0, tracks.ambience.input, 0.035, "bandpass", 1800);
   }
   function startFireplace(audio) {
-    loopNoise(audio, "brown", 2.8, tracks.ambience.input, 0.32, "lowpass", 220);
-    loopNoise(audio, "pink", 2.0, tracks.ambience.input, 0.08, "bandpass", 700);
+    loopNoise(audio, "brown", 3.2, tracks.ambience.input, 0.3, "lowpass", 180);
+    loopNoise(audio, "pink", 2.2, tracks.ambience.input, 0.07, "bandpass", 640);
     var crackle = audio.createBufferSource();
-    crackle.buffer = noiseBuffer(audio, 1.8, "white");
+    crackle.buffer = noiseBuffer(audio, 2.2, "white");
     crackle.loop = true;
     var f = audio.createBiquadFilter();
     f.type = "bandpass";
-    f.frequency.value = 1600;
-    f.Q.value = 0.8;
+    f.frequency.value = 1450;
+    f.Q.value = 0.7;
     var g = audio.createGain();
-    g.gain.value = 0.05;
+    g.gain.value = 0.045;
     crackle.connect(f); f.connect(g); g.connect(tracks.ambience.input);
-    crackle.start();
+    safeStart(crackle);
     ambientNodes.push(crackle, f, g);
+    loopNoise(audio, "white", 1.6, tracks.ambience.input, 0.018, "highpass", 5200);
   }
   function startWind(audio) {
-    loopNoise(audio, "pink", 2.8, tracks.ambience.input, 0.18, "bandpass", 280);
-    loopNoise(audio, "pink", 2.4, tracks.ambience.input, 0.1, "bandpass", 740);
+    loopNoise(audio, "pink", 3.2, tracks.ambience.input, 0.16, "bandpass", 240);
+    loopNoise(audio, "pink", 2.6, tracks.ambience.input, 0.09, "bandpass", 680);
+    loopNoise(audio, "brown", 2.8, tracks.ambience.input, 0.08, "lowpass", 140);
   }
 
   function playAmbient(kind) {
-    var audio = ensure();
-    stopList(ambientNodes);
-    if (audio.state === "suspended") audio.resume();
-    playingAmbient = kind || "rain";
-    if (playingAmbient === "cafe") startCafe(audio);
-    else if (playingAmbient === "fireplace") startFireplace(audio);
-    else if (playingAmbient === "wind") startWind(audio);
-    else startRain(audio);
-    post({ type: "ambient", playing: playingAmbient });
+    try {
+      var audio = ensure();
+      if (!audio) return;
+      stopList(ambientNodes);
+      safeResume();
+      playingAmbient = kind || "rain";
+      if (playingAmbient === "cafe") startCafe(audio);
+      else if (playingAmbient === "fireplace") startFireplace(audio);
+      else if (playingAmbient === "wind") startWind(audio);
+      else startRain(audio);
+      post({ type: "ambient", playing: playingAmbient });
+    } catch (e) {}
   }
 
   function stopAmbient() {
@@ -217,7 +417,8 @@ export const AMBIENT_ENGINE_HTML = `<!DOCTYPE html>
   }
 
   function chordTones(symbol) {
-    var m = /^([A-G](?:#|b)?)(.*)$/.exec((symbol || "Am").trim());
+    var raw = (symbol || "Am").trim().split("/")[0];
+    var m = /^([A-G](?:#|b)?)(.*)$/.exec(raw);
     if (!m) return [220, 261.63, 329.63];
     var names = ["C","C#","D","D#","E","F","F#","G","G#","A","A#","B"];
     var flats = { Db: "C#", Eb: "D#", Gb: "F#", Ab: "G#", Bb: "A#" };
@@ -227,8 +428,12 @@ export const AMBIENT_ENGINE_HTML = `<!DOCTYPE html>
     var q = (m[2] || "").toLowerCase();
     var minor = q.indexOf("min") === 0 || q === "m" || (q.charAt(0) === "m" && q.charAt(1) !== "a");
     var ints = [0, minor ? 3 : 4, 7];
+    if (q.indexOf("sus2") >= 0) ints = [0, 2, 7];
+    else if (q.indexOf("sus4") >= 0 || q.indexOf("sus") >= 0) ints = [0, 5, 7];
+    if (q.indexOf("b5") >= 0) ints[2] = 6;
     if (q.indexOf("maj7") >= 0) ints.push(11);
     else if (q.indexOf("7") >= 0 || q.indexOf("9") >= 0) ints.push(10);
+    if (q.indexOf("9") >= 0 || q.indexOf("add9") >= 0) ints.push(14);
     return ints.map(function (iv) { return 440 * Math.pow(2, ((48 + start + iv) - 69) / 12); });
   }
 
@@ -242,62 +447,199 @@ export const AMBIENT_ENGINE_HTML = `<!DOCTYPE html>
     f.frequency.value = cutoff || 1800;
     g.gain.value = 0.0001;
     osc.connect(f); f.connect(g); g.connect(dest);
-    g.gain.exponentialRampToValueAtTime(Math.max(0.02, 0.16 * vel), when + 0.02);
-    g.gain.exponentialRampToValueAtTime(0.0001, when + dur);
-    osc.start(when);
-    osc.stop(when + dur + 0.04);
+    safeRamp(g.gain, Math.max(0.02, 0.16 * vel), when + 0.02);
+    safeRamp(g.gain, 0.0001, when + dur);
+    safeStart(osc, when);
+    safeStop(osc, when + dur + 0.04);
     liveNodes.push(osc);
+    claimVoice([osc, g, f]);
   }
 
-  function playLead(hz, when, dur, vel, kit) {
+  function playPiano(hz, when, dur, vel, dest, rhodes, glideFrom) {
+    var partials = rhodes ? [1, 2, 3.01] : [1, 2, 3, 4.02];
+    var amps = rhodes ? [1, 0.38, 0.16] : [1, 0.46, 0.22, 0.1];
+    var filter = ctx.createBiquadFilter();
+    filter.type = "lowpass";
+    safeSet(filter.frequency, rhodes ? 1400 + vel * 1800 : 1800 + vel * 2600, when);
+    safeRamp(filter.frequency, rhodes ? 720 : 540, when + Math.max(0.18, dur * 0.85));
+    filter.Q.value = rhodes ? 0.8 : 0.55;
+    var body = ctx.createGain();
+    body.gain.value = 0.0001;
+    filter.connect(body);
+    body.connect(dest);
+    safeRamp(body.gain, Math.max(0.03, (rhodes ? 0.13 : 0.15) * vel), when + 0.012);
+    safeRamp(body.gain, 0.0001, when + dur);
+    var pianoNodes = [filter, body];
+    for (var i = 0; i < partials.length; i++) {
+      var osc = ctx.createOscillator();
+      var g = ctx.createGain();
+      osc.type = i === 0 ? "sine" : "triangle";
+      var partialHz = hz * partials[i];
+      var startHz = glideFrom && glideFrom > 30 ? glideFrom * partials[i] : partialHz;
+      safeSet(osc.frequency, startHz, when);
+      if (Math.abs(startHz - partialHz) > 0.4) safeRamp(osc.frequency, partialHz, when + 0.11);
+      osc.frequency.value = startHz;
+      g.gain.value = amps[i] * (i === 0 ? 1 : 0.7);
+      osc.connect(g); g.connect(filter);
+      safeStart(osc, when);
+      safeStop(osc, when + dur + 0.05);
+      liveNodes.push(osc);
+      pianoNodes.push(osc, g);
+    }
+    var hammer = ctx.createBufferSource();
+    hammer.buffer = noiseBuffer(ctx, 0.04, "white");
+    var hf = ctx.createBiquadFilter();
+    hf.type = "bandpass";
+    hf.frequency.value = rhodes ? 1800 : 2400;
+    var hg = ctx.createGain();
+    hg.gain.value = 0.0001;
+    hammer.connect(hf); hf.connect(hg); hg.connect(dest);
+    safeRamp(hg.gain, 0.03 * vel, when + 0.004);
+    safeRamp(hg.gain, 0.0001, when + 0.035);
+    safeStart(hammer, when); safeStop(hammer, when + 0.04);
+    liveNodes.push(hammer);
+    pianoNodes.push(hammer, hf, hg);
+    claimVoice(pianoNodes);
+  }
+
+  function playStrings(hz, when, dur, vel, dest) {
+    var filter = ctx.createBiquadFilter();
+    filter.type = "lowpass";
+    filter.frequency.value = 980;
+    filter.Q.value = 1.4;
+    var form = ctx.createBiquadFilter();
+    form.type = "peaking";
+    form.frequency.value = 420;
+    form.gain.value = 3.2;
+    var g = ctx.createGain();
+    g.gain.value = 0.0001;
+    filter.connect(form); form.connect(g); g.connect(dest);
+    safeRamp(g.gain, Math.max(0.02, 0.09 * vel), when + 0.14);
+    safeSet(g.gain, Math.max(0.02, 0.08 * vel), when + Math.max(0.2, dur - 0.12));
+    safeRamp(g.gain, 0.0001, when + dur);
+    var lfo = ctx.createOscillator();
+    var lfoGain = ctx.createGain();
+    lfo.frequency.value = 5.1;
+    lfoGain.gain.value = hz * 0.008;
+    lfo.connect(lfoGain);
+    safeStart(lfo, when); safeStop(lfo, when + dur + 0.05);
+    liveNodes.push(lfo);
+    var stringNodes = [filter, form, g, lfo, lfoGain];
+    [-7, 0, 8].forEach(function (cents) {
+      var osc = ctx.createOscillator();
+      osc.type = cents === 0 ? "sawtooth" : "triangle";
+      osc.frequency.value = hz * Math.pow(2, cents / 1200);
+      lfoGain.connect(osc.frequency);
+      osc.connect(filter);
+      safeStart(osc, when);
+      safeStop(osc, when + dur + 0.05);
+      liveNodes.push(osc);
+      stringNodes.push(osc);
+    });
+    claimVoice(stringNodes);
+  }
+
+  function playSinging(hz, when, dur, vel, glideFrom) {
+    if (!ctx || !vocalBus) return;
+    var osc = ctx.createOscillator();
+    var g = ctx.createGain();
+    osc.type = "sawtooth";
+    safeParam(g.gain, 0.0001);
+    safeConnect(osc, g);
+    safeConnect(g, vocalBus.input);
+    safeConnect(vocalBus.lfoGain, osc.frequency);
+    var startHz = glideFrom && glideFrom > 40 && Math.abs(Math.log(hz / glideFrom) / Math.LN2) < 0.42 ? glideFrom : hz;
+    safeSet(osc.frequency, startHz, when);
+    if (Math.abs(startHz - hz) > 0.5) safeRamp(osc.frequency, hz, when + Math.min(0.14, Math.max(0.05, dur * 0.28)));
+    safeRamp(g.gain, Math.max(0.018, 0.085 * vel), when + 0.07);
+    if (dur > 0.35) safeSet(g.gain, Math.max(0.022, 0.11 * vel), when + Math.min(0.32, dur * 0.45));
+    safeRamp(g.gain, 0.0001, when + dur);
+    safeStart(osc, when);
+    safeStop(osc, when + dur + 0.06);
+    liveNodes.push(osc);
+    claimVoice([osc, g]);
+  }
+
+  function playChoir(hz, when, dur, vel) {
+    playSinging(hz, when, dur, vel, 0);
+  }
+
+  function playLead(hz, when, dur, vel, kit, glideFrom) {
     var dest = tracks.lead.input;
-    if (kit === "synth") envTone(ctx, hz, when, dur, vel, dest, "sawtooth", 1400);
-    else if (kit === "harp") envTone(ctx, hz, when, dur * 1.1, vel, dest, "triangle", 2400);
-    else if (kit === "strings") envTone(ctx, hz, when, dur * 1.2, vel * 0.8, dest, "sawtooth", 1200);
-    else if (kit === "choir") envTone(ctx, hz, when, dur * 1.15, vel * 0.7, dest, "sine", 1600);
-    else envTone(ctx, hz, when, dur, vel, dest, kit === "rhodes" ? "sine" : "triangle", kit === "rhodes" ? 1700 : 2200);
+    if (kit === "synth") {
+      envTone(ctx, hz, when, dur, vel * 0.7, dest, "sawtooth", 1500);
+      envTone(ctx, hz * 1.005, when, dur, vel * 0.35, dest, "triangle", 2100);
+    } else if (kit === "harp") playPiano(hz, when, dur * 1.15, vel, dest, false, glideFrom);
+    else if (kit === "strings") playStrings(hz, when, dur * 1.18, vel, dest);
+    else if (kit === "choir") playChoir(hz, when, dur * 1.12, vel);
+    else playPiano(hz, when, dur, vel, dest, kit === "rhodes", glideFrom);
   }
 
   function playChord(symbol, when, dur, kit) {
     var tones = chordTones(symbol);
     var dest = tracks.chords.input;
     for (var i = 0; i < tones.length; i++) {
-      envTone(ctx, tones[i], when, dur, 0.55, dest, kit === "pad" || kit === "strings" ? "sawtooth" : "sine", kit === "pad" ? 1100 : 1800);
+      if (kit === "strings") playStrings(tones[i], when, dur, 0.42, dest);
+      else if (kit === "choir") playChoir(tones[i], when, dur, 0.4);
+      else if (kit === "pad") playChoir(tones[i], when, dur, 0.34);
+      else playPiano(tones[i], when, dur, 0.38, dest, kit === "rhodes" || kit === "pad");
     }
   }
 
   function playBass(note, when, dur, kit) {
     var hz = noteHz(note);
-    envTone(ctx, kit === "sub" ? hz : hz, when, dur, 0.8, tracks.bass.input, "sine", kit === "sub" ? 180 : 280);
+    var dest = tracks.bass.input;
+    envTone(ctx, hz, when, dur, 0.86, dest, "sine", kit === "sub" ? 140 : 240);
+    if (kit !== "sub") playStrings(hz, when, dur * 1.05, 0.45, dest);
+    else envTone(ctx, hz * 2, when, dur * 0.7, 0.18, dest, "triangle", 220);
   }
 
   function playDrum(voice, when, vel) {
     var dest = tracks.drums.input;
     if (voice === "hat" || voice === "brush") {
       var src = ctx.createBufferSource();
-      src.buffer = noiseBuffer(ctx, 0.08, "white");
+      src.buffer = noiseBuffer(ctx, 0.09, "white");
       var f = ctx.createBiquadFilter();
       f.type = "highpass";
-      f.frequency.value = voice === "hat" ? 5200 : 1800;
+      f.frequency.value = voice === "hat" ? 6200 : 1900;
       var g = ctx.createGain();
       g.gain.value = 0.0001;
       src.connect(f); f.connect(g); g.connect(dest);
-      g.gain.exponentialRampToValueAtTime(0.05 * vel, when + 0.004);
-      g.gain.exponentialRampToValueAtTime(0.0001, when + 0.06);
-      src.start(when); src.stop(when + 0.08);
+      safeRamp(g.gain, (voice === "hat" ? 0.045 : 0.035) * vel, when + 0.003);
+      safeRamp(g.gain, 0.0001, when + (voice === "hat" ? 0.05 : 0.09));
+      safeStart(src, when); safeStop(src, when + 0.1);
       liveNodes.push(src);
+      claimVoice([src, f, g]);
       return;
     }
     var osc = ctx.createOscillator();
     var g2 = ctx.createGain();
     osc.type = "sine";
-    osc.frequency.value = voice === "timpani" ? 92 : voice === "kick" ? 58 : 180;
+    safeSet(osc.frequency, voice === "timpani" ? 98 : voice === "kick" ? 92 : 196, when);
+    safeRamp(osc.frequency, voice === "kick" ? 42 : voice === "timpani" ? 62 : 140, when + 0.12);
     g2.gain.value = 0.0001;
     osc.connect(g2); g2.connect(dest);
-    g2.gain.exponentialRampToValueAtTime(0.22 * vel, when + 0.01);
-    g2.gain.exponentialRampToValueAtTime(0.0001, when + (voice === "snare" ? 0.12 : 0.22));
-    osc.start(when); osc.stop(when + 0.26);
+    safeRamp(g2.gain, 0.24 * vel, when + 0.008);
+    safeRamp(g2.gain, 0.0001, when + (voice === "snare" ? 0.14 : 0.28));
+    safeStart(osc, when); safeStop(osc, when + 0.3);
     liveNodes.push(osc);
+    var drumNodes = [osc, g2];
+    if (voice === "snare" || voice === "kick") {
+      var noise = ctx.createBufferSource();
+      noise.buffer = noiseBuffer(ctx, 0.12, "white");
+      var nf = ctx.createBiquadFilter();
+      nf.type = voice === "snare" ? "bandpass" : "lowpass";
+      nf.frequency.value = voice === "snare" ? 1800 : 180;
+      var ng = ctx.createGain();
+      ng.gain.value = 0.0001;
+      noise.connect(nf); nf.connect(ng); ng.connect(dest);
+      safeRamp(ng.gain, (voice === "snare" ? 0.08 : 0.05) * vel, when + 0.004);
+      safeRamp(ng.gain, 0.0001, when + 0.12);
+      safeStart(noise, when); safeStop(noise, when + 0.13);
+      liveNodes.push(noise);
+      drumNodes.push(noise, nf, ng);
+    }
+    claimVoice(drumNodes);
   }
 
   function currentSection() {
@@ -310,25 +652,73 @@ export const AMBIENT_ENGINE_HTML = `<!DOCTYPE html>
   }
 
   function scheduleStep(when) {
+    try {
     var section = currentSection();
     if (!section) return;
     var beat = 60 / Math.max(55, bpm);
     var stepDur = beat / 2;
     var local = step % stepsInSection(section);
-    if (local === 0) {
-      var chord = (section.chords && section.chords.length) ? section.chords[Math.floor(step / 8) % section.chords.length] : "Am";
-      playChord(chord, when, beat * 2.1, (arrangement.kit && arrangement.kit.chords) || "pad");
+    var bar = Math.floor(local / 8);
+    if (local % 8 === 0) {
+      var chord = (section.chords && section.chords.length) ? section.chords[bar % section.chords.length] : "Am";
+      playChord(chord, when, beat * 3.6, (arrangement.kit && arrangement.kit.chords) || "pad");
       post({ type: "section", id: section.id, cue: section.cue || "", lyrics: section.lyrics || "" });
     }
     var melody = section.melody || [];
-    if (melody.length && local % 2 === 0) {
+    var sectionBeat = local / 2;
+    var timed = melody.length && typeof melody[0].startBeat === "number";
+    if (timed) {
+      for (var m = 0; m < melody.length; m++) {
+        var start = melody[m].startBeat || 0;
+        if (start >= sectionBeat && start < sectionBeat + 0.5) {
+          var leadHz = noteHz(melody[m].note);
+          playLead(leadHz, when + Math.max(0, (start - sectionBeat) * beat), Math.max(0.12, (melody[m].beats || 1) * beat * 0.94), melody[m].velocity || 0.55, (arrangement.kit && arrangement.kit.lead) || "rhodes", melody[m].glide ? lastLeadHz : 0);
+          lastLeadHz = leadHz;
+        }
+      }
+    } else if (melody.length && local % 2 === 0) {
       var row = melody[Math.floor(local / 2) % melody.length];
-      playLead(noteHz(row.note), when, Math.max(0.12, (row.beats || 1) * beat * 0.92), row.velocity || 0.55, (arrangement.kit && arrangement.kit.lead) || "rhodes");
+      var rowHz = noteHz(row.note);
+      playLead(rowHz, when, Math.max(0.12, (row.beats || 1) * beat * 0.92), row.velocity || 0.55, (arrangement.kit && arrangement.kit.lead) || "rhodes", row.glide ? lastLeadHz : 0);
+      lastLeadHz = rowHz;
     }
     var bass = section.bass || [];
-    if (bass.length && local % 4 === 0) {
+    var bassTimed = bass.length && typeof bass[0].startBeat === "number";
+    if (bassTimed) {
+      for (var b = 0; b < bass.length; b++) {
+        var bstart = bass[b].startBeat || 0;
+        if (bstart >= sectionBeat && bstart < sectionBeat + 0.5) {
+          playBass(bass[b].note, when, Math.max(0.2, (bass[b].beats || 2) * beat * 0.92), (arrangement.kit && arrangement.kit.bass) || "sub");
+        }
+      }
+    } else if (bass.length && local % 4 === 0) {
       var brow = bass[Math.floor(local / 4) % bass.length];
       playBass(brow.note, when, beat * 1.8, (arrangement.kit && arrangement.kit.bass) || "sub");
+    }
+    var parts = ["soprano", "alto", "tenor", "bass"];
+    var harmonies = section.harmonies;
+    if (harmonies) {
+      for (var h = 0; h < parts.length; h++) {
+        var line = harmonies[parts[h]] || [];
+        var timedLine = line.length && typeof line[0].startBeat === "number";
+        if (timedLine) {
+          for (var n = 0; n < line.length; n++) {
+            var hstart = line[n].startBeat || 0;
+            if (hstart >= sectionBeat && hstart < sectionBeat + 0.5) {
+              playSinging(noteHz(line[n].note), when + Math.max(0, (hstart - sectionBeat) * beat), Math.max(0.16, (line[n].beats || 1) * beat * 0.96), line[n].velocity || 0.45, line[n].glide ? noteHz(line[Math.max(0, n - 1)].note) : 0);
+            }
+          }
+        } else if (line.length && local % 8 === 0) {
+          var held = line[bar % line.length];
+          playSinging(noteHz(held.note), when, beat * 3.4, held.velocity || 0.42, 0);
+        }
+      }
+    } else if (local % 8 === 0) {
+      var derived = chordTones((section.chords && section.chords.length) ? section.chords[bar % section.chords.length] : "Am");
+      playSinging((derived[1] || derived[0]) * 2, when, beat * 3.4, 0.4, 0);
+      playSinging(derived[1] || derived[0], when, beat * 3.4, 0.36, 0);
+      playSinging((derived[2] || derived[0]) * 0.5, when, beat * 3.4, 0.34, 0);
+      playSinging((derived[0] || 220) * 0.5, when, beat * 3.4, 0.38, 0);
     }
     var drums = section.drums || [];
     for (var i = 0; i < drums.length; i++) {
@@ -338,22 +728,29 @@ export const AMBIENT_ENGINE_HTML = `<!DOCTYPE html>
     if (local + 1 >= stepsInSection(section)) {
       sectionIndex = (sectionIndex + 1) % arrangement.sections.length;
     }
-    if (liveNodes.length > 80) liveNodes.splice(0, liveNodes.length - 48);
+    if (liveNodes.length > 140) liveNodes.splice(0, liveNodes.length - 80);
+    } catch (e) {}
   }
 
   function scheduler() {
-    if (!ctx || !playingMusic || paused) return;
-    var stepDur = (60 / Math.max(55, bpm)) / 2;
-    while (nextTime < ctx.currentTime + 0.12) {
-      scheduleStep(nextTime);
-      nextTime += stepDur;
-    }
+    try {
+      if (!ctx || !playingMusic || paused) return;
+      if (ctx.state === "closed") { rebuildContext(); ensure(); }
+      resumeIfNeeded();
+      var stepDur = (60 / Math.max(55, bpm)) / 2;
+      while (nextTime < ctx.currentTime + 0.12) {
+        scheduleStep(nextTime);
+        nextTime += stepDur;
+      }
+    } catch (e) {}
   }
 
   function stopMusic() {
     playingMusic = false;
     if (schedTimer) { clearInterval(schedTimer); schedTimer = 0; }
     stopList(liveNodes);
+    voiceGroups = [];
+    liveSources = 0;
     stopVocal();
     post({ type: "music", playing: false });
   }
@@ -364,9 +761,14 @@ export const AMBIENT_ENGINE_HTML = `<!DOCTYPE html>
     arrangement = next || arrangement;
     if (!arrangement) return;
     bpm = Math.max(55, Math.min(150, arrangement.bpm || 86));
-    if (arrangement.mixer) mixState = arrangement.mixer;
+    if (arrangement.mixer) {
+      mixState = arrangement.mixer;
+      if (!mixState.harmony) mixState.harmony = { volume: 0.72, pan: 0, mute: false, solo: false, reverb: 0.38 };
+    }
+    if (arrangement.vowel) setVowel(arrangement.vowel);
+    else if (arrangement.sections && arrangement.sections[0] && arrangement.sections[0].harmonies) setVowel(arrangement.sections[0].harmonies.vowel);
     applyMix();
-    if (audio.state === "suspended") audio.resume();
+    resumeIfNeeded();
     playingMusic = true;
     sectionIndex = 0;
     step = 0;
@@ -412,9 +814,9 @@ export const AMBIENT_ENGINE_HTML = `<!DOCTYPE html>
       if (!track) return;
       var audible = !row.mute && (!solo || row.solo);
       var vol = audible ? row.volume : 0;
-      track.dry.gain.setTargetAtTime(vol, ctx.currentTime, 0.04);
-      track.send.gain.setTargetAtTime(vol * (row.reverb || 0), ctx.currentTime, 0.05);
-      if (track.pan.pan) track.pan.pan.setTargetAtTime(row.pan || 0, ctx.currentTime, 0.04);
+      safeTarget(track.dry.gain, vol, ctx.currentTime, 0.04);
+      safeTarget(track.send.gain, vol * (row.reverb || 0), ctx.currentTime, 0.05);
+      if (track.pan.pan) safeTarget(track.pan.pan, row.pan || 0, ctx.currentTime, 0.04);
     });
   }
 
@@ -426,7 +828,7 @@ export const AMBIENT_ENGINE_HTML = `<!DOCTYPE html>
 
   function playPad(note, kit) {
     ensure();
-    if (ctx.state === "suspended") ctx.resume();
+    resumeIfNeeded();
     playLead(noteHz(note), ctx.currentTime + 0.01, 0.55, 0.7, kit || (arrangement && arrangement.kit && arrangement.kit.lead) || "rhodes");
   }
 
@@ -463,23 +865,29 @@ export const AMBIENT_ENGINE_HTML = `<!DOCTYPE html>
     var src = ctx.createBufferSource();
     src.buffer = vocal.buffer;
     src.connect(vocalChain(ctx));
-    src.start(when || ctx.currentTime);
+    safeStart(src, when || ctx.currentTime);
     vocal.source = src;
+    claimVoice([src]);
   }
 
   function loadVocal(b64) {
-    ensure();
-    if (!b64) { vocal.buffer = null; stopVocal(); return; }
-    var raw = atob(b64);
-    var bytes = new Uint8Array(raw.length);
-    for (var i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
-    ctx.decodeAudioData(bytes.buffer.slice(0), function (buffer) {
-      vocal.buffer = buffer;
-      post({ type: "vocal", ready: true, duration: buffer.duration });
-      if (playingMusic) playVocal(ctx.currentTime + 0.02);
-    }, function () {
+    try {
+      ensure();
+      if (!b64) { vocal.buffer = null; stopVocal(); return; }
+      var raw = atob(b64);
+      var bytes = new Uint8Array(raw.length);
+      for (var i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+      var decoded = ctx.decodeAudioData(bytes.buffer.slice(0), function (buffer) {
+        vocal.buffer = buffer;
+        post({ type: "vocal", ready: true, duration: buffer.duration });
+        if (playingMusic) playVocal(ctx.currentTime + 0.02);
+      }, function () {
+        post({ type: "vocal", ready: false });
+      });
+      if (decoded && decoded.catch) decoded.catch(function () { post({ type: "vocal", ready: false }); });
+    } catch (e) {
       post({ type: "vocal", ready: false });
-    });
+    }
   }
 
   function startEnergy() {
@@ -496,11 +904,12 @@ export const AMBIENT_ENGINE_HTML = `<!DOCTYPE html>
   function setPaused(next) {
     paused = !!next;
     if (!ctx) return;
-    if (paused) { try { ctx.suspend(); } catch (e) {} }
-    else { try { ctx.resume(); } catch (e) {} }
+    if (paused || hidden) { try { var halt = ctx.suspend(); if (halt && halt.catch) halt.catch(function () {}); } catch (e) {} }
+    else { safeResume(); }
   }
 
   function handle(raw) {
+    try {
     var msg = raw;
     if (typeof raw === "string") { try { msg = JSON.parse(raw); } catch (e) { return; } }
     if (!msg || !msg.type) return;
@@ -525,11 +934,20 @@ export const AMBIENT_ENGINE_HTML = `<!DOCTYPE html>
     else if (msg.type === "pause") setPaused(true);
     else if (msg.type === "resume") setPaused(false);
     else if (msg.type === "stopAll") { stopAmbient(); stopMusic(); }
-    else if (msg.type === "unlock") { ensure(); if (ctx.state === "suspended") ctx.resume(); }
+    else if (msg.type === "setVowel") { ensure(); setVowel(msg.vowel); }
+    else if (msg.type === "unlock") { ensure(); resumeIfNeeded(); }
+    } catch (e) {}
   }
 
   document.addEventListener("message", function (event) { handle(event.data); });
   window.addEventListener("message", function (event) { handle(event.data); });
+  document.addEventListener("visibilitychange", function () {
+    try {
+      hidden = !!document.hidden;
+      if (hidden) { try { ctx && ctx.suspend && ctx.suspend(); } catch (e) {} }
+      else if (!paused) safeResume();
+    } catch (e) {}
+  });
   window.sophiaAmbient = { handle: handle };
   post({ type: "ready" });
 })();

@@ -40,6 +40,12 @@ describe("ambient engine", () => {
     expect(AMBIENT_ENGINE_HTML).toContain("playArrangement");
     expect(AMBIENT_ENGINE_HTML).toContain("0.62");
     expect(AMBIENT_ENGINE_HTML).toContain("setInterval(scheduler, 25)");
+    expect(AMBIENT_ENGINE_HTML).toContain("playPiano");
+    expect(AMBIENT_ENGINE_HTML).toContain("playChoir");
+    expect(AMBIENT_ENGINE_HTML).toContain("createDynamicsCompressor");
+    expect(AMBIENT_ENGINE_HTML).toContain("makeVocalBus");
+    expect(AMBIENT_ENGINE_HTML).toContain("\"harmony\"");
+    expect(AMBIENT_ENGINE_HTML).toContain("FORMANTS");
     expect(AMBIENT_ENGINE_HTML).not.toContain("setInterval(function () {\n      if (!ctx) return;\n      var osc");
     expect(ambientEngineCommand({ type: "playAmbient", kind: "rain" })).toContain("playAmbient");
   });

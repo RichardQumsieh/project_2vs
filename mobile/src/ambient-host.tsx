@@ -45,6 +45,7 @@ export function AmbientHost() {
         originWhitelist={["*"]}
         source={{ html: AMBIENT_ENGINE_HTML }}
         onLoadEnd={flush}
+        onError={() => { ready.current = false; }}
         onMessage={(event: { nativeEvent: { data: unknown } }) => {
           const raw = event.nativeEvent.data;
           if (typeof raw !== "string") return;

@@ -8,10 +8,10 @@ import type { CompanionModelFn } from "./companion-service.js";
 
 export const COPRODUCE_DAILY_LIMIT = 16;
 
-export const MUSIC_GENRES = ["classical", "modern"] as const;
-export const MUSIC_SCALES = ["major", "minor", "dorian", "cinematic", "pentatonic"] as const;
+export const MUSIC_GENRES = ["classical", "cinematic", "modern", "acoustic", "synth"] as const;
+export const MUSIC_SCALES = ["major", "minor", "harmonic", "dorian", "phrygian", "cinematic", "pentatonic"] as const;
 export const SECTION_IDS = ["intro", "verse", "chorus", "bridge", "outro"] as const;
-export const TRACK_IDS = ["voice", "lead", "chords", "bass", "drums", "ambience"] as const;
+export const TRACK_IDS = ["voice", "lead", "chords", "bass", "drums", "harmony", "ambience"] as const;
 export const CLASSICAL_KITS = ["piano", "strings", "harp", "choir", "timpani"] as const;
 export const MODERN_KITS = ["rhodes", "synth", "sub", "lofi", "pad"] as const;
 
@@ -23,7 +23,15 @@ export type ClassicalKit = (typeof CLASSICAL_KITS)[number];
 export type ModernKit = (typeof MODERN_KITS)[number];
 export type InstrumentKit = ClassicalKit | ModernKit;
 
-export type ArrangeNote = { note: string; beats: number; velocity: number };
+export type ArrangeNote = { note: string; beats: number; velocity: number; startBeat?: number; glide?: boolean; swell?: boolean };
+export type VocalVowel = "ooh" | "aah" | "mmh";
+export type VocalHarmony = {
+  soprano: ArrangeNote[];
+  alto: ArrangeNote[];
+  tenor: ArrangeNote[];
+  bass: ArrangeNote[];
+  vowel: VocalVowel;
+};
 export type DrumHit = { step: number; voice: "kick" | "snare" | "hat" | "timpani" | "brush"; velocity: number };
 
 export type TrackMix = {
@@ -41,6 +49,7 @@ export type ArrangementSection = {
   melody: ArrangeNote[];
   bass: ArrangeNote[];
   drums: DrumHit[];
+  harmonies?: VocalHarmony;
   lyrics: string | null;
   cue: string | null;
 };
@@ -56,6 +65,7 @@ export type MusicArrangement = {
   mixer: Record<TrackId, TrackMix>;
   sections: ArrangementSection[];
   lyrics: string | null;
+  vowel?: VocalVowel;
   source: "model" | "preset";
 };
 
@@ -65,7 +75,7 @@ export type CoproduceResult = {
 };
 
 const NOTE_RE = /^[A-G](?:#|b)?[0-8]$/;
-const KEY_RE = /^[A-G](?:#|b)?(?:\s+(?:major|minor|dorian|cinematic|pentatonic|maj|min|m))?$/i;
+const KEY_RE = /^[A-G](?:#|b)?(?:\s+(?:natural\s+)?(?:major|minor|harmonic(?:\s+minor)?|dorian|phrygian|cinematic|pentatonic|maj|min|m))?$/i;
 
 const DEFAULT_MIX: Record<TrackId, TrackMix> = {
   voice: { volume: 0.86, pan: 0, mute: false, solo: false, reverb: 0.28 },
@@ -73,6 +83,7 @@ const DEFAULT_MIX: Record<TrackId, TrackMix> = {
   chords: { volume: 0.62, pan: 0.12, mute: false, solo: false, reverb: 0.34 },
   bass: { volume: 0.7, pan: 0, mute: false, solo: false, reverb: 0.08 },
   drums: { volume: 0.58, pan: 0.04, mute: false, solo: false, reverb: 0.12 },
+  harmony: { volume: 0.72, pan: 0, mute: false, solo: false, reverb: 0.38 },
   ambience: { volume: 0.42, pan: 0, mute: false, solo: false, reverb: 0.4 },
 };
 
@@ -95,6 +106,9 @@ function isKit(value: string): value is InstrumentKit {
 
 export function inferGenre(prompt: string, fallback: MusicGenre = "modern"): MusicGenre {
   const text = prompt.toLowerCase();
+  if (/\b(cinematic|film score|trailer|epic)\b/u.test(text) || /سينما|ملحم/.test(prompt)) return "cinematic";
+  if (/\b(acoustic|folk|guitar|unplugged)\b/u.test(text) || /أكوستيك|اكوستيك/.test(prompt)) return "acoustic";
+  if (/\b(dreamy synth|synthwave|ambient synth|pads?)\b/u.test(text) || /سينث/.test(prompt)) return "synth";
   if (/\b(classical|chopin|nocturne|orchestra|cello|harp|choir|piano sonata|timpani)\b/u.test(text) || /كلاسيك|تشيلو|قيثارة|جوقة/.test(prompt)) {
     return "classical";
   }
@@ -105,9 +119,11 @@ export function inferGenre(prompt: string, fallback: MusicGenre = "modern"): Mus
 }
 
 function defaultKit(genre: MusicGenre): MusicArrangement["kit"] {
-  return genre === "classical"
-    ? { lead: "piano", chords: "strings", bass: "strings", drums: "timpani" }
-    : { lead: "rhodes", chords: "pad", bass: "sub", drums: "lofi" };
+  if (genre === "classical") return { lead: "piano", chords: "strings", bass: "strings", drums: "timpani" };
+  if (genre === "cinematic") return { lead: "strings", chords: "choir", bass: "sub", drums: "timpani" };
+  if (genre === "acoustic") return { lead: "piano", chords: "harp", bass: "strings", drums: "timpani" };
+  if (genre === "synth") return { lead: "synth", chords: "pad", bass: "sub", drums: "lofi" };
+  return { lead: "rhodes", chords: "pad", bass: "sub", drums: "lofi" };
 }
 
 function mixCopy(): Record<TrackId, TrackMix> {
@@ -117,6 +133,7 @@ function mixCopy(): Record<TrackId, TrackMix> {
     chords: { ...DEFAULT_MIX.chords },
     bass: { ...DEFAULT_MIX.bass },
     drums: { ...DEFAULT_MIX.drums },
+    harmony: { ...DEFAULT_MIX.harmony },
     ambience: { ...DEFAULT_MIX.ambience },
   };
 }
@@ -129,7 +146,7 @@ function drumsFor(genre: MusicGenre, bars: number, sparse: boolean): DrumHit[] {
   const steps = bars * 8;
   const hits: DrumHit[] = [];
   for (let step = 0; step < steps; step++) {
-    if (genre === "classical") {
+    if (genre === "classical" || genre === "cinematic" || genre === "acoustic") {
       if (!sparse && step % 8 === 0) hits.push({ step, voice: "timpani", velocity: 0.55 });
       if (step % 4 === 2) hits.push({ step, voice: "brush", velocity: 0.28 });
     } else {
@@ -159,7 +176,7 @@ export function arrangementPreset(input: { prompt?: string; lang?: "en" | "ar"; 
   const lang = input.lang === "ar" ? "ar" : "en";
   const prompt = (input.prompt ?? "").trim();
   const genre = input.genre ?? inferGenre(prompt, input.current?.genre ?? "modern");
-  const classical = genre === "classical";
+  const classical = genre === "classical" || genre === "cinematic" || genre === "acoustic";
   const bpmMatch = /(\d{2,3})\s*bpm/i.exec(prompt);
   const bpm = bpmMatch ? clamp(Number(bpmMatch[1]), 55, 150) : classical ? 68 : 86;
   const key = classical ? "C minor" : "A minor";
@@ -204,12 +221,18 @@ export function arrangementPreset(input: { prompt?: string; lang?: "en" | "ar"; 
 
 function asNote(value: unknown): ArrangeNote | null {
   if (!value || typeof value !== "object") return null;
-  const row = value as { note?: unknown; beats?: unknown; velocity?: unknown };
+  const row = value as { note?: unknown; beats?: unknown; velocity?: unknown; startBeat?: unknown };
   if (typeof row.note !== "string" || !NOTE_RE.test(row.note)) return null;
   const beats = typeof row.beats === "number" ? row.beats : Number(row.beats);
-  if (!Number.isFinite(beats) || beats <= 0 || beats > 8) return null;
+  if (!Number.isFinite(beats) || beats <= 0 || beats > 16) return null;
   const velocity = typeof row.velocity === "number" ? row.velocity : 0.55;
-  return { note: row.note, beats, velocity: clamp(velocity, 0.1, 1) };
+  const startBeat = typeof row.startBeat === "number" ? row.startBeat : Number(row.startBeat);
+  return {
+    note: row.note,
+    beats,
+    velocity: clamp(velocity, 0.1, 1),
+    ...(Number.isFinite(startBeat) && startBeat >= 0 && startBeat <= 128 ? { startBeat } : {}),
+  };
 }
 
 function asDrum(value: unknown): DrumHit | null {
@@ -244,7 +267,7 @@ function asSection(value: unknown, fallback: ArrangementSection): ArrangementSec
   const chords = Array.isArray(row.chords)
     ? row.chords.filter((chord): chord is string => typeof chord === "string" && chord.trim().length > 0 && chord.length <= 12).slice(0, 8)
     : [];
-  const melody = Array.isArray(row.melody) ? row.melody.map(asNote).filter((item): item is ArrangeNote => Boolean(item)).slice(0, 32) : [];
+  const melody = Array.isArray(row.melody) ? row.melody.map(asNote).filter((item): item is ArrangeNote => Boolean(item)).slice(0, 64) : [];
   const bass = Array.isArray(row.bass) ? row.bass.map(asNote).filter((item): item is ArrangeNote => Boolean(item)).slice(0, 24) : [];
   const drums = Array.isArray(row.drums) ? row.drums.map(asDrum).filter((item): item is DrumHit => Boolean(item)).slice(0, 96) : [];
   return {
@@ -256,6 +279,31 @@ function asSection(value: unknown, fallback: ArrangementSection): ArrangementSec
     drums: drums.length >= 1 ? drums : fallback.drums,
     lyrics: typeof row.lyrics === "string" && row.lyrics.trim() ? row.lyrics.trim().slice(0, 280) : fallback.lyrics,
     cue: typeof row.cue === "string" && row.cue.trim() ? row.cue.trim().slice(0, 80) : fallback.cue,
+    harmonies: asHarmonies(row.harmonies, fallback.harmonies),
+  };
+}
+
+function asVocalVowel(value: unknown, fallback: VocalVowel): VocalVowel {
+  return value === "ooh" || value === "aah" || value === "mmh" ? value : fallback;
+}
+
+function asHarmonies(raw: unknown, fallback: VocalHarmony | undefined): VocalHarmony | undefined {
+  if (!raw || typeof raw !== "object") return fallback;
+  const row = raw as Record<string, unknown>;
+  const line = (key: "soprano" | "alto" | "tenor" | "bass") => (
+    Array.isArray(row[key]) ? row[key].map(asNote).filter((item): item is ArrangeNote => Boolean(item)) : []
+  );
+  const soprano = line("soprano");
+  const alto = line("alto");
+  const tenor = line("tenor");
+  const bass = line("bass");
+  if (soprano.length < 1 || alto.length < 1 || tenor.length < 1 || bass.length < 1) return fallback;
+  return {
+    soprano,
+    alto,
+    tenor,
+    bass,
+    vowel: asVocalVowel(row.vowel, fallback?.vowel ?? "ooh"),
   };
 }
 
@@ -297,6 +345,7 @@ export function parseArrangement(raw: unknown, fallback: MusicArrangement): Musi
     mixer,
     sections,
     lyrics: typeof row.lyrics === "string" && row.lyrics.trim() ? row.lyrics.trim().slice(0, 400) : fallback.lyrics,
+    vowel: asVocalVowel(row.vowel, fallback.vowel ?? "ooh"),
     source: "model",
   };
 }
@@ -376,7 +425,7 @@ export async function generateCoproduce(
       "You are Sophia, a warm co-producer. Return ONLY compact JSON with keys reply and arrangement.",
       "reply is one or two short sentences.",
       "arrangement has title, mood, key, scale, bpm, genre, kit, mixer, sections, lyrics.",
-      "genre is classical or modern. scale is major, minor, dorian, cinematic, or pentatonic. bpm 55-150.",
+      "genre is classical, cinematic, modern, acoustic, or synth. scale is major, minor, harmonic, dorian, phrygian, cinematic, or pentatonic. bpm 55-150.",
       "kit lead/chords/bass/drums use piano, strings, harp, choir, timpani, rhodes, synth, sub, lofi, or pad.",
       "sections is an array of intro, verse, chorus, bridge, outro with bars, chords, melody, bass, drums, lyrics, cue.",
       "melody and bass notes are {note, beats, velocity} like A4. drums are {step, voice, velocity}.",
