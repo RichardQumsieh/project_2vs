@@ -30,6 +30,7 @@ import {
   toggleLiked,
   toggleShuffle,
 } from "./queue-store";
+import { publishClock, publishClockSeek, resetClock } from "./player-clock";
 import { POSITION_SAVE_MS, type PlayerError, type PlayerSnapshot, type PlayerTrack, type QueueState } from "./types";
 
 const YOUTUBE_EMBED_BLOCKED = new Set([101, 150, 152, 153]);
@@ -123,14 +124,16 @@ function startTicker() {
         const durationMs = Math.max(snapshot.queue.durationMs, Math.round((local.duration || 0) * 1000));
         const positionMs = Math.round((local.currentTime || 0) * 1000);
         const playing = Boolean(local.playing);
+        const playingChanged = snapshot.queue.playing !== playing;
         snapshot = { ...snapshot, queue: setQueuePosition({ ...snapshot.queue, playing }, positionMs, durationMs) };
+        publishClock(positionMs, durationMs, playing);
         if (!playing && durationMs > 0 && positionMs >= durationMs - 120) {
           void handleEnded();
           return;
         }
         rememberHistory();
         persistSoon();
-        emit();
+        if (playingChanged) emit();
       }
     } catch { /* keep last known clock */ }
   }, 250);
@@ -178,12 +181,13 @@ async function loadLocal(track: PlayerTrack, positionMs: number, autoplay: boole
   else stopTicker();
 }
 
-function loadYoutube(track: PlayerTrack, positionMs: number, autoplay: boolean, forceSeek = false) {
+function loadYoutube(track: PlayerTrack, positionMs: number, autoplay: boolean, forceSeek = false, allowResumeSeek = true) {
   releaseLocal();
   stopNeuralSafe();
   stopMusic();
   youtubeActive = Boolean(track.videoId);
-  if (positionMs > 0 || forceSeek) {
+  // Resuming a paused video must not re-seek: an extra seekTo restarts buffering.
+  if (forceSeek || (allowResumeSeek && positionMs > 0)) {
     try { youtube?.seek(Math.max(0, positionMs) / 1000); } catch { /* player may not be ready */ }
   }
   if (autoplay) {
@@ -210,6 +214,7 @@ async function activateCurrent(autoplay: boolean, positionMs?: number, forceSeek
   const resume = positionMs ?? snapshot.queue.positionMs ?? historyPosition(snapshot.history, track.id);
   snapshot = { ...snapshot, queue: setQueuePosition(snapshot.queue, resume, track.durationMs ?? snapshot.queue.durationMs) };
   lastTrackId = track.id;
+  resetClock(resume, track.durationMs ?? snapshot.queue.durationMs, autoplay);
   rememberHistory();
   persistSoon(true);
   if (track.source === "youtube") loadYoutube(track, resume, autoplay, forceSeek);
@@ -253,25 +258,43 @@ export function setStudioVisible(visible: boolean) {
   emit();
 }
 
+let lastHistoryAt = 0;
+const HISTORY_WRITE_MS = 5000;
+
+/**
+ * YouTube reports its clock about every 400ms. Routine ticks only update the
+ * in-memory snapshot and the playback clock (which the scrubber subscribes to).
+ * The full player store is only re-emitted when something structural changes
+ * (playing state, duration, or an error clearing), so the studio tree is not
+ * re-rendered on every tick. History and disk saves are throttled to ~5s.
+ */
 export function reportYoutubeTick(timeSec: number, durationSec: number, playing: boolean | null) {
   const track = currentTrack(snapshot.queue);
   if (!track || track.source !== "youtube") return;
   const nextPlaying = playing === null ? snapshot.queue.playing : playing;
+  let structural = snapshot.queue.playing !== nextPlaying;
   if (playing === true) {
+    if (error !== null) structural = true;
     error = null;
     if (track.videoId) skippedYoutubeIds.delete(track.videoId);
   }
   const nextPos = timeSec > 0 || playing === false ? Math.round(timeSec * 1000) : snapshot.queue.positionMs;
   const nextDur = durationSec > 0 ? Math.round(durationSec * 1000) : snapshot.queue.durationMs;
+  if (Math.abs(nextDur - snapshot.queue.durationMs) > 500) structural = true;
   snapshot = {
     ...snapshot,
     queue: setQueuePosition({ ...snapshot.queue, playing: nextPlaying }, nextPos, nextDur),
   };
+  publishClock(snapshot.queue.positionMs, snapshot.queue.durationMs, nextPlaying);
   if (nextPlaying) startTicker();
   else if (playing === false) stopTicker();
-  rememberHistory();
+  const now = Date.now();
+  if (structural || now - lastHistoryAt >= HISTORY_WRITE_MS) {
+    lastHistoryAt = now;
+    rememberHistory();
+  }
   persistSoon();
-  emit();
+  if (structural) emit();
 }
 
 export async function reportYoutubeEnded() {
@@ -380,7 +403,8 @@ export async function togglePlay() {
   }
   error = null;
   if (track.source === "youtube") {
-    loadYoutube(track, snapshot.queue.positionMs, true);
+    loadYoutube(track, snapshot.queue.positionMs, true, false, false);
+    publishClock(snapshot.queue.positionMs, snapshot.queue.durationMs, true);
     emit();
     return;
   }
@@ -390,6 +414,7 @@ export async function togglePlay() {
   }
   try { local.play(); } catch { /* native player may already be released */ }
   snapshot = { ...snapshot, queue: setQueuePlaying(snapshot.queue, true) };
+  publishClock(snapshot.queue.positionMs, snapshot.queue.durationMs, true);
   startTicker();
   persistSoon(true);
   emit();
@@ -400,6 +425,7 @@ export async function pausePlayback() {
   if (track?.source === "youtube") pauseYoutube();
   try { local?.pause(); } catch { /* already paused */ }
   snapshot = { ...snapshot, queue: setQueuePlaying(snapshot.queue, false) };
+  publishClock(snapshot.queue.positionMs, snapshot.queue.durationMs, false);
   rememberHistory();
   persistSoon(true);
   stopTicker();
@@ -410,6 +436,7 @@ export async function seekPlayback(positionMs: number, allowSeekAhead = true) {
   const track = currentTrack(snapshot.queue);
   const clamped = Math.max(0, Math.round(positionMs));
   snapshot = { ...snapshot, queue: setQueuePosition(snapshot.queue, clamped) };
+  publishClockSeek(snapshot.queue.positionMs, snapshot.queue.durationMs, snapshot.queue.playing);
   emit();
   if (track?.source === "youtube") {
     try { youtube?.seek(clamped / 1000, allowSeekAhead); } catch { /* player may not be ready */ }

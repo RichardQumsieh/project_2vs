@@ -79,6 +79,7 @@ import type { DeviceAudioTrack } from "./device-library";
 import { inferInspiredDraft } from "./player/inspire";
 import { routeCenterTap } from "./player/center-tap";
 import { currentTrack } from "./player/queue-store";
+import { loadMiniVideoHidden, saveMiniVideoHidden } from "./player/mini-video-pref";
 import { songIsDraft, trackFromDevice, trackFromSearch, trackFromSong } from "./player/track-map";
 import {
   bindPlayerAppState,
@@ -138,6 +139,25 @@ const RIGHT_RAIL: RailAction[] = [
   { id: "search", icon: "logo-youtube", label: "studio.youtube" },
 ];
 
+function sameStudioPlayerView(a: PlayerRuntimeState, b: PlayerRuntimeState) {
+  return a.queue.playing === b.queue.playing
+    && a.queue.index === b.queue.index
+    && a.queue.items === b.queue.items
+    && a.queue.durationMs === b.queue.durationMs
+    && a.queue.shuffle === b.queue.shuffle
+    && a.queue.repeat === b.queue.repeat
+    && a.error === b.error
+    && a.liked === b.liked
+    && a.history === b.history
+    && a.youtubeActive === b.youtubeActive
+    && a.studioVisible === b.studioVisible;
+}
+
+function setMiniVideoPreference(hidden: boolean, setter: (value: boolean) => void) {
+  setter(hidden);
+  void saveMiniVideoHidden(hidden);
+}
+
 export function CozyStudio({
   visible,
   initialFlow = "none",
@@ -181,6 +201,11 @@ export function CozyStudio({
   const [loop, setLoop] = useState(false);
   const [glyph, setGlyph] = useState<"play" | "pause" | null>(null);
   const [player, setPlayer] = useState<PlayerRuntimeState>(() => runtimeState());
+  const [miniVideoHidden, setMiniVideoHidden] = useState(false);
+  // Parked = moved off-screen. Set only after the hide fade finishes, cleared before the show fade.
+  const [miniVideoParked, setMiniVideoParked] = useState(false);
+  const miniVideoVis = useSharedValue(1);
+  const miniVideoPrefLoaded = useRef(false);
   const [focus, setFocus] = useState(false);
   const [ytFullscreen, setYtFullscreen] = useState(false);
   const [ytLandscape, setYtLandscape] = useState(false);
@@ -207,7 +232,35 @@ export function CozyStudio({
     noticeTimer.current = setTimeout(() => setNotice(""), 2800);
   }
 
-  useEffect(() => onPlayerRuntime(setPlayer), []);
+  // Routine clock ticks no longer reach this store; ignore position-only updates so the
+  // studio tree (and the YouTube WebView) is not re-rendered several times per second.
+  useEffect(() => onPlayerRuntime((next) => {
+    setPlayer((prev) => (sameStudioPlayerView(prev, next) ? prev : next));
+  }), []);
+  useEffect(() => {
+    void loadMiniVideoHidden().then((hidden) => {
+      miniVideoPrefLoaded.current = true;
+      setMiniVideoHidden(hidden);
+      setMiniVideoParked(hidden);
+      miniVideoVis.value = hidden ? 0 : 1;
+    }).catch(() => { miniVideoPrefLoaded.current = true; });
+  }, [miniVideoVis]);
+  useEffect(() => {
+    // Wait for the saved preference so a stored "hidden" never flashes the card on launch.
+    if (!miniVideoPrefLoaded.current) return undefined;
+    if (miniVideoHidden) {
+      miniVideoVis.value = withTiming(0, { duration: 220, easing: EASE });
+      const timer = setTimeout(() => setMiniVideoParked(true), 240);
+      return () => clearTimeout(timer);
+    }
+    setMiniVideoParked(false);
+    miniVideoVis.value = withTiming(1, { duration: 260, easing: EASE });
+    return undefined;
+  }, [miniVideoHidden, miniVideoVis]);
+  const miniVideoAnimStyle = useAnimatedStyle(() => ({
+    opacity: miniVideoVis.value,
+    transform: [{ translateY: (1 - miniVideoVis.value) * 10 }],
+  }));
   useEffect(() => bindPlayerAppState(), []);
   useEffect(() => { void hydratePlayer(); }, []);
 
@@ -580,6 +633,7 @@ export function CozyStudio({
   }
 
   if (!visible && (!youtubeTrack?.videoId || pipHidden)) return null;
+  const miniHiddenOutside = !visible && miniVideoParked;
 
   const showChrome = visible && !focus;
   const showNowPlaying = visible && Boolean(current) && !youtubeTrack;
@@ -587,8 +641,8 @@ export function CozyStudio({
 
   return (
     <View
-      pointerEvents={visible ? "auto" : "box-none"}
-      style={visible ? [styles.overlayRoot, styles.overlaySolid] : [styles.floatingRoot, { bottom: insets.bottom + 92 }]}
+      pointerEvents={visible ? "auto" : (!visible && miniVideoHidden) ? "none" : "box-none"}
+      style={visible ? [styles.overlayRoot, styles.overlaySolid] : miniHiddenOutside ? styles.hiddenHost : [styles.floatingRoot, { bottom: insets.bottom + 92 }]}
     >
         {visible ? (
           <>
@@ -605,12 +659,13 @@ export function CozyStudio({
         ) : null}
 
         {youtubeTrack?.videoId ? (
-          <View
-            style={ytFullscreen
+          <Animated.View
+            pointerEvents={miniVideoHidden && !ytFullscreen ? "none" : "auto"}
+            style={[ytFullscreen
               ? styles.youtubeFullscreenOverlay
               : visible
-                ? [styles.youtubeCard, { top: insets.top + 58 }]
-                : styles.youtubePipInner}
+                ? (miniVideoParked ? styles.youtubeHiddenKeepAlive : [styles.youtubeCard, { top: insets.top + 58 }])
+                : styles.youtubePipInner, ytFullscreen ? null : miniVideoAnimStyle]}
           >
             <Animated.View
               style={ytFullscreen
@@ -760,6 +815,11 @@ export function CozyStudio({
                     <Ionicons name={ytFullscreen ? "contract-outline" : "expand-outline"} size={14} color="#F7F1E6" />
                   </Pressable>
                   {!ytFullscreen ? (
+                    <Pressable onPress={() => setMiniVideoPreference(true, setMiniVideoHidden)} hitSlop={6} style={styles.ytCtrlBtn} accessibilityLabel={t("studio.hideVideo")}>
+                      <Ionicons name="eye-off-outline" size={14} color="#F7F1E6" />
+                    </Pressable>
+                  ) : null}
+                  {!ytFullscreen ? (
                     <Pressable onPress={() => setFocus((currentFocus) => !currentFocus)} style={styles.focusBtn} accessibilityLabel={t("studio.focus")}>
                       <Text style={styles.focusText}>{t("studio.focus")}</Text>
                     </Pressable>
@@ -770,13 +830,16 @@ export function CozyStudio({
                   <Pressable onPress={() => onOpen?.()} hitSlop={6} style={styles.focusBtn} accessibilityLabel={t("music.openStudio")}>
                     <Ionicons name="expand-outline" size={13} color="#F7F1E6" />
                   </Pressable>
+                  <Pressable onPress={() => setMiniVideoPreference(true, setMiniVideoHidden)} hitSlop={8} style={styles.focusBtn} accessibilityLabel={t("studio.hideVideo")}>
+                    <Ionicons name="chevron-down" size={14} color="#F7F1E6" />
+                  </Pressable>
                   <Pressable onPress={() => { void pausePlayback(); setPipHidden(true); }} hitSlop={6} style={styles.focusBtn} accessibilityLabel={t("ambient.close")}>
                     <Ionicons name="close" size={13} color="#F7F1E6" />
                   </Pressable>
                 </>
               )}
             </View>
-          </View>
+          </Animated.View>
         ) : null}
 
         {visible ? (
@@ -957,13 +1020,14 @@ export function CozyStudio({
               onClose={() => setFlow("none")}
               onToggle={() => void toggleCurrent()}
               onSeek={(ms) => void seekPlayback(ms, true)}
-              onSeekPreview={(ms) => void seekPlayback(ms, false)}
               onPrev={() => void skipPrevious()}
               onNext={() => void skipNext()}
               onShuffle={shuffleQueue}
               onRepeat={repeatQueue}
               onQueue={() => setFlow("queue")}
               onOpenLibrary={() => setFlow("library")}
+              videoHidden={miniVideoHidden}
+              onToggleVideo={() => setMiniVideoPreference(!miniVideoHidden, setMiniVideoHidden)}
               onOpenYoutube={() => { setSearchSeed(undefined); setFlow("search"); }}
               onSelectStyle={(query) => { setSearchSeed(query); setFlow("search"); }}
               onLike={likeCurrent}
@@ -1020,6 +1084,10 @@ const styles = StyleSheet.create({
   overlayRoot: { ...StyleSheet.absoluteFill, zIndex: 60, elevation: 60 },
   overlaySolid: { backgroundColor: "#07060A" },
   floatingRoot: { position: "absolute", right: 12, width: 184, zIndex: 45, elevation: 14 },
+  // Hidden mini card: kept laid out at its normal size and moved far off-screen so the
+  // WebView stays attached and Android keeps the video (and its audio) playing.
+  hiddenHost: { position: "absolute", left: -4000, top: 0, width: 184, zIndex: 1 },
+  youtubeHiddenKeepAlive: { position: "absolute", left: -4000, top: 0, width: 320 },
   vignette: { ...StyleSheet.absoluteFill, backgroundColor: "transparent" },
   chrome: { ...StyleSheet.absoluteFill, zIndex: 20 },
   topBar: { position: "absolute", left: 14, right: 14, flexDirection: "row", justifyContent: "space-between", alignItems: "center", zIndex: 22 },
