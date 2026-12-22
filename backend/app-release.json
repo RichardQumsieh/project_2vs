@@ -1,16 +1,18 @@
 {
   "android": {
     "version": "1.0.0",
-    "build": 71,
+    "build": 72,
     "notes": [
-      "Removed all startup and room ambience sounds permanently",
-      "Fixed YouTube error 152 with floating top-middle video card and Focus mode",
-      "Rebuilt Live Studio with compact left/right side rails, glassmorphic sheets, and beat-synced Now Playing caption",
-      "Fixed record, import, and ElevenLabs audio enhancement via 25 MB multipart uploads"
+      "Unified studio player and queue across ElevenLabs, device, imported, and YouTube tracks",
+      "Play now, play next, add to queue, reorder, shuffle, and repeat with history and likes",
+      "Center-room tap plays or pauses the current queue item, including YouTube",
+      "Queue and playback position restored paused on reopen",
+      "Procedural synth fallback removed; failed renders show the real reason with Retry",
+      "YouTube search rail with durations, paging, and Generate something like this"
     ],
-    "downloadUrl": "https://github.com/RichardQumsieh/project_2vs/releases/download/build-66/Sophia-build-66.apk",
+    "downloadUrl": "https://github.com/RichardQumsieh/project_2vs/releases/download/build-67/Sophia-build-67.apk",
     "minSupportedBuild": 0,
-    "publishedAt": "2026-12-22T11:27:20.979Z"
+    "publishedAt": "2026-12-22T11:54:15.976Z"
   },
   "ios": {
     "version": "1.0.0",
