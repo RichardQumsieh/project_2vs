@@ -37,9 +37,10 @@ export async function listSavedSongs(): Promise<SavedSong[]> {
   return rows.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
 }
 
-export async function saveSong(input: { id?: string; title: string; arrangement: MusicArrangement; vocalUri: string | null; neuralUri?: string | null; engine?: "studio" | "neural"; modelId?: string | null }): Promise<SavedSong> {
+export async function saveSong(input: { id?: string; title: string; arrangement: MusicArrangement; vocalUri: string | null; neuralUri?: string | null; engine?: "studio" | "neural"; modelId?: string | null; favorite?: boolean }): Promise<SavedSong> {
   const rows = await readIndex();
   const id = input.id ?? `song-${Date.now().toString(36)}`;
+  const previous = rows.find((row) => row.id === id);
   const next: SavedSong = {
     id,
     title: input.title.trim().slice(0, 80) || input.arrangement.title,
@@ -49,6 +50,7 @@ export async function saveSong(input: { id?: string; title: string; arrangement:
     neuralUri: input.neuralUri ?? null,
     engine: input.engine ?? (input.neuralUri ? "neural" : "studio"),
     modelId: input.modelId ?? null,
+    favorite: input.favorite ?? previous?.favorite ?? false,
   };
   const without = rows.filter((row) => row.id !== id);
   without.unshift(next);
@@ -60,7 +62,7 @@ export async function renameSong(id: string, title: string): Promise<SavedSong |
   const rows = await readIndex();
   const found = rows.find((row) => row.id === id);
   if (!found) return null;
-  return saveSong({ id, title, arrangement: found.arrangement, vocalUri: found.vocalUri, neuralUri: found.neuralUri, engine: found.engine, modelId: found.modelId });
+  return saveSong({ id, title, arrangement: found.arrangement, vocalUri: found.vocalUri, neuralUri: found.neuralUri, engine: found.engine, modelId: found.modelId, favorite: found.favorite });
 }
 
 export async function deleteSong(id: string) {

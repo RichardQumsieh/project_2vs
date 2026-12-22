@@ -192,6 +192,8 @@ const envSchema = z.object({
   SOPHIA_MUSIC_GEN_API_KEY: optionalEnvironmentValue,
   /** Official ElevenLabs key. Used when SOPHIA_MUSIC_GEN_API_KEY is unset. */
   ELEVENLABS_API_KEY: optionalEnvironmentValue,
+  /** YouTube Data API v3 key for full-song studio search. Empty falls back to iTunes previews. */
+  YOUTUBE_API_KEY: optionalEnvironmentValue,
   /** ElevenLabs music model id. Defaults to music_v2_5. */
   SOPHIA_MUSIC_GEN_MODEL: z.preprocess(
     (value) => typeof value !== "string" || value.trim() === "" ? undefined : value.trim().replace(/^["']+|["']+$/g, ""),

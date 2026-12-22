@@ -3,16 +3,14 @@
  * avatar can play, twist, create, hum, and recall the same engine.
  */
 
-import { playAmbient, playArrangement, setAmbientMix, setStudioPitch, stopAmbient, stopAmbientAll, stopMusic, musicPlaying } from "./ambient-audio";
+import { playArrangement, setStudioPitch, stopAmbient, stopAmbientAll, stopMusic, musicPlaying } from "./ambient-audio";
 import { inferMusicIntent, parseMusicAction, type MusicAction } from "./music-intent";
 import { localCoproduce, type MusicArrangement } from "./music-model";
 import { rememberMusicPreference, startupAudioState } from "./music-prefs";
-import { currentMusicPrefs, loadMusicPrefs, musicPrefsHydrated, saveMusicPrefs } from "./music-prefs-store";
-import { shouldPlayRoomAmbience } from "./cold-start-audio";
+import { currentMusicPrefs, loadMusicPrefs, saveMusicPrefs } from "./music-prefs-store";
 import { vocalKnobsForPrompt } from "./pitch-engine";
 import { presenceApi } from "./presence-api";
 import { loadNeuralMaster, playNeuralMaster, stopNeuralPlayback } from "./neural-audio-player";
-import { ambientForRoom } from "./music-model";
 
 export type MusicRuntimeState = {
   playing: boolean;
@@ -64,14 +62,9 @@ export function setStudioOpen(open: boolean) {
 export async function bootMusicRuntime() {
   const prefs = await loadMusicPrefs();
   const start = startupAudioState(prefs);
-  if (musicPrefsHydrated() && start.shouldPlayAmbience && shouldPlayRoomAmbience(true, prefs.roomAmbienceEnabled) && prefs.ambienceVolume > 0) {
-    await playAmbient(ambientForRoom(prefs.room));
-    setAmbientMix({ ambientVol: prefs.ambienceVolume });
-    setState({ ambience: prefs.room });
-  } else {
-    stopAmbient();
-    setState({ ambience: null });
-  }
+  stopAmbient();
+  setState({ ambience: null });
+  void start;
   if (start.shouldPlayMusic && prefs.lastArrangement) {
     arrangement = prefs.lastArrangement;
     playArrangement(prefs.lastArrangement);
@@ -159,17 +152,10 @@ export async function twistMusic(prompt: string, lang: "en" | "ar" = "en") {
   return { reply: lang === "ar" ? "عدّلت المقطوعة الحالية." : "I reshaped the current piece.", arrangement: next };
 }
 
-export async function setRoomAmbience(kind: "rain" | "cafe" | "fireplace" | "wind" | "off") {
-  if (kind === "off") {
-    stopAmbient();
-    setState({ ambience: null });
-    await saveMusicPrefs({ roomAmbienceEnabled: false, ambienceVolume: 0 });
-    return;
-  }
-  await playAmbient(kind);
-  setAmbientMix({ ambientVol: currentMusicPrefs().ambienceVolume });
-  setState({ ambience: kind });
-  await saveMusicPrefs({ roomAmbienceEnabled: true });
+export async function setRoomAmbience(_kind: "rain" | "cafe" | "fireplace" | "wind" | "off") {
+  stopAmbient();
+  setState({ ambience: null });
+  await saveMusicPrefs({ roomAmbienceEnabled: false, ambienceVolume: 0 });
 }
 
 export function requestHumCapture() {

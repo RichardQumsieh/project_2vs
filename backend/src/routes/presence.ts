@@ -61,6 +61,10 @@ import {
 } from "../music-hum.js";
 import { renderNeuralMusic, resolveMusicStudioConfig, type MusicRenderMode } from "../music-neural.js";
 import { searchItunesReference } from "../music-reference.js";
+import { searchStudioMusic } from "../music-youtube.js";
+import { isolateVocals } from "../music-isolate.js";
+import { writeStudioLyrics } from "../music-lyrics.js";
+import { resolveMusicApiKey } from "../music-neural.js";
 
 export type PresenceRouteOptions = {
   authenticate?: (request: FastifyRequest, reply: FastifyReply) => Promise<{ sub: string } | null>;
@@ -73,6 +77,9 @@ export type PresenceRouteOptions = {
   loadMusicSongs?: (userId: string) => Promise<unknown[]>;
   saveMusicSongs?: (userId: string, songs: unknown[]) => Promise<void>;
   searchReference?: (query: string) => Promise<unknown>;
+  searchMusic?: (query: string) => Promise<unknown>;
+  isolateAudio?: (input: { audioBase64: string; filename?: string; mimeType?: string }) => Promise<unknown>;
+  writeLyrics?: (input: { idea: string; genre?: string | null; vocalStyle?: string | null; lang: "en" | "ar" }) => Promise<unknown>;
   renderNeural?: (input: string | {
     prompt: string;
     durationMs?: number;
@@ -474,6 +481,46 @@ export async function presenceRoutes(app: FastifyInstance, options: PresenceRout
     const query = typeof (request.query as { q?: string }).q === "string" ? (request.query as { q?: string }).q!.trim() : "";
     if (!query) return reply.code(400).send({ error: "Search for a song, artist, or film score." });
     const result = options.searchReference ? await options.searchReference(query) : await searchItunesReference(query);
+    return { ...(result as object), tokenCost: 0 };
+  });
+
+  app.get("/companion/music/search", { config: { rateLimit: { max: 30, timeWindow: "1 minute" } } }, async (request, reply) => {
+    const session = await auth(request, reply);
+    if (!session) return;
+    const query = typeof (request.query as { q?: string }).q === "string" ? (request.query as { q?: string }).q!.trim() : "";
+    if (!query) return reply.code(400).send({ error: "Search for a song, artist, or film score." });
+    const result = options.searchMusic
+      ? await options.searchMusic(query)
+      : await searchStudioMusic(query, { youtubeApiKey: env.YOUTUBE_API_KEY });
+    return { ...(result as object), tokenCost: 0 };
+  });
+
+  app.post("/companion/music/isolate", { bodyLimit: 16 * 1024 * 1024, config: { rateLimit: { max: 8, timeWindow: "1 minute" } } }, async (request, reply) => {
+    const session = await auth(request, reply);
+    if (!session) return;
+    const body = request.body && typeof request.body === "object" ? request.body as { audioBase64?: unknown; filename?: unknown; mimeType?: unknown } : {};
+    const audioBase64 = typeof body.audioBase64 === "string" ? body.audioBase64 : "";
+    if (audioBase64.length < 32) return reply.code(400).send({ error: "Send an audio take to isolate." });
+    const filename = typeof body.filename === "string" ? body.filename : "take.wav";
+    const mimeType = typeof body.mimeType === "string" ? body.mimeType : "audio/wav";
+    const result = options.isolateAudio
+      ? await options.isolateAudio({ audioBase64, filename, mimeType })
+      : await isolateVocals({ audioBase64, filename, mimeType, apiKey: resolveMusicApiKey(env) });
+    return { ...(result as object), tokenCost: 0 };
+  });
+
+  app.post("/companion/music/lyrics", { bodyLimit: 8 * 1024, config: { rateLimit: { max: 12, timeWindow: "1 minute" } } }, async (request, reply) => {
+    const session = await auth(request, reply);
+    if (!session) return;
+    const body = request.body && typeof request.body === "object" ? request.body as { idea?: unknown; genre?: unknown; vocalStyle?: unknown; lang?: unknown } : {};
+    const idea = typeof body.idea === "string" ? body.idea.trim() : "";
+    if (!idea) return reply.code(400).send({ error: "Describe the song so lyrics can be written." });
+    const lang = body.lang === "ar" ? "ar" : "en";
+    const genre = typeof body.genre === "string" ? body.genre : null;
+    const vocalStyle = typeof body.vocalStyle === "string" ? body.vocalStyle : null;
+    const result = options.writeLyrics
+      ? await options.writeLyrics({ idea, genre, vocalStyle, lang })
+      : await writeStudioLyrics({ idea, genre, vocalStyle, lang }, getModel());
     return { ...(result as object), tokenCost: 0 };
   });
 

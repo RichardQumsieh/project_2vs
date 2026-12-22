@@ -72,18 +72,9 @@ function emit(payload: Record<string, unknown>) {
   return false;
 }
 
-export async function playAmbient(kind: AmbientId) {
-  try {
-    await setAudioModeAsync({ playsInSilentMode: true, allowsRecording: false }).catch(() => undefined);
-    current = kind;
-    if (!emit({ type: "playAmbient", kind, spatial, ambientVol })) {
-      await playFallback(kind);
-    } else {
-      stopFallback();
-    }
-  } catch {
-    try { await playFallback(kind); } catch { /* keep the UI alive if both engines fail */ }
-  }
+export async function playAmbient(_kind: AmbientId) {
+  // Room ambience is retired. Never start fireplace, rain, café, or wind beds.
+  stopAmbient();
 }
 
 export function stopAmbient() {

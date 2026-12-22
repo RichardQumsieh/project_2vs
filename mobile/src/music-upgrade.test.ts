@@ -27,10 +27,10 @@ describe("prompt-to-composition differentiation", () => {
 });
 
 describe("hold-to-hum gesture", () => {
-  it("treats a short press as tap and a 220ms hold as hum", () => {
+  it("treats a short press as no-op and a 220ms hold as hum", () => {
     let state = humHoldPressIn(createHumHold(), 1000);
     expect(humHoldTick(state, 1000 + HUM_HOLD_MS - 1).startHum).toBe(false);
-    expect(humHoldRelease(state, 1100).action).toBe("tap");
+    expect(humHoldRelease(state, 1100).action).toBe("short");
     state = humHoldPressIn(createHumHold(), 2000);
     const held = humHoldTick(state, 2000 + HUM_HOLD_MS);
     expect(held.startHum).toBe(true);
@@ -70,8 +70,9 @@ describe("gentle ambience and saved preferences", () => {
     expect(start.shouldPlayAmbience).toBe(false);
     expect(start.shouldPlayMusic).toBe(false);
     const parsed = parseMusicPreferences({ roomAmbienceEnabled: true, ambienceVolume: 0.9, autoRecallOnOpen: true });
-    expect(parsed.ambienceVolume).toBeLessThanOrEqual(0.18);
-    expect(startupAudioState(parsed).shouldPlayAmbience).toBe(true);
+    expect(parsed.roomAmbienceEnabled).toBe(false);
+    expect(parsed.ambienceVolume).toBe(0);
+    expect(startupAudioState(parsed).shouldPlayAmbience).toBe(false);
     expect(startupAudioState({ roomAmbienceEnabled: true, audioEnabled: true, autoResumeMusic: true, autoRecallOnOpen: false }).shouldPlayAmbience).toBe(false);
     expect(startupAudioState({ roomAmbienceEnabled: true, audioEnabled: true, autoResumeMusic: true, autoRecallOnOpen: false }).shouldPlayMusic).toBe(false);
     expect(parseMusicPreferences({ roomAmbienceEnabled: false, ambienceVolume: 0 }).ambienceVolume).toBe(0);

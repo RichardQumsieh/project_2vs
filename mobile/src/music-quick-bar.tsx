@@ -11,11 +11,9 @@ import {
   onMusicRuntime,
   playArrangementNow,
   requestHumCapture,
-  setRoomAmbience,
   toggleSavedMusic,
 } from "./music-controller";
-import { currentMusicPrefs } from "./music-prefs-store";
-import { ambientForRoom, type SavedSong } from "./music-model";
+import { type SavedSong } from "./music-model";
 import { useColors } from "./theme";
 
 const EASE = Easing.bezier(0.22, 1, 0.36, 1);
@@ -62,9 +60,6 @@ export function MusicQuickBar({ onOpenStudio }: { onOpenStudio: () => void }) {
               <Text style={[styles.item, { color: colors.ink }]}>{song.title}</Text>
             </Pressable>
           ))}
-          <Pressable onPress={() => { void setRoomAmbience(currentMusicPrefs().roomAmbienceEnabled ? "off" : ambientForRoom(currentMusicPrefs().room)); }}>
-            <Text style={[styles.item, { color: colors.ink }]}>{currentMusicPrefs().roomAmbienceEnabled ? t("music.ambienceOff") : t("music.ambienceOn")}</Text>
-          </Pressable>
           <Pressable onPress={() => { requestHumCapture(); onOpenStudio(); setOpen(false); }}>
             <Text style={[styles.item, { color: colors.ink }]}>{t("music.humQuick")}</Text>
           </Pressable>

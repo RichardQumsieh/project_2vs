@@ -97,6 +97,12 @@ export const presenceApi = {
     request<{ ok: true; preferences: Record<string, unknown> }>("/companion/music/preferences", { method: "PUT", body: JSON.stringify(body) }),
   musicReference: (q: string) =>
     request<{ query: string; tracks: Array<{ trackId: number; title: string; artist: string; album: string; year: string; artworkUrl: string; previewUrl: string; trackViewUrl: string; genre: string; copyright: string }>; source: string; tokenCost: number }>(`/companion/music/reference?q=${encodeURIComponent(q)}`),
+  musicSearch: (q: string) =>
+    request<{ query: string; source: "youtube" | "itunes"; youtubeAvailable: boolean; fallbackNote: string | null; tracks: Array<Record<string, unknown> & { title: string; artist: string; artworkUrl: string; videoId?: string; previewUrl?: string; trackId?: number; album?: string; year?: string; copyright?: string }>; tokenCost: number }>(`/companion/music/search?q=${encodeURIComponent(q)}`),
+  isolateAudio: (body: { audioBase64: string; filename?: string; mimeType?: string }) =>
+    request<{ ok: boolean; audioBase64: string | null; mimeType: string | null; detail: string; tokenCost: number }>("/companion/music/isolate", { method: "POST", body: JSON.stringify(body) }),
+  writeLyrics: (body: { idea: string; genre?: string; vocalStyle?: string; lang: "en" | "ar" }) =>
+    request<{ lyrics: string; source: string; tokenCost: number }>("/companion/music/lyrics", { method: "POST", body: JSON.stringify(body) }),
   listMusicSongs: () => request<{ songs: unknown[]; tokenCost: number }>("/companion/music/songs"),
   saveMusicSongs: (songs: unknown[]) =>
     request<{ ok: true; songs: unknown[] }>("/companion/music/songs", { method: "PUT", body: JSON.stringify({ songs }) }),
