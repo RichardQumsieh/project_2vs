@@ -1,15 +1,16 @@
 {
   "android": {
     "version": "1.0.0",
-    "build": 74,
+    "build": 75,
     "notes": [
-      "Fixed YouTube cutting off and restarting mid-song so tracks play to the end and follow queue repeat mode",
-      "Added Fullscreen (with landscape rotate), Captions (CC), and Speed controls to the YouTube video card",
-      "Tapping YouTube logo, title, or sign-in now opens outside the app in YouTube or your browser"
+      "Instant YouTube seeking to any minute with optimistic scrubbing and stale-tick protection",
+      "Fixed floating YouTube mini card blocking touches outside the live studio",
+      "Main top-bar music button now opens the exact same Now Playing panel with music-style chips",
+      "Smoother beat-sync touch with UI-thread animations, haptics, and larger hit areas"
     ],
-    "downloadUrl": "https://github.com/RichardQumsieh/project_2vs/releases/download/build-69/Sophia-build-69.apk",
+    "downloadUrl": "https://github.com/RichardQumsieh/project_2vs/releases/download/build-70/Sophia-build-70.apk",
     "minSupportedBuild": 0,
-    "publishedAt": "2026-12-22T14:16:46.710Z"
+    "publishedAt": "2026-12-22T15:16:45.629Z"
   },
   "ios": {
     "version": "1.0.0",
