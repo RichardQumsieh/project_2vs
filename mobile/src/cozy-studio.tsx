@@ -202,6 +202,10 @@ export function CozyStudio({
   const [glyph, setGlyph] = useState<"play" | "pause" | null>(null);
   const [player, setPlayer] = useState<PlayerRuntimeState>(() => runtimeState());
   const [miniVideoHidden, setMiniVideoHidden] = useState(false);
+  // Parked = moved off-screen. Set only after the hide fade finishes, cleared before the show fade.
+  const [miniVideoParked, setMiniVideoParked] = useState(false);
+  const miniVideoVis = useSharedValue(1);
+  const miniVideoPrefLoaded = useRef(false);
   const [focus, setFocus] = useState(false);
   const [ytFullscreen, setYtFullscreen] = useState(false);
   const [ytLandscape, setYtLandscape] = useState(false);
@@ -233,7 +237,30 @@ export function CozyStudio({
   useEffect(() => onPlayerRuntime((next) => {
     setPlayer((prev) => (sameStudioPlayerView(prev, next) ? prev : next));
   }), []);
-  useEffect(() => { void loadMiniVideoHidden().then(setMiniVideoHidden).catch(() => undefined); }, []);
+  useEffect(() => {
+    void loadMiniVideoHidden().then((hidden) => {
+      miniVideoPrefLoaded.current = true;
+      setMiniVideoHidden(hidden);
+      setMiniVideoParked(hidden);
+      miniVideoVis.value = hidden ? 0 : 1;
+    }).catch(() => { miniVideoPrefLoaded.current = true; });
+  }, [miniVideoVis]);
+  useEffect(() => {
+    // Wait for the saved preference so a stored "hidden" never flashes the card on launch.
+    if (!miniVideoPrefLoaded.current) return undefined;
+    if (miniVideoHidden) {
+      miniVideoVis.value = withTiming(0, { duration: 220, easing: EASE });
+      const timer = setTimeout(() => setMiniVideoParked(true), 240);
+      return () => clearTimeout(timer);
+    }
+    setMiniVideoParked(false);
+    miniVideoVis.value = withTiming(1, { duration: 260, easing: EASE });
+    return undefined;
+  }, [miniVideoHidden, miniVideoVis]);
+  const miniVideoAnimStyle = useAnimatedStyle(() => ({
+    opacity: miniVideoVis.value,
+    transform: [{ translateY: (1 - miniVideoVis.value) * 10 }],
+  }));
   useEffect(() => bindPlayerAppState(), []);
   useEffect(() => { void hydratePlayer(); }, []);
 
@@ -606,7 +633,7 @@ export function CozyStudio({
   }
 
   if (!visible && (!youtubeTrack?.videoId || pipHidden)) return null;
-  const miniHiddenOutside = !visible && miniVideoHidden;
+  const miniHiddenOutside = !visible && miniVideoParked;
 
   const showChrome = visible && !focus;
   const showNowPlaying = visible && Boolean(current) && !youtubeTrack;
@@ -614,7 +641,7 @@ export function CozyStudio({
 
   return (
     <View
-      pointerEvents={visible ? "auto" : miniHiddenOutside ? "none" : "box-none"}
+      pointerEvents={visible ? "auto" : (!visible && miniVideoHidden) ? "none" : "box-none"}
       style={visible ? [styles.overlayRoot, styles.overlaySolid] : miniHiddenOutside ? styles.hiddenHost : [styles.floatingRoot, { bottom: insets.bottom + 92 }]}
     >
         {visible ? (
@@ -632,12 +659,13 @@ export function CozyStudio({
         ) : null}
 
         {youtubeTrack?.videoId ? (
-          <View
-            style={ytFullscreen
+          <Animated.View
+            pointerEvents={miniVideoHidden && !ytFullscreen ? "none" : "auto"}
+            style={[ytFullscreen
               ? styles.youtubeFullscreenOverlay
               : visible
-                ? (miniVideoHidden ? styles.youtubeHiddenKeepAlive : [styles.youtubeCard, { top: insets.top + 58 }])
-                : styles.youtubePipInner}
+                ? (miniVideoParked ? styles.youtubeHiddenKeepAlive : [styles.youtubeCard, { top: insets.top + 58 }])
+                : styles.youtubePipInner, ytFullscreen ? null : miniVideoAnimStyle]}
           >
             <Animated.View
               style={ytFullscreen
@@ -811,7 +839,7 @@ export function CozyStudio({
                 </>
               )}
             </View>
-          </View>
+          </Animated.View>
         ) : null}
 
         {visible ? (
