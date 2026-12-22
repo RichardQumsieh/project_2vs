@@ -97,8 +97,10 @@ export const presenceApi = {
     request<{ ok: true; preferences: Record<string, unknown> }>("/companion/music/preferences", { method: "PUT", body: JSON.stringify(body) }),
   musicReference: (q: string) =>
     request<{ query: string; tracks: Array<{ trackId: number; title: string; artist: string; album: string; year: string; artworkUrl: string; previewUrl: string; trackViewUrl: string; genre: string; copyright: string }>; source: string; tokenCost: number }>(`/companion/music/reference?q=${encodeURIComponent(q)}`),
-  musicSearch: (q: string) =>
-    request<{ query: string; source: "youtube" | "itunes"; youtubeAvailable: boolean; fallbackNote: string | null; tracks: Array<Record<string, unknown> & { title: string; artist: string; artworkUrl: string; videoId?: string; previewUrl?: string; trackId?: number; album?: string; year?: string; copyright?: string }>; tokenCost: number }>(`/companion/music/search?q=${encodeURIComponent(q)}`),
+  musicSearch: (q: string, pageToken?: string | null) =>
+    request<{ query: string; source: "youtube" | "itunes"; youtubeAvailable: boolean; fallbackNote: string | null; nextPageToken?: string | null; tracks: Array<Record<string, unknown> & { title: string; artist: string; artworkUrl: string; videoId?: string; previewUrl?: string; trackId?: number; album?: string; year?: string; copyright?: string; durationMs?: number; channelTitle?: string }>; tokenCost: number }>(`/companion/music/search?q=${encodeURIComponent(q)}${pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : ""}`),
+  musicInspire: (body: { title: string; channel?: string; lang: "en" | "ar" }) =>
+    request<{ idea: string; genre: MusicGenre; mood: string; era: string; instrumental: boolean; bpm: string; source: string; tokenCost: number }>("/companion/music/inspire", { method: "POST", body: JSON.stringify(body) }),
   isolateAudio: (body: { audioBase64: string; filename?: string; mimeType?: string }) =>
     request<{ ok: boolean; audioBase64: string | null; mimeType: string | null; detail: string; tokenCost: number }>("/companion/music/isolate", { method: "POST", body: JSON.stringify(body) }),
   isolateAudioFile: (file: { uri: string; name: string; type: string }) => {

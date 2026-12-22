@@ -26,12 +26,14 @@ export function StudioCreateWizard({
   visible,
   busy,
   lang,
+  prefill,
   onClose,
   onGenerate,
 }: {
   visible: boolean;
   busy: boolean;
   lang: "en" | "ar";
+  prefill?: Partial<CreateSongDraft> | null;
   onClose: () => void;
   onGenerate: (draft: CreateSongDraft, prompt: string) => Promise<void>;
 }) {
@@ -58,7 +60,10 @@ export function StudioCreateWizard({
     if (!visible) return;
     setStep(1);
     setPrompt("");
-  }, [visible]);
+    if (prefill) {
+      setDraft((current) => ({ ...current, ...prefill }));
+    }
+  }, [visible, prefill]);
 
   function patch(next: Partial<CreateSongDraft>) {
     setDraft((current) => ({ ...current, ...next }));

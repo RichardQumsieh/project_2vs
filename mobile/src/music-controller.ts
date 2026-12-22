@@ -1,16 +1,19 @@
 /**
  * Shared music controller so the top bar, Studio, Sophia chat, and the 3D
- * avatar can play, twist, create, hum, and recall the same engine.
+ * avatar can play, create, hum, and recall the same player.
  */
 
-import { playArrangement, setStudioPitch, stopAmbient, stopAmbientAll, stopMusic, musicPlaying } from "./ambient-audio";
+import { stopAmbient, stopAmbientAll, stopMusic } from "./ambient-audio";
 import { inferMusicIntent, parseMusicAction, type MusicAction } from "./music-intent";
-import { localCoproduce, type MusicArrangement } from "./music-model";
+import { type MusicArrangement } from "./music-model";
 import { rememberMusicPreference, startupAudioState } from "./music-prefs";
 import { currentMusicPrefs, loadMusicPrefs, saveMusicPrefs } from "./music-prefs-store";
-import { vocalKnobsForPrompt } from "./pitch-engine";
 import { presenceApi } from "./presence-api";
-import { loadNeuralMaster, playNeuralMaster, stopNeuralPlayback } from "./neural-audio-player";
+import { loadNeuralMaster, stopNeuralPlayback } from "./neural-audio-player";
+import { listSavedSongs } from "./studio-library";
+import { pausePlayback, playTrackNow, togglePlay } from "./player/player-runtime";
+import { currentTrack } from "./player/queue-store";
+import { playerQueue } from "./player/player-runtime";
 
 export type MusicRuntimeState = {
   playing: boolean;
@@ -63,29 +66,46 @@ export async function bootMusicRuntime() {
   const prefs = await loadMusicPrefs();
   const start = startupAudioState(prefs);
   stopAmbient();
-  setState({ ambience: null });
+  stopMusic();
+  stopNeuralPlayback();
+  setState({ ambience: null, playing: false, title: prefs.lastArrangement?.title ?? null });
   void start;
-  if (start.shouldPlayMusic && prefs.lastArrangement) {
-    arrangement = prefs.lastArrangement;
-    playArrangement(prefs.lastArrangement);
-    setState({ playing: true, title: prefs.lastArrangement.title });
-  }
+  if (prefs.lastArrangement) arrangement = prefs.lastArrangement;
   return prefs;
 }
 
+async function playLatestNeuralSong() {
+  const songs = await listSavedSongs().catch(() => []);
+  const song = songs.find((row) => Boolean(row.neuralUri));
+  if (!song?.neuralUri) return false;
+  await playTrackNow({
+    id: song.id,
+    source: "neural",
+    title: song.title,
+    artist: "ElevenLabs",
+    uri: song.neuralUri,
+    songId: song.id,
+  });
+  arrangement = song.arrangement;
+  setState({ playing: true, title: song.title, conducting: true });
+  await saveMusicPrefs({ audioEnabled: true, lastArrangement: song.arrangement });
+  return true;
+}
+
 export async function playSavedMusic() {
-  if (state.playing || musicPlaying()) return;
-  const prefs = currentMusicPrefs();
-  const next = arrangement ?? prefs.lastArrangement ?? localCoproduce("en", prefs.favoriteMoods[0] ?? "soft evening music").arrangement;
-  arrangement = next;
-  playArrangement(next);
-  setStudioPitch(prefs.vocal);
-  setState({ playing: true, title: next.title, conducting: true });
-  await saveMusicPrefs({ audioEnabled: true, lastArrangement: next });
+  if (state.playing) return;
+  const queued = currentTrack(playerQueue());
+  if (queued) {
+    await togglePlay();
+    setState({ playing: true, title: queued.title, conducting: true });
+    return;
+  }
+  await playLatestNeuralSong();
 }
 
 export async function toggleSavedMusic() {
-  if (state.playing || musicPlaying()) {
+  if (state.playing) {
+    await pausePlayback();
     stopMusic();
     stopNeuralPlayback();
     setState({ playing: false, conducting: false });
@@ -95,43 +115,56 @@ export async function toggleSavedMusic() {
   await playSavedMusic();
 }
 
-export async function playArrangementNow(next: MusicArrangement, prompt = "") {
+export async function playArrangementNow(next: MusicArrangement, _prompt = "") {
   arrangement = next;
-  const knobs = vocalKnobsForPrompt(prompt, currentMusicPrefs().vocal);
-  playArrangement({ ...next, pitch: next.pitch ?? knobs });
-  setStudioPitch(knobs);
-  setState({ playing: true, title: next.title, conducting: true });
-  await saveMusicPrefs({ audioEnabled: true, lastArrangement: next, vocal: knobs });
+  const songs = await listSavedSongs().catch(() => []);
+  const match = songs.find((row) => row.arrangement.title === next.title && row.neuralUri);
+  if (match?.neuralUri) {
+    await playTrackNow({
+      id: match.id,
+      source: "neural",
+      title: match.title,
+      artist: "ElevenLabs",
+      uri: match.neuralUri,
+      songId: match.id,
+    });
+    setState({ playing: true, title: match.title, conducting: true });
+    await saveMusicPrefs({ audioEnabled: true, lastArrangement: next });
+    return;
+  }
+  setState({ playing: false, title: next.title, conducting: false });
 }
 
 export async function createMusicFromPrompt(prompt: string, lang: "en" | "ar" = "en") {
   const prefs = currentMusicPrefs();
-  try {
-    const result = await presenceApi.coproduce({
-      message: prompt,
-      lang,
-      arrangement: arrangement ?? prefs.lastArrangement ?? undefined,
-      preferences: { favoriteMoods: prefs.favoriteMoods, favoriteInstruments: prefs.favoriteInstruments, favoriteStyles: prefs.favoriteStyles, disliked: prefs.disliked },
-    });
-    if (result.neural?.audioBase64) {
-      stopMusic();
-      const uri = await loadNeuralMaster({ trackId: result.arrangement.title, audioBase64: result.neural.audioBase64 });
-      if (uri) {
-        await playNeuralMaster();
-        arrangement = result.arrangement;
-        setState({ playing: true, title: result.arrangement.title, conducting: true });
-        await saveMusicPrefs({ audioEnabled: true, lastArrangement: result.arrangement });
-        return result;
-      }
+  const result = await presenceApi.coproduce({
+    message: prompt,
+    lang,
+    arrangement: arrangement ?? prefs.lastArrangement ?? undefined,
+    renderMode: "neural",
+    preferences: { favoriteMoods: prefs.favoriteMoods, favoriteInstruments: prefs.favoriteInstruments, favoriteStyles: prefs.favoriteStyles, disliked: prefs.disliked },
+  });
+  arrangement = result.arrangement;
+  if (result.neural?.audioBase64) {
+    stopMusic();
+    const uri = await loadNeuralMaster({ trackId: result.arrangement.title, audioBase64: result.neural.audioBase64 });
+    if (uri) {
+      stopNeuralPlayback();
+      await playTrackNow({
+        id: `gen-${Date.now().toString(36)}`,
+        source: "neural",
+        title: result.arrangement.title,
+        artist: "ElevenLabs",
+        uri,
+      });
+      setState({ playing: true, title: result.arrangement.title, conducting: true });
+      await saveMusicPrefs({ audioEnabled: true, lastArrangement: result.arrangement });
+      return result;
     }
-    stopNeuralPlayback();
-    await playArrangementNow(result.arrangement, prompt);
-    return result;
-  } catch {
-    const local = localCoproduce(lang, prompt, arrangement ?? prefs.lastArrangement);
-    await playArrangementNow(local.arrangement, prompt);
-    return local;
   }
+  stopNeuralPlayback();
+  setState({ playing: false, title: result.arrangement.title, conducting: false });
+  return result;
 }
 
 export async function twistMusic(prompt: string, lang: "en" | "ar" = "en") {
@@ -148,7 +181,8 @@ export async function twistMusic(prompt: string, lang: "en" | "ar" = "en") {
   if (/\bsofter\b/i.test(prompt)) {
     next.mixer = { ...current.mixer, drums: { ...current.mixer.drums, mute: true, volume: 0 }, lead: { ...current.mixer.lead, volume: 0.56 } };
   }
-  await playArrangementNow(next, prompt);
+  arrangement = next;
+  await saveMusicPrefs({ lastArrangement: next });
   return { reply: lang === "ar" ? "عدّلت المقطوعة الحالية." : "I reshaped the current piece.", arrangement: next };
 }
 
@@ -174,9 +208,11 @@ export async function dispatchMusicAction(action: MusicAction, lang: "en" | "ar"
   try {
     if (action.action === "play" || action.action === "recall") await playSavedMusic();
     else if (action.action === "pause" || action.action === "mute") {
+      await pausePlayback();
       stopMusic();
       setState({ playing: false });
     } else if (action.action === "stop") {
+      await pausePlayback();
       stopAmbientAll();
       setState({ playing: false, ambience: null });
     } else if (action.action === "ambience") {

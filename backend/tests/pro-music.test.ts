@@ -31,11 +31,13 @@ test("twinkle twinkle co-produce writes the public-domain melody", async () => {
   );
 });
 
-test("neural music adapter stays on the studio synth without a provider key", async () => {
+test("neural music adapter fails closed without a provider key and never offers a synth fallback", async () => {
   assert.equal(resolveMusicGenProvider(""), "none");
   const studio = await renderNeuralMusic({ prompt: "warm piano" }, { provider: "none", apiKey: "" });
-  assert.equal(studio.engine, "studio");
-  assert.match(studio.detail, /studio synthesizer/i);
+  assert.equal(studio.engine, "neural");
+  assert.equal(studio.audioBase64, null);
+  assert.match(studio.detail, /not configured|ElevenLabs/i);
+  assert.doesNotMatch(studio.detail, /synth/i);
   const failed = await renderNeuralMusic({ prompt: "warm piano" }, {
     provider: "elevenlabs",
     apiKey: "test-key",
@@ -47,7 +49,7 @@ test("neural music adapter stays on the studio synth without a provider key", as
       text: async () => "no",
     }),
   });
-  assert.equal(failed.engine, "studio");
+  assert.equal(failed.engine, "neural");
   assert.match(failed.detail, /ElevenLabs 401/);
 });
 
@@ -112,7 +114,7 @@ test("GET /companion/music/reference and song delete persist", async () => {
         copyright: copyrightNotice("2023", "Ludwig Göransson"),
       }],
     }),
-    renderNeural: async () => ({ engine: "studio", provider: "none", audioBase64: null, mimeType: null, detail: "Using the live studio synthesizer." }),
+    renderNeural: async () => ({ engine: "neural", provider: "none", audioBase64: null, mimeType: null, detail: "ElevenLabs music is not configured. Add a music API key and retry." }),
     now: () => new Date("2026-12-21T12:00:00Z"),
   });
   const reference = await app.inject({ method: "GET", url: "/companion/music/reference?q=Oppenheimer%20music" });
@@ -125,7 +127,7 @@ test("GET /companion/music/reference and song delete persist", async () => {
   });
   assert.equal(coproduce.statusCode, 200);
   assert.match(coproduce.json().arrangement.title, /Twinkle/i);
-  assert.equal(coproduce.json().engine, "studio");
+  assert.equal(coproduce.json().engine, "neural");
   const deleted = await app.inject({ method: "DELETE", url: "/companion/music/songs/song-1" });
   assert.equal(deleted.statusCode, 200);
   assert.equal(deleted.json().songs.length, 0);

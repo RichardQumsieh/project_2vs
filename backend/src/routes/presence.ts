@@ -62,6 +62,7 @@ import {
 import { renderNeuralMusic, resolveMusicStudioConfig, type MusicRenderMode } from "../music-neural.js";
 import { searchItunesReference } from "../music-reference.js";
 import { searchStudioMusic } from "../music-youtube.js";
+import { inspireFromReference } from "../music-inspire.js";
 import { isolateVocals, isolateVocalsFromBytes } from "../music-isolate.js";
 import { composeFromTake } from "../music-from-take.js";
 import { applyVoiceStyle } from "../music-voice-style.js";
@@ -80,7 +81,8 @@ export type PresenceRouteOptions = {
   loadMusicSongs?: (userId: string) => Promise<unknown[]>;
   saveMusicSongs?: (userId: string, songs: unknown[]) => Promise<void>;
   searchReference?: (query: string) => Promise<unknown>;
-  searchMusic?: (query: string) => Promise<unknown>;
+  searchMusic?: (query: string, pageToken?: string | null) => Promise<unknown>;
+  inspireMusic?: (input: { title: string; channel?: string; lang?: "en" | "ar" }) => Promise<unknown>;
   isolateAudio?: (input: { audioBase64: string; filename?: string; mimeType?: string; bytes?: Buffer }) => Promise<unknown>;
   composeTake?: (input: { bytes: Buffer; filename?: string; mimeType?: string; prompt: string; key?: string | null; bpm?: number | null; notes?: string | null; durationMs?: number | null }) => Promise<unknown>;
   voiceStyle?: (input: { bytes: Buffer; filename?: string; mimeType?: string; voiceId?: string | null }) => Promise<unknown>;
@@ -476,7 +478,7 @@ export async function presenceRoutes(app: FastifyInstance, options: PresenceRout
       reply: result.reply,
       arrangement: result.arrangement,
       neural,
-      engine: (neural as { engine?: string }).engine === "neural" ? "neural" : "studio",
+      engine: "neural",
       cached: false,
       remainingToday: quota.allowed ? quota.remaining : 0,
       dailyLimit: quota.limit,
@@ -498,10 +500,31 @@ export async function presenceRoutes(app: FastifyInstance, options: PresenceRout
     const session = await auth(request, reply);
     if (!session) return;
     const query = typeof (request.query as { q?: string }).q === "string" ? (request.query as { q?: string }).q!.trim() : "";
+    const pageToken = typeof (request.query as { pageToken?: string }).pageToken === "string" ? (request.query as { pageToken?: string }).pageToken!.trim() : "";
     if (!query) return reply.code(400).send({ error: "Search for a song, artist, or film score." });
     const result = options.searchMusic
-      ? await options.searchMusic(query)
-      : await searchStudioMusic(query, { youtubeApiKey: env.YOUTUBE_API_KEY });
+      ? await options.searchMusic(query, pageToken || null)
+      : await searchStudioMusic(query, { youtubeApiKey: env.YOUTUBE_API_KEY, pageToken: pageToken || null });
+    return { ...(result as object), tokenCost: 0 };
+  });
+
+  app.post("/companion/music/inspire", { config: { rateLimit: { max: 20, timeWindow: "1 minute" } } }, async (request, reply) => {
+    const session = await auth(request, reply);
+    if (!session) return;
+    const body = (request.body ?? {}) as { title?: string; channel?: string; lang?: "en" | "ar" };
+    const title = typeof body.title === "string" ? body.title.trim() : "";
+    if (!title) return reply.code(400).send({ error: "Send a track title to inspire an original song." });
+    const channel = typeof body.channel === "string" ? body.channel.trim() : "";
+    const lang = body.lang === "ar" ? "ar" : "en";
+    const model = getModel();
+    const result = options.inspireMusic
+      ? await options.inspireMusic({ title, channel, lang })
+      : await inspireFromReference({ title, channel, lang }, model ? async (prompt) => model({
+        purpose: "studio-inspire",
+        system: "Return ONLY compact JSON with keys idea, genre, mood, era, instrumental, bpm. Write a style-inspired original song description. Never copy lyrics. Never claim to be the original artist.",
+        user: prompt,
+        maxTokens: 400,
+      }) : null);
     return { ...(result as object), tokenCost: 0 };
   });
 

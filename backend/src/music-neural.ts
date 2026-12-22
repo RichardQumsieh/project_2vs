@@ -1,10 +1,9 @@
 /**
- * Optional commercial neural music renderer. When no provider/key is configured
- * the studio synthesizer remains the playback path and the API says so.
+ * Commercial neural music renderer. ElevenLabs music_v2_5 is the playback
+ * source. Failures return the real provider reason and never a synth fallback.
  *
- * ElevenLabs music_v2_5 is the default neural engine. Prompt mode and
- * composition-plan mode are mutually exclusive; music_length_ms and
- * force_instrumental are never sent with a composition_plan.
+ * Prompt mode and composition-plan mode are mutually exclusive; music_length_ms
+ * and force_instrumental are never sent with a composition_plan.
  */
 
 export const MUSIC_GEN_PROVIDERS = ["elevenlabs", "replicate", "stable_audio", "none"] as const;
@@ -184,8 +183,8 @@ function rememberNeural(key: string, value: NeuralMusicResult) {
   neuralCache.set(key, value);
 }
 
-function studioFallback(provider: MusicGenProvider, detail: string, modelId: string | null = null): NeuralMusicResult {
-  return { engine: "studio", provider, audioBase64: null, mimeType: null, detail, modelId };
+function neuralFailure(provider: MusicGenProvider, detail: string, modelId: string | null = null): NeuralMusicResult {
+  return { engine: "neural", provider, audioBase64: null, mimeType: null, detail, modelId };
 }
 
 function toBase64(buffer: ArrayBuffer) {
@@ -349,11 +348,11 @@ export function buildElevenLabsPlanBody(request: NeuralMusicRequest, modelId: st
 }
 
 function elevenLabsDetail(status: number): string {
-  if (status === 401) return "ElevenLabs 401: Invalid API key — using Studio Synth";
-  if (status === 402) return "ElevenLabs 402: Music API requires a paid plan or credits — using Studio Synth";
-  if (status === 403) return "ElevenLabs 403: Music API access denied — using Studio Synth";
-  if (status === 429) return "ElevenLabs 429: Rate limited — using Studio Synth";
-  return `ElevenLabs ${status}: Music API request failed — using Studio Synth`;
+  if (status === 401) return "ElevenLabs 401: Invalid API key";
+  if (status === 402) return "ElevenLabs 402: Music API requires a paid plan or credits";
+  if (status === 403) return "ElevenLabs 403: Music API access denied";
+  if (status === 429) return "ElevenLabs 429: Rate limited";
+  return `ElevenLabs ${status}: Music API request failed`;
 }
 
 async function readErrorPayload(response: { json: () => Promise<unknown>; text: () => Promise<string> }): Promise<unknown> {
@@ -420,13 +419,13 @@ async function renderElevenLabs(
       };
       response = await postElevenLabs(body, apiKey, fetchImpl);
     } else {
-      return studioFallback("elevenlabs", elevenLabsDetail(response.status), modelId);
+      return neuralFailure("elevenlabs", elevenLabsDetail(response.status), modelId);
     }
   }
 
-  if (!response.ok) return studioFallback("elevenlabs", elevenLabsDetail(response.status), modelId);
+  if (!response.ok) return neuralFailure("elevenlabs", elevenLabsDetail(response.status), modelId);
   const audio = await response.arrayBuffer();
-  if (!audio.byteLength) return studioFallback("elevenlabs", "ElevenLabs returned empty audio — using Studio Synth", modelId);
+  if (!audio.byteLength) return neuralFailure("elevenlabs", "ElevenLabs returned empty audio", modelId);
   return {
     engine: "neural",
     provider: "elevenlabs",
@@ -443,12 +442,12 @@ async function renderReplicate(prompt: string, apiKey: string, fetchImpl: Neural
     headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
     body: JSON.stringify({ input: { prompt, duration: 12 } }),
   });
-  if (!started.ok) return studioFallback("replicate", `Replicate returned ${started.status}; using the live studio synthesizer.`);
+  if (!started.ok) return neuralFailure("replicate", `Replicate returned ${started.status}.`);
   const payload = await started.json() as { output?: unknown; error?: unknown };
   const output = typeof payload.output === "string" ? payload.output : Array.isArray(payload.output) ? String(payload.output[0] ?? "") : "";
-  if (!output.startsWith("http")) return studioFallback("replicate", "Replicate did not return an audio URL; using the live studio synthesizer.");
+  if (!output.startsWith("http")) return neuralFailure("replicate", "Replicate did not return an audio URL.");
   const audio = await fetchImpl(output, { method: "GET", headers: {} });
-  if (!audio.ok) return studioFallback("replicate", "Replicate audio download failed; using the live studio synthesizer.");
+  if (!audio.ok) return neuralFailure("replicate", "Replicate audio download failed.");
   return { engine: "neural", provider: "replicate", audioBase64: toBase64(await audio.arrayBuffer()), mimeType: "audio/wav", detail: "Rendered with the Replicate neural music provider.", modelId: null };
 }
 
@@ -458,9 +457,9 @@ async function renderStableAudio(prompt: string, apiKey: string, fetchImpl: Neur
     headers: { Authorization: `Bearer ${apiKey}`, Accept: "audio/mpeg" },
     body: JSON.stringify({ prompt, duration: 15, output_format: "mp3" }),
   });
-  if (!response.ok) return studioFallback("stable_audio", `Stable Audio returned ${response.status}; using the live studio synthesizer.`);
+  if (!response.ok) return neuralFailure("stable_audio", `Stable Audio returned ${response.status}.`);
   const audio = await response.arrayBuffer();
-  if (!audio.byteLength) return studioFallback("stable_audio", "Stable Audio returned empty audio; using the live studio synthesizer.");
+  if (!audio.byteLength) return neuralFailure("stable_audio", "Stable Audio returned empty audio.");
   return { engine: "neural", provider: "stable_audio", audioBase64: toBase64(audio), mimeType: "audio/mpeg", detail: "Rendered with the Stable Audio neural music provider.", modelId: null };
 }
 
@@ -478,11 +477,8 @@ export async function renderNeuralMusic(
   const provider = resolveMusicGenProvider(options.provider ?? resolved?.provider ?? "none");
   const apiKey = (options.apiKey ?? resolved?.apiKey ?? "").trim();
   const modelId = (options.modelId ?? resolved?.modelId ?? DEFAULT_ELEVENLABS_MODEL).trim() || DEFAULT_ELEVENLABS_MODEL;
-  if (request.renderMode === "studio") {
-    return studioFallback(provider === "none" ? "none" : provider, "Studio draft uses the live studio synthesizer.", modelId);
-  }
   if (!neuralMusicConfigured(provider, apiKey)) {
-    return studioFallback(provider, "Using the live studio synthesizer. No neural music provider is configured.", modelId);
+    return neuralFailure(provider, "ElevenLabs music is not configured. Add a music API key and retry.", modelId);
   }
   const fetchImpl = options.fetchImpl ?? (globalThis.fetch as unknown as NeuralFetch);
   const durationMs = clampMusicDurationMs(request.durationMs ?? (typeof request.durationSec === "number" ? request.durationSec * 1000 : DEFAULT_MUSIC_DURATION_MS));
@@ -504,10 +500,11 @@ export async function renderNeuralMusic(
     if (provider === "elevenlabs") result = await renderElevenLabs({ ...request, prompt, durationMs }, apiKey, modelId, fetchImpl);
     else if (provider === "replicate") result = await renderReplicate(prompt.slice(0, 400), apiKey, fetchImpl);
     else if (provider === "stable_audio") result = await renderStableAudio(prompt.slice(0, 400), apiKey, fetchImpl);
-    else result = studioFallback(provider, "Using the live studio synthesizer.", modelId);
+    else result = neuralFailure(provider, "No neural music provider is configured.", modelId);
     if (result.engine === "neural" && result.audioBase64 && provider === "elevenlabs") rememberNeural(cacheKey, result);
     return result;
-  } catch {
-    return studioFallback(provider, "Neural music provider failed; using the live studio synthesizer.", modelId);
+  } catch (error) {
+    const reason = error instanceof Error && error.message ? error.message : "Neural music provider failed.";
+    return neuralFailure(provider, reason, modelId);
   }
 }

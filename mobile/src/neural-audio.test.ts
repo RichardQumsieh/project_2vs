@@ -38,9 +38,9 @@ describe("neural audio player state", () => {
     expect(state.isPlaying).toBe(true);
     state = pauseTransport(state);
     expect(state.isPlaying).toBe(false);
-    expect(abEngine("studio", true)).toBe("studio");
+    expect(abEngine("studio", true)).toBe("neural");
     expect(abEngine("neural", true)).toBe("neural");
-    expect(abEngine("neural", false)).toBe("studio");
+    expect(abEngine("neural", false)).toBe("neural");
   });
 
   it("mixes imported and vocal stems with mute/solo and persists saved MP3 URIs", () => {
