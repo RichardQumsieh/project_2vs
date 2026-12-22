@@ -1,15 +1,19 @@
 {
   "android": {
     "version": "1.0.0",
-    "build": 69,
+    "build": 70,
     "notes": [
-      "End-to-end ElevenLabs music_v2_5 48 kHz MP3 generation and on-device playback",
-      "Crash-proof expo-audio neural master player with waveform scrubber, loop, A/B compare, and MP3 export",
-      "Commercial Pro Music Studio presets with vocals/instrumental toggle, lyrics, and 15s-120s duration controls"
+      "Hold-to-hum restored as dedicated center-bottom mic button",
+      "Tap center screen to play/pause with fade glyph",
+      "Compact studio flows: Create wizard, Import & Edit with ElevenLabs Audio Isolation, New Generations, Library with device audio, Search, and Mixer",
+      "Fireplace, rain, cafe, and wind ambience removed",
+      "Full-song YouTube search player (iTunes fallback when YOUTUBE_API_KEY unset)",
+      "Delete confirmation modal fixed above studio",
+      "Swipe left/right to switch live studio themes"
     ],
-    "downloadUrl": "https://github.com/RichardQumsieh/project_2vs/releases/download/build-64/Sophia-build-64.apk",
+    "downloadUrl": "https://github.com/RichardQumsieh/project_2vs/releases/download/build-65/Sophia-build-65.apk",
     "minSupportedBuild": 0,
-    "publishedAt": "2026-12-21T19:16:05.810Z"
+    "publishedAt": "2026-12-22T02:03:06.045Z"
   },
   "ios": {
     "version": "1.0.0",
