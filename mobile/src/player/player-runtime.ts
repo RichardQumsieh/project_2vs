@@ -37,7 +37,7 @@ const YOUTUBE_EMBED_BLOCKED = new Set([101, 150, 152, 153]);
 export type YoutubeBridge = {
   play: () => void;
   pause: () => void;
-  seek: (seconds: number) => void;
+  seek: (seconds: number, allowSeekAhead?: boolean) => void;
   reload?: () => void;
 };
 
@@ -406,16 +406,17 @@ export async function pausePlayback() {
   emit();
 }
 
-export async function seekPlayback(positionMs: number) {
+export async function seekPlayback(positionMs: number, allowSeekAhead = true) {
   const track = currentTrack(snapshot.queue);
-  snapshot = { ...snapshot, queue: setQueuePosition(snapshot.queue, positionMs) };
-  if (track?.source === "youtube") {
-    try { youtube?.seek(positionMs / 1000); } catch { /* player may not be ready */ }
-  } else {
-    try { await local?.seekTo(positionMs / 1000); } catch { /* seek may fail before load */ }
-  }
-  persistSoon(true);
+  const clamped = Math.max(0, Math.round(positionMs));
+  snapshot = { ...snapshot, queue: setQueuePosition(snapshot.queue, clamped) };
   emit();
+  if (track?.source === "youtube") {
+    try { youtube?.seek(clamped / 1000, allowSeekAhead); } catch { /* player may not be ready */ }
+  } else if (allowSeekAhead) {
+    try { await local?.seekTo(clamped / 1000); } catch { /* seek may fail before load */ }
+  }
+  if (allowSeekAhead) persistSoon(true);
 }
 
 export async function skipNext() {

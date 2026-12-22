@@ -16,7 +16,6 @@ import {
   useWindowDimensions,
   View,
 } from "react-native";
-import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { EncodingType, readAsStringAsync } from "expo-file-system/legacy";
 import { Directory, File, Paths } from "expo-file-system";
 import * as Sharing from "expo-sharing";
@@ -141,10 +140,12 @@ const RIGHT_RAIL: RailAction[] = [
 
 export function CozyStudio({
   visible,
+  initialFlow = "none",
   onClose,
   onOpen,
 }: {
   visible: boolean;
+  initialFlow?: "none" | "now";
   onClose: () => void;
   onOpen?: () => void;
 }) {
@@ -163,7 +164,9 @@ export function CozyStudio({
   const [genre, setGenre] = useState<MusicGenre>("classical");
   const [arrangement, setArrangement] = useState<MusicArrangement>(() => localCoproduce(lang, "", null).arrangement);
   const [mixer, setMixer] = useState<Record<TrackId, TrackMix>>(defaultMixer);
-  const [flow, setFlow] = useState<Flow>("none");
+  const [flow, setFlow] = useState<Flow>(initialFlow);
+  const [searchSeed, setSearchSeed] = useState<string | undefined>(undefined);
+  const [pipHidden, setPipHidden] = useState(false);
   const [detected, setDetected] = useState("");
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
@@ -232,7 +235,7 @@ export function CozyStudio({
     registerYoutubeBridge({
       play: () => youtubeRef.current?.play(),
       pause: () => youtubeRef.current?.pause(),
-      seek: (seconds) => youtubeRef.current?.seek(seconds),
+      seek: (seconds, allowSeekAhead) => youtubeRef.current?.seek(seconds, allowSeekAhead),
       reload: () => youtubeRef.current?.reload(),
     });
     return () => registerYoutubeBridge(null);
@@ -248,6 +251,8 @@ export function CozyStudio({
       setYtMenu("none");
       return;
     }
+    setPipHidden(false);
+    if (initialFlow === "now") setFlow("now");
     setStudioOpen(true);
     prefsReady.current = false;
     stopAmbient();
@@ -260,7 +265,7 @@ export function CozyStudio({
       if (prefs.lastArrangement) applyArrangement(prefs.lastArrangement);
       prefsReady.current = true;
     }).catch(() => { prefsReady.current = true; stopAmbient(); });
-  }, [visible]);
+  }, [visible, initialFlow]);
 
   useEffect(() => {
     if (!visible) return;
@@ -574,7 +579,7 @@ export function CozyStudio({
     if (flow === "none") void toggleCurrent();
   }
 
-  if (!visible && !youtubeTrack?.videoId) return null;
+  if (!visible && (!youtubeTrack?.videoId || pipHidden)) return null;
 
   const showChrome = visible && !focus;
   const showNowPlaying = visible && Boolean(current) && !youtubeTrack;
@@ -583,9 +588,8 @@ export function CozyStudio({
   return (
     <View
       pointerEvents={visible ? "auto" : "box-none"}
-      style={[styles.overlayRoot, visible ? styles.overlaySolid : null]}
+      style={visible ? [styles.overlayRoot, styles.overlaySolid] : [styles.floatingRoot, { bottom: insets.bottom + 92 }]}
     >
-      <GestureHandlerRootView style={styles.overlayFill} pointerEvents={visible ? "auto" : "box-none"}>
         {visible ? (
           <>
             <StatusBar barStyle="light-content" hidden={ytFullscreen} />
@@ -606,7 +610,7 @@ export function CozyStudio({
               ? styles.youtubeFullscreenOverlay
               : visible
                 ? [styles.youtubeCard, { top: insets.top + 58 }]
-                : [styles.youtubePip, { bottom: insets.bottom + 92 }]}
+                : styles.youtubePipInner}
           >
             <Animated.View
               style={ytFullscreen
@@ -762,9 +766,14 @@ export function CozyStudio({
                   ) : null}
                 </>
               ) : (
-                <Pressable onPress={() => onOpen?.()} style={styles.focusBtn} accessibilityLabel={t("music.openStudio")}>
-                  <Ionicons name="expand-outline" size={14} color="#F7F1E6" />
-                </Pressable>
+                <>
+                  <Pressable onPress={() => onOpen?.()} hitSlop={6} style={styles.focusBtn} accessibilityLabel={t("music.openStudio")}>
+                    <Ionicons name="expand-outline" size={13} color="#F7F1E6" />
+                  </Pressable>
+                  <Pressable onPress={() => { void pausePlayback(); setPipHidden(true); }} hitSlop={6} style={styles.focusBtn} accessibilityLabel={t("ambient.close")}>
+                    <Ionicons name="close" size={13} color="#F7F1E6" />
+                  </Pressable>
+                </>
               )}
             </View>
           </View>
@@ -798,6 +807,7 @@ export function CozyStudio({
                 artist={current?.artist ?? ""}
                 energy={playing ? Math.max(energy, 0.35) : 0.12}
                 bpm={arrangement.bpm}
+                onPress={() => setFlow("now")}
               />
 
               {flow === "none" ? (
@@ -924,6 +934,7 @@ export function CozyStudio({
             />
             <StudioSearchFlow
               visible={flow === "search"}
+              initialQuery={searchSeed}
               currentTrackId={current?.id ?? null}
               playing={playing}
               onClose={() => setFlow("none")}
@@ -945,14 +956,16 @@ export function CozyStudio({
               queueCount={player.queue.items.length}
               onClose={() => setFlow("none")}
               onToggle={() => void toggleCurrent()}
-              onSeek={(ms) => void seekPlayback(ms)}
+              onSeek={(ms) => void seekPlayback(ms, true)}
+              onSeekPreview={(ms) => void seekPlayback(ms, false)}
               onPrev={() => void skipPrevious()}
               onNext={() => void skipNext()}
               onShuffle={shuffleQueue}
               onRepeat={repeatQueue}
               onQueue={() => setFlow("queue")}
               onOpenLibrary={() => setFlow("library")}
-              onOpenYoutube={() => setFlow("search")}
+              onOpenYoutube={() => { setSearchSeed(undefined); setFlow("search"); }}
+              onSelectStyle={(query) => { setSearchSeed(query); setFlow("search"); }}
               onLike={likeCurrent}
               onGenerateSimilar={() => { if (current) void openInspired({ title: current.title, artist: current.artist }); }}
             />
@@ -999,7 +1012,6 @@ export function CozyStudio({
             />
           </>
         ) : null}
-      </GestureHandlerRootView>
     </View>
   );
 }
@@ -1007,7 +1019,7 @@ export function CozyStudio({
 const styles = StyleSheet.create({
   overlayRoot: { ...StyleSheet.absoluteFill, zIndex: 60, elevation: 60 },
   overlaySolid: { backgroundColor: "#07060A" },
-  overlayFill: { flex: 1 },
+  floatingRoot: { position: "absolute", right: 12, width: 184, zIndex: 45, elevation: 14 },
   vignette: { ...StyleSheet.absoluteFill, backgroundColor: "transparent" },
   chrome: { ...StyleSheet.absoluteFill, zIndex: 20 },
   topBar: { position: "absolute", left: 14, right: 14, flexDirection: "row", justifyContent: "space-between", alignItems: "center", zIndex: 22 },
@@ -1027,7 +1039,7 @@ const styles = StyleSheet.create({
   railIcon: { width: 44, height: 44, borderRadius: 22, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(10,8,12,0.42)", borderWidth: 1, borderColor: "rgba(255,255,255,0.14)" },
   railLabel: { color: "rgba(247,241,230,0.86)", fontSize: 10, fontWeight: "700" },
   youtubeCard: { position: "absolute", alignSelf: "center", width: "88%", borderRadius: 16, overflow: "hidden", backgroundColor: "rgba(8,7,10,0.55)", borderWidth: 1, borderColor: "rgba(255,255,255,0.16)", shadowColor: "#000", shadowOpacity: 0.35, shadowRadius: 18, shadowOffset: { width: 0, height: 8 }, elevation: 12, zIndex: 30 },
-  youtubePip: { position: "absolute", right: 12, width: 204, borderRadius: 14, overflow: "hidden", backgroundColor: "rgba(8,7,10,0.82)", borderWidth: 1, borderColor: "rgba(255,255,255,0.18)", shadowColor: "#000", shadowOpacity: 0.38, shadowRadius: 14, shadowOffset: { width: 0, height: 6 }, elevation: 16, zIndex: 30 },
+  youtubePipInner: { width: "100%", borderRadius: 14, overflow: "hidden", backgroundColor: "rgba(8,7,10,0.86)", borderWidth: 1, borderColor: "rgba(255,255,255,0.18)", shadowColor: "#000", shadowOpacity: 0.34, shadowRadius: 12, shadowOffset: { width: 0, height: 6 } },
   youtubeMeta: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 10, paddingVertical: 7, gap: 8 },
   ytPlayBtn: { width: 26, height: 26, borderRadius: 13, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(255,255,255,0.14)" },
   youtubeTitle: { flex: 1, color: "#F7F1E6", fontSize: 12, fontWeight: "700" },

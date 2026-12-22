@@ -8,6 +8,15 @@ import { StudioTransport } from "./studio-transport";
 import type { PlayerTrack, RepeatMode } from "./player/types";
 import { useColors } from "./theme";
 
+const MUSIC_STYLES: Array<{ label: string; query: string }> = [
+  { label: "Lo-Fi", query: "lo-fi chill beats" },
+  { label: "R&B", query: "modern r&b chill" },
+  { label: "Classical", query: "calm classical piano" },
+  { label: "Cinematic", query: "cinematic ambient soundtrack" },
+  { label: "Acoustic", query: "warm acoustic guitar chill" },
+  { label: "Jazz", query: "late night jazz instrumental" },
+];
+
 export function StudioNowPlayingPanel({
   visible,
   track,
@@ -22,6 +31,7 @@ export function StudioNowPlayingPanel({
   onClose,
   onToggle,
   onSeek,
+  onSeekPreview,
   onPrev,
   onNext,
   onShuffle,
@@ -29,6 +39,7 @@ export function StudioNowPlayingPanel({
   onQueue,
   onOpenLibrary,
   onOpenYoutube,
+  onSelectStyle,
   onLike,
   onGenerateSimilar,
 }: {
@@ -45,6 +56,7 @@ export function StudioNowPlayingPanel({
   onClose: () => void;
   onToggle: () => void;
   onSeek: (ms: number) => void;
+  onSeekPreview?: (ms: number) => void;
   onPrev: () => void;
   onNext: () => void;
   onShuffle: () => void;
@@ -52,6 +64,7 @@ export function StudioNowPlayingPanel({
   onQueue: () => void;
   onOpenLibrary?: () => void;
   onOpenYoutube?: () => void;
+  onSelectStyle?: (query: string) => void;
   onLike: () => void;
   onGenerateSimilar: () => void;
 }) {
@@ -78,6 +91,15 @@ export function StudioNowPlayingPanel({
             <Text style={{ color: colors.ink, fontSize: 12, fontWeight: "700" }}>{t("studio.queue")}{queueCount > 0 ? ` (${queueCount})` : ""}</Text>
           </Pressable>
         </View>
+        {onSelectStyle ? (
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.stylesScroll} contentContainerStyle={styles.stylesRow}>
+            {MUSIC_STYLES.map((item) => (
+              <Pressable key={item.label} onPress={() => onSelectStyle(item.query)} style={[styles.styleChip, { borderColor: colors.line }]}>
+                <Text style={{ color: colors.ink, fontSize: 12, fontWeight: "700" }}>{item.label}</Text>
+              </Pressable>
+            ))}
+          </ScrollView>
+        ) : null}
         {!track ? (
           <View style={styles.emptyWrap}>
             <Ionicons name="musical-notes-outline" size={38} color={colors.muted} />
@@ -102,6 +124,7 @@ export function StudioNowPlayingPanel({
               exportWavLabel={t("studio.queue")}
               onToggle={onToggle}
               onSeek={onSeek}
+              onSeekPreview={onSeekPreview}
               onLoop={onRepeat}
               onExportMp3={onLike}
               onExportWav={onQueue}
@@ -125,7 +148,10 @@ export function StudioNowPlayingPanel({
 const styles = StyleSheet.create({
   body: { padding: 16, gap: 10 },
   pickerRow: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
+  stylesScroll: { flexGrow: 0, flexShrink: 0 },
+  stylesRow: { flexDirection: "row", gap: 8, alignItems: "center", paddingVertical: 2 },
   chip: { flexDirection: "row", alignItems: "center", gap: 6, borderWidth: 1, borderRadius: 999, paddingHorizontal: 12, paddingVertical: 7 },
+  styleChip: { borderWidth: 1, borderRadius: 999, paddingHorizontal: 12, paddingVertical: 6 },
   emptyWrap: { alignItems: "center", justifyContent: "center", paddingVertical: 36, gap: 10 },
   emptyText: { textAlign: "center", fontSize: 13, lineHeight: 18 },
   art: { width: "100%", height: 180, borderRadius: 18 },

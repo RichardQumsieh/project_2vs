@@ -17,6 +17,7 @@ import {
   externalYoutubeUrl,
   resumeSecondsOnReload,
   shouldAcceptYoutubeEnded,
+  shouldIgnoreStaleTickAfterSeek,
   YOUTUBE_EMBED_BLOCKED_ERRORS,
   YOUTUBE_SKIP_ERRORS,
   youtubeStateToPlaying,
@@ -28,6 +29,7 @@ export {
   DEFAULT_YOUTUBE_RATES,
   resumeSecondsOnReload,
   shouldAcceptYoutubeEnded,
+  shouldIgnoreStaleTickAfterSeek,
   YOUTUBE_EMBED_BLOCKED_ERRORS,
   YOUTUBE_SKIP_ERRORS,
   youtubeStateToPlaying,
@@ -53,7 +55,7 @@ export type YoutubeMeta = {
 export type YoutubeEmbedHandle = {
   play: () => void;
   pause: () => void;
-  seek: (seconds: number) => void;
+  seek: (seconds: number, allowSeekAhead?: boolean) => void;
   reload: () => void;
   setRate: (rate: number) => void;
   setCaptions: (enabled: boolean, languageCode?: string) => void;
@@ -62,6 +64,7 @@ export type YoutubeEmbedHandle = {
 
 const MAX_TRANSIENT_RETRIES = 2;
 const COMMAND_GRACE_MS = 900;
+const SEEK_GRACE_MS = 1500;
 
 export function youtubePlayerUri(videoId: string) {
   return `${API_URL}/yt-player?v=${encodeURIComponent(videoId.replace(/[^a-zA-Z0-9_-]/g, ""))}`;
@@ -104,6 +107,16 @@ const EXTEND_YT_BRIDGE_JS = `(function(){
           captionTracks: tracks,
           activeCaptionCode: activeCode || (tracks[0] ? tracks[0].languageCode : null)
         });
+      } catch(e){}
+    },
+    seek: function(seconds, allowSeekAhead, resumeIfPlaying){
+      try {
+        var p = window.player;
+        if (!p || typeof p.seekTo !== "function") return;
+        p.seekTo(Math.max(0, Number(seconds) || 0), allowSeekAhead !== false);
+        if (resumeIfPlaying && allowSeekAhead !== false && typeof p.playVideo === "function") {
+          p.playVideo();
+        }
       } catch(e){}
     },
     setRate: function(rate){
@@ -182,6 +195,8 @@ export const YoutubeEmbedPlayer = forwardRef<YoutubeEmbedHandle, {
   const lastDurationSec = useRef(0);
   const endedFired = useRef(false);
   const pendingSeek = useRef<number | null>(null);
+  const seekTargetSec = useRef<number | null>(null);
+  const seekGraceUntil = useRef(0);
   const commandGraceUntil = useRef(0);
   const retries = useRef(0);
   const retryTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -220,15 +235,18 @@ ${call}; true;`);
     sendCommand({ type: "pause" });
   }
 
-  function triggerSeek(seconds: number) {
-    if (seconds <= 1) endedFired.current = false;
-    lastTimeSec.current = Math.max(0, seconds);
+  function triggerSeek(seconds: number, allowSeekAhead = true) {
+    const safeSec = Math.max(0, seconds);
+    if (safeSec <= 1) endedFired.current = false;
+    lastTimeSec.current = safeSec;
+    seekTargetSec.current = safeSec;
+    seekGraceUntil.current = Date.now() + SEEK_GRACE_MS;
     if (!ready.current) {
-      pendingSeek.current = seconds;
+      pendingSeek.current = safeSec;
       return;
     }
     pendingSeek.current = null;
-    sendCommand({ type: "seek", seconds });
+    injectExt(`window.__sophiaYtExt && window.__sophiaYtExt.seek(${safeSec}, ${Boolean(allowSeekAhead)}, ${Boolean(desiredPlaying.current)})`);
   }
 
   function triggerReload() {
@@ -270,6 +288,8 @@ ${call}; true;`);
     lastTimeSec.current = 0;
     lastDurationSec.current = 0;
     endedFired.current = false;
+    seekTargetSec.current = null;
+    seekGraceUntil.current = 0;
     return () => clearRetryTimer();
   }, [videoId]);
 
@@ -341,7 +361,9 @@ ${call}; true;`);
         if (typeof pendingSeek.current === "number") {
           const seconds = pendingSeek.current;
           pendingSeek.current = null;
-          sendCommand({ type: "seek", seconds });
+          seekTargetSec.current = seconds;
+          seekGraceUntil.current = Date.now() + SEEK_GRACE_MS;
+          injectExt(`window.__sophiaYtExt && window.__sophiaYtExt.seek(${seconds}, true, ${Boolean(desiredPlaying.current)})`);
         }
         commandGraceUntil.current = Date.now() + COMMAND_GRACE_MS;
         sendCommand({ type: desiredPlaying.current ? "play" : "pause" });
@@ -359,9 +381,16 @@ ${call}; true;`);
         return;
       }
       if (payload.type === "tick" || payload.type === "state") {
-        const time = typeof payload.time === "number" && Number.isFinite(payload.time) ? payload.time : lastTimeSec.current;
+        const rawTime = typeof payload.time === "number" && Number.isFinite(payload.time) ? payload.time : lastTimeSec.current;
         const duration = typeof payload.duration === "number" && payload.duration > 0 ? payload.duration : lastDurationSec.current;
-        if (time > 0) lastTimeSec.current = time;
+        const now = Date.now();
+        const ignoreStale = shouldIgnoreStaleTickAfterSeek(rawTime, seekTargetSec.current, now, seekGraceUntil.current);
+        if (!ignoreStale && seekTargetSec.current !== null && Math.abs(rawTime - seekTargetSec.current) <= 3) {
+          seekTargetSec.current = null;
+          seekGraceUntil.current = 0;
+        }
+        const time = ignoreStale && seekTargetSec.current !== null ? seekTargetSec.current : rawTime;
+        if (!ignoreStale && time > 0) lastTimeSec.current = time;
         if (duration > 0) lastDurationSec.current = duration;
 
         const mapped = youtubeStateToPlaying(payload.state);
