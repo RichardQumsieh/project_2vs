@@ -11,7 +11,9 @@ import {
   Pressable,
   StatusBar,
   StyleSheet,
+  ScrollView,
   Text,
+  useWindowDimensions,
   View,
 } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
@@ -72,7 +74,7 @@ import { StudioNowPlaying } from "./studio-now-playing";
 import { StudioMiniPlayer } from "./studio-mini-player";
 import { StudioNowPlayingPanel } from "./studio-now-playing-panel";
 import { StudioQueueSheet } from "./studio-queue-sheet";
-import { YoutubeEmbedPlayer, type YoutubeEmbedHandle } from "./youtube-embed-player";
+import { DEFAULT_YOUTUBE_RATES, YoutubeEmbedPlayer, type YoutubeEmbedHandle, type YoutubeMeta } from "./youtube-embed-player";
 import type { CreateSongDraft } from "./studio-create-prompt";
 import type { DeviceAudioTrack } from "./device-library";
 import { inferInspiredDraft } from "./player/inspire";
@@ -90,6 +92,7 @@ import {
   likeCurrent,
   moveQueueItem,
   onPlayerRuntime,
+  pausePlayback,
   playTrackNow,
   playTracks,
   registerYoutubeBridge,
@@ -146,6 +149,7 @@ export function CozyStudio({
   onOpen?: () => void;
 }) {
   const insets = useSafeAreaInsets();
+  const { width: winW, height: winH } = useWindowDimensions();
   const prefsReady = useRef(false);
   const energyRef = useRef(0);
   const energyAt = useRef(0);
@@ -175,9 +179,20 @@ export function CozyStudio({
   const [glyph, setGlyph] = useState<"play" | "pause" | null>(null);
   const [player, setPlayer] = useState<PlayerRuntimeState>(() => runtimeState());
   const [focus, setFocus] = useState(false);
+  const [ytFullscreen, setYtFullscreen] = useState(false);
+  const [ytLandscape, setYtLandscape] = useState(false);
+  const [ytMenu, setYtMenu] = useState<"none" | "speed" | "captions">("none");
+  const [ytMeta, setYtMeta] = useState<YoutubeMeta>({
+    rates: DEFAULT_YOUTUBE_RATES,
+    rate: 1,
+    captionsEnabled: false,
+    captionTracks: [],
+    activeCaptionCode: null,
+  });
   const [prefill, setPrefill] = useState<Partial<CreateSongDraft> | null>(null);
   const glyphOpacity = useSharedValue(0);
   const chromeOpacity = useSharedValue(1);
+  const rotateDeg = useSharedValue(0);
 
   const current = currentTrack(player.queue);
   const playing = player.queue.playing;
@@ -200,8 +215,18 @@ export function CozyStudio({
     chromeOpacity.value = withTiming(focus ? 0 : 1, { duration: 280, easing: EASE });
   }, [chromeOpacity, focus]);
 
+  useEffect(() => {
+    rotateDeg.value = withTiming(ytFullscreen && ytLandscape ? 90 : 0, { duration: 240, easing: EASE });
+  }, [ytFullscreen, ytLandscape, rotateDeg]);
+
+  useEffect(() => {
+    setYtMenu("none");
+    setYtMeta({ rates: DEFAULT_YOUTUBE_RATES, rate: 1, captionsEnabled: false, captionTracks: [], activeCaptionCode: null });
+  }, [youtubeTrack?.videoId]);
+
   const glyphStyle = useAnimatedStyle(() => ({ opacity: glyphOpacity.value }));
   const chromeStyle = useAnimatedStyle(() => ({ opacity: chromeOpacity.value }));
+  const fsRotateStyle = useAnimatedStyle(() => ({ transform: [{ rotate: `${rotateDeg.value}deg` }] }));
 
   useEffect(() => {
     registerYoutubeBridge({
@@ -218,6 +243,9 @@ export function CozyStudio({
     if (!visible) {
       setStudioOpen(false);
       setFocus(false);
+      setYtFullscreen(false);
+      setYtLandscape(false);
+      setYtMenu("none");
       return;
     }
     setStudioOpen(true);
@@ -237,6 +265,12 @@ export function CozyStudio({
   useEffect(() => {
     if (!visible) return;
     const sub = BackHandler.addEventListener("hardwareBackPress", () => {
+      if (ytFullscreen) {
+        setYtFullscreen(false);
+        setYtLandscape(false);
+        setYtMenu("none");
+        return true;
+      }
       if (flow !== "none") {
         setFlow("none");
         return true;
@@ -245,7 +279,7 @@ export function CozyStudio({
       return true;
     });
     return () => sub.remove();
-  }, [visible, flow]);
+  }, [visible, flow, ytFullscreen]);
 
   useEffect(() => {
     if (!visible || !prefsReady.current) return;
@@ -269,7 +303,7 @@ export function CozyStudio({
   }), []);
 
   useEffect(() => {
-    if (!visible || !youtubeTrack || !playing || focus || flow !== "none") return;
+    if (!visible || !youtubeTrack || !playing || focus || ytFullscreen || flow !== "none") return;
     if (focusTimer.current) clearTimeout(focusTimer.current);
     focusTimer.current = setTimeout(() => setFocus(true), 4200);
     return () => {
@@ -554,7 +588,7 @@ export function CozyStudio({
       <GestureHandlerRootView style={styles.overlayFill} pointerEvents={visible ? "auto" : "box-none"}>
         {visible ? (
           <>
-            <StatusBar barStyle="light-content" />
+            <StatusBar barStyle="light-content" hidden={ytFullscreen} />
             <PhotoRoomStage
               room={room}
               energy={playing ? Math.max(energy, 0.18) : 0.12}
@@ -568,29 +602,165 @@ export function CozyStudio({
 
         {youtubeTrack?.videoId ? (
           <View
-            style={visible
-              ? [styles.youtubeCard, { top: insets.top + 58 }]
-              : [styles.youtubePip, { bottom: insets.bottom + 92 }]}
+            style={ytFullscreen
+              ? styles.youtubeFullscreenOverlay
+              : visible
+                ? [styles.youtubeCard, { top: insets.top + 58 }]
+                : [styles.youtubePip, { bottom: insets.bottom + 92 }]}
           >
-            <YoutubeEmbedPlayer
-              ref={youtubeRef}
-              videoId={youtubeTrack.videoId}
-              playing={playing}
-              onTick={(time, duration, isPlaying) => reportYoutubeTick(time, duration, isPlaying)}
-              onError={(code) => { void onYoutubeError(code); }}
-              onEnded={() => { void reportYoutubeEnded(); }}
-            />
-            <View style={styles.youtubeMeta}>
+            <Animated.View
+              style={ytFullscreen
+                ? [
+                  styles.youtubeFsStage,
+                  ytLandscape
+                    ? { width: winH, height: winW }
+                    : { width: winW, height: winH },
+                  fsRotateStyle,
+                ]
+                : styles.youtubeNormalStage}
+            >
+              <YoutubeEmbedPlayer
+                ref={youtubeRef}
+                videoId={youtubeTrack.videoId}
+                playing={playing}
+                fullscreen={ytFullscreen}
+                onTick={(time, duration, isPlaying) => reportYoutubeTick(time, duration, isPlaying)}
+                onError={(code) => { void onYoutubeError(code); }}
+                onEnded={() => { void reportYoutubeEnded(); }}
+                onMeta={setYtMeta}
+                onExternalOpen={() => { void pausePlayback(); }}
+              />
+            </Animated.View>
+
+            {visible && ytMenu === "speed" ? (
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                style={ytFullscreen ? [styles.ytSubMenuFs, { bottom: insets.bottom + 64 }] : styles.ytSubMenu}
+                contentContainerStyle={styles.ytSubMenuContent}
+              >
+                {(ytMeta.rates.length ? ytMeta.rates : DEFAULT_YOUTUBE_RATES).map((rate) => {
+                  const active = Math.abs(ytMeta.rate - rate) < 0.01;
+                  return (
+                    <Pressable
+                      key={String(rate)}
+                      onPress={() => {
+                        youtubeRef.current?.setRate(rate);
+                        setYtMeta((prev) => ({ ...prev, rate }));
+                        setYtMenu("none");
+                      }}
+                      style={[styles.ytChip, active ? styles.ytChipActive : null]}
+                    >
+                      <Text style={styles.ytChipText}>{rate}x</Text>
+                    </Pressable>
+                  );
+                })}
+              </ScrollView>
+            ) : null}
+
+            {visible && ytMenu === "captions" && ytMeta.captionTracks.length > 0 ? (
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                style={ytFullscreen ? [styles.ytSubMenuFs, { bottom: insets.bottom + 64 }] : styles.ytSubMenu}
+                contentContainerStyle={styles.ytSubMenuContent}
+              >
+                <Pressable
+                  onPress={() => {
+                    youtubeRef.current?.setCaptions(false);
+                    setYtMeta((prev) => ({ ...prev, captionsEnabled: false, activeCaptionCode: null }));
+                    setYtMenu("none");
+                  }}
+                  style={[styles.ytChip, !ytMeta.captionsEnabled ? styles.ytChipActive : null]}
+                >
+                  <Text style={styles.ytChipText}>Off</Text>
+                </Pressable>
+                {ytMeta.captionTracks.map((track) => {
+                  const active = ytMeta.captionsEnabled && ytMeta.activeCaptionCode === track.languageCode;
+                  return (
+                    <Pressable
+                      key={track.languageCode}
+                      onPress={() => {
+                        youtubeRef.current?.setCaptions(true, track.languageCode);
+                        setYtMeta((prev) => ({ ...prev, captionsEnabled: true, activeCaptionCode: track.languageCode }));
+                        setYtMenu("none");
+                      }}
+                      style={[styles.ytChip, active ? styles.ytChipActive : null]}
+                    >
+                      <Text style={styles.ytChipText}>{track.displayName}</Text>
+                    </Pressable>
+                  );
+                })}
+              </ScrollView>
+            ) : null}
+
+            <View style={ytFullscreen ? [styles.youtubeMetaFs, { paddingBottom: Math.max(insets.bottom, 12) }] : styles.youtubeMeta}>
               <Pressable onPress={() => void toggleCurrent()} hitSlop={8} style={styles.ytPlayBtn} accessibilityLabel={playing ? t("studio.pause") : t("studio.playNow")}>
                 <Ionicons name={playing ? "pause" : "play"} size={14} color="#F7F1E6" />
               </Pressable>
-              <Pressable style={{ flex: 1 }} onPress={() => { if (!visible) onOpen?.(); else setFlow("now"); }}>
+              <Pressable style={{ flex: 1 }} onPress={() => { if (!visible) onOpen?.(); else if (!ytFullscreen) setFlow("now"); }}>
                 <Text style={styles.youtubeTitle} numberOfLines={1}>{youtubeTrack.title}</Text>
               </Pressable>
               {visible ? (
-                <Pressable onPress={() => setFocus((currentFocus) => !currentFocus)} style={styles.focusBtn} accessibilityLabel={t("studio.focus")}>
-                  <Text style={styles.focusText}>{t("studio.focus")}</Text>
-                </Pressable>
+                <>
+                  <Pressable
+                    onPress={() => {
+                      if (ytMeta.captionTracks.length > 1) {
+                        setYtMenu((m) => (m === "captions" ? "none" : "captions"));
+                        return;
+                      }
+                      const next = !ytMeta.captionsEnabled;
+                      youtubeRef.current?.setCaptions(next);
+                      setYtMeta((prev) => ({ ...prev, captionsEnabled: next }));
+                      setYtMenu("none");
+                    }}
+                    hitSlop={6}
+                    style={[styles.ytCtrlBtn, ytMeta.captionsEnabled ? styles.ytCtrlBtnActive : null]}
+                    accessibilityLabel={t("studio.captions")}
+                  >
+                    <Text style={styles.focusText}>{t("studio.captions")}</Text>
+                  </Pressable>
+                  <Pressable
+                    onPress={() => setYtMenu((m) => (m === "speed" ? "none" : "speed"))}
+                    hitSlop={6}
+                    style={[styles.ytCtrlBtn, ytMeta.rate !== 1 ? styles.ytCtrlBtnActive : null]}
+                    accessibilityLabel={t("studio.speed")}
+                  >
+                    <Text style={styles.focusText}>{ytMeta.rate}x</Text>
+                  </Pressable>
+                  {ytFullscreen ? (
+                    <Pressable
+                      onPress={() => setYtLandscape((v) => !v)}
+                      hitSlop={6}
+                      style={[styles.ytCtrlBtn, ytLandscape ? styles.ytCtrlBtnActive : null]}
+                      accessibilityLabel={t("studio.rotate")}
+                    >
+                      <Ionicons name="phone-landscape-outline" size={14} color="#F7F1E6" />
+                    </Pressable>
+                  ) : null}
+                  <Pressable
+                    onPress={() => {
+                      setYtMenu("none");
+                      if (ytFullscreen) {
+                        setYtFullscreen(false);
+                        setYtLandscape(false);
+                      } else {
+                        setFocus(false);
+                        setYtFullscreen(true);
+                      }
+                    }}
+                    hitSlop={6}
+                    style={styles.ytCtrlBtn}
+                    accessibilityLabel={ytFullscreen ? t("studio.exitFullscreen") : t("studio.fullscreen")}
+                  >
+                    <Ionicons name={ytFullscreen ? "contract-outline" : "expand-outline"} size={14} color="#F7F1E6" />
+                  </Pressable>
+                  {!ytFullscreen ? (
+                    <Pressable onPress={() => setFocus((currentFocus) => !currentFocus)} style={styles.focusBtn} accessibilityLabel={t("studio.focus")}>
+                      <Text style={styles.focusText}>{t("studio.focus")}</Text>
+                    </Pressable>
+                  ) : null}
+                </>
               ) : (
                 <Pressable onPress={() => onOpen?.()} style={styles.focusBtn} accessibilityLabel={t("music.openStudio")}>
                   <Ionicons name="expand-outline" size={14} color="#F7F1E6" />
@@ -861,6 +1031,18 @@ const styles = StyleSheet.create({
   youtubeMeta: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 10, paddingVertical: 7, gap: 8 },
   ytPlayBtn: { width: 26, height: 26, borderRadius: 13, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(255,255,255,0.14)" },
   youtubeTitle: { flex: 1, color: "#F7F1E6", fontSize: 12, fontWeight: "700" },
+  youtubeNormalStage: { width: "100%" },
+  youtubeFullscreenOverlay: { ...StyleSheet.absoluteFill, backgroundColor: "#000", zIndex: 80, elevation: 80, alignItems: "center", justifyContent: "center" },
+  youtubeFsStage: { alignItems: "center", justifyContent: "center" },
+  youtubeMetaFs: { position: "absolute", left: 0, right: 0, bottom: 0, flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 14, paddingTop: 10, gap: 8, backgroundColor: "rgba(8,7,10,0.78)" },
+  ytSubMenu: { flexGrow: 0, backgroundColor: "rgba(8,7,10,0.78)", borderTopWidth: 1, borderTopColor: "rgba(255,255,255,0.1)" },
+  ytSubMenuFs: { position: "absolute", left: 12, right: 12, flexGrow: 0, borderRadius: 14, backgroundColor: "rgba(8,7,10,0.86)", borderWidth: 1, borderColor: "rgba(255,255,255,0.14)" },
+  ytSubMenuContent: { flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 10, paddingVertical: 7 },
+  ytChip: { paddingHorizontal: 10, paddingVertical: 5, borderRadius: 999, backgroundColor: "rgba(255,255,255,0.1)" },
+  ytChipActive: { backgroundColor: "rgba(139,92,246,0.55)" },
+  ytChipText: { color: "#F7F1E6", fontSize: 11, fontWeight: "800" },
+  ytCtrlBtn: { paddingHorizontal: 8, paddingVertical: 5, borderRadius: 10, backgroundColor: "rgba(255,255,255,0.12)", alignItems: "center", justifyContent: "center" },
+  ytCtrlBtnActive: { backgroundColor: "rgba(139,92,246,0.55)" },
   focusBtn: { paddingHorizontal: 10, paddingVertical: 5, borderRadius: 12, backgroundColor: "rgba(255,255,255,0.12)" },
   focusText: { color: "#F7F1E6", fontSize: 11, fontWeight: "800" },
 });
