@@ -11,9 +11,8 @@ import { currentMusicPrefs, loadMusicPrefs, saveMusicPrefs } from "./music-prefs
 import { presenceApi } from "./presence-api";
 import { loadNeuralMaster, stopNeuralPlayback } from "./neural-audio-player";
 import { listSavedSongs } from "./studio-library";
-import { pausePlayback, playTrackNow, togglePlay } from "./player/player-runtime";
+import { hydratePlayer, onPlayerRuntime, pausePlayback, playTrackNow, playerQueue, togglePlay } from "./player/player-runtime";
 import { currentTrack } from "./player/queue-store";
-import { playerQueue } from "./player/player-runtime";
 
 export type MusicRuntimeState = {
   playing: boolean;
@@ -40,6 +39,16 @@ let state: MusicRuntimeState = {
 };
 const listeners = new Set<Listener>();
 
+onPlayerRuntime((player) => {
+  const track = currentTrack(player.queue);
+  const nextPlaying = player.queue.playing;
+  const nextTitle = track?.title ?? state.title;
+  if (state.playing !== nextPlaying || state.title !== nextTitle) {
+    state = { ...state, playing: nextPlaying, title: nextTitle, conducting: nextPlaying };
+    emit();
+  }
+});
+
 function emit() {
   for (const listener of listeners) listener(state);
 }
@@ -64,6 +73,7 @@ export function setStudioOpen(open: boolean) {
 
 export async function bootMusicRuntime() {
   const prefs = await loadMusicPrefs();
+  await hydratePlayer().catch(() => undefined);
   const start = startupAudioState(prefs);
   stopAmbient();
   stopMusic();

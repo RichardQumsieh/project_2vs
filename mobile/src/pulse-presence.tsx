@@ -4,35 +4,39 @@
  * Motion is timing-only. Colors come from useColors().
  */
 import { Ionicons } from "@expo/vector-icons";
-import React, { useState } from "react";
+import React from "react";
 import { StyleSheet, Text, View } from "react-native";
 import type { SessionUser } from "./api";
 import { t } from "./i18n";
 import { PressableScale } from "./motion";
-import { CozyStudio } from "./cozy-studio";
+import { setStudioOpen } from "./music-controller";
 import { useColors } from "./theme";
 
 export function PulsePresenceDock({
   profile: _profile,
   onOpenMemory,
   onOpenCapsules,
+  onOpenMusicStudio,
 }: {
   profile: SessionUser;
   onOpenMemory: () => void;
   onOpenCapsules: () => void;
   onOpenStudio?: () => void;
   onOpenHorizon?: () => void;
+  onOpenMusicStudio?: () => void;
 }) {
-  const [ambientOpen, setAmbientOpen] = useState(false);
+  function openMusicStudio() {
+    if (onOpenMusicStudio) onOpenMusicStudio();
+    else setStudioOpen(true);
+  }
 
   return (
     <View style={{ paddingHorizontal: 18, paddingBottom: 10 }}>
       <View style={styles.quietBar}>
-        <QuietPill icon="headset-outline" label={t("pulse.ambient")} hint={t("pulse.ambientHint")} onPress={() => setAmbientOpen(true)} />
+        <QuietPill icon="headset-outline" label={t("pulse.ambient")} hint={t("pulse.ambientHint")} onPress={openMusicStudio} />
         <QuietPill icon="book-outline" label={t("pulse.memory")} hint={t("memory.timelineTitle")} onPress={onOpenMemory} />
         <QuietPill icon="hourglass-outline" label={t("pulse.capsules")} hint={t("capsule.title")} onPress={onOpenCapsules} />
       </View>
-      <CozyStudio visible={ambientOpen} onClose={() => setAmbientOpen(false)} />
     </View>
   );
 }

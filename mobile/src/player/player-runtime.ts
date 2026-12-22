@@ -1,6 +1,7 @@
 /**
- * Single studio player. Local MP3s use expo-audio. YouTube uses the visible
- * WebView bridge. Only one source plays at a time.
+ * Single studio player. Local MP3s use expo-audio. YouTube uses the global
+ * WebView bridge. Only one source plays at a time, and playback persists across
+ * navigation and entering/leaving the studio.
  */
 
 import { AppState } from "react-native";
@@ -31,10 +32,13 @@ import {
 } from "./queue-store";
 import { POSITION_SAVE_MS, type PlayerError, type PlayerSnapshot, type PlayerTrack, type QueueState } from "./types";
 
+const YOUTUBE_EMBED_BLOCKED = new Set([101, 150, 152, 153]);
+
 export type YoutubeBridge = {
   play: () => void;
   pause: () => void;
   seek: (seconds: number) => void;
+  reload?: () => void;
 };
 
 type Listener = (snapshot: PlayerRuntimeState) => void;
@@ -55,6 +59,7 @@ let youtube: YoutubeBridge | null = null;
 let ticker: ReturnType<typeof setInterval> | null = null;
 let lastSave = 0;
 let lastTrackId: string | null = null;
+const skippedYoutubeIds = new Set<string>();
 const listeners = new Set<Listener>();
 
 function emit() {
@@ -178,12 +183,6 @@ function loadYoutube(track: PlayerTrack, positionMs: number, autoplay: boolean) 
   stopNeuralSafe();
   stopMusic();
   youtubeActive = Boolean(track.videoId);
-  if (!studioVisible) {
-    pauseYoutube();
-    snapshot = { ...snapshot, queue: setQueuePlaying(snapshot.queue, false) };
-    emit();
-    return;
-  }
   if (positionMs > 0) {
     try { youtube?.seek(positionMs / 1000); } catch { /* player may not be ready */ }
   }
@@ -243,24 +242,32 @@ export function registerYoutubeBridge(bridge: YoutubeBridge | null) {
   youtube = bridge;
 }
 
+/**
+ * Tracks whether the full-screen studio overlay is currently visible.
+ * Never stops or pauses active playback — the global player host stays mounted.
+ */
 export function setStudioVisible(visible: boolean) {
+  if (studioVisible === visible) return;
   studioVisible = visible;
-  const track = currentTrack(snapshot.queue);
-  if (!visible && track?.source === "youtube") {
-    pauseYoutube();
-    snapshot = { ...snapshot, queue: setQueuePlaying(snapshot.queue, false) };
-    persistSoon(true);
-  }
   emit();
 }
 
-export function reportYoutubeTick(timeSec: number, durationSec: number, playing: boolean) {
+export function reportYoutubeTick(timeSec: number, durationSec: number, playing: boolean | null) {
   const track = currentTrack(snapshot.queue);
   if (!track || track.source !== "youtube") return;
+  const nextPlaying = playing === null ? snapshot.queue.playing : playing;
+  if (playing === true) {
+    error = null;
+    if (track.videoId) skippedYoutubeIds.delete(track.videoId);
+  }
+  const nextPos = timeSec > 0 || playing === false ? Math.round(timeSec * 1000) : snapshot.queue.positionMs;
+  const nextDur = durationSec > 0 ? Math.round(durationSec * 1000) : snapshot.queue.durationMs;
   snapshot = {
     ...snapshot,
-    queue: setQueuePosition({ ...snapshot.queue, playing }, Math.round(timeSec * 1000), Math.round(durationSec * 1000)),
+    queue: setQueuePosition({ ...snapshot.queue, playing: nextPlaying }, nextPos, nextDur),
   };
+  if (nextPlaying) startTicker();
+  else if (playing === false) stopTicker();
   rememberHistory();
   persistSoon();
   emit();
@@ -272,13 +279,68 @@ export async function reportYoutubeEnded() {
   await handleEnded();
 }
 
-export function reportYoutubeError(message: string) {
-  error = { message, retryable: true };
+export function reportYoutubeError(message: string, retryable = true) {
+  error = { message, retryable };
   snapshot = { ...snapshot, queue: setQueuePlaying(snapshot.queue, false) };
+  stopTicker();
   emit();
 }
 
+export async function handleYoutubeError(
+  code: number,
+  messages: { unplayable: string; transient: string },
+): Promise<"skipped" | "exhausted" | "transient"> {
+  const track = currentTrack(snapshot.queue);
+  if (!YOUTUBE_EMBED_BLOCKED.has(code)) {
+    reportYoutubeError(messages.transient, true);
+    return "transient";
+  }
+  if (track?.videoId) skippedYoutubeIds.add(track.videoId);
+  const items = snapshot.queue.items;
+  const start = snapshot.queue.index;
+  for (let offset = 1; offset < items.length; offset += 1) {
+    const candidateIndex = (start + offset) % items.length;
+    const candidate = items[candidateIndex];
+    if (!candidate) continue;
+    if (candidate.source !== "youtube" || !candidate.videoId || !skippedYoutubeIds.has(candidate.videoId)) {
+      snapshot = {
+        ...snapshot,
+        queue: {
+          ...snapshot.queue,
+          index: candidateIndex,
+          orderPos: Math.max(0, snapshot.queue.order.indexOf(candidateIndex)),
+          positionMs: 0,
+          durationMs: candidate.durationMs ?? 0,
+          playing: true,
+        },
+      };
+      await activateCurrent(true, 0);
+      return "skipped";
+    }
+  }
+  reportYoutubeError(messages.unplayable, false);
+  return "exhausted";
+}
+
+export async function retryCurrentPlayback() {
+  const track = currentTrack(snapshot.queue);
+  if (!track) return;
+  error = null;
+  if (track.videoId) skippedYoutubeIds.delete(track.videoId);
+  if (track.source === "youtube") {
+    snapshot = { ...snapshot, queue: setQueuePlaying(snapshot.queue, true) };
+    emit();
+    try { youtube?.reload?.(); } catch { /* reload fallback */ }
+    try { youtube?.play(); } catch { /* play after reload */ }
+    startTicker();
+    return;
+  }
+  await activateCurrent(true, snapshot.queue.positionMs);
+}
+
 export async function playTracks(tracks: PlayerTrack[], startIndex = 0, resumeMs = 0) {
+  skippedYoutubeIds.clear();
+  error = null;
   snapshot = { ...snapshot, queue: playNow(snapshot.queue, tracks, startIndex) };
   await activateCurrent(true, resumeMs);
 }
@@ -288,13 +350,22 @@ export async function playTrackNow(track: PlayerTrack, resumeMs = 0) {
 }
 
 export function enqueueNext(track: PlayerTrack) {
+  const wasEmpty = snapshot.queue.items.length === 0;
   snapshot = { ...snapshot, queue: playNextInQueue(snapshot.queue, track) };
   persistSoon(true);
+  if (wasEmpty) {
+    skippedYoutubeIds.clear();
+    error = null;
+    void activateCurrent(true, 0);
+    return;
+  }
   emit();
 }
 
 export function enqueueLast(track: PlayerTrack) {
-  snapshot = { ...snapshot, queue: addToQueue(snapshot.queue, track) };
+  const wasEmpty = snapshot.queue.items.length === 0;
+  const next = addToQueue(snapshot.queue, track);
+  snapshot = { ...snapshot, queue: wasEmpty ? { ...next, playing: false } : next };
   persistSoon(true);
   emit();
 }
@@ -306,8 +377,8 @@ export async function togglePlay() {
     await pausePlayback();
     return;
   }
+  error = null;
   if (track.source === "youtube") {
-    if (!studioVisible) return;
     loadYoutube(track, snapshot.queue.positionMs, true);
     emit();
     return;
@@ -347,11 +418,13 @@ export async function seekPlayback(positionMs: number) {
 }
 
 export async function skipNext() {
+  error = null;
   snapshot = { ...snapshot, queue: goNext(snapshot.queue) };
   await activateCurrent(snapshot.queue.playing, 0);
 }
 
 export async function skipPrevious() {
+  error = null;
   const result = goPrevious(snapshot.queue);
   snapshot = { ...snapshot, queue: result.state };
   if (result.restart) {
@@ -389,6 +462,8 @@ export async function dropQueueItem(at: number) {
 }
 
 export async function clearPlayerQueue() {
+  skippedYoutubeIds.clear();
+  error = null;
   snapshot = { ...snapshot, queue: clearQueue(snapshot.queue) };
   releaseLocal();
   pauseYoutube();
@@ -410,15 +485,12 @@ export function currentLiked() {
   return isLiked(snapshot.liked, currentTrack(snapshot.queue)?.id);
 }
 
+/**
+ * Hydrates saved player state on cold start without ever stopping active playback.
+ */
 export async function restoreStudioSession() {
-  await hydratePlayer();
-  snapshot = restorePaused(snapshot);
-  const track = currentTrack(snapshot.queue);
-  if (!track) {
-    emit();
-    return;
-  }
-  await activateCurrent(false, snapshot.queue.positionMs);
+  if (hydrated) return runtimeState();
+  return hydratePlayer();
 }
 
 export async function resumeHistoryTrack(track: PlayerTrack, positionMs: number) {
