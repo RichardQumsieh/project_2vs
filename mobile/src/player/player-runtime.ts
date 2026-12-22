@@ -178,13 +178,13 @@ async function loadLocal(track: PlayerTrack, positionMs: number, autoplay: boole
   else stopTicker();
 }
 
-function loadYoutube(track: PlayerTrack, positionMs: number, autoplay: boolean) {
+function loadYoutube(track: PlayerTrack, positionMs: number, autoplay: boolean, forceSeek = false) {
   releaseLocal();
   stopNeuralSafe();
   stopMusic();
   youtubeActive = Boolean(track.videoId);
-  if (positionMs > 0) {
-    try { youtube?.seek(positionMs / 1000); } catch { /* player may not be ready */ }
+  if (positionMs > 0 || forceSeek) {
+    try { youtube?.seek(Math.max(0, positionMs) / 1000); } catch { /* player may not be ready */ }
   }
   if (autoplay) {
     try { youtube?.play(); } catch { /* player may not be ready */ }
@@ -197,7 +197,7 @@ function loadYoutube(track: PlayerTrack, positionMs: number, autoplay: boolean) 
   else stopTicker();
 }
 
-async function activateCurrent(autoplay: boolean, positionMs?: number) {
+async function activateCurrent(autoplay: boolean, positionMs?: number, forceSeek = false) {
   const track = currentTrack(snapshot.queue);
   if (!track) {
     releaseLocal();
@@ -212,12 +212,13 @@ async function activateCurrent(autoplay: boolean, positionMs?: number) {
   lastTrackId = track.id;
   rememberHistory();
   persistSoon(true);
-  if (track.source === "youtube") loadYoutube(track, resume, autoplay);
+  if (track.source === "youtube") loadYoutube(track, resume, autoplay, forceSeek);
   else await loadLocal(track, resume, autoplay);
   emit();
 }
 
 async function handleEnded() {
+  const prevId = currentTrack(snapshot.queue)?.id ?? null;
   snapshot = { ...snapshot, queue: advanceOnEnd(snapshot.queue) };
   const next = currentTrack(snapshot.queue);
   if (!snapshot.queue.playing || !next) {
@@ -227,7 +228,7 @@ async function handleEnded() {
     emit();
     return;
   }
-  await activateCurrent(true, 0);
+  await activateCurrent(true, 0, next.id === prevId);
 }
 
 export async function hydratePlayer() {

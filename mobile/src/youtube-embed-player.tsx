@@ -1,25 +1,63 @@
 /**
  * Official YouTube IFrame embed loaded from our HTTPS player page.
- * Inline HTML without a real origin caused embed errors 152/153.
- * Exposes an imperative handle so every play/pause/seek control drives the same iframe.
+ * - Exposes an imperative handle (play, pause, seek, reload, setRate, setCaptions, setCaptionTrack)
+ * - Memoizes source so 400ms ticks never trigger WebView reloads
+ * - Resumes at the last known timestamp on any transient reload (never restarts from 0:00)
+ * - Fires onEnded only once on genuine state=0 near the true end of the video
+ * - Intercepts YouTube logo/title/sign-in taps and opens them externally via Linking
  */
-import React, { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
-import { StyleSheet, View } from "react-native";
+import React, { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
+import { Linking, StyleSheet, View } from "react-native";
 import { WebView } from "react-native-webview";
 import { API_URL } from "./api";
-import { classifyYoutubeError, YOUTUBE_EMBED_BLOCKED_ERRORS, YOUTUBE_SKIP_ERRORS, youtubeStateToPlaying } from "./player/youtube-state";
+import {
+  classifyYoutubeError,
+  classifyYoutubeNavigation,
+  DEFAULT_YOUTUBE_RATES,
+  externalYoutubeUrl,
+  resumeSecondsOnReload,
+  shouldAcceptYoutubeEnded,
+  YOUTUBE_EMBED_BLOCKED_ERRORS,
+  YOUTUBE_SKIP_ERRORS,
+  youtubeStateToPlaying,
+} from "./player/youtube-state";
 
-export { classifyYoutubeError, YOUTUBE_EMBED_BLOCKED_ERRORS, YOUTUBE_SKIP_ERRORS, youtubeStateToPlaying };
+export {
+  classifyYoutubeError,
+  classifyYoutubeNavigation,
+  DEFAULT_YOUTUBE_RATES,
+  resumeSecondsOnReload,
+  shouldAcceptYoutubeEnded,
+  YOUTUBE_EMBED_BLOCKED_ERRORS,
+  YOUTUBE_SKIP_ERRORS,
+  youtubeStateToPlaying,
+};
 
 const NativeWebView: any = WebView;
 type WebViewHandle = { injectJavaScript: (script: string) => void; reload?: () => void };
 type WebViewMessageEvent = { nativeEvent: { data: string } };
+
+export type CaptionTrack = {
+  languageCode: string;
+  displayName: string;
+};
+
+export type YoutubeMeta = {
+  rates: number[];
+  rate: number;
+  captionsEnabled: boolean;
+  captionTracks: CaptionTrack[];
+  activeCaptionCode: string | null;
+};
 
 export type YoutubeEmbedHandle = {
   play: () => void;
   pause: () => void;
   seek: (seconds: number) => void;
   reload: () => void;
+  setRate: (rate: number) => void;
+  setCaptions: (enabled: boolean, languageCode?: string) => void;
+  queryMeta: () => void;
 };
 
 const MAX_TRANSIENT_RETRIES = 2;
@@ -29,31 +67,128 @@ export function youtubePlayerUri(videoId: string) {
   return `${API_URL}/yt-player?v=${encodeURIComponent(videoId.replace(/[^a-zA-Z0-9_-]/g, ""))}`;
 }
 
+/**
+ * Injected helper that extends /yt-player's global `player` with playback rate,
+ * captions (CC) toggle, and tracklist introspection without requiring a server redeploy.
+ */
+const EXTEND_YT_BRIDGE_JS = `(function(){
+  if (window.__sophiaYtExt) return true;
+  window.__sophiaYtExt = {
+    post: function(payload){
+      try { if (window.ReactNativeWebView) window.ReactNativeWebView.postMessage(JSON.stringify(payload)); } catch(e){}
+    },
+    readMeta: function(captionsEnabled, activeCode){
+      try {
+        var p = window.player;
+        if (!p) return;
+        var rates = (typeof p.getAvailablePlaybackRates === "function" ? p.getAvailablePlaybackRates() : null) || [0.5, 0.75, 1, 1.25, 1.5, 2];
+        var rate = typeof p.getPlaybackRate === "function" ? (p.getPlaybackRate() || 1) : 1;
+        var rawTracks = [];
+        try {
+          if (typeof p.getOption === "function") {
+            rawTracks = p.getOption("captions", "tracklist") || [];
+          }
+        } catch(e){}
+        var tracks = [];
+        for (var i = 0; i < rawTracks.length; i++) {
+          var row = rawTracks[i] || {};
+          var code = row.languageCode || row.language_code || "";
+          var name = row.displayName || row.languageName || code;
+          if (code) tracks.push({ languageCode: String(code), displayName: String(name) });
+        }
+        window.__sophiaYtExt.post({
+          type: "meta",
+          rates: rates,
+          rate: rate,
+          captionsEnabled: Boolean(captionsEnabled),
+          captionTracks: tracks,
+          activeCaptionCode: activeCode || (tracks[0] ? tracks[0].languageCode : null)
+        });
+      } catch(e){}
+    },
+    setRate: function(rate){
+      try {
+        var p = window.player;
+        if (p && typeof p.setPlaybackRate === "function") p.setPlaybackRate(Number(rate) || 1);
+        window.__sophiaYtExt.readMeta(window.__sophiaCcOn, window.__sophiaCcCode);
+      } catch(e){}
+    },
+    setCaptions: function(enabled, langCode){
+      try {
+        var p = window.player;
+        if (!p) return;
+        window.__sophiaCcOn = Boolean(enabled);
+        if (enabled) {
+          if (typeof p.loadModule === "function") p.loadModule("captions");
+          var applyTrack = function(){
+            try {
+              var list = (typeof p.getOption === "function" ? p.getOption("captions", "tracklist") : null) || [];
+              var chosen = null;
+              if (langCode && list.length) {
+                for (var i = 0; i < list.length; i++) {
+                  if ((list[i].languageCode || list[i].language_code) === langCode) { chosen = list[i]; break; }
+                }
+              }
+              if (!chosen && list.length) chosen = list[0];
+              if (chosen && typeof p.setOption === "function") {
+                p.setOption("captions", "track", chosen);
+                window.__sophiaCcCode = chosen.languageCode || chosen.language_code || null;
+              } else if (typeof p.setOption === "function") {
+                p.setOption("captions", "reload", true);
+              }
+            } catch(e){}
+            window.__sophiaYtExt.readMeta(true, window.__sophiaCcCode);
+          };
+          applyTrack();
+          setTimeout(applyTrack, 450);
+        } else {
+          window.__sophiaCcCode = null;
+          if (typeof p.setOption === "function") p.setOption("captions", "track", {});
+          if (typeof p.unloadModule === "function") p.unloadModule("captions");
+          window.__sophiaYtExt.readMeta(false, null);
+        }
+      } catch(e){}
+    }
+  };
+  return true;
+})(); true;`;
+
 export const YoutubeEmbedPlayer = forwardRef<YoutubeEmbedHandle, {
   videoId: string;
   playing: boolean;
   seekTo?: number | null;
+  fullscreen?: boolean;
   onTick?: (time: number, duration: number, playing: boolean | null) => void;
   onEnded?: () => void;
   onError?: (code: number) => void;
+  onMeta?: (meta: YoutubeMeta) => void;
+  onExternalOpen?: () => void;
 }>(function YoutubeEmbedPlayer({
   videoId,
   playing,
   seekTo,
+  fullscreen = false,
   onTick,
   onEnded,
   onError,
+  onMeta,
+  onExternalOpen,
 }, forwardedRef) {
   const ref = useRef<WebViewHandle | null>(null);
   const ready = useRef(false);
   const desiredPlaying = useRef(playing);
   const lastReportedPlaying = useRef<boolean | null>(null);
+  const lastTimeSec = useRef(0);
+  const lastDurationSec = useRef(0);
+  const endedFired = useRef(false);
   const pendingSeek = useRef<number | null>(null);
   const commandGraceUntil = useRef(0);
   const retries = useRef(0);
   const retryTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
+
   const uri = youtubePlayerUri(videoId);
+  const source = useMemo(() => ({ uri, headers: { Referer: `${API_URL}/` } }), [uri]);
 
   function clearRetryTimer() {
     if (retryTimer.current) {
@@ -65,6 +200,12 @@ export const YoutubeEmbedPlayer = forwardRef<YoutubeEmbedHandle, {
   function sendCommand(payload: Record<string, unknown>) {
     if (!ready.current || !ref.current) return;
     ref.current.injectJavaScript(`window.sophiaYt && window.sophiaYt.handle(${JSON.stringify(JSON.stringify(payload))}); true;`);
+  }
+
+  function injectExt(call: string) {
+    if (!ready.current || !ref.current) return;
+    ref.current.injectJavaScript(`${EXTEND_YT_BRIDGE_JS}
+${call}; true;`);
   }
 
   function triggerPlay() {
@@ -80,6 +221,8 @@ export const YoutubeEmbedPlayer = forwardRef<YoutubeEmbedHandle, {
   }
 
   function triggerSeek(seconds: number) {
+    if (seconds <= 1) endedFired.current = false;
+    lastTimeSec.current = Math.max(0, seconds);
     if (!ready.current) {
       pendingSeek.current = seconds;
       return;
@@ -90,9 +233,23 @@ export const YoutubeEmbedPlayer = forwardRef<YoutubeEmbedHandle, {
 
   function triggerReload() {
     clearRetryTimer();
+    const resumeAt = resumeSecondsOnReload(lastTimeSec.current, lastDurationSec.current);
+    if (resumeAt !== null) pendingSeek.current = resumeAt;
     ready.current = false;
     lastReportedPlaying.current = null;
     setReloadKey((k) => k + 1);
+  }
+
+  function triggerRate(rate: number) {
+    injectExt(`window.__sophiaYtExt && window.__sophiaYtExt.setRate(${Number(rate) || 1})`);
+  }
+
+  function triggerCaptions(enabled: boolean, languageCode?: string) {
+    injectExt(`window.__sophiaYtExt && window.__sophiaYtExt.setCaptions(${Boolean(enabled)}, ${JSON.stringify(languageCode ?? null)})`);
+  }
+
+  function triggerQueryMeta() {
+    injectExt(`window.__sophiaYtExt && window.__sophiaYtExt.readMeta(window.__sophiaCcOn, window.__sophiaCcCode)`);
   }
 
   useImperativeHandle(forwardedRef, () => ({
@@ -100,6 +257,9 @@ export const YoutubeEmbedPlayer = forwardRef<YoutubeEmbedHandle, {
     pause: triggerPause,
     seek: triggerSeek,
     reload: triggerReload,
+    setRate: triggerRate,
+    setCaptions: triggerCaptions,
+    queryMeta: triggerQueryMeta,
   }), []);
 
   useEffect(() => {
@@ -107,6 +267,9 @@ export const YoutubeEmbedPlayer = forwardRef<YoutubeEmbedHandle, {
     ready.current = false;
     retries.current = 0;
     lastReportedPlaying.current = null;
+    lastTimeSec.current = 0;
+    lastDurationSec.current = 0;
+    endedFired.current = false;
     return () => clearRetryTimer();
   }, [videoId]);
 
@@ -126,6 +289,8 @@ export const YoutubeEmbedPlayer = forwardRef<YoutubeEmbedHandle, {
   function scheduleTransientRetry(code: number) {
     if (retries.current < MAX_TRANSIENT_RETRIES) {
       retries.current += 1;
+      const resumeAt = resumeSecondsOnReload(lastTimeSec.current, lastDurationSec.current);
+      if (resumeAt !== null) pendingSeek.current = resumeAt;
       clearRetryTimer();
       retryTimer.current = setTimeout(() => {
         ready.current = false;
@@ -136,11 +301,43 @@ export const YoutubeEmbedPlayer = forwardRef<YoutubeEmbedHandle, {
     onError?.(code);
   }
 
+  function openExternally(url: string) {
+    const target = externalYoutubeUrl(url, videoId);
+    onExternalOpen?.();
+    void Linking.openURL(target).catch(() => {
+      void Linking.openURL(externalYoutubeUrl("", videoId)).catch(() => undefined);
+    });
+  }
+
   function onMessage(event: WebViewMessageEvent) {
     try {
-      const payload = JSON.parse(event.nativeEvent.data) as { type?: string; time?: number; duration?: number; state?: number; code?: number };
+      const payload = JSON.parse(event.nativeEvent.data) as {
+        type?: string;
+        time?: number;
+        duration?: number;
+        state?: number;
+        code?: number;
+        rates?: number[];
+        rate?: number;
+        captionsEnabled?: boolean;
+        captionTracks?: CaptionTrack[];
+        activeCaptionCode?: string | null;
+      };
+      if (payload.type === "meta") {
+        onMeta?.({
+          rates: Array.isArray(payload.rates) && payload.rates.length ? payload.rates : DEFAULT_YOUTUBE_RATES,
+          rate: typeof payload.rate === "number" && payload.rate > 0 ? payload.rate : 1,
+          captionsEnabled: Boolean(payload.captionsEnabled),
+          captionTracks: Array.isArray(payload.captionTracks) ? payload.captionTracks : [],
+          activeCaptionCode: payload.activeCaptionCode ?? null,
+        });
+        return;
+      }
       if (payload.type === "ready") {
         ready.current = true;
+        if (typeof payload.duration === "number" && payload.duration > 0) {
+          lastDurationSec.current = payload.duration;
+        }
         if (typeof pendingSeek.current === "number") {
           const seconds = pendingSeek.current;
           pendingSeek.current = null;
@@ -148,7 +345,8 @@ export const YoutubeEmbedPlayer = forwardRef<YoutubeEmbedHandle, {
         }
         commandGraceUntil.current = Date.now() + COMMAND_GRACE_MS;
         sendCommand({ type: desiredPlaying.current ? "play" : "pause" });
-        onTick?.(0, payload.duration ?? 0, null);
+        triggerQueryMeta();
+        onTick?.(lastTimeSec.current, payload.duration ?? lastDurationSec.current, null);
         return;
       }
       if (payload.type === "error") {
@@ -161,10 +359,16 @@ export const YoutubeEmbedPlayer = forwardRef<YoutubeEmbedHandle, {
         return;
       }
       if (payload.type === "tick" || payload.type === "state") {
+        const time = typeof payload.time === "number" && Number.isFinite(payload.time) ? payload.time : lastTimeSec.current;
+        const duration = typeof payload.duration === "number" && payload.duration > 0 ? payload.duration : lastDurationSec.current;
+        if (time > 0) lastTimeSec.current = time;
+        if (duration > 0) lastDurationSec.current = duration;
+
         const mapped = youtubeStateToPlaying(payload.state);
         if (mapped === true) {
-          retries.current = 0;
+          endedFired.current = false;
           clearRetryTimer();
+          if (payload.type === "state") triggerQueryMeta();
         }
         let reportedPlaying = mapped;
         if (mapped !== null) {
@@ -174,28 +378,48 @@ export const YoutubeEmbedPlayer = forwardRef<YoutubeEmbedHandle, {
             lastReportedPlaying.current = mapped;
           }
         }
-        onTick?.(payload.time ?? 0, payload.duration ?? 0, reportedPlaying);
-        if (payload.state === 0) onEnded?.();
+        onTick?.(time, duration, reportedPlaying);
+        if (payload.type === "state" && payload.state === 0 && !endedFired.current && shouldAcceptYoutubeEnded(time, duration)) {
+          endedFired.current = true;
+          onEnded?.();
+        }
       }
     } catch { /* ignore malformed player messages */ }
   }
 
   return (
-    <View style={styles.wrap}>
+    <View style={[styles.wrap, fullscreen ? styles.wrapFullscreen : null]}>
       <NativeWebView
         key={`${videoId}-${reloadKey}`}
         ref={ref}
         originWhitelist={["*"]}
-        source={{ uri, headers: { Referer: `${API_URL}/` } }}
+        source={source}
         style={styles.web}
         allowsInlineMediaPlayback
+        allowsFullscreenVideo
         mediaPlaybackRequiresUserAction={false}
         javaScriptEnabled
         domStorageEnabled
-        setSupportMultipleWindows={false}
+        setSupportMultipleWindows
         userAgent="Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Mobile Safari/537.36"
         onMessage={onMessage}
-        onError={() => scheduleTransientRetry(5)}
+        onShouldStartLoadWithRequest={(request: { url?: string }) => {
+          const nextUrl = request?.url ?? "";
+          if (classifyYoutubeNavigation(nextUrl, API_URL) === "external") {
+            openExternally(nextUrl);
+            return false;
+          }
+          return true;
+        }}
+        onOpenWindow={(event: { nativeEvent?: { targetUrl?: string } }) => {
+          const targetUrl = event?.nativeEvent?.targetUrl ?? "";
+          openExternally(targetUrl);
+        }}
+        onError={() => {
+          // Only retry if the /yt-player page itself failed to initialize.
+          // Subresource errors during active playback must never reload the video from 0.
+          if (!ready.current) scheduleTransientRetry(5);
+        }}
       />
     </View>
   );
@@ -203,5 +427,6 @@ export const YoutubeEmbedPlayer = forwardRef<YoutubeEmbedHandle, {
 
 const styles = StyleSheet.create({
   wrap: { width: "100%", aspectRatio: 16 / 9, backgroundColor: "#000", borderRadius: 16, overflow: "hidden" },
+  wrapFullscreen: { flex: 1, width: "100%", height: "100%", aspectRatio: undefined, borderRadius: 0 },
   web: { flex: 1, backgroundColor: "#000" },
 });
