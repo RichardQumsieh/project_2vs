@@ -1250,7 +1250,7 @@ export const AMBIENT_ENGINE_HTML = `<!DOCTYPE html>
     if (typeof raw === "string") { try { msg = JSON.parse(raw); } catch (e) { return; } }
     if (!msg || !msg.type) return;
     if (msg.type === "playAmbient") {
-      playAmbient(msg.kind || "rain");
+      stopAmbient();
     } else if (msg.type === "stopAmbient") stopAmbient();
     else if (msg.type === "playMusic") playMusic(msg.arrangement || msg.composition || {});
     else if (msg.type === "playArrangement") playArrangement(msg.arrangement || {});

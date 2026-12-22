@@ -45,10 +45,11 @@ function strings(value: unknown, max = 8): string[] {
 export function parseMusicPreferences(raw: unknown): MusicPreferences {
   const row = raw && typeof raw === "object" ? raw as Record<string, unknown> : {};
   const room = typeof row.room === "string" && (ROOM_IDS as readonly string[]).includes(row.room) ? row.room as RoomId : DEFAULT_MUSIC_PREFS.room;
-  const volume = typeof row.ambienceVolume === "number" ? Math.min(0.18, Math.max(0, row.ambienceVolume)) : DEFAULT_MUSIC_PREFS.ambienceVolume;
+  const volume = 0;
+  void row.ambienceVolume;
   return {
     audioEnabled: row.audioEnabled === true,
-    roomAmbienceEnabled: row.roomAmbienceEnabled === true,
+    roomAmbienceEnabled: false,
     autoResumeMusic: row.autoResumeMusic === true,
     autoRecallOnOpen: row.autoRecallOnOpen === true,
     room,
@@ -68,9 +69,9 @@ export function startupAudioState(prefs?: Partial<MusicPreferences> | null) {
   const parsed = parseMusicPreferences({ ...DEFAULT_MUSIC_PREFS, ...(prefs ?? {}) });
   return {
     audioEnabled: parsed.autoRecallOnOpen ? parsed.audioEnabled : false,
-    roomAmbienceEnabled: parsed.autoRecallOnOpen ? parsed.roomAmbienceEnabled : false,
+    roomAmbienceEnabled: false,
     autoResumeMusic: parsed.autoResumeMusic,
-    shouldPlayAmbience: parsed.autoRecallOnOpen && parsed.roomAmbienceEnabled,
+    shouldPlayAmbience: false,
     shouldPlayMusic: parsed.autoRecallOnOpen && parsed.autoResumeMusic && parsed.audioEnabled,
   };
 }

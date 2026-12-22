@@ -176,6 +176,7 @@ export type SavedSong = {
   neuralUri?: string | null;
   engine?: "studio" | "neural";
   modelId?: string | null;
+  favorite?: boolean;
 };
 
 const SCALE_STEPS: Record<MusicScale, number[]> = {

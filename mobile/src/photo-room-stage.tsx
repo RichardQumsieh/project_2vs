@@ -1,10 +1,12 @@
-import React, { useEffect, useRef, useState } from "react";
-import { Image, PanResponder, StyleSheet, View } from "react-native";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { Image, StyleSheet, View } from "react-native";
+import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import Animated, { Easing, useAnimatedStyle, useSharedValue, withRepeat, withTiming } from "react-native-reanimated";
 import { ROOM_PHOTOS } from "./room-photos";
 import { RoomAtmosphere } from "./room-atmosphere";
 import { ROOM_IDS, type RoomId } from "./music-model";
 import { nextRoom, roomIndex, roomSwipeDirection } from "./room-swipe";
+import { roomPanGestureConfig, sceneTapGestureConfig } from "./studio-gestures";
 
 const EASE = Easing.bezier(0.22, 1, 0.36, 1);
 
@@ -13,11 +15,13 @@ export function PhotoRoomStage({
   energy,
   active = true,
   onRoomChange,
+  onSceneTap,
 }: {
   room: RoomId;
   energy: number;
   active?: boolean;
   onRoomChange?: (room: RoomId) => void;
+  onSceneTap?: () => void;
 }) {
   const scale = useSharedValue(1);
   const fade = useSharedValue(1);
@@ -26,6 +30,10 @@ export function PhotoRoomStage({
   const [incoming, setIncoming] = useState<RoomId | null>(null);
   const roomRef = useRef(room);
   roomRef.current = room;
+  const changeRef = useRef(onRoomChange);
+  changeRef.current = onRoomChange;
+  const tapRef = useRef(onSceneTap);
+  tapRef.current = onSceneTap;
 
   useEffect(() => {
     if (!active) return;
@@ -46,15 +54,27 @@ export function PhotoRoomStage({
     return () => clearTimeout(timer);
   }, [fade, room, shown]);
 
-  const responder = useRef(PanResponder.create({
-    onStartShouldSetPanResponder: () => false,
-    onMoveShouldSetPanResponder: (_event, gesture) => Math.abs(gesture.dx) > 12 && Math.abs(gesture.dx) > Math.abs(gesture.dy),
-    onPanResponderRelease: (_event, gesture) => {
-      const direction = roomSwipeDirection(gesture.dx, gesture.dy);
-      if (!direction || !onRoomChange) return;
-      onRoomChange(nextRoom(roomRef.current, direction));
-    },
-  })).current;
+  const gesture = useMemo(() => {
+    const panCfg = roomPanGestureConfig();
+    const tapCfg = sceneTapGestureConfig();
+    const pan = Gesture.Pan()
+      .runOnJS(true)
+      .activeOffsetX(panCfg.activeOffsetX)
+      .failOffsetY(panCfg.failOffsetY)
+      .onEnd((event) => {
+        const direction = roomSwipeDirection(event.translationX, event.translationY);
+        if (!direction || !changeRef.current) return;
+        changeRef.current(nextRoom(roomRef.current, direction));
+      });
+    const tap = Gesture.Tap()
+      .runOnJS(true)
+      .maxDistance(tapCfg.maxDistance)
+      .maxDuration(tapCfg.maxDuration)
+      .onEnd(() => {
+        tapRef.current?.();
+      });
+    return Gesture.Exclusive(pan, tap);
+  }, []);
 
   const motion = useAnimatedStyle(() => ({
     transform: [{ scale: scale.value }],
@@ -63,36 +83,37 @@ export function PhotoRoomStage({
   const outgoingStyle = useAnimatedStyle(() => ({ opacity: incoming ? 1 - fade.value : 1 }));
 
   return (
-    <View
-      style={styles.fill}
-      onLayout={(event) => {
-        const { width, height } = event.nativeEvent.layout;
-        if (width > 0 && height > 0) setBox({ w: width, h: height });
-      }}
-      {...responder.panHandlers}
-    >
-      <Animated.View style={[styles.fill, motion, outgoingStyle]}>
-        <Image source={ROOM_PHOTOS[shown]} style={styles.photo} resizeMode="cover" />
-        <RoomAtmosphere room={shown} energy={energy} width={box.w} height={box.h} active={active} />
-      </Animated.View>
-      {incoming ? (
-        <Animated.View style={[styles.fill, motion, incomingStyle]}>
-          <Image source={ROOM_PHOTOS[incoming]} style={styles.photo} resizeMode="cover" />
-          <RoomAtmosphere room={incoming} energy={energy} width={box.w} height={box.h} active={active} />
+    <GestureDetector gesture={gesture}>
+      <View
+        style={styles.fill}
+        onLayout={(event) => {
+          const { width, height } = event.nativeEvent.layout;
+          if (width > 0 && height > 0) setBox({ w: width, h: height });
+        }}
+      >
+        <Animated.View style={[styles.fill, motion, outgoingStyle]}>
+          <Image source={ROOM_PHOTOS[shown]} style={styles.photo} resizeMode="cover" />
+          <RoomAtmosphere room={shown} energy={energy} width={box.w} height={box.h} active={active} />
         </Animated.View>
-      ) : null}
-      <View pointerEvents="none" style={styles.dots}>
-        {ROOM_IDS.map((id) => (
-          <View key={id} style={[styles.dot, { opacity: roomIndex(room) === roomIndex(id) ? 0.95 : 0.32 }]} />
-        ))}
+        {incoming ? (
+          <Animated.View style={[styles.fill, motion, incomingStyle]}>
+            <Image source={ROOM_PHOTOS[incoming]} style={styles.photo} resizeMode="cover" />
+            <RoomAtmosphere room={incoming} energy={energy} width={box.w} height={box.h} active={active} />
+          </Animated.View>
+        ) : null}
+        <View pointerEvents="none" style={styles.dots}>
+          {ROOM_IDS.map((id) => (
+            <View key={id} style={[styles.dot, { opacity: roomIndex(room) === roomIndex(id) ? 0.95 : 0.32 }]} />
+          ))}
+        </View>
       </View>
-    </View>
+    </GestureDetector>
   );
 }
 
 const styles = StyleSheet.create({
   fill: { ...StyleSheet.absoluteFill, overflow: "hidden", backgroundColor: "#07060A" },
   photo: { width: "100%", height: "100%" },
-  dots: { position: "absolute", bottom: 148, alignSelf: "center", flexDirection: "row", gap: 6 },
+  dots: { position: "absolute", bottom: 228, alignSelf: "center", flexDirection: "row", gap: 6 },
   dot: { width: 6, height: 6, borderRadius: 3, backgroundColor: "#F7F1E6" },
 });

@@ -60,7 +60,7 @@ describe("cold-start room audio", () => {
     expect(coldStartAmbienceCommands({ hydrated: false, prefs: { roomAmbienceEnabled: true } })).toEqual([]);
     expect(coldStartAmbienceCommands({ hydrated: true, prefs: { roomAmbienceEnabled: false } })).toEqual([]);
     expect(coldStartAmbienceCommands({ hydrated: true, prefs: parseMusicPreferences({ roomAmbienceEnabled: false }) })).toEqual([]);
-    expect(coldStartAmbienceCommands({ hydrated: true, prefs: { roomAmbienceEnabled: true, room: "loft" } })[0]?.type).toBe("playAmbient");
+    expect(coldStartAmbienceCommands({ hydrated: true, prefs: { roomAmbienceEnabled: true, room: "loft" } })).toEqual([]);
   });
 });
 

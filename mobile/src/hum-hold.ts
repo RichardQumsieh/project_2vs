@@ -1,4 +1,4 @@
-/** Hold-to-hum gesture state machine. Tap toggles play; hold >= 220ms records. Slide up after 300ms latches hands-free. */
+/** Hold-to-hum gesture state machine. The hum button only records: hold >= 220ms starts, release converts. Slide up after 300ms latches hands-free. Short taps do nothing. */
 
 export const HUM_HOLD_MS = 220;
 export const HUM_HOLD_SLOP = 48;
@@ -50,13 +50,13 @@ export function humHoldLatchNow(state: HumHoldSnapshot): HumHoldSnapshot {
 
 export function humHoldRelease(state: HumHoldSnapshot, now: number, holdMs = HUM_HOLD_MS): {
   state: HumHoldSnapshot;
-  action: "tap" | "hum-release" | "latched" | "none";
+  action: "short" | "hum-release" | "latched" | "none";
 } {
   if (state.phase === "latched") return { state, action: "latched" };
   if (state.phase === "humming") return { state: createHumHold(), action: "hum-release" };
   if (state.phase === "pressing") {
     const held = now - state.pressedAt >= holdMs;
-    return { state: createHumHold(), action: held ? "hum-release" : "tap" };
+    return { state: createHumHold(), action: held ? "hum-release" : "short" };
   }
   return { state: createHumHold(), action: "none" };
 }
@@ -68,4 +68,11 @@ export function humHoldCancel(state: HumHoldSnapshot): HumHoldSnapshot {
 
 export function humOverlayPointerEvents(): "none" {
   return "none";
+}
+
+/** Scene tap toggles play/pause. Horizontal travel belongs to room swipe, not tap. */
+export function sceneTapShouldToggle(input: { dx: number; dy: number; durationMs: number; humming: boolean; sheetOpen: boolean }): boolean {
+  if (input.humming || input.sheetOpen) return false;
+  if (input.durationMs > 280) return false;
+  return Math.hypot(input.dx, input.dy) <= 14;
 }
