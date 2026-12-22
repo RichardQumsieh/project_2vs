@@ -1,16 +1,15 @@
 {
   "android": {
     "version": "1.0.0",
-    "build": 73,
+    "build": 74,
     "notes": [
-      "Fixed YouTube error 5 and embed-blocked handling with automatic transient retry",
-      "Fixed library category tabs to compact chips and added Play next + Add to queue on every row",
-      "Synced play/pause across every control including YouTube and kept music playing across navigation",
-      "Top bar pill now opens the Now Playing and song control panel"
+      "Fixed YouTube cutting off and restarting mid-song so tracks play to the end and follow queue repeat mode",
+      "Added Fullscreen (with landscape rotate), Captions (CC), and Speed controls to the YouTube video card",
+      "Tapping YouTube logo, title, or sign-in now opens outside the app in YouTube or your browser"
     ],
-    "downloadUrl": "https://github.com/RichardQumsieh/project_2vs/releases/download/build-68/Sophia-build-68.apk",
+    "downloadUrl": "https://github.com/RichardQumsieh/project_2vs/releases/download/build-69/Sophia-build-69.apk",
     "minSupportedBuild": 0,
-    "publishedAt": "2026-12-22T13:30:40.461Z"
+    "publishedAt": "2026-12-22T14:16:46.710Z"
   },
   "ios": {
     "version": "1.0.0",
