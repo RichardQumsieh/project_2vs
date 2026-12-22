@@ -1,17 +1,17 @@
 /**
- * Full-screen photorealistic Music Studio.
+ * Full-screen photorealistic Music Studio + persistent global YouTube host.
  * Tap the room to play or pause the current queue item. Swipe to change rooms.
+ * Keeps playback alive across screen navigation and entering/leaving the studio.
  */
 import { Ionicons } from "@expo/vector-icons";
 import React, { useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
-  Modal,
+  BackHandler,
   Pressable,
   StatusBar,
   StyleSheet,
   Text,
-  TextInput,
   View,
 } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
@@ -33,8 +33,6 @@ import {
   setStudioVowel,
   setTrackMix,
   stopAmbient,
-  stopAmbientAll,
-  stopMusic,
 } from "./ambient-audio";
 import { clearHumRequest, onMusicRuntime, setStudioOpen } from "./music-controller";
 import { currentMusicPrefs, loadMusicPrefs, saveMusicPrefs } from "./music-prefs-store";
@@ -74,7 +72,7 @@ import { StudioNowPlaying } from "./studio-now-playing";
 import { StudioMiniPlayer } from "./studio-mini-player";
 import { StudioNowPlayingPanel } from "./studio-now-playing-panel";
 import { StudioQueueSheet } from "./studio-queue-sheet";
-import { YoutubeEmbedPlayer, YOUTUBE_SKIP_ERRORS } from "./youtube-embed-player";
+import { YoutubeEmbedPlayer, type YoutubeEmbedHandle } from "./youtube-embed-player";
 import type { CreateSongDraft } from "./studio-create-prompt";
 import type { DeviceAudioTrack } from "./device-library";
 import { inferInspiredDraft } from "./player/inspire";
@@ -87,19 +85,19 @@ import {
   dropQueueItem,
   enqueueLast,
   enqueueNext,
+  handleYoutubeError,
+  hydratePlayer,
   likeCurrent,
   moveQueueItem,
   onPlayerRuntime,
-  pausePlayback,
   playTrackNow,
   playTracks,
   registerYoutubeBridge,
   repeatQueue,
   reportYoutubeEnded,
-  reportYoutubeError,
   reportYoutubeTick,
-  restoreStudioSession,
   resumeHistoryTrack,
+  retryCurrentPlayback,
   runtimeState,
   seekPlayback,
   setPlayerError,
@@ -109,7 +107,7 @@ import {
   skipPrevious,
   togglePlay,
   type PlayerRuntimeState,
-} from "./player";
+} from "./player/player-runtime";
 import type { HistoryEntry, PlayerTrack } from "./player/types";
 
 const EASE = Easing.bezier(0.22, 1, 0.36, 1);
@@ -124,25 +122,38 @@ const GENRE_LABEL: Record<MusicGenre, CopyKey> = {
 };
 
 type Flow = "none" | "create" | "import" | "generations" | "library" | "search" | "mixer" | "now" | "queue";
+type RailAction = { id: Exclude<Flow, "none" | "now" | "queue">; icon: keyof typeof Ionicons.glyphMap; label: CopyKey };
 
-const LEFT_RAIL: Array<{ id: Flow; icon: keyof typeof Ionicons.glyphMap; label: CopyKey }> = [
-  { id: "create", icon: "add-circle-outline", label: "studio.create" },
+const LEFT_RAIL: RailAction[] = [
+  { id: "create", icon: "sparkles-outline", label: "studio.create" },
   { id: "import", icon: "cloud-upload-outline", label: "studio.import" },
   { id: "mixer", icon: "options-outline", label: "studio.mixer" },
 ];
-const RIGHT_RAIL: Array<{ id: Flow; icon: keyof typeof Ionicons.glyphMap; label: CopyKey }> = [
-  { id: "generations", icon: "sparkles-outline", label: "studio.generations" },
+
+const RIGHT_RAIL: RailAction[] = [
+  { id: "generations", icon: "layers-outline", label: "studio.generations" },
   { id: "library", icon: "library-outline", label: "studio.library" },
   { id: "search", icon: "logo-youtube", label: "studio.youtube" },
 ];
 
-export function CozyStudio({ visible, onClose }: { visible: boolean; onClose: () => void }) {
+export function CozyStudio({
+  visible,
+  onClose,
+  onOpen,
+}: {
+  visible: boolean;
+  onClose: () => void;
+  onOpen?: () => void;
+}) {
   const insets = useSafeAreaInsets();
   const prefsReady = useRef(false);
   const energyRef = useRef(0);
   const energyAt = useRef(0);
   const focusTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const noticeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastDraft = useRef<{ draft: CreateSongDraft; prompt: string } | null>(null);
+  const youtubeRef = useRef<YoutubeEmbedHandle | null>(null);
+
   const [room, setRoom] = useState<RoomId>("loft");
   const [knobs, setKnobs] = useState<VocalKnobs>(() => clampVocalKnobs(null));
   const [genre, setGenre] = useState<MusicGenre>("classical");
@@ -161,12 +172,9 @@ export function CozyStudio({ visible, onClose }: { visible: boolean; onClose: ()
   const [neuralModelId, setNeuralModelId] = useState<string | null>(null);
   const [durationMs, setDurationMs] = useState<15000 | 30000 | 60000 | 120000>(30000);
   const [loop, setLoop] = useState(false);
-  const [bpmDraft, setBpmDraft] = useState("");
-  const [pillOpen, setPillOpen] = useState(false);
   const [glyph, setGlyph] = useState<"play" | "pause" | null>(null);
   const [player, setPlayer] = useState<PlayerRuntimeState>(() => runtimeState());
   const [focus, setFocus] = useState(false);
-  const [youtubeSeek, setYoutubeSeek] = useState<number | null>(null);
   const [prefill, setPrefill] = useState<Partial<CreateSongDraft> | null>(null);
   const glyphOpacity = useSharedValue(0);
   const chromeOpacity = useSharedValue(1);
@@ -175,8 +183,15 @@ export function CozyStudio({ visible, onClose }: { visible: boolean; onClose: ()
   const playing = player.queue.playing;
   const youtubeTrack = current?.source === "youtube" ? current : null;
 
+  function showNotice(text: string) {
+    setNotice(text);
+    if (noticeTimer.current) clearTimeout(noticeTimer.current);
+    noticeTimer.current = setTimeout(() => setNotice(""), 2800);
+  }
+
   useEffect(() => onPlayerRuntime(setPlayer), []);
   useEffect(() => bindPlayerAppState(), []);
+  useEffect(() => { void hydratePlayer(); }, []);
 
   useEffect(() => {
     glyphOpacity.value = withTiming(glyph ? 1 : 0, { duration: 220, easing: EASE });
@@ -190,25 +205,25 @@ export function CozyStudio({ visible, onClose }: { visible: boolean; onClose: ()
 
   useEffect(() => {
     registerYoutubeBridge({
-      play: () => undefined,
-      pause: () => undefined,
-      seek: (seconds) => setYoutubeSeek(seconds),
+      play: () => youtubeRef.current?.play(),
+      pause: () => youtubeRef.current?.pause(),
+      seek: (seconds) => youtubeRef.current?.seek(seconds),
+      reload: () => youtubeRef.current?.reload(),
     });
     return () => registerYoutubeBridge(null);
   }, []);
 
   useEffect(() => {
+    setStudioVisible(visible);
     if (!visible) {
-      setStudioVisible(false);
+      setStudioOpen(false);
+      setFocus(false);
       return;
     }
     setStudioOpen(true);
-    setStudioVisible(true);
     prefsReady.current = false;
     stopAmbient();
-    stopMusic();
-    stopNeuralPlayback();
-    void restoreStudioSession();
+    void hydratePlayer();
     void loadMusicPrefs().then((prefs) => {
       setRoom(prefs.room);
       setKnobs(clampVocalKnobs({ ...prefs.vocal, aiAuto: prefs.aiPitchAuto }));
@@ -217,13 +232,20 @@ export function CozyStudio({ visible, onClose }: { visible: boolean; onClose: ()
       if (prefs.lastArrangement) applyArrangement(prefs.lastArrangement);
       prefsReady.current = true;
     }).catch(() => { prefsReady.current = true; stopAmbient(); });
-    return () => {
-      prefsReady.current = false;
-      setStudioOpen(false);
-      setStudioVisible(false);
-      stopAmbientAll();
-    };
   }, [visible]);
+
+  useEffect(() => {
+    if (!visible) return;
+    const sub = BackHandler.addEventListener("hardwareBackPress", () => {
+      if (flow !== "none") {
+        setFlow("none");
+        return true;
+      }
+      close();
+      return true;
+    });
+    return () => sub.remove();
+  }, [visible, flow]);
 
   useEffect(() => {
     if (!visible || !prefsReady.current) return;
@@ -247,17 +269,13 @@ export function CozyStudio({ visible, onClose }: { visible: boolean; onClose: ()
   }), []);
 
   useEffect(() => {
-    setYoutubeSeek(null);
-  }, [youtubeTrack?.videoId]);
-
-  useEffect(() => {
-    if (!youtubeTrack || !playing || focus) return;
+    if (!visible || !youtubeTrack || !playing || focus || flow !== "none") return;
     if (focusTimer.current) clearTimeout(focusTimer.current);
     focusTimer.current = setTimeout(() => setFocus(true), 4200);
     return () => {
       if (focusTimer.current) clearTimeout(focusTimer.current);
     };
-  }, [youtubeTrack, playing, focus]);
+  }, [visible, youtubeTrack, playing, focus, flow]);
 
   function applyArrangement(next: MusicArrangement) {
     const nextMixer = completeMixer(next.mixer);
@@ -266,7 +284,6 @@ export function CozyStudio({ visible, onClose }: { visible: boolean; onClose: ()
     setGenre(next.genre);
     setStudioBpm(next.bpm);
     setDetected(`${next.key} · ${next.bpm} BPM · ${t(GENRE_LABEL[next.genre])}`);
-    setBpmDraft(String(next.bpm));
   }
 
   function patchKnobs(patch: Partial<VocalKnobs>) {
@@ -331,7 +348,7 @@ export function CozyStudio({ visible, onClose }: { visible: boolean; onClose: ()
       if (!neural?.audioBase64) {
         const reason = neural?.detail || t("studio.generateFailed");
         setPlayerError({ message: reason, retryable: true });
-        setNotice(reason);
+        showNotice(reason);
         await saveSong({
           title: result.arrangement.title,
           arrangement: result.arrangement,
@@ -347,7 +364,7 @@ export function CozyStudio({ visible, onClose }: { visible: boolean; onClose: ()
       if (!uri) {
         const reason = t("studio.generateFailed");
         setPlayerError({ message: reason, retryable: true });
-        setNotice(reason);
+        showNotice(reason);
         return;
       }
       stopNeuralPlayback();
@@ -375,7 +392,7 @@ export function CozyStudio({ visible, onClose }: { visible: boolean; onClose: ()
     } catch (error) {
       const reason = error instanceof Error ? `${t("studio.generateFailed")} ${error.message}` : t("studio.generateFailed");
       setPlayerError({ message: reason, retryable: true });
-      setNotice(reason);
+      showNotice(reason);
     } finally {
       setBusy(false);
     }
@@ -390,12 +407,12 @@ export function CozyStudio({ visible, onClose }: { visible: boolean; onClose: ()
     });
     const rows = await listSavedSongs();
     void syncSongsToBackend((songs) => presenceApi.saveMusicSongs(songs), rows).catch(() => undefined);
-    setNotice(t("ambient.songSaved", { title: saved.title }));
+    showNotice(t("ambient.songSaved", { title: saved.title }));
   }
 
   async function playSaved(song: SavedSong) {
     if (songIsDraft(song)) {
-      setNotice(t("studio.generationUnavailable"));
+      showNotice(t("studio.generationUnavailable"));
       return;
     }
     if (isMusicArrangement(song.arrangement)) applyArrangement(song.arrangement);
@@ -406,7 +423,7 @@ export function CozyStudio({ visible, onClose }: { visible: boolean; onClose: ()
     else clearStudioVocal();
     const track = trackFromSong(song);
     if (!track) {
-      setNotice(t("studio.draftNotRendered"));
+      showNotice(t("studio.draftNotRendered"));
       return;
     }
     await playTrackNow(track);
@@ -445,14 +462,22 @@ export function CozyStudio({ visible, onClose }: { visible: boolean; onClose: ()
     setFlow("none");
   }
 
-  function skipUnplayable(code: number) {
-    if (!YOUTUBE_SKIP_ERRORS.has(code)) {
-      reportYoutubeError(`${t("studio.youtubeUnplayable")} (${code})`);
-      setNotice(`${t("studio.youtubeUnplayable")} (${code})`);
-      return;
-    }
-    setNotice(t("studio.youtubeSkip"));
-    void skipNext();
+  function handleQueueNext(track: PlayerTrack) {
+    enqueueNext(track);
+    showNotice(t("studio.playingNext", { title: track.title }));
+  }
+
+  function handleQueueAdd(track: PlayerTrack) {
+    enqueueLast(track);
+    showNotice(t("studio.addedToQueue", { title: track.title }));
+  }
+
+  async function onYoutubeError(code: number) {
+    const outcome = await handleYoutubeError(code, {
+      unplayable: t("studio.youtubeUnplayable"),
+      transient: t("studio.youtubeTransientError"),
+    });
+    if (outcome === "skipped") showNotice(t("studio.youtubeSkip"));
   }
 
   async function playImportResult(uri: string, title: string) {
@@ -487,14 +512,14 @@ export function CozyStudio({ visible, onClose }: { visible: boolean; onClose: ()
     if (!file.exists) file.create({ overwrite: true, intermediates: true });
     await file.write(wav);
     if (await Sharing.isAvailableAsync()) await Sharing.shareAsync(file.uri, { mimeType: "audio/wav", dialogTitle: arrangement.title });
-    setNotice(t("ambient.exported"));
+    showNotice(t("ambient.exported"));
   }
 
   async function exportMasterMp3() {
     const uri = current?.uri ?? neuralUri ?? neuralMasterUri();
     if (uri && await neuralFileExists(uri) && await Sharing.isAvailableAsync()) {
       await Sharing.shareAsync(uri, { mimeType: "audio/mpeg", dialogTitle: current?.title || arrangement.title });
-      setNotice(t("ambient.exported"));
+      showNotice(t("ambient.exported"));
       return;
     }
     await exportMix();
@@ -502,6 +527,7 @@ export function CozyStudio({ visible, onClose }: { visible: boolean; onClose: ()
 
   function close() {
     setStudioVisible(false);
+    setStudioOpen(false);
     setFlow("none");
     onClose();
   }
@@ -514,269 +540,313 @@ export function CozyStudio({ visible, onClose }: { visible: boolean; onClose: ()
     if (flow === "none") void toggleCurrent();
   }
 
-  if (!visible) return null;
+  if (!visible && !youtubeTrack?.videoId) return null;
 
-  const showChrome = !focus;
-  const showNowPlaying = Boolean(current) && !youtubeTrack;
+  const showChrome = visible && !focus;
+  const showNowPlaying = visible && Boolean(current) && !youtubeTrack;
   const error = player.error;
 
   return (
-    <Modal visible={visible} animationType="fade" onRequestClose={close} statusBarTranslucent presentationStyle="fullScreen">
-      <GestureHandlerRootView style={styles.root}>
-        <StatusBar barStyle="light-content" />
-        <PhotoRoomStage
-          room={room}
-          energy={playing ? Math.max(energy, 0.18) : 0.12}
-          active={visible}
-          onRoomChange={setRoom}
-          onSceneTap={onSceneTap}
-        />
-        <View pointerEvents="none" style={styles.vignette} />
+    <View
+      pointerEvents={visible ? "auto" : "box-none"}
+      style={[styles.overlayRoot, visible ? styles.overlaySolid : null]}
+    >
+      <GestureHandlerRootView style={styles.overlayFill} pointerEvents={visible ? "auto" : "box-none"}>
+        {visible ? (
+          <>
+            <StatusBar barStyle="light-content" />
+            <PhotoRoomStage
+              room={room}
+              energy={playing ? Math.max(energy, 0.18) : 0.12}
+              active={visible}
+              onRoomChange={setRoom}
+              onSceneTap={onSceneTap}
+            />
+            <View pointerEvents="none" style={styles.vignette} />
+          </>
+        ) : null}
 
         {youtubeTrack?.videoId ? (
-          <View style={[styles.youtubeCard, { top: insets.top + 58 }]}>
+          <View
+            style={visible
+              ? [styles.youtubeCard, { top: insets.top + 58 }]
+              : [styles.youtubePip, { bottom: insets.bottom + 92 }]}
+          >
             <YoutubeEmbedPlayer
+              ref={youtubeRef}
               videoId={youtubeTrack.videoId}
               playing={playing}
-              seekTo={youtubeSeek}
               onTick={(time, duration, isPlaying) => reportYoutubeTick(time, duration, isPlaying)}
-              onError={skipUnplayable}
+              onError={(code) => { void onYoutubeError(code); }}
               onEnded={() => { void reportYoutubeEnded(); }}
             />
             <View style={styles.youtubeMeta}>
-              <Text style={styles.youtubeTitle} numberOfLines={1}>{youtubeTrack.title}</Text>
-              <Pressable onPress={() => setFocus((currentFocus) => !currentFocus)} style={styles.focusBtn} accessibilityLabel={t("studio.focus")}>
-                <Text style={styles.focusText}>{t("studio.focus")}</Text>
+              <Pressable onPress={() => void toggleCurrent()} hitSlop={8} style={styles.ytPlayBtn} accessibilityLabel={playing ? t("studio.pause") : t("studio.playNow")}>
+                <Ionicons name={playing ? "pause" : "play"} size={14} color="#F7F1E6" />
               </Pressable>
-            </View>
-          </View>
-        ) : null}
-
-        <Animated.View pointerEvents={showChrome ? "box-none" : "none"} style={[styles.chrome, chromeStyle]}>
-          <View style={[styles.topBar, { paddingTop: insets.top + 8 }]}>
-            <Pressable accessibilityLabel={t("ambient.close")} onPress={close} style={styles.glassBtn}>
-              <Ionicons name="chevron-back" size={22} color="#F7F1E6" />
-            </Pressable>
-            {detected ? (
-              <Pressable onPress={() => setPillOpen((open) => !open)} style={styles.pill} accessibilityLabel={t("ambient.bpmLock")}>
-                <Text style={styles.pillText} numberOfLines={1}>{detected}</Text>
+              <Pressable style={{ flex: 1 }} onPress={() => { if (!visible) onOpen?.(); else setFlow("now"); }}>
+                <Text style={styles.youtubeTitle} numberOfLines={1}>{youtubeTrack.title}</Text>
               </Pressable>
-            ) : <View />}
-            <Pressable accessibilityLabel={t("ambient.saveSong")} onPress={() => void persist()} style={styles.glassBtn}>
-              <Ionicons name="bookmark-outline" size={18} color="#F7F1E6" />
-            </Pressable>
-          </View>
-
-          <StudioNowPlaying
-            visible={showNowPlaying}
-            title={current?.title ?? ""}
-            artist={current?.artist ?? ""}
-            energy={playing ? Math.max(energy, 0.35) : 0.12}
-            bpm={arrangement.bpm}
-          />
-
-          {flow === "none" ? (
-            <>
-              <View style={[styles.rail, styles.railLeft, { top: insets.top + 92, bottom: insets.bottom + 88 }]}>
-                {LEFT_RAIL.map((action) => (
-                  <Pressable key={action.id} onPress={() => setFlow(action.id)} style={styles.railBtn} accessibilityLabel={t(action.label)}>
-                    <View style={styles.railIcon}><Ionicons name={action.icon} size={18} color="#F7F1E6" /></View>
-                    <Text style={styles.railLabel}>{t(action.label)}</Text>
-                  </Pressable>
-                ))}
-              </View>
-              <View style={[styles.rail, styles.railRight, { top: insets.top + 92, bottom: insets.bottom + 88 }]}>
-                {RIGHT_RAIL.map((action) => (
-                  <Pressable key={action.id} onPress={() => setFlow(action.id)} style={styles.railBtn} accessibilityLabel={t(action.label)}>
-                    <View style={styles.railIcon}><Ionicons name={action.icon} size={18} color={action.id === "search" ? "#FF0033" : "#F7F1E6"} /></View>
-                    <Text style={styles.railLabel}>{t(action.label)}</Text>
-                  </Pressable>
-                ))}
-              </View>
-            </>
-          ) : null}
-
-          {glyph ? (
-            <Animated.View pointerEvents="none" style={[styles.glyph, glyphStyle]}>
-              <Ionicons name={glyph === "play" ? "play" : "pause"} size={34} color="#F7F1E6" />
-            </Animated.View>
-          ) : null}
-
-          {pillOpen ? (
-            <View style={[styles.pillEditor, { top: insets.top + 56 }]}>
-              <TextInput value={bpmDraft} onChangeText={setBpmDraft} keyboardType="number-pad" style={styles.bpmInput} />
-              <Pressable onPress={() => {
-                const bpm = Math.max(48, Math.min(150, Number(bpmDraft) || arrangement.bpm));
-                setArrangement((currentArrangement) => ({ ...currentArrangement, bpm }));
-                setStudioBpm(bpm);
-                setDetected(`${arrangement.key} · ${bpm} BPM · ${t(GENRE_LABEL[genre])}`);
-                setPillOpen(false);
-              }}><Text style={styles.pillText}>BPM</Text></Pressable>
-            </View>
-          ) : null}
-
-          {busy ? <ActivityIndicator color="#F7F1E6" style={styles.busy} /> : null}
-          {error ? (
-            <View style={[styles.errorCard, { bottom: insets.bottom + 92 }]}>
-              <Text style={styles.errorText}>{error.message}</Text>
-              {error.retryable ? (
-                <Pressable onPress={() => { if (lastDraft.current) void generateFromDraft(lastDraft.current.draft, lastDraft.current.prompt); }}>
-                  <Text style={styles.retryText}>{t("studio.retry")}</Text>
+              {visible ? (
+                <Pressable onPress={() => setFocus((currentFocus) => !currentFocus)} style={styles.focusBtn} accessibilityLabel={t("studio.focus")}>
+                  <Text style={styles.focusText}>{t("studio.focus")}</Text>
                 </Pressable>
-              ) : null}
+              ) : (
+                <Pressable onPress={() => onOpen?.()} style={styles.focusBtn} accessibilityLabel={t("music.openStudio")}>
+                  <Ionicons name="expand-outline" size={14} color="#F7F1E6" />
+                </Pressable>
+              )}
             </View>
-          ) : notice ? <Text style={[styles.notice, { bottom: insets.bottom + 92 }]}>{notice}</Text> : null}
-
-          <StudioMiniPlayer
-            track={current}
-            playing={playing}
-            bottom={insets.bottom + 16}
-            onToggle={() => void toggleCurrent()}
-            onOpen={() => setFlow("now")}
-            onNext={() => void skipNext()}
-          />
-        </Animated.View>
-
-        {focus && youtubeTrack ? (
-          <Pressable style={StyleSheet.absoluteFill} onPress={() => setFocus(false)} />
+          </View>
         ) : null}
 
-        <StudioCreateWizard visible={flow === "create"} busy={busy} lang={lang} prefill={prefill} onClose={() => { setPrefill(null); setFlow("none"); }} onGenerate={generateFromDraft} />
-        <StudioImportFlow
-          visible={flow === "import"}
-          onClose={() => setFlow("none")}
-          onPlayResult={(uri, title) => { void playImportResult(uri, title); }}
-          onUseStem={(uri, name) => {
-            const stem = createImportStem(uri, name);
-            setImportStemState(stem);
-            void readAsStringAsync(uri, { encoding: EncodingType.Base64 }).then((base64) => {
-              loadImportStem(base64, { loop: stem.loop, speed: stem.speed, pitch: stem.pitch });
-              setImportStem({ loop: stem.loop, speed: stem.speed, pitch: stem.pitch });
-            }).catch(() => setNotice(t("studio.importReadFailed")));
-            setFlow("none");
-          }}
-          onMakeSong={async ({ notes, key, bpm, melody }) => {
-            const contour = melody.slice(0, 24).map((note) => `${note.midi}@${note.startBeat.toFixed(2)}`).join(" ");
-            const prompt = `Original commercial song following my recorded melody. Key ${key}, ${bpm} BPM. Melody MIDI: ${contour || "follow the take contour"}. ${notes}`.trim();
-            await generateFromDraft({
-              idea: prompt,
-              genre,
-              mood: "Intimate",
-              era: "Modern polished",
-              instrumental: false,
-              vocalStyle: "Warm Female",
-              lyrics: "",
-              durationMs,
-              bpm: String(bpm),
-              key,
-            }, prompt);
-          }}
-        />
-        <StudioLibraryFlow
-          visible={flow === "generations"}
-          mode="generations"
-          liked={player.liked}
-          history={player.history}
-          onClose={() => setFlow("none")}
-          onPlaySong={(song) => void playSaved(song)}
-          onPlayDevice={playDevice}
-          onPlayTrack={(track: PlayerTrack) => { void playTrackNow(track); setFlow("none"); }}
-          onResumeHistory={(entry: HistoryEntry) => { void resumeHistoryTrack(entry.track, entry.positionMs); setFlow("none"); }}
-          onRenderDraft={(song) => void renderDraft(song)}
-        />
-        <StudioLibraryFlow
-          visible={flow === "library"}
-          mode="library"
-          liked={player.liked}
-          history={player.history}
-          onClose={() => setFlow("none")}
-          onPlaySong={(song) => void playSaved(song)}
-          onPlayDevice={playDevice}
-          onPlayTrack={(track: PlayerTrack) => { void playTrackNow(track); setFlow("none"); }}
-          onResumeHistory={(entry: HistoryEntry) => { void resumeHistoryTrack(entry.track, entry.positionMs); setFlow("none"); }}
-          onRenderDraft={(song) => void renderDraft(song)}
-        />
-        <StudioSearchFlow
-          visible={flow === "search"}
-          onClose={() => setFlow("none")}
-          onPlay={playSearch}
-          onPlayNext={(track) => enqueueNext(trackFromSearch(track))}
-          onAddToQueue={(track) => enqueueLast(trackFromSearch(track))}
-          onInspired={(track) => { void openInspired(track); }}
-        />
-        <StudioNowPlayingPanel
-          visible={flow === "now"}
-          track={current}
-          playing={playing}
-          positionMs={player.queue.positionMs}
-          durationMs={player.queue.durationMs}
-          shuffle={player.queue.shuffle}
-          repeat={player.queue.repeat}
-          liked={Boolean(current && player.liked.some((row: { id: string }) => row.id === current.id))}
-          onClose={() => setFlow("none")}
-          onToggle={() => void toggleCurrent()}
-          onSeek={(ms) => void seekPlayback(ms)}
-          onPrev={() => void skipPrevious()}
-          onNext={() => void skipNext()}
-          onShuffle={shuffleQueue}
-          onRepeat={repeatQueue}
-          onQueue={() => setFlow("queue")}
-          onLike={likeCurrent}
-          onGenerateSimilar={() => { if (current) void openInspired({ title: current.title, artist: current.artist }); }}
-        />
-        <StudioQueueSheet
-          visible={flow === "queue"}
-          items={player.queue.items}
-          index={player.queue.index}
-          onClose={() => setFlow("now")}
-          onPlayIndex={(index) => { void playTracks(player.queue.items, index); }}
-          onMove={moveQueueItem}
-          onRemove={(index) => { void dropQueueItem(index); }}
-          onClear={() => { void clearPlayerQueue(); }}
-        />
-        <StudioMixerFlow
-          visible={flow === "mixer"}
-          onClose={() => setFlow("none")}
-          playing={playing}
-          positionMs={player.queue.positionMs}
-          durationMs={player.queue.durationMs || durationMs}
-          loop={loop || player.queue.repeat === "one"}
-          seed={current?.title || arrangement.title}
-          engineLabel={engineNote || t("ambient.engineNeural")}
-          knobs={knobs}
-          mixer={mixer}
-          energy={energy}
-          vowel={arrangement.vowel ?? "ooh"}
-          masterFx={masterFx}
-          onToggle={() => void toggleCurrent()}
-          onSeek={(ms) => { void seekPlayback(ms); }}
-          onLoop={() => { const next = !loop; setLoop(next); repeatQueue(); }}
-          onExportMp3={() => void exportMasterMp3()}
-          onExportWav={() => void exportMix()}
-          onPatchKnobs={patchKnobs}
-          onPatchTrack={patchTrack}
-          onVowel={(vowel: VocalVowel) => {
-            setArrangement((currentArrangement) => ({ ...currentArrangement, vowel }));
-            setStudioVowel(vowel);
-          }}
-          onMasterFx={(next) => { setMasterFxState(next); setMasterFx(next); }}
-        />
+        {visible ? (
+          <>
+            <Animated.View pointerEvents={showChrome ? "box-none" : "none"} style={[styles.chrome, chromeStyle]}>
+              <View style={[styles.topBar, { paddingTop: insets.top + 8 }]}>
+                <Pressable accessibilityLabel={t("ambient.close")} onPress={close} style={styles.glassBtn}>
+                  <Ionicons name="chevron-back" size={22} color="#F7F1E6" />
+                </Pressable>
+                <Pressable
+                  onPress={() => setFlow("now")}
+                  style={styles.pill}
+                  accessibilityLabel={t("studio.nowPlaying")}
+                >
+                  <Ionicons name="musical-notes" size={13} color="#F7F1E6" />
+                  <Text style={styles.pillText} numberOfLines={1}>
+                    {detected || current?.title || t("studio.pickSong")}
+                  </Text>
+                </Pressable>
+                <Pressable accessibilityLabel={t("ambient.saveSong")} onPress={() => void persist()} style={styles.glassBtn}>
+                  <Ionicons name="bookmark-outline" size={18} color="#F7F1E6" />
+                </Pressable>
+              </View>
+
+              <StudioNowPlaying
+                visible={showNowPlaying}
+                title={current?.title ?? ""}
+                artist={current?.artist ?? ""}
+                energy={playing ? Math.max(energy, 0.35) : 0.12}
+                bpm={arrangement.bpm}
+              />
+
+              {flow === "none" ? (
+                <>
+                  <View style={[styles.rail, styles.railLeft, { top: insets.top + 92, bottom: insets.bottom + 88 }]}>
+                    {LEFT_RAIL.map((action) => (
+                      <Pressable key={action.id} onPress={() => setFlow(action.id)} style={styles.railBtn} accessibilityLabel={t(action.label)}>
+                        <View style={styles.railIcon}><Ionicons name={action.icon} size={18} color="#F7F1E6" /></View>
+                        <Text style={styles.railLabel}>{t(action.label)}</Text>
+                      </Pressable>
+                    ))}
+                  </View>
+                  <View style={[styles.rail, styles.railRight, { top: insets.top + 92, bottom: insets.bottom + 88 }]}>
+                    {RIGHT_RAIL.map((action) => (
+                      <Pressable key={action.id} onPress={() => setFlow(action.id)} style={styles.railBtn} accessibilityLabel={t(action.label)}>
+                        <View style={styles.railIcon}><Ionicons name={action.icon} size={18} color={action.id === "search" ? "#FF0033" : "#F7F1E6"} /></View>
+                        <Text style={styles.railLabel}>{t(action.label)}</Text>
+                      </Pressable>
+                    ))}
+                  </View>
+                </>
+              ) : null}
+
+              {glyph ? (
+                <Animated.View pointerEvents="none" style={[styles.glyph, glyphStyle]}>
+                  <Ionicons name={glyph === "play" ? "play" : "pause"} size={34} color="#F7F1E6" />
+                </Animated.View>
+              ) : null}
+
+              {busy ? <ActivityIndicator color="#F7F1E6" style={styles.busy} /> : null}
+              {error ? (
+                <View style={[styles.errorCard, { bottom: insets.bottom + 92 }]}>
+                  <Text style={styles.errorText}>{error.message}</Text>
+                  {error.retryable ? (
+                    <Pressable onPress={() => {
+                      if (current?.source === "youtube") void retryCurrentPlayback();
+                      else if (lastDraft.current) void generateFromDraft(lastDraft.current.draft, lastDraft.current.prompt);
+                      else void retryCurrentPlayback();
+                    }}>
+                      <Text style={styles.retryText}>{t("studio.retry")}</Text>
+                    </Pressable>
+                  ) : null}
+                </View>
+              ) : notice ? <Text style={[styles.notice, { bottom: insets.bottom + 92 }]}>{notice}</Text> : null}
+
+              <StudioMiniPlayer
+                track={current}
+                playing={playing}
+                bottom={insets.bottom + 16}
+                onToggle={() => void toggleCurrent()}
+                onOpen={() => setFlow("now")}
+                onNext={() => void skipNext()}
+              />
+            </Animated.View>
+
+            {focus && youtubeTrack ? (
+              <Pressable style={StyleSheet.absoluteFill} onPress={() => setFocus(false)} />
+            ) : null}
+
+            <StudioCreateWizard visible={flow === "create"} busy={busy} lang={lang} prefill={prefill} onClose={() => { setPrefill(null); setFlow("none"); }} onGenerate={generateFromDraft} />
+            <StudioImportFlow
+              visible={flow === "import"}
+              onClose={() => setFlow("none")}
+              onPlayResult={(uri, title) => { void playImportResult(uri, title); }}
+              onUseStem={(uri, name) => {
+                const stem = createImportStem(uri, name);
+                setImportStemState(stem);
+                void readAsStringAsync(uri, { encoding: EncodingType.Base64 }).then((base64) => {
+                  loadImportStem(base64, { loop: stem.loop, speed: stem.speed, pitch: stem.pitch });
+                  setImportStem({ loop: stem.loop, speed: stem.speed, pitch: stem.pitch });
+                }).catch(() => showNotice(t("studio.importReadFailed")));
+                setFlow("none");
+              }}
+              onMakeSong={async ({ notes, key, bpm, melody }) => {
+                const contour = melody.slice(0, 24).map((note) => `${note.midi}@${note.startBeat.toFixed(2)}`).join(" ");
+                const prompt = `Original commercial song following my recorded melody. Key ${key}, ${bpm} BPM. Melody MIDI: ${contour || "follow the take contour"}. ${notes}`.trim();
+                await generateFromDraft({
+                  idea: prompt,
+                  genre,
+                  mood: "Intimate",
+                  era: "Modern polished",
+                  instrumental: false,
+                  vocalStyle: "Warm Female",
+                  lyrics: "",
+                  durationMs,
+                  bpm: String(bpm),
+                  key,
+                }, prompt);
+              }}
+            />
+            <StudioLibraryFlow
+              visible={flow === "generations"}
+              mode="generations"
+              liked={player.liked}
+              history={player.history}
+              currentTrackId={current?.id ?? null}
+              playing={playing}
+              onClose={() => setFlow("none")}
+              onTogglePlay={() => void toggleCurrent()}
+              onPlaySong={(song) => void playSaved(song)}
+              onPlayDevice={playDevice}
+              onPlayTrack={(track: PlayerTrack) => { void playTrackNow(track); setFlow("none"); }}
+              onResumeHistory={(entry: HistoryEntry) => { void resumeHistoryTrack(entry.track, entry.positionMs); setFlow("none"); }}
+              onPlayNext={handleQueueNext}
+              onAddToQueue={handleQueueAdd}
+              onRenderDraft={(song) => void renderDraft(song)}
+            />
+            <StudioLibraryFlow
+              visible={flow === "library"}
+              mode="library"
+              liked={player.liked}
+              history={player.history}
+              currentTrackId={current?.id ?? null}
+              playing={playing}
+              onClose={() => setFlow("none")}
+              onTogglePlay={() => void toggleCurrent()}
+              onPlaySong={(song) => void playSaved(song)}
+              onPlayDevice={playDevice}
+              onPlayTrack={(track: PlayerTrack) => { void playTrackNow(track); setFlow("none"); }}
+              onResumeHistory={(entry: HistoryEntry) => { void resumeHistoryTrack(entry.track, entry.positionMs); setFlow("none"); }}
+              onPlayNext={handleQueueNext}
+              onAddToQueue={handleQueueAdd}
+              onRenderDraft={(song) => void renderDraft(song)}
+            />
+            <StudioSearchFlow
+              visible={flow === "search"}
+              currentTrackId={current?.id ?? null}
+              playing={playing}
+              onClose={() => setFlow("none")}
+              onTogglePlay={() => void toggleCurrent()}
+              onPlay={playSearch}
+              onPlayNext={(track) => handleQueueNext(trackFromSearch(track))}
+              onAddToQueue={(track) => handleQueueAdd(trackFromSearch(track))}
+              onInspired={(track) => { void openInspired(track); }}
+            />
+            <StudioNowPlayingPanel
+              visible={flow === "now"}
+              track={current}
+              playing={playing}
+              positionMs={player.queue.positionMs}
+              durationMs={player.queue.durationMs}
+              shuffle={player.queue.shuffle}
+              repeat={player.queue.repeat}
+              liked={Boolean(current && player.liked.some((row: { id: string }) => row.id === current.id))}
+              queueCount={player.queue.items.length}
+              onClose={() => setFlow("none")}
+              onToggle={() => void toggleCurrent()}
+              onSeek={(ms) => void seekPlayback(ms)}
+              onPrev={() => void skipPrevious()}
+              onNext={() => void skipNext()}
+              onShuffle={shuffleQueue}
+              onRepeat={repeatQueue}
+              onQueue={() => setFlow("queue")}
+              onOpenLibrary={() => setFlow("library")}
+              onOpenYoutube={() => setFlow("search")}
+              onLike={likeCurrent}
+              onGenerateSimilar={() => { if (current) void openInspired({ title: current.title, artist: current.artist }); }}
+            />
+            <StudioQueueSheet
+              visible={flow === "queue"}
+              items={player.queue.items}
+              index={player.queue.index}
+              playing={playing}
+              onClose={() => setFlow("now")}
+              onPlayIndex={(index) => { void playTracks(player.queue.items, index); }}
+              onTogglePlay={() => void toggleCurrent()}
+              onMove={moveQueueItem}
+              onRemove={(index) => { void dropQueueItem(index); }}
+              onClear={() => { void clearPlayerQueue(); }}
+              onAddFromLibrary={() => setFlow("library")}
+              onAddFromYoutube={() => setFlow("search")}
+            />
+            <StudioMixerFlow
+              visible={flow === "mixer"}
+              onClose={() => setFlow("none")}
+              playing={playing}
+              positionMs={player.queue.positionMs}
+              durationMs={player.queue.durationMs || durationMs}
+              loop={loop || player.queue.repeat === "one"}
+              seed={current?.title || arrangement.title}
+              engineLabel={engineNote || t("ambient.engineNeural")}
+              knobs={knobs}
+              mixer={mixer}
+              energy={energy}
+              vowel={arrangement.vowel ?? "ooh"}
+              masterFx={masterFx}
+              onToggle={() => void toggleCurrent()}
+              onSeek={(ms) => { void seekPlayback(ms); }}
+              onLoop={() => { const next = !loop; setLoop(next); repeatQueue(); }}
+              onExportMp3={() => void exportMasterMp3()}
+              onExportWav={() => void exportMix()}
+              onPatchKnobs={patchKnobs}
+              onPatchTrack={patchTrack}
+              onVowel={(vowel: VocalVowel) => {
+                setArrangement((currentArrangement) => ({ ...currentArrangement, vowel }));
+                setStudioVowel(vowel);
+              }}
+              onMasterFx={(next) => { setMasterFxState(next); setMasterFx(next); }}
+            />
+          </>
+        ) : null}
       </GestureHandlerRootView>
-    </Modal>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: "#07060A" },
+  overlayRoot: { ...StyleSheet.absoluteFill, zIndex: 60, elevation: 60 },
+  overlaySolid: { backgroundColor: "#07060A" },
+  overlayFill: { flex: 1 },
   vignette: { ...StyleSheet.absoluteFill, backgroundColor: "transparent" },
   chrome: { ...StyleSheet.absoluteFill, zIndex: 20 },
   topBar: { position: "absolute", left: 14, right: 14, flexDirection: "row", justifyContent: "space-between", alignItems: "center", zIndex: 22 },
   glassBtn: { width: 40, height: 40, borderRadius: 20, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(10,8,12,0.38)", borderWidth: 1, borderColor: "rgba(255,255,255,0.12)" },
-  pill: { maxWidth: "62%", paddingHorizontal: 12, paddingVertical: 7, borderRadius: 16, backgroundColor: "rgba(10,8,12,0.4)", borderWidth: 1, borderColor: "rgba(255,255,255,0.1)" },
-  pillText: { color: "#F7F1E6", fontSize: 12, fontWeight: "700" },
+  pill: { maxWidth: "66%", flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 12, paddingVertical: 7, borderRadius: 16, backgroundColor: "rgba(10,8,12,0.46)", borderWidth: 1, borderColor: "rgba(255,255,255,0.14)" },
+  pillText: { color: "#F7F1E6", fontSize: 12, fontWeight: "700", flexShrink: 1 },
   glyph: { position: "absolute", alignSelf: "center", top: "46%", width: 72, height: 72, borderRadius: 36, backgroundColor: "rgba(10,8,12,0.46)", alignItems: "center", justifyContent: "center" },
   busy: { position: "absolute", alignSelf: "center", top: "46%" },
-  notice: { position: "absolute", left: 72, right: 72, textAlign: "center", color: "rgba(247,241,230,0.86)", fontSize: 12 },
+  notice: { position: "absolute", left: 72, right: 72, textAlign: "center", color: "rgba(247,241,230,0.92)", fontSize: 12, fontWeight: "700" },
   errorCard: { position: "absolute", left: 72, right: 72, padding: 12, borderRadius: 16, backgroundColor: "rgba(10,8,12,0.72)", borderWidth: 1, borderColor: "rgba(255,255,255,0.12)", gap: 8 },
   errorText: { color: "rgba(247,241,230,0.92)", fontSize: 12, textAlign: "center" },
   retryText: { color: "#F0C27A", fontWeight: "800", textAlign: "center" },
@@ -786,10 +856,10 @@ const styles = StyleSheet.create({
   railBtn: { alignItems: "center", gap: 4 },
   railIcon: { width: 44, height: 44, borderRadius: 22, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(10,8,12,0.42)", borderWidth: 1, borderColor: "rgba(255,255,255,0.14)" },
   railLabel: { color: "rgba(247,241,230,0.86)", fontSize: 10, fontWeight: "700" },
-  pillEditor: { position: "absolute", alignSelf: "center", flexDirection: "row", gap: 8, alignItems: "center", backgroundColor: "rgba(10,8,12,0.72)", paddingHorizontal: 12, paddingVertical: 8, borderRadius: 14, zIndex: 24 },
-  bpmInput: { minWidth: 56, color: "#F7F1E6", borderBottomWidth: 1, borderBottomColor: "rgba(247,241,230,0.4)", paddingVertical: 2 },
   youtubeCard: { position: "absolute", alignSelf: "center", width: "88%", borderRadius: 16, overflow: "hidden", backgroundColor: "rgba(8,7,10,0.55)", borderWidth: 1, borderColor: "rgba(255,255,255,0.16)", shadowColor: "#000", shadowOpacity: 0.35, shadowRadius: 18, shadowOffset: { width: 0, height: 8 }, elevation: 12, zIndex: 30 },
-  youtubeMeta: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 12, paddingVertical: 8, gap: 8 },
+  youtubePip: { position: "absolute", right: 12, width: 204, borderRadius: 14, overflow: "hidden", backgroundColor: "rgba(8,7,10,0.82)", borderWidth: 1, borderColor: "rgba(255,255,255,0.18)", shadowColor: "#000", shadowOpacity: 0.38, shadowRadius: 14, shadowOffset: { width: 0, height: 6 }, elevation: 16, zIndex: 30 },
+  youtubeMeta: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 10, paddingVertical: 7, gap: 8 },
+  ytPlayBtn: { width: 26, height: 26, borderRadius: 13, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(255,255,255,0.14)" },
   youtubeTitle: { flex: 1, color: "#F7F1E6", fontSize: 12, fontWeight: "700" },
   focusBtn: { paddingHorizontal: 10, paddingVertical: 5, borderRadius: 12, backgroundColor: "rgba(255,255,255,0.12)" },
   focusText: { color: "#F7F1E6", fontSize: 11, fontWeight: "800" },

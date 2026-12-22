@@ -21,14 +21,20 @@ export type SearchTrack = {
 
 export function StudioSearchFlow({
   visible,
+  currentTrackId,
+  playing,
   onClose,
+  onTogglePlay,
   onInspired,
   onPlay,
   onPlayNext,
   onAddToQueue,
 }: {
   visible: boolean;
+  currentTrackId?: string | null;
+  playing?: boolean;
   onClose: () => void;
+  onTogglePlay?: () => void;
   onInspired: (track: SearchTrack) => void;
   onPlay: (track: SearchTrack, queue: SearchTrack[], index: number) => void;
   onPlayNext: (track: SearchTrack) => void;
@@ -101,22 +107,28 @@ export function StudioSearchFlow({
         }}
         onEndReachedThreshold={0.4}
         ListFooterComponent={loadingMore ? <Text style={{ color: colors.muted }}>{t("studio.loadingMore")}</Text> : undefined}
-        renderItem={({ item, index }) => (
-          <View style={[styles.row, { borderColor: colors.line }]}>
-            {item.artworkUrl ? <Image source={{ uri: item.artworkUrl }} style={styles.thumb} /> : <View style={[styles.thumb, { backgroundColor: colors.line }]} />}
-            <View style={{ flex: 1, gap: 2 }}>
-              <Text style={{ color: colors.ink, fontWeight: "800" }} numberOfLines={2}>{item.title}</Text>
-              <Text style={{ color: colors.muted, fontSize: 12 }}>{item.artist}{item.durationMs ? ` · ${formatTimecode(item.durationMs)}` : ""}</Text>
-              <Text style={{ color: colors.purple, fontWeight: "800", fontSize: 11 }}>{t("ambient.copyrightBadge")}</Text>
-              <View style={styles.actions}>
-                <Pressable onPress={() => onPlay(item, tracks, index)}><Text style={{ color: colors.purple, fontWeight: "800" }}>{t("studio.playNow")}</Text></Pressable>
-                <Pressable onPress={() => onPlayNext(item)}><Text style={{ color: colors.ink, fontWeight: "700" }}>{t("studio.playNext")}</Text></Pressable>
-                <Pressable onPress={() => onAddToQueue(item)}><Text style={{ color: colors.ink, fontWeight: "700" }}>{t("studio.addToQueue")}</Text></Pressable>
-                <Pressable onPress={() => onInspired(item)}><Text style={{ color: colors.purple, fontWeight: "800" }}>{t("studio.generateSimilar")}</Text></Pressable>
+        renderItem={({ item, index }) => {
+          const trackId = item.videoId ? `yt-${item.videoId}` : `itunes-${item.id}`;
+          const activePlaying = Boolean(playing && (currentTrackId === trackId || currentTrackId === item.id));
+          return (
+            <View style={[styles.row, { borderColor: activePlaying ? colors.purple : colors.line }]}>
+              {item.artworkUrl ? <Image source={{ uri: item.artworkUrl }} style={styles.thumb} /> : <View style={[styles.thumb, { backgroundColor: colors.line }]} />}
+              <View style={{ flex: 1, gap: 2 }}>
+                <Text style={{ color: colors.ink, fontWeight: "800" }} numberOfLines={2}>{item.title}</Text>
+                <Text style={{ color: colors.muted, fontSize: 12 }}>{item.artist}{item.durationMs ? ` · ${formatTimecode(item.durationMs)}` : ""}</Text>
+                <Text style={{ color: colors.purple, fontWeight: "800", fontSize: 11 }}>{t("ambient.copyrightBadge")}</Text>
+                <View style={styles.actions}>
+                  <Pressable onPress={() => (activePlaying && onTogglePlay ? onTogglePlay() : onPlay(item, tracks, index))} hitSlop={6}>
+                    <Text style={{ color: colors.purple, fontWeight: "800" }}>{activePlaying ? t("studio.pause") : t("studio.playNow")}</Text>
+                  </Pressable>
+                  <Pressable onPress={() => onPlayNext(item)} hitSlop={6}><Text style={{ color: colors.ink, fontWeight: "700" }}>{t("studio.playNext")}</Text></Pressable>
+                  <Pressable onPress={() => onAddToQueue(item)} hitSlop={6}><Text style={{ color: colors.ink, fontWeight: "700" }}>{t("studio.addToQueue")}</Text></Pressable>
+                  <Pressable onPress={() => onInspired(item)} hitSlop={6}><Text style={{ color: colors.purple, fontWeight: "800" }}>{t("studio.generateSimilar")}</Text></Pressable>
+                </View>
               </View>
             </View>
-          </View>
-        )}
+          );
+        }}
       />
     </StudioGlassSheet>
   );

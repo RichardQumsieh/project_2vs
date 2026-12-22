@@ -576,7 +576,6 @@ const token = currentPushToken();
     <View style={[styles.fill, { backgroundColor: colors.bg }]}>
       <StatusBar barStyle={colors.statusBar} />
       <AmbientHost />
-      <CozyStudio visible={musicStudioOpen} onClose={() => setMusicStudioOpen(false)} />
       <PageDeck
         side={deck}
         onSideChange={setDeck}
@@ -606,6 +605,7 @@ const token = currentPushToken();
       <InterviewHost cookie={cookie} person={profile} paused={tourOpen} />
       <JourneysHost cookie={cookie} profile={profile} />
       <ContactLinkPreview code={contactLinkCode} cookie={cookie} onClose={() => setContactLinkCode(null)} onOpenConversation={(conversation) => { setContactLinkCode(null); openConversation(conversation); }} />
+      <CozyStudio visible={musicStudioOpen} onClose={() => setMusicStudioOpen(false)} onOpen={() => setMusicStudioOpen(true)} />
       {lockGate}
     </View>
   </CallProvider></MobileThemeProvider>;

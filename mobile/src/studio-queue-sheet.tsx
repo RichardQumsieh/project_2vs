@@ -1,5 +1,6 @@
 import React from "react";
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Ionicons } from "@expo/vector-icons";
 import { t } from "./i18n";
 import { StudioGlassSheet } from "./studio-glass-sheet";
 import type { PlayerTrack } from "./player/types";
@@ -9,44 +10,96 @@ export function StudioQueueSheet({
   visible,
   items,
   index,
+  playing = false,
   onClose,
   onPlayIndex,
+  onTogglePlay,
   onMove,
   onRemove,
   onClear,
+  onAddFromLibrary,
+  onAddFromYoutube,
 }: {
   visible: boolean;
   items: PlayerTrack[];
   index: number;
+  playing?: boolean;
   onClose: () => void;
   onPlayIndex: (index: number) => void;
+  onTogglePlay?: () => void;
   onMove: (from: number, to: number) => void;
   onRemove: (index: number) => void;
   onClear: () => void;
+  onAddFromLibrary?: () => void;
+  onAddFromYoutube?: () => void;
 }) {
   const colors = useColors();
   return (
-    <StudioGlassSheet visible={visible} title={t("studio.queue")} onClose={onClose}>
+    <StudioGlassSheet visible={visible} title={`${t("studio.queue")}${items.length ? ` (${items.length})` : ""}`} onClose={onClose}>
+      <View style={styles.addRow}>
+        {onAddFromLibrary ? (
+          <Pressable onPress={onAddFromLibrary} style={[styles.addBtn, { borderColor: colors.line }]}>
+            <Ionicons name="add-circle-outline" size={15} color={colors.purple} />
+            <Text style={{ color: colors.ink, fontSize: 12, fontWeight: "700" }}>{t("studio.addFromLibrary")}</Text>
+          </Pressable>
+        ) : null}
+        {onAddFromYoutube ? (
+          <Pressable onPress={onAddFromYoutube} style={[styles.addBtn, { borderColor: colors.line }]}>
+            <Ionicons name="logo-youtube" size={15} color="#FF0033" />
+            <Text style={{ color: colors.ink, fontSize: 12, fontWeight: "700" }}>{t("studio.addFromYoutube")}</Text>
+          </Pressable>
+        ) : null}
+      </View>
       <ScrollView contentContainerStyle={styles.body}>
         {items.length === 0 ? <Text style={{ color: colors.muted }}>{t("studio.queueEmpty")}</Text> : null}
-        {items.map((track, i) => (
-          <View key={`${track.id}-${i}`} style={[styles.row, { borderColor: i === index ? colors.purple : colors.line }]}>
-            <Pressable onPress={() => onPlayIndex(i)} style={{ flex: 1 }}>
-              <Text style={{ color: colors.ink, fontWeight: "800" }}>{track.title}</Text>
-              <Text style={{ color: colors.muted, fontSize: 12 }}>{track.artist}</Text>
-            </Pressable>
-            <Pressable onPress={() => onMove(i, Math.max(0, i - 1))}><Text style={{ color: colors.ink }}>{t("studio.moveUp")}</Text></Pressable>
-            <Pressable onPress={() => onMove(i, Math.min(items.length - 1, i + 1))}><Text style={{ color: colors.ink }}>{t("studio.moveDown")}</Text></Pressable>
-            <Pressable onPress={() => onRemove(i)}><Text style={{ color: colors.muted }}>{t("studio.removeFromQueue")}</Text></Pressable>
-          </View>
-        ))}
-        {items.length ? <Pressable onPress={onClear}><Text style={{ color: colors.purple, fontWeight: "800" }}>{t("studio.clearQueue")}</Text></Pressable> : null}
+        {items.map((track, i) => {
+          const isCurrent = i === index;
+          return (
+            <View key={`${track.id}-${i}`} style={[styles.row, { borderColor: isCurrent ? colors.purple : colors.line }]}>
+              <Pressable
+                onPress={() => (isCurrent && onTogglePlay ? onTogglePlay() : onPlayIndex(i))}
+                style={styles.rowMain}
+              >
+                <Ionicons
+                  name={isCurrent && playing ? "pause-circle" : "play-circle-outline"}
+                  size={20}
+                  color={isCurrent ? colors.purple : colors.muted}
+                />
+                <View style={{ flex: 1 }}>
+                  <Text style={{ color: colors.ink, fontWeight: "800" }} numberOfLines={1}>{track.title}</Text>
+                  <Text style={{ color: colors.muted, fontSize: 12 }} numberOfLines={1}>{track.artist}</Text>
+                </View>
+              </Pressable>
+              <View style={styles.rowActions}>
+                <Pressable disabled={i === 0} onPress={() => onMove(i, Math.max(0, i - 1))} hitSlop={6}>
+                  <Text style={{ color: i === 0 ? colors.faint : colors.ink, fontSize: 12, fontWeight: "700" }}>{t("studio.moveUp")}</Text>
+                </Pressable>
+                <Pressable disabled={i === items.length - 1} onPress={() => onMove(i, Math.min(items.length - 1, i + 1))} hitSlop={6}>
+                  <Text style={{ color: i === items.length - 1 ? colors.faint : colors.ink, fontSize: 12, fontWeight: "700" }}>{t("studio.moveDown")}</Text>
+                </Pressable>
+                <Pressable onPress={() => onRemove(i)} hitSlop={6}>
+                  <Text style={{ color: colors.muted, fontSize: 12 }}>{t("studio.removeFromQueue")}</Text>
+                </Pressable>
+              </View>
+            </View>
+          );
+        })}
+        {items.length ? (
+          <Pressable onPress={onClear} style={styles.clearBtn}>
+            <Text style={{ color: colors.purple, fontWeight: "800" }}>{t("studio.clearQueue")}</Text>
+          </Pressable>
+        ) : null}
       </ScrollView>
     </StudioGlassSheet>
   );
 }
 
 const styles = StyleSheet.create({
-  body: { padding: 16, gap: 8 },
-  row: { borderWidth: 1, borderRadius: 12, padding: 10, flexDirection: "row", flexWrap: "wrap", gap: 10, alignItems: "center" },
+  addRow: { flexDirection: "row", flexWrap: "wrap", gap: 8, paddingHorizontal: 16, paddingBottom: 6 },
+  addBtn: { flexDirection: "row", alignItems: "center", gap: 6, borderWidth: 1, borderRadius: 999, paddingHorizontal: 12, paddingVertical: 7 },
+  body: { paddingHorizontal: 16, paddingTop: 6, paddingBottom: 20, gap: 8 },
+  row: { borderWidth: 1, borderRadius: 12, padding: 10, gap: 6 },
+  rowMain: { flexDirection: "row", alignItems: "center", gap: 8 },
+  rowActions: { flexDirection: "row", gap: 14, alignItems: "center", paddingLeft: 28 },
+  clearBtn: { paddingTop: 6, alignSelf: "flex-start" },
 });
