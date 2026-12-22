@@ -6,6 +6,7 @@ import {
   classifyYoutubeNavigation,
   resumeSecondsOnReload,
   shouldAcceptYoutubeEnded,
+  shouldIgnoreStaleTickAfterSeek,
   youtubeStateToPlaying,
 } from "./youtube-state";
 
@@ -105,5 +106,32 @@ describe("Build 68 & 69 player sync, persistence, controls, and external link gu
     expect(library).toContain("onAddToQueue");
     expect(queue).toContain("onAddFromLibrary");
     expect(queue).toContain("onAddFromYoutube");
+  });
+});
+
+describe("Build 70 instant seeking, non-blocking floating card, top-bar Now Playing, and smooth beat-sync", () => {
+  it("ignores stale pre-seek ticks during the seek grace window and accepts settled ticks", () => {
+    expect(shouldIgnoreStaleTickAfterSeek(12, 200, 1000, 2500)).toBe(true);
+    expect(shouldIgnoreStaleTickAfterSeek(199, 200, 1000, 2500)).toBe(false);
+    expect(shouldIgnoreStaleTickAfterSeek(12, 200, 2600, 2500)).toBe(false);
+    expect(shouldIgnoreStaleTickAfterSeek(12, null, 1000, 2500)).toBe(false);
+  });
+
+  it("never wraps CozyStudio in a full-screen GestureHandlerRootView and sizes closed floating host to the card only", () => {
+    const studio = read("cozy-studio.tsx");
+    const transport = read("studio-transport.tsx");
+    const caption = read("studio-now-playing.tsx");
+    const quick = read("music-quick-bar.tsx");
+
+    expect(studio).not.toContain("GestureHandlerRootView");
+    expect(studio).toContain("floatingRoot");
+    expect(studio).toContain('initialFlow === "now"');
+    expect(transport).toContain('pointerEvents="none"');
+    expect(transport).toContain("onResponderRelease");
+    expect(transport).toContain("Haptics");
+    expect(caption).toContain("withRepeat");
+    expect(caption).toContain("Haptics");
+    expect(caption).not.toContain("setInterval");
+    expect(quick).toContain("onOpenNowPlaying");
   });
 });

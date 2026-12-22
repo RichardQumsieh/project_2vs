@@ -87,3 +87,19 @@ export function externalYoutubeUrl(url: string, videoId: string): string {
   const safeId = videoId.replace(/[^a-zA-Z0-9_-]/g, "");
   return `https://www.youtube.com/watch?v=${encodeURIComponent(safeId)}`;
 }
+
+/**
+ * After a user seeks to `targetSec`, YouTube can emit 1-2 stale ticks at the
+ * pre-seek timestamp before the new buffer lands. Ignore those stale ticks during
+ * the grace window so the scrubber never snaps back.
+ */
+export function shouldIgnoreStaleTickAfterSeek(
+  tickSec: number,
+  targetSec: number | null,
+  nowMs: number,
+  graceUntilMs: number,
+): boolean {
+  if (targetSec === null || nowMs >= graceUntilMs) return false;
+  if (!Number.isFinite(tickSec)) return true;
+  return Math.abs(tickSec - targetSec) > 3;
+}

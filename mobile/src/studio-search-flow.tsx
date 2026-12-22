@@ -1,4 +1,4 @@
-import React, { useCallback, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import { ActivityIndicator, FlatList, Image, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 import { t } from "./i18n";
 import { presenceApi } from "./presence-api";
@@ -21,6 +21,7 @@ export type SearchTrack = {
 
 export function StudioSearchFlow({
   visible,
+  initialQuery,
   currentTrackId,
   playing,
   onClose,
@@ -31,6 +32,7 @@ export function StudioSearchFlow({
   onAddToQueue,
 }: {
   visible: boolean;
+  initialQuery?: string;
   currentTrackId?: string | null;
   playing?: boolean;
   onClose: () => void;
@@ -66,8 +68,8 @@ export function StudioSearchFlow({
     });
   }, []);
 
-  async function search(pageToken?: string | null) {
-    const q = query.trim();
+  async function search(pageToken?: string | null, overrideQuery?: string) {
+    const q = (overrideQuery ?? query).trim();
     if (!q) return;
     if (pageToken) setLoadingMore(true);
     else setBusy(true);
@@ -86,6 +88,12 @@ export function StudioSearchFlow({
       setLoadingMore(false);
     }
   }
+
+  useEffect(() => {
+    if (!visible || !initialQuery?.trim()) return;
+    setQuery(initialQuery);
+    void search(null, initialQuery);
+  }, [visible, initialQuery]);
 
   return (
     <StudioGlassSheet visible={visible} title={t("studio.searchTitle")} onClose={onClose}>

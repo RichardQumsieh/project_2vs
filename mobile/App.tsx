@@ -189,6 +189,7 @@ function AppContent() {
   const [activeConversation, setActiveConversation] = useState<Conversation | null>(null);
   const [chatOpen, setChatOpen] = useState(false);
   const [musicStudioOpen, setMusicStudioOpen] = useState(false);
+  const [musicInitialFlow, setMusicInitialFlow] = useState<"none" | "now">("none");
   useEffect(() => { void bootMusicRuntime().catch(() => undefined); }, []);
   useEffect(() => onMusicRuntime((runtime) => {
     if (runtime.studioOpen || runtime.humRequested) setMusicStudioOpen(true);
@@ -515,7 +516,7 @@ const token = currentPushToken();
           <View style={styles.avatarHeaderSlot} />
         </View>
         <View style={[styles.headerRightCluster, { top: insets.top + 7 }]}>
-          <MusicQuickBar onOpenStudio={() => setMusicStudioOpen(true)} />
+          <MusicQuickBar onOpenStudio={() => { setMusicInitialFlow("none"); setMusicStudioOpen(true); }} onOpenNowPlaying={() => { setMusicInitialFlow("now"); setMusicStudioOpen(true); }} />
           <PressableScale
             accessibilityRole="button"
             accessibilityLabel={t("you.openProfile")}
@@ -605,7 +606,7 @@ const token = currentPushToken();
       <InterviewHost cookie={cookie} person={profile} paused={tourOpen} />
       <JourneysHost cookie={cookie} profile={profile} />
       <ContactLinkPreview code={contactLinkCode} cookie={cookie} onClose={() => setContactLinkCode(null)} onOpenConversation={(conversation) => { setContactLinkCode(null); openConversation(conversation); }} />
-      <CozyStudio visible={musicStudioOpen} onClose={() => setMusicStudioOpen(false)} onOpen={() => setMusicStudioOpen(true)} />
+      <CozyStudio visible={musicStudioOpen} initialFlow={musicInitialFlow} onClose={() => { setMusicStudioOpen(false); setMusicInitialFlow("none"); }} onOpen={() => { setMusicInitialFlow("none"); setMusicStudioOpen(true); }} />
       {lockGate}
     </View>
   </CallProvider></MobileThemeProvider>;
