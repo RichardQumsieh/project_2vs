@@ -2,13 +2,27 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
-import Animated, { Easing, useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
+import Animated, {
+  cancelAnimation,
+  Easing,
+  useAnimatedReaction,
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming,
+  runOnJS,
+} from "react-native-reanimated";
 import { formatTimecode, waveformBars } from "./neural-audio-model";
+import { estimatedPositionMs, isSmoothAdvance, onPlayerClock, playerClockSample } from "./player/player-clock";
 
 const EASE = Easing.bezier(0.22, 1, 0.36, 1);
-const PREVIEW_THROTTLE_MS = 160;
 
-export function StudioTransport({
+/**
+ * Scrubber + transport. Subscribes to the playback clock directly, so clock
+ * ticks never re-render the studio or Now Playing panels. Between ticks the
+ * fill glides forward on the UI thread; the time label updates once per second.
+ * Dragging only moves the preview visually; one seek is sent on release.
+ */
+export const StudioTransport = React.memo(function StudioTransport({
   playing,
   positionMs,
   durationMs,
@@ -20,7 +34,6 @@ export function StudioTransport({
   exportWavLabel,
   onToggle,
   onSeek,
-  onSeekPreview,
   onLoop,
   onExportMp3,
   onExportWav,
@@ -43,63 +56,103 @@ export function StudioTransport({
 }) {
   const [trackWidth, setTrackWidth] = useState(280);
   const [scrubMs, setScrubMs] = useState<number | null>(null);
+  const [labelMs, setLabelMs] = useState(() => estimatedPositionMs(playerClockSample()) || positionMs);
   const scrubRef = useRef<number | null>(null);
-  const lastPreviewAt = useRef(0);
+  const lastClockMs = useRef(playerClockSample().positionMs);
+  const dragging = useRef(false);
 
-  const displayedMs = scrubMs ?? positionMs;
-  const progress = durationMs > 0 ? Math.max(0, Math.min(1, displayedMs / durationMs)) : 0;
-
-  const width = useSharedValue(progress);
+  const progress = useSharedValue(0);
   const pressScale = useSharedValue(1);
   const pressOpacity = useSharedValue(1);
   const bars = useMemo(() => waveformBars(seed || "studio", 32), [seed]);
+  const durationSV = useSharedValue(playerClockSample().durationMs || durationMs);
+  const draggingSV = useSharedValue(false);
 
-  useEffect(() => {
-    if (scrubMs !== null) {
-      width.value = progress;
-    } else {
-      width.value = withTiming(progress, { duration: 150, easing: EASE });
+  function ratioOf(ms: number, duration: number) {
+    return duration > 0 ? Math.max(0, Math.min(1, ms / duration)) : 0;
+  }
+
+  useEffect(() => onPlayerClock((sample) => {
+    if (dragging.current) {
+      lastClockMs.current = sample.positionMs;
+      return;
     }
-  }, [progress, scrubMs, width]);
+    const duration = sample.durationMs || durationMs;
+    durationSV.value = duration;
+    const now = estimatedPositionMs(sample);
+    const target = ratioOf(now, duration);
+    const smooth = isSmoothAdvance(lastClockMs.current, sample.positionMs);
+    lastClockMs.current = sample.positionMs;
+    cancelAnimation(progress);
+    if (!sample.playing || duration <= 0) {
+      progress.value = withTiming(target, { duration: 160, easing: EASE });
+    } else {
+      if (!smooth) progress.value = target;
+      else if (Math.abs(progress.value - target) > 0.02) progress.value = withTiming(target, { duration: 180, easing: EASE });
+      const remaining = Math.max(0, duration - now);
+      progress.value = withTiming(1, { duration: Math.max(1, remaining), easing: Easing.linear });
+    }
+    setLabelMs(Math.round(now));
+  }), [durationMs, progress]);
 
-  const fillStyle = useAnimatedStyle(() => ({ width: `${Math.round(width.value * 1000) / 10}%` }));
+  // Keep the label in sync about once a second while playing, from the UI-thread value.
+  useAnimatedReaction(
+    () => Math.floor((progress.value * durationSV.value) / 1000),
+    (second, previous) => {
+      if (second !== previous && !draggingSV.value) {
+        runOnJS(setLabelMs)(Math.round(progress.value * durationSV.value));
+      }
+    },
+    [durationMs],
+  );
+
+  const fillStyle = useAnimatedStyle(() => ({ width: `${Math.round(progress.value * 1000) / 10}%` }));
   const wavePressStyle = useAnimatedStyle(() => ({
     opacity: pressOpacity.value,
     transform: [{ scaleY: pressScale.value }],
   }));
 
+  const duration = durationMs;
+  const shownMs = scrubMs ?? labelMs;
+  const shownRatio = ratioOf(shownMs, duration);
+
   function msFromX(x: number) {
     const ratio = trackWidth > 0 ? Math.max(0, Math.min(1, x / trackWidth)) : 0;
-    return Math.round(ratio * Math.max(durationMs, 1));
+    return Math.round(ratio * Math.max(duration, 1));
   }
 
   function handleTouchStart(x: number) {
     const target = msFromX(x);
+    dragging.current = true;
+    draggingSV.value = true;
     scrubRef.current = target;
     setScrubMs(target);
+    cancelAnimation(progress);
+    progress.value = ratioOf(target, duration);
     pressScale.value = withTiming(1.06, { duration: 110, easing: EASE });
     pressOpacity.value = withTiming(0.88, { duration: 110, easing: EASE });
     void Haptics.selectionAsync().catch(() => undefined);
   }
 
   function handleTouchMove(x: number) {
+    // Visual preview only: no seek is sent to YouTube until the finger lifts.
     const target = msFromX(x);
     scrubRef.current = target;
     setScrubMs(target);
-    const now = Date.now();
-    if (onSeekPreview && now - lastPreviewAt.current >= PREVIEW_THROTTLE_MS) {
-      lastPreviewAt.current = now;
-      onSeekPreview(target);
-    }
+    progress.value = ratioOf(target, duration);
   }
 
   function handleTouchRelease(x?: number) {
     const target = typeof x === "number" ? msFromX(x) : scrubRef.current;
     scrubRef.current = null;
     setScrubMs(null);
+    dragging.current = false;
+    draggingSV.value = false;
     pressScale.value = withTiming(1, { duration: 140, easing: EASE });
     pressOpacity.value = withTiming(1, { duration: 140, easing: EASE });
     if (typeof target === "number") {
+      setLabelMs(target);
+      progress.value = ratioOf(target, duration);
       onSeek(target);
       void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => undefined);
     }
@@ -109,7 +162,7 @@ export function StudioTransport({
     <View style={{ marginHorizontal: 12, marginTop: 12, borderRadius: 18, padding: 12, backgroundColor: "rgba(10,8,12,0.72)", borderWidth: 1, borderColor: "rgba(247,241,230,0.12)", gap: 10 }}>
       <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
         <Text style={{ color: "#F7F1E6", fontWeight: "800", fontSize: 12 }}>{engineLabel}</Text>
-        <Text style={{ color: "rgba(247,241,230,0.78)", fontSize: 12 }}>{formatTimecode(displayedMs)} / {formatTimecode(durationMs)}</Text>
+        <Text style={{ color: "rgba(247,241,230,0.78)", fontSize: 12 }}>{formatTimecode(shownMs)} / {formatTimecode(duration)}</Text>
       </View>
       <View
         onLayout={(event) => setTrackWidth(event.nativeEvent.layout.width)}
@@ -124,7 +177,7 @@ export function StudioTransport({
       >
         <Animated.View pointerEvents="none" style={[{ flexDirection: "row", alignItems: "flex-end", gap: 2, height: 38 }, wavePressStyle]}>
           {bars.map((level, index) => {
-            const active = index / bars.length <= progress;
+            const active = index / bars.length <= shownRatio;
             return <View key={index} style={{ flex: 1, height: 8 + level * 28, borderRadius: 2, backgroundColor: active ? "#F0C27A" : "rgba(247,241,230,0.22)" }} />;
           })}
         </Animated.View>
@@ -148,4 +201,4 @@ export function StudioTransport({
       </View>
     </View>
   );
-}
+});

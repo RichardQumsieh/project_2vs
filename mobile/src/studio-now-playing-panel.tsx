@@ -7,6 +7,7 @@ import { StudioGlassSheet } from "./studio-glass-sheet";
 import { StudioTransport } from "./studio-transport";
 import type { PlayerTrack, RepeatMode } from "./player/types";
 import { useColors } from "./theme";
+import { PlayerClockLabel } from "./player-clock-label";
 
 const MUSIC_STYLES: Array<{ label: string; query: string }> = [
   { label: "Lo-Fi", query: "lo-fi chill beats" },
@@ -40,6 +41,8 @@ export function StudioNowPlayingPanel({
   onOpenLibrary,
   onOpenYoutube,
   onSelectStyle,
+  videoHidden,
+  onToggleVideo,
   onLike,
   onGenerateSimilar,
 }: {
@@ -65,6 +68,8 @@ export function StudioNowPlayingPanel({
   onOpenLibrary?: () => void;
   onOpenYoutube?: () => void;
   onSelectStyle?: (query: string) => void;
+  videoHidden?: boolean;
+  onToggleVideo?: () => void;
   onLike: () => void;
   onGenerateSimilar: () => void;
 }) {
@@ -84,6 +89,12 @@ export function StudioNowPlayingPanel({
             <Pressable onPress={onOpenYoutube} style={[styles.chip, { borderColor: colors.line }]}>
               <Ionicons name="logo-youtube" size={14} color="#FF0033" />
               <Text style={{ color: colors.ink, fontSize: 12, fontWeight: "700" }}>{t("studio.youtube")}</Text>
+            </Pressable>
+          ) : null}
+          {onToggleVideo && track?.source === "youtube" ? (
+            <Pressable onPress={onToggleVideo} style={[styles.chip, { borderColor: colors.line }]}>
+              <Ionicons name={videoHidden ? "eye-outline" : "eye-off-outline"} size={14} color={colors.purple} />
+              <Text style={{ color: colors.ink, fontSize: 12, fontWeight: "700" }}>{videoHidden ? t("studio.showVideo") : t("studio.hideVideo")}</Text>
             </Pressable>
           ) : null}
           <Pressable onPress={onQueue} style={[styles.chip, { borderColor: colors.line }]}>
@@ -136,7 +147,7 @@ export function StudioNowPlayingPanel({
               <Pressable onPress={onNext}><Ionicons name="play-skip-forward" size={22} color={colors.ink} /></Pressable>
               <Pressable onPress={onRepeat}><Text style={{ color: colors.ink, fontWeight: "800" }}>{repeatLabel}</Text></Pressable>
             </View>
-            <Text style={{ color: colors.muted, textAlign: "center" }}>{formatTimecode(positionMs)} / {formatTimecode(durationMs)}</Text>
+            <PlayerClockLabel fallbackPositionMs={positionMs} fallbackDurationMs={durationMs} color={colors.muted} />
             <Pressable onPress={onGenerateSimilar}><Text style={{ color: colors.purple, fontWeight: "800", textAlign: "center" }}>{t("studio.generateSimilar")}</Text></Pressable>
           </>
         )}

@@ -114,8 +114,11 @@ const EXTEND_YT_BRIDGE_JS = `(function(){
         var p = window.player;
         if (!p || typeof p.seekTo !== "function") return;
         p.seekTo(Math.max(0, Number(seconds) || 0), allowSeekAhead !== false);
+        // Only restart playback if the seek actually left the player paused or cued.
+        // Calling playVideo() on an already playing/buffering player causes extra churn after seeks.
         if (resumeIfPlaying && allowSeekAhead !== false && typeof p.playVideo === "function") {
-          p.playVideo();
+          var st = typeof p.getPlayerState === "function" ? p.getPlayerState() : 1;
+          if (st === 2 || st === 5 || st === -1) p.playVideo();
         }
       } catch(e){}
     },
@@ -201,6 +204,7 @@ export const YoutubeEmbedPlayer = forwardRef<YoutubeEmbedHandle, {
   const retries = useRef(0);
   const retryTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
+  const metaQueried = useRef(false);
 
   const uri = youtubePlayerUri(videoId);
   const source = useMemo(() => ({ uri, headers: { Referer: `${API_URL}/` } }), [uri]);
@@ -287,6 +291,7 @@ ${call}; true;`);
     lastReportedPlaying.current = null;
     lastTimeSec.current = 0;
     lastDurationSec.current = 0;
+    metaQueried.current = false;
     endedFired.current = false;
     seekTargetSec.current = null;
     seekGraceUntil.current = 0;
@@ -397,7 +402,12 @@ ${call}; true;`);
         if (mapped === true) {
           endedFired.current = false;
           clearRetryTimer();
-          if (payload.type === "state") triggerQueryMeta();
+          // Read captions/rates once per video, not on every return to "playing"
+          // (e.g. after each seek's buffering), to avoid extra bridge traffic.
+          if (payload.type === "state" && !metaQueried.current) {
+            metaQueried.current = true;
+            triggerQueryMeta();
+          }
         }
         let reportedPlaying = mapped;
         if (mapped !== null) {
@@ -424,6 +434,7 @@ ${call}; true;`);
         originWhitelist={["*"]}
         source={source}
         style={styles.web}
+        androidLayerType="hardware"
         allowsInlineMediaPlayback
         allowsFullscreenVideo
         mediaPlaybackRequiresUserAction={false}
