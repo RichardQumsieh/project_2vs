@@ -1,19 +1,16 @@
 {
   "android": {
     "version": "1.0.0",
-    "build": 70,
+    "build": 71,
     "notes": [
-      "Hold-to-hum restored as dedicated center-bottom mic button",
-      "Tap center screen to play/pause with fade glyph",
-      "Compact studio flows: Create wizard, Import & Edit with ElevenLabs Audio Isolation, New Generations, Library with device audio, Search, and Mixer",
-      "Fireplace, rain, cafe, and wind ambience removed",
-      "Full-song YouTube search player (iTunes fallback when YOUTUBE_API_KEY unset)",
-      "Delete confirmation modal fixed above studio",
-      "Swipe left/right to switch live studio themes"
+      "Removed all startup and room ambience sounds permanently",
+      "Fixed YouTube error 152 with floating top-middle video card and Focus mode",
+      "Rebuilt Live Studio with compact left/right side rails, glassmorphic sheets, and beat-synced Now Playing caption",
+      "Fixed record, import, and ElevenLabs audio enhancement via 25 MB multipart uploads"
     ],
-    "downloadUrl": "https://github.com/RichardQumsieh/project_2vs/releases/download/build-65/Sophia-build-65.apk",
+    "downloadUrl": "https://github.com/RichardQumsieh/project_2vs/releases/download/build-66/Sophia-build-66.apk",
     "minSupportedBuild": 0,
-    "publishedAt": "2026-12-22T02:03:06.045Z"
+    "publishedAt": "2026-12-22T11:27:20.979Z"
   },
   "ios": {
     "version": "1.0.0",
