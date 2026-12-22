@@ -13,14 +13,10 @@ export const CHECK_IN_DAILY_LIMIT = 3;
 export const RELIEF_KIT_DAILY_LIMIT = 8;
 export const ACTIVITY_CREATE_DAILY_LIMIT = 20;
 
-export const AMBIENT_SOUNDSCAPES = [
-  { id: "rain", icon: "rainy-outline" },
-  { id: "cafe", icon: "cafe-outline" },
-  { id: "fireplace", icon: "flame-outline" },
-  { id: "wind", icon: "leaf-outline" },
-] as const;
+/** Room ambience beds are retired. The catalog stays empty so clients cannot start rain or fireplace audio. */
+export const AMBIENT_SOUNDSCAPES = [] as const;
 
-export type AmbientId = (typeof AMBIENT_SOUNDSCAPES)[number]["id"];
+export type AmbientId = "rain" | "cafe" | "fireplace" | "wind";
 export type ReliefIntent = "lonely" | "stress" | "overwhelm" | "bored" | "none";
 export type ActivityKind = "place_vote" | "day_plan" | "studio";
 export type StudioWidget = "breathing" | "journal" | "tictactoe" | "checkin";
@@ -161,11 +157,8 @@ export function pickQuietPlace(places: RealPlace[], intent: ReliefIntent): RealP
   return quiet[0] ?? places[0] ?? null;
 }
 
-export function reliefSoundscape(intent: ReliefIntent): AmbientId {
-  if (intent === "stress") return "rain";
-  if (intent === "overwhelm") return "wind";
-  if (intent === "bored") return "cafe";
-  return "fireplace";
+export function reliefSoundscape(_intent: ReliefIntent): null {
+  return null;
 }
 
 export function reliefStudioWidget(intent: ReliefIntent): StudioWidget {
@@ -307,5 +300,5 @@ export function isStudioWidget(value: string): value is StudioWidget {
 }
 
 export function isAmbientId(value: string): value is AmbientId {
-  return AMBIENT_SOUNDSCAPES.some((row) => row.id === value);
+  return value === "rain" || value === "cafe" || value === "fireplace" || value === "wind";
 }

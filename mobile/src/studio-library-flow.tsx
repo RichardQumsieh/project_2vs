@@ -1,12 +1,12 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import * as Sharing from "expo-sharing";
 import { t } from "./i18n";
 import { listDeviceAudio, type DeviceAudioTrack } from "./device-library";
 import { deleteSong, listSavedSongs, renameSong, saveSong } from "./studio-library";
 import type { SavedSong } from "./music-model";
 import { StudioConfirm } from "./studio-confirm";
+import { StudioGlassSheet } from "./studio-glass-sheet";
 import { useColors } from "./theme";
 
 export function StudioLibraryFlow({
@@ -23,7 +23,6 @@ export function StudioLibraryFlow({
   onPlayDevice: (track: DeviceAudioTrack) => void;
 }) {
   const colors = useColors();
-  const insets = useSafeAreaInsets();
   const [songs, setSongs] = useState<SavedSong[]>([]);
   const [device, setDevice] = useState<DeviceAudioTrack[]>([]);
   const [query, setQuery] = useState("");
@@ -58,17 +57,10 @@ export function StudioLibraryFlow({
     return q ? device.filter((track) => track.title.toLowerCase().includes(q)) : device;
   }, [device, query]);
 
-  if (!visible) return null;
   return (
-    <Modal visible animationType="fade" statusBarTranslucent presentationStyle="fullScreen" onRequestClose={onClose}>
-      <View style={[styles.root, { backgroundColor: colors.bg, paddingTop: insets.top + 8, paddingBottom: insets.bottom + 12 }]}>
-        <View style={styles.header}>
-          <Pressable onPress={onClose}><Text style={{ color: colors.purple, fontWeight: "800" }}>{t("ambient.close")}</Text></Pressable>
-          <Text style={{ color: colors.ink, fontWeight: "800" }}>{mode === "generations" ? t("studio.generationsTitle") : t("studio.libraryTitle")}</Text>
-          <View />
-        </View>
+    <StudioGlassSheet visible={visible} title={mode === "generations" ? t("studio.generationsTitle") : t("studio.libraryTitle")} onClose={onClose}>
         <TextInput value={query} onChangeText={setQuery} placeholder={t("studio.searchLibrary")} placeholderTextColor={colors.faint} style={[styles.input, { color: colors.ink, borderColor: colors.line, backgroundColor: colors.paper }]} />
-        <ScrollView contentContainerStyle={styles.body}>
+        <ScrollView style={{ flex: 1 }} contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
           {filteredSongs.length === 0 ? <Text style={{ color: colors.muted }}>{mode === "generations" ? t("studio.generationsEmpty") : t("ambient.emptyLibrary")}</Text> : null}
           {filteredSongs.map((song) => (
             <View key={song.id} style={[styles.row, { borderColor: colors.line }]}>
@@ -118,8 +110,7 @@ export function StudioLibraryFlow({
             if (song) void deleteSong(song.id).then(reload);
           }}
         />
-      </View>
-    </Modal>
+    </StudioGlassSheet>
   );
 }
 

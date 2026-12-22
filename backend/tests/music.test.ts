@@ -87,7 +87,7 @@ test("POST /companion/music always returns a composition and stays capped-safe",
   const ambient = await app.inject({ method: "GET", url: "/companion/ambient" });
   assert.equal(ambient.statusCode, 200);
   assert.equal(ambient.json().tokenCost, 0);
-  assert.equal(ambient.json().soundscapes.length, 4);
+  assert.equal(ambient.json().soundscapes.length, 0);
 
   const first = await app.inject({
     method: "POST",

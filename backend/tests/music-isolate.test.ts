@@ -1,7 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import Fastify from "fastify";
-import { ELEVENLABS_ISOLATION_URL, isolateVocals } from "../src/music-isolate.js";
+import { ELEVENLABS_ISOLATION_URL, isolateVocals, isolateVocalsFromBytes } from "../src/music-isolate.js";
+import { STUDIO_AUDIO_MAX_BYTES } from "../src/multipart-audio.js";
 
 test.before(() => {
   process.env.DATABASE_URL ??= "postgresql://messenger:messenger@127.0.0.1:55432/messenger";
@@ -46,6 +47,77 @@ test("audio isolation fails closed without a key", async () => {
   });
   assert.equal(result.ok, false);
   assert.match(result.detail, /not configured/);
+});
+
+test("multipart isolation posts the original bytes and surfaces ElevenLabs detail", async () => {
+  const audio = Buffer.from(Uint8Array.from({ length: 80 }, (_, index) => index + 3));
+  const result = await isolateVocalsFromBytes({
+    bytes: audio,
+    filename: "take.m4a",
+    mimeType: "audio/mp4",
+    apiKey: "el-key",
+    fetchImpl: async (_url, init) => {
+      assert.ok(init.body);
+      return {
+        ok: false,
+        status: 422,
+        arrayBuffer: async () => new ArrayBuffer(0),
+        text: async () => JSON.stringify({ detail: { message: "Unsupported audio codec" } }),
+      };
+    },
+  });
+  assert.equal(result.ok, false);
+  assert.match(result.detail, /ElevenLabs 422/);
+  assert.match(result.detail, /Unsupported audio codec/);
+});
+
+test("POST /companion/music/isolate accepts multipart audio and rejects oversized takes", async () => {
+  const { presenceRoutes } = await import("../src/routes/presence.js");
+  const app = Fastify();
+  app.addContentTypeParser("multipart/form-data", { parseAs: "buffer", bodyLimit: STUDIO_AUDIO_MAX_BYTES + 1024 * 1024 }, (_request, body, done) => {
+    done(null, body);
+  });
+  await app.register(presenceRoutes, {
+    authenticate: async () => ({ sub: "user-iso-mp" }),
+    isolateAudio: async (input) => ({
+      ok: true,
+      audioBase64: (input.bytes ?? Buffer.from(input.audioBase64, "base64")).subarray(0, 4).toString("base64"),
+      mimeType: input.mimeType ?? "audio/mpeg",
+      detail: `multipart:${input.filename}`,
+    }),
+  });
+  const boundary = "----sophiaBoundary";
+  const audio = Buffer.from(Uint8Array.from({ length: 96 }, (_, index) => index + 1));
+  const payload = Buffer.concat([
+    Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="audio"; filename="take.m4a"\r\nContent-Type: audio/mp4\r\n\r\n`),
+    audio,
+    Buffer.from(`\r\n--${boundary}--\r\n`),
+  ]);
+  const response = await app.inject({
+    method: "POST",
+    url: "/companion/music/isolate",
+    headers: { "content-type": `multipart/form-data; boundary=${boundary}` },
+    payload,
+  });
+  assert.equal(response.statusCode, 200);
+  assert.equal(response.json().ok, true);
+  assert.equal(response.json().detail, "multipart:take.m4a");
+  assert.equal(response.json().mimeType, "audio/mp4");
+
+  const huge = Buffer.alloc(STUDIO_AUDIO_MAX_BYTES + 8, 7);
+  const hugePayload = Buffer.concat([
+    Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="audio"; filename="huge.wav"\r\nContent-Type: audio/wav\r\n\r\n`),
+    huge,
+    Buffer.from(`\r\n--${boundary}--\r\n`),
+  ]);
+  const tooBig = await app.inject({
+    method: "POST",
+    url: "/companion/music/isolate",
+    headers: { "content-type": `multipart/form-data; boundary=${boundary}` },
+    payload: hugePayload,
+  });
+  assert.equal(tooBig.statusCode, 413);
+  await app.close();
 });
 
 test("POST /companion/music/isolate uses the injected isolator", async () => {

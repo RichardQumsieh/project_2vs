@@ -79,7 +79,7 @@ export async function request<T>(path: string, options: RequestInit = {}, cookie
         // published web origin so the API's CSRF origin check recognizes this
         // first-party native client without opening the server allowlist.
         Origin: REQUEST_ORIGIN,
-        ...(options.body ? { "Content-Type": "application/json" } : {}),
+        ...(options.body && !(typeof FormData !== "undefined" && options.body instanceof FormData) ? { "Content-Type": "application/json" } : {}),
         ...((cookie ?? activeApiCookie) ? { Cookie: `${COOKIE_NAME}=${cookie ?? activeApiCookie}` } : {}),
         ...options.headers,
       },

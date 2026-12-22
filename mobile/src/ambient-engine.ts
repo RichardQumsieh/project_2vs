@@ -269,18 +269,6 @@ export const AMBIENT_ENGINE_HTML = `<!DOCTYPE html>
       safeConnect(g, sum);
       formants.push(bp);
     }
-    var air = audio.createBufferSource();
-    air.buffer = noiseBuffer(audio, 1.5, "white");
-    air.loop = true;
-    var airFilter = audio.createBiquadFilter();
-    airFilter.type = "highpass";
-    safeParam(airFilter.frequency, 2500);
-    var airGain = audio.createGain();
-    safeParam(airGain.gain, 0.028);
-    safeConnect(air, airFilter);
-    safeConnect(airFilter, airGain);
-    safeConnect(airGain, sum);
-    safeStart(air);
     var lfo = audio.createOscillator();
     var lfoGain = audio.createGain();
     safeParam(lfo.frequency, 5.1);
@@ -293,7 +281,6 @@ export const AMBIENT_ENGINE_HTML = `<!DOCTYPE html>
     safeConnect(sum, tracks.harmony.input);
     safeConnect(sum, wide);
     safeConnect(wide, tracks.harmony.input);
-    ambientNodes.push(air, lfo);
     return { input: input, formants: formants, lfoGain: lfoGain };
   }
 
@@ -308,21 +295,10 @@ export const AMBIENT_ENGINE_HTML = `<!DOCTYPE html>
 
   function makeAmbienceBus(audio) {
     var input = audio.createGain();
-    safeParam(input.gain, 1);
-    var shelf = audio.createBiquadFilter();
-    shelf.type = "lowshelf";
-    safeParam(shelf.frequency, 160);
-    safeParam(shelf.gain, 1.2);
-    var lp = audio.createBiquadFilter();
-    lp.type = "lowpass";
-    safeParam(lp.frequency, 1680);
-    safeParam(lp.Q, 0.45);
+    safeParam(input.gain, 0);
     var g = audio.createGain();
-    safeParam(g.gain, 0.14);
-    safeConnect(input, shelf);
-    safeConnect(shelf, lp);
-    safeConnect(lp, g);
-    safeConnect(g, tracks.ambience.input);
+    safeParam(g.gain, 0);
+    safeConnect(input, g);
     return { input: input, gain: g };
   }
 
@@ -440,85 +416,8 @@ export const AMBIENT_ENGINE_HTML = `<!DOCTYPE html>
     list.length = 0;
   }
 
-  function loopNoise(audio, color, seconds, dest, gainValue, filterType, freq) {
-    var src = audio.createBufferSource();
-    src.buffer = noiseBuffer(audio, seconds, color);
-    src.loop = true;
-    var filter = audio.createBiquadFilter();
-    filter.type = filterType;
-    filter.frequency.value = freq;
-    var g = audio.createGain();
-    g.gain.value = gainValue;
-    src.connect(filter);
-    filter.connect(g);
-    g.connect(dest);
-    safeStart(src);
-    ambientNodes.push(src, filter, g);
-    return src;
-  }
-
-  function ambienceDest() {
-    return (ambienceBus && ambienceBus.input) || tracks.ambience.input;
-  }
-  function startRain(audio) {
-    var dest = ambienceDest();
-    loopNoise(audio, "brown", 3.4, dest, 0.11, "lowpass", 280);
-    loopNoise(audio, "pink", 2.8, dest, 0.07, "lowpass", 920);
-    loopNoise(audio, "pink", 2.2, dest, 0.025, "bandpass", 640);
-  }
-  function startCafe(audio) {
-    var dest = ambienceDest();
-    loopNoise(audio, "brown", 3.0, dest, 0.09, "lowpass", 240);
-    loopNoise(audio, "pink", 2.6, dest, 0.06, "lowpass", 720);
-    loopNoise(audio, "pink", 2.1, dest, 0.018, "bandpass", 980);
-  }
-  function hearthCrackle(audio) {
-    if (!playingAmbient || playingAmbient !== "fireplace" || !ctx) return;
-    try {
-      var src = audio.createBufferSource();
-      src.buffer = noiseBuffer(audio, 0.08, "pink");
-      var f = audio.createBiquadFilter();
-      f.type = "bandpass";
-      f.frequency.value = 780 + Math.random() * 420;
-      f.Q.value = 0.8;
-      var g = audio.createGain();
-      g.gain.value = 0.0001;
-      src.connect(f); f.connect(g); g.connect(ambienceDest());
-      var now = audio.currentTime;
-      safeRamp(g.gain, 0.018 + Math.random() * 0.016, now + 0.02);
-      safeRamp(g.gain, 0.0001, now + 0.09 + Math.random() * 0.08);
-      safeStart(src, now);
-      safeStop(src, now + 0.2);
-      ambientNodes.push(src, f, g);
-    } catch (e) {}
-    crackleTimer = setTimeout(function () { hearthCrackle(audio); }, 280 + Math.random() * 720);
-  }
-  function startFireplace(audio) {
-    var dest = ambienceDest();
-    loopNoise(audio, "brown", 3.4, dest, 0.12, "lowpass", 160);
-    loopNoise(audio, "pink", 2.6, dest, 0.045, "lowpass", 520);
-    hearthCrackle(audio);
-  }
-  function startWind(audio) {
-    var dest = ambienceDest();
-    loopNoise(audio, "brown", 3.2, dest, 0.1, "lowpass", 180);
-    loopNoise(audio, "pink", 2.8, dest, 0.055, "bandpass", 260);
-    loopNoise(audio, "pink", 2.4, dest, 0.03, "lowpass", 640);
-  }
-
-  function playAmbient(kind) {
-    try {
-      var audio = ensure();
-      if (!audio) return;
-      stopList(ambientNodes);
-      safeResume();
-      playingAmbient = kind || "rain";
-      if (playingAmbient === "cafe") startCafe(audio);
-      else if (playingAmbient === "fireplace") startFireplace(audio);
-      else if (playingAmbient === "wind") startWind(audio);
-      else startRain(audio);
-      post({ type: "ambient", playing: playingAmbient });
-    } catch (e) {}
+  function playAmbient(_kind) {
+    stopAmbient();
   }
 
   function stopAmbient() {
@@ -1273,7 +1172,7 @@ export const AMBIENT_ENGINE_HTML = `<!DOCTYPE html>
     else if (msg.type === "setVowel") { ensure(); setVowel(msg.vowel); }
     else if (msg.type === "setPitch") { ensure(); applyPitch(msg.pitch || msg); }
     else if (msg.type === "setAmbienceGain") {
-      if (ambienceBus && ctx) safeTarget(ambienceBus.gain.gain, Math.max(0, Math.min(0.18, msg.gain || 0)), ctx.currentTime, 0.08);
+      if (ambienceBus && ctx) safeTarget(ambienceBus.gain.gain, 0, ctx.currentTime, 0.08);
     }
     else if (msg.type === "setMasterFx") {
       if (typeof msg.warmth === "number") masterFx.warmth = Math.max(0, Math.min(1, msg.warmth));

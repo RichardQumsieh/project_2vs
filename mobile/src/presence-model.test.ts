@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { capsuleIsLocked, detectReliefIntent, encodeWav, formatCountdown, synthesizeAmbient } from "./presence-model";
+import { capsuleIsLocked, detectReliefIntent, encodeWav, formatCountdown } from "./presence-model";
 import { encodeActivityMarker, parseActivityMarker } from "../../frontend/lib/chat-activity";
 import { TABS, isTab, pageForNavTarget } from "./app-pages";
 
@@ -16,14 +16,11 @@ describe("presence model", () => {
     expect(capsuleIsLocked("2026-12-19T00:00:00.000Z", Date.parse("2026-12-20T00:00:00.000Z"))).toBe(false);
   });
 
-  it("synthesizes looping ambient WAVs without external URLs", () => {
-    for (const kind of ["rain", "cafe", "fireplace", "wind"] as const) {
-      const samples = synthesizeAmbient(kind, 1, 8000);
-      expect(samples.length).toBe(8000);
-      const wav = encodeWav(samples, 8000);
-      expect(String.fromCharCode(...wav.slice(0, 4))).toBe("RIFF");
-      expect(wav.length).toBe(44 + samples.length * 2);
-    }
+  it("encodes WAV without synthesizing room ambience", () => {
+    const samples = Float32Array.from({ length: 8000 }, (_, index) => Math.sin(index / 18) * 0.1);
+    const wav = encodeWav(samples, 8000);
+    expect(String.fromCharCode(...wav.slice(0, 4))).toBe("RIFF");
+    expect(wav.length).toBe(44 + samples.length * 2);
   });
 
   it("round-trips chat activity markers", () => {

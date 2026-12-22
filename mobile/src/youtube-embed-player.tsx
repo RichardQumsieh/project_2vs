@@ -1,10 +1,11 @@
 /**
- * Official YouTube IFrame embed player hosted in react-native-webview.
- * Playback stays on screen; the embed is never used as background-only audio.
+ * Official YouTube IFrame embed loaded from our HTTPS player page.
+ * Inline HTML without a real origin caused embed errors 152/153.
  */
-import React, { useEffect, useMemo, useRef } from "react";
+import React, { useEffect, useRef } from "react";
 import { StyleSheet, View } from "react-native";
 import { WebView } from "react-native-webview";
+import { API_URL } from "./api";
 
 const NativeWebView: any = WebView;
 type WebViewHandle = { injectJavaScript: (script: string) => void };
@@ -16,42 +17,10 @@ export type YoutubeEmbedHandle = {
   seek: (seconds: number) => void;
 };
 
-function playerHtml(videoId: string) {
-  const id = videoId.replace(/[^a-zA-Z0-9_-]/g, "");
-  return `<!DOCTYPE html><html><head><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
-<style>html,body,#player{margin:0;padding:0;width:100%;height:100%;background:#000;overflow:hidden}</style></head>
-<body><div id="player"></div>
-<script>
-var player;
-function post(payload){ if(window.ReactNativeWebView) window.ReactNativeWebView.postMessage(JSON.stringify(payload)); }
-function onYouTubeIframeAPIReady(){
-  player = new YT.Player("player", {
-    width: "100%", height: "100%", videoId: ${JSON.stringify(id)},
-    playerVars: { playsinline: 1, rel: 0, modestbranding: 1, controls: 1, fs: 0 },
-    events: {
-      onReady: function(){ post({ type: "ready", duration: player.getDuration() }); },
-      onStateChange: function(event){ post({ type: "state", state: event.data, time: player.getCurrentTime(), duration: player.getDuration() }); }
-    }
-  });
-  setInterval(function(){
-    if (!player || !player.getCurrentTime) return;
-    post({ type: "tick", time: player.getCurrentTime(), duration: player.getDuration(), state: player.getPlayerState() });
-  }, 400);
-}
-function handle(raw){
-  try {
-    var msg = JSON.parse(raw);
-    if (!player) return;
-    if (msg.type === "play") player.playVideo();
-    if (msg.type === "pause") player.pauseVideo();
-    if (msg.type === "seek") player.seekTo(msg.seconds || 0, true);
-  } catch (e) {}
-}
-document.addEventListener("message", function(e){ handle(e.data); });
-window.addEventListener("message", function(e){ handle(e.data); });
-</script>
-<script src="https://www.youtube.com/iframe_api"></script>
-</body></html>`;
+export const YOUTUBE_SKIP_ERRORS = new Set([101, 150, 152, 153]);
+
+export function youtubePlayerUri(videoId: string) {
+  return `${API_URL}/yt-player?v=${encodeURIComponent(videoId.replace(/[^a-zA-Z0-9_-]/g, ""))}`;
 }
 
 export function YoutubeEmbedPlayer({
@@ -60,20 +29,22 @@ export function YoutubeEmbedPlayer({
   seekTo,
   onTick,
   onEnded,
+  onError,
 }: {
   videoId: string;
   playing: boolean;
   seekTo?: number | null;
   onTick?: (time: number, duration: number, playing: boolean) => void;
   onEnded?: () => void;
+  onError?: (code: number) => void;
 }) {
   const ref = useRef<WebViewHandle | null>(null);
   const ready = useRef(false);
-  const html = useMemo(() => playerHtml(videoId), [videoId]);
+  const uri = youtubePlayerUri(videoId);
 
   function command(payload: Record<string, unknown>) {
     if (!ready.current) return;
-    ref.current?.injectJavaScript(`handle(${JSON.stringify(JSON.stringify(payload))}); true;`);
+    ref.current?.injectJavaScript(`window.sophiaYt && window.sophiaYt.handle(${JSON.stringify(JSON.stringify(payload))}); true;`);
   }
 
   useEffect(() => {
@@ -91,10 +62,14 @@ export function YoutubeEmbedPlayer({
 
   function onMessage(event: WebViewMessageEvent) {
     try {
-      const payload = JSON.parse(event.nativeEvent.data) as { type?: string; time?: number; duration?: number; state?: number };
+      const payload = JSON.parse(event.nativeEvent.data) as { type?: string; time?: number; duration?: number; state?: number; code?: number };
       if (payload.type === "ready") {
         ready.current = true;
         command({ type: playing ? "play" : "pause" });
+      }
+      if (payload.type === "error") {
+        onError?.(payload.code ?? 152);
+        return;
       }
       if (payload.type === "tick" || payload.type === "state" || payload.type === "ready") {
         onTick?.(payload.time ?? 0, payload.duration ?? 0, payload.state === 1);
@@ -108,11 +83,14 @@ export function YoutubeEmbedPlayer({
       <NativeWebView
         ref={ref}
         originWhitelist={["*"]}
-        source={{ html, baseUrl: "https://www.youtube.com" }}
+        source={{ uri, headers: { Referer: `${API_URL}/` } }}
         style={styles.web}
         allowsInlineMediaPlayback
         mediaPlaybackRequiresUserAction={false}
         javaScriptEnabled
+        domStorageEnabled
+        setSupportMultipleWindows={false}
+        userAgent="Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Mobile Safari/537.36"
         onMessage={onMessage}
       />
     </View>

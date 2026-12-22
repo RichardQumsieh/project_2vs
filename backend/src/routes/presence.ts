@@ -62,9 +62,12 @@ import {
 import { renderNeuralMusic, resolveMusicStudioConfig, type MusicRenderMode } from "../music-neural.js";
 import { searchItunesReference } from "../music-reference.js";
 import { searchStudioMusic } from "../music-youtube.js";
-import { isolateVocals } from "../music-isolate.js";
+import { isolateVocals, isolateVocalsFromBytes } from "../music-isolate.js";
+import { composeFromTake } from "../music-from-take.js";
+import { applyVoiceStyle } from "../music-voice-style.js";
+import { multipartField, parseMultipartAudio, STUDIO_AUDIO_MAX_BYTES } from "../multipart-audio.js";
 import { writeStudioLyrics } from "../music-lyrics.js";
-import { resolveMusicApiKey } from "../music-neural.js";
+import { resolveMusicApiKey, resolveElevenLabsModelId } from "../music-neural.js";
 
 export type PresenceRouteOptions = {
   authenticate?: (request: FastifyRequest, reply: FastifyReply) => Promise<{ sub: string } | null>;
@@ -78,7 +81,9 @@ export type PresenceRouteOptions = {
   saveMusicSongs?: (userId: string, songs: unknown[]) => Promise<void>;
   searchReference?: (query: string) => Promise<unknown>;
   searchMusic?: (query: string) => Promise<unknown>;
-  isolateAudio?: (input: { audioBase64: string; filename?: string; mimeType?: string }) => Promise<unknown>;
+  isolateAudio?: (input: { audioBase64: string; filename?: string; mimeType?: string; bytes?: Buffer }) => Promise<unknown>;
+  composeTake?: (input: { bytes: Buffer; filename?: string; mimeType?: string; prompt: string; key?: string | null; bpm?: number | null; notes?: string | null; durationMs?: number | null }) => Promise<unknown>;
+  voiceStyle?: (input: { bytes: Buffer; filename?: string; mimeType?: string; voiceId?: string | null }) => Promise<unknown>;
   writeLyrics?: (input: { idea: string; genre?: string | null; vocalStyle?: string | null; lang: "en" | "ar" }) => Promise<unknown>;
   renderNeural?: (input: string | {
     prompt: string;
@@ -95,6 +100,11 @@ export type PresenceRouteOptions = {
   now?: () => Date;
   encryptionKey?: string;
 };
+
+function multipartText(body: Buffer, contentType: string, field: string): string | null {
+  const value = multipartField(body, contentType, field);
+  return value && value.trim() ? value.trim() : null;
+}
 
 function defaultModel(): CompanionModelFn | null {
   const music = resolveMusicStudioConfig(env);
@@ -495,17 +505,98 @@ export async function presenceRoutes(app: FastifyInstance, options: PresenceRout
     return { ...(result as object), tokenCost: 0 };
   });
 
-  app.post("/companion/music/isolate", { bodyLimit: 16 * 1024 * 1024, config: { rateLimit: { max: 8, timeWindow: "1 minute" } } }, async (request, reply) => {
+  app.post("/companion/music/isolate", { bodyLimit: STUDIO_AUDIO_MAX_BYTES + 1024 * 1024, config: { rateLimit: { max: 8, timeWindow: "1 minute" } } }, async (request, reply) => {
     const session = await auth(request, reply);
     if (!session) return;
-    const body = request.body && typeof request.body === "object" ? request.body as { audioBase64?: unknown; filename?: unknown; mimeType?: unknown } : {};
-    const audioBase64 = typeof body.audioBase64 === "string" ? body.audioBase64 : "";
-    if (audioBase64.length < 32) return reply.code(400).send({ error: "Send an audio take to isolate." });
-    const filename = typeof body.filename === "string" ? body.filename : "take.wav";
-    const mimeType = typeof body.mimeType === "string" ? body.mimeType : "audio/wav";
+    const contentType = String(request.headers["content-type"] ?? "");
+    let audioBase64 = "";
+    let filename = "take.wav";
+    let mimeType = "application/octet-stream";
+    let bytes: Buffer | null = null;
+    if (contentType.includes("multipart/form-data")) {
+      const raw = Buffer.isBuffer(request.body) ? request.body : Buffer.from([]);
+      const parsed = parseMultipartAudio(raw, contentType);
+      if (!parsed || parsed.bytes.byteLength < 64) return reply.code(400).send({ error: "Send an audio take to isolate." });
+      if (parsed.bytes.byteLength > STUDIO_AUDIO_MAX_BYTES) return reply.code(413).send({ error: "The take is larger than 25 MB." });
+      bytes = parsed.bytes;
+      filename = parsed.filename;
+      mimeType = parsed.mimeType;
+      audioBase64 = parsed.bytes.toString("base64");
+    } else {
+      const body = request.body && typeof request.body === "object" ? request.body as { audioBase64?: unknown; filename?: unknown; mimeType?: unknown } : {};
+      audioBase64 = typeof body.audioBase64 === "string" ? body.audioBase64 : "";
+      if (audioBase64.length < 32) return reply.code(400).send({ error: "Send an audio take to isolate." });
+      filename = typeof body.filename === "string" ? body.filename : "take.wav";
+      mimeType = typeof body.mimeType === "string" ? body.mimeType : "audio/wav";
+    }
     const result = options.isolateAudio
-      ? await options.isolateAudio({ audioBase64, filename, mimeType })
-      : await isolateVocals({ audioBase64, filename, mimeType, apiKey: resolveMusicApiKey(env) });
+      ? await options.isolateAudio({ audioBase64, filename, mimeType, bytes: bytes ?? undefined })
+      : bytes
+        ? await isolateVocalsFromBytes({ bytes, filename, mimeType, apiKey: resolveMusicApiKey(env) })
+        : await isolateVocals({ audioBase64, filename, mimeType, apiKey: resolveMusicApiKey(env) });
+    const payload = result as { ok?: boolean; detail?: string };
+    if (payload.ok === false) return reply.code(502).send({ error: payload.detail || "Audio Isolation failed", ...(result as object), tokenCost: 0 });
+    return { ...(result as object), tokenCost: 0 };
+  });
+
+  app.post("/companion/music/from-take", { bodyLimit: STUDIO_AUDIO_MAX_BYTES + 1024 * 1024, config: { rateLimit: { max: 6, timeWindow: "1 minute" } } }, async (request, reply) => {
+    const session = await auth(request, reply);
+    if (!session) return;
+    const contentType = String(request.headers["content-type"] ?? "");
+    if (!contentType.includes("multipart/form-data") || !Buffer.isBuffer(request.body)) {
+      return reply.code(400).send({ error: "Upload the take as multipart audio." });
+    }
+    const parsed = parseMultipartAudio(request.body, contentType);
+    if (!parsed || parsed.bytes.byteLength < 64) return reply.code(400).send({ error: "Send an audio take to turn into a song." });
+    if (parsed.bytes.byteLength > STUDIO_AUDIO_MAX_BYTES) return reply.code(413).send({ error: "The take is larger than 25 MB." });
+    const prompt = multipartText(request.body, contentType, "prompt") || "Original song following the recorded take";
+    const key = multipartText(request.body, contentType, "key");
+    const notes = multipartText(request.body, contentType, "notes");
+    const bpmRaw = multipartText(request.body, contentType, "bpm");
+    const durationRaw = multipartText(request.body, contentType, "durationMs");
+    const bpm = bpmRaw && Number.isFinite(Number(bpmRaw)) ? Number(bpmRaw) : null;
+    const durationMs = durationRaw && Number.isFinite(Number(durationRaw)) ? Number(durationRaw) : 30000;
+    const studio = resolveMusicStudioConfig(env);
+    const result = options.composeTake
+      ? await options.composeTake({ bytes: parsed.bytes, filename: parsed.filename, mimeType: parsed.mimeType, prompt, key, bpm, notes, durationMs })
+      : await composeFromTake({
+        bytes: parsed.bytes,
+        filename: parsed.filename,
+        mimeType: parsed.mimeType,
+        prompt,
+        key,
+        bpm,
+        notes,
+        durationMs,
+        apiKey: resolveMusicApiKey(env),
+        modelId: resolveElevenLabsModelId(env) || studio.modelId,
+      });
+    const payload = result as { ok?: boolean; detail?: string };
+    if (payload.ok === false) return reply.code(502).send({ error: payload.detail || "Music generation failed", ...(result as object), tokenCost: 0 });
+    return { ...(result as object), tokenCost: 0 };
+  });
+
+  app.post("/companion/music/voice-style", { bodyLimit: STUDIO_AUDIO_MAX_BYTES + 1024 * 1024, config: { rateLimit: { max: 6, timeWindow: "1 minute" } } }, async (request, reply) => {
+    const session = await auth(request, reply);
+    if (!session) return;
+    const contentType = String(request.headers["content-type"] ?? "");
+    if (!contentType.includes("multipart/form-data") || !Buffer.isBuffer(request.body)) {
+      return reply.code(400).send({ error: "Upload the take as multipart audio." });
+    }
+    const parsed = parseMultipartAudio(request.body, contentType);
+    if (!parsed || parsed.bytes.byteLength < 64) return reply.code(400).send({ error: "Send an audio take to restyle." });
+    const voiceId = multipartText(request.body, contentType, "voiceId");
+    const result = options.voiceStyle
+      ? await options.voiceStyle({ bytes: parsed.bytes, filename: parsed.filename, mimeType: parsed.mimeType, voiceId })
+      : await applyVoiceStyle({
+        bytes: parsed.bytes,
+        filename: parsed.filename,
+        mimeType: parsed.mimeType,
+        voiceId,
+        apiKey: resolveMusicApiKey(env),
+      });
+    const payload = result as { ok?: boolean; detail?: string };
+    if (payload.ok === false) return reply.code(502).send({ error: payload.detail || "Voice style failed", ...(result as object), tokenCost: 0 });
     return { ...(result as object), tokenCost: 0 };
   });
 

@@ -8,6 +8,8 @@ import { allowedFrontendOrigins, isAllowedFrontendOrigin } from "./cors-allowlis
 import { env, trustProxy } from "./env.js";
 import { createLoggerOptions } from "./log-redaction.js";
 import { apiSecurityHeaders } from "./security-config.js";
+import { STUDIO_AUDIO_MAX_BYTES } from "./multipart-audio.js";
+import { sanitizeYoutubeVideoId, youtubePlayerHeaders, youtubePlayerHtml, youtubePlayerOrigin } from "./youtube-player.js";
 import { prisma } from "./db.js";
 import { redis, redisSub } from "./redis.js";
 import { authRoutes } from "./routes/auth.js";
@@ -102,10 +104,18 @@ await app.register(rateLimit, {
   timeWindow: "1 minute",
 });
 
+app.addContentTypeParser("multipart/form-data", { parseAs: "buffer", bodyLimit: STUDIO_AUDIO_MAX_BYTES + 1024 * 1024 }, (_request, body, done) => {
+  done(null, body);
+});
+
 app.addHook("onRequest", async (request, reply) => {
-  const headers = apiSecurityHeaders(request.protocol);
-  for (const [name, value] of Object.entries(headers)) {
-    reply.header(name, value);
+  const path = request.url.split("?")[0];
+  // The YouTube player page must send a real Referer and allow the IFrame embed.
+  if (path !== "/yt-player") {
+    const headers = apiSecurityHeaders(request.protocol);
+    for (const [name, value] of Object.entries(headers)) {
+      reply.header(name, value);
+    }
   }
 
   if (
@@ -116,7 +126,6 @@ app.addHook("onRequest", async (request, reply) => {
     return;
   }
 
-  const path = request.url.split("?")[0];
   if (path === "/billing/stripe/webhook" || path === "/billing/paypal/webhook") return;
   // Mail apps POST the RFC 8058 one-click unsubscribe with no Origin. Both routes are authorised by a
   // signed token in the URL, not by a cookie, so the cross-site check adds nothing here.
@@ -148,6 +157,15 @@ app.setNotFoundHandler((request, reply) => {
     error: "This server doesn't have that endpoint. It may be older than the app: pull the latest code, run npx prisma db push, restart.",
     code: "route_missing",
   });
+});
+
+app.get("/yt-player", { config: { rateLimit: { max: 60, timeWindow: "1 minute" } } }, async (request, reply) => {
+  const videoId = sanitizeYoutubeVideoId((request.query as { v?: unknown }).v);
+  if (!videoId) return reply.code(400).send({ error: "Pass a YouTube video id as v." });
+  const origin = youtubePlayerOrigin(env.API_PUBLIC_ORIGIN, request.hostname, request.protocol);
+  const headers = youtubePlayerHeaders();
+  for (const [name, value] of Object.entries(headers)) reply.header(name, value);
+  return reply.send(youtubePlayerHtml(videoId, origin));
 });
 
 app.get("/health", async (request) => ({

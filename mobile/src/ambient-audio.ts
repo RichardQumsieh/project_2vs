@@ -1,13 +1,9 @@
-import { createAudioPlayer, setAudioModeAsync, type AudioPlayer } from "expo-audio";
-import { Directory, File, Paths } from "expo-file-system";
-import { encodeWav, synthesizeAmbient } from "./presence-model";
 import type { AmbientId } from "./presence-api";
 import type { MusicArrangement, MusicComposition, SpatialMode, TrackId, TrackMix, VocalFx } from "./music-model";
 
 type EngineSend = (payload: Record<string, unknown>) => void;
 type EngineListen = (payload: Record<string, unknown>) => void;
 
-let player: AudioPlayer | null = null;
 let current: AmbientId | null = null;
 let musicTitle: string | null = null;
 let spatial: SpatialMode = "wide";
@@ -29,41 +25,6 @@ export function dispatchAmbientEngine(payload: Record<string, unknown>) {
   for (const listener of listeners) listener(payload);
 }
 
-function folder() {
-  const directory = new Directory(Paths.cache, "sophia-ambient");
-  if (!directory.exists) directory.create({ intermediates: true, idempotent: true });
-  return directory;
-}
-
-async function uriFor(kind: AmbientId) {
-  const file = new File(folder(), kind + "-v2.wav");
-  if (!file.exists) {
-    file.create({ overwrite: true, intermediates: true });
-    await file.write(encodeWav(synthesizeAmbient(kind)));
-  }
-  return file.uri;
-}
-
-async function playFallback(kind: AmbientId) {
-  await setAudioModeAsync({ playsInSilentMode: true, allowsRecording: false }).catch(() => undefined);
-  if (player && current === kind) {
-    player.play();
-    return;
-  }
-  stopFallback();
-  const uri = await uriFor(kind);
-  player = createAudioPlayer(uri);
-  player.loop = true;
-  player.volume = ambientVol;
-  try { player.play(); } catch { /* native player may already be released */ }
-}
-
-function stopFallback() {
-  try { player?.pause(); } catch { /* already stopped */ }
-  try { player?.remove(); } catch { /* already released */ }
-  player = null;
-}
-
 function emit(payload: Record<string, unknown>) {
   if (sendToEngine) {
     sendToEngine(payload);
@@ -79,7 +40,6 @@ export async function playAmbient(_kind: AmbientId) {
 
 export function stopAmbient() {
   emit({ type: "stopAmbient" });
-  stopFallback();
   current = null;
 }
 
@@ -104,7 +64,6 @@ export function stopMusic() {
 
 export function stopAmbientAll() {
   emit({ type: "stopAll" });
-  stopFallback();
   current = null;
   musicTitle = null;
 }
@@ -113,7 +72,6 @@ export function setAmbientMix(next: { ambientVol?: number; musicVol?: number; sp
   if (typeof next.ambientVol === "number") ambientVol = Math.max(0, Math.min(1, next.ambientVol));
   if (typeof next.musicVol === "number") musicVol = Math.max(0, Math.min(1, next.musicVol));
   if (next.spatial) spatial = next.spatial;
-  if (player) player.volume = ambientVol;
   emit({ type: "setMix", ambientVol, musicVol, spatial, mixer: next.mixer });
 }
 
@@ -153,8 +111,8 @@ export function setStudioPitch(pitch: Record<string, unknown>) {
   emit({ type: "setPitch", pitch });
 }
 
-export function setAmbienceGain(gain: number) {
-  emit({ type: "setAmbienceGain", gain });
+export function setAmbienceGain(_gain: number) {
+  emit({ type: "setAmbienceGain", gain: 0 });
 }
 
 export function setMasterFx(fx: { warmth?: number; low?: number; mid?: number; high?: number; space?: number; limiter?: number }) {
