@@ -79,7 +79,7 @@ describe("retired room ambience", () => {
     expect(parsed.roomAmbienceEnabled).toBe(false);
     expect(startupAudioState(parsed).shouldPlayAmbience).toBe(false);
     expect(coldStartAmbienceCommands({ hydrated: true, prefs: parsed })).toEqual([]);
-    expect(presenceEn["studio.humHint"]).toMatch(/hum/i);
     expect(presenceEn["studio.createTitle"]).toBe("Create song");
+    expect(presenceEn["studio.playingNow"]).toBe("Playing now");
   });
 });

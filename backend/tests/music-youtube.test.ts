@@ -17,6 +17,7 @@ test("YouTube search URL uses official music filters", () => {
   assert.match(url, /type=video/);
   assert.match(url, /videoCategoryId=10/);
   assert.match(url, /videoEmbeddable=true/);
+  assert.match(url, /videoSyndicated=true/);
   assert.match(url, /q=Oppenheimer/);
 });
 

@@ -41,6 +41,7 @@ export function youtubeSearchUrl(query: string, apiKey: string) {
     type: "video",
     videoCategoryId: "10",
     videoEmbeddable: "true",
+    videoSyndicated: "true",
     maxResults: "8",
     q: query.trim().slice(0, 120),
     key: apiKey,

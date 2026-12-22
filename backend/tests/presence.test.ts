@@ -82,7 +82,7 @@ test("relief kits stay honest when no real place is available", () => {
   assert.equal(kit.place, null);
   assert.equal(kit.needsLocation, true);
   assert.match(kit.honestPlaceNote ?? "", /won't invent|location consent/i);
-  assert.equal(kit.soundscape, "rain");
+  assert.equal(kit.soundscape, null);
   assert.equal(kit.studioWidget, "breathing");
 });
 
@@ -137,7 +137,7 @@ test("presence routes persist activities, votes, relief kits and capsules", asyn
   const ambient = await app.inject({ method: "GET", url: "/companion/ambient" });
   assert.equal(ambient.statusCode, 200);
   assert.equal(ambient.json().tokenCost, 0);
-  assert.equal(ambient.json().soundscapes.length, 4);
+  assert.equal(ambient.json().soundscapes.length, 0);
 
   const voice = await app.inject({ method: "POST", url: "/companion/voice-turn", payload: { message: "Hello Sophia", lang: "en" } });
   assert.equal(voice.statusCode, 200);

@@ -1,7 +1,7 @@
 import React from "react";
-import { Modal, Pressable, ScrollView, StyleSheet, Switch, Text, View } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { Pressable, ScrollView, StyleSheet, Switch, Text, View } from "react-native";
 import { t, type CopyKey } from "./i18n";
+import { StudioGlassSheet } from "./studio-glass-sheet";
 import { RotaryKnob } from "./components/RotaryKnob";
 import { StudioFader } from "./components/StudioFader";
 import { StudioTransport } from "./studio-transport";
@@ -71,17 +71,9 @@ export function StudioMixerFlow({
   onMasterFx: (next: { warmth: number; low: number; mid: number; high: number; space: number; limiter: number }) => void;
 }) {
   const colors = useColors();
-  const insets = useSafeAreaInsets();
-  if (!visible) return null;
   return (
-    <Modal visible animationType="fade" statusBarTranslucent presentationStyle="fullScreen" onRequestClose={onClose}>
-      <View style={[styles.root, { backgroundColor: colors.bg, paddingTop: insets.top + 8, paddingBottom: insets.bottom + 12 }]}>
-        <View style={styles.header}>
-          <Pressable onPress={onClose}><Text style={{ color: colors.purple, fontWeight: "800" }}>{t("ambient.close")}</Text></Pressable>
-          <Text style={{ color: colors.ink, fontWeight: "800" }}>{t("studio.mixerTitle")}</Text>
-          <View />
-        </View>
-        <ScrollView contentContainerStyle={{ paddingBottom: 24 }}>
+    <StudioGlassSheet visible={visible} title={t("studio.mixerTitle")} onClose={onClose}>
+        <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: 24 }} keyboardShouldPersistTaps="handled">
           <StudioTransport
             playing={playing}
             positionMs={positionMs}
@@ -146,8 +138,7 @@ export function StudioMixerFlow({
             <RotaryKnob label={t("ambient.masterLimiter")} value={masterFx.limiter} min={0} max={1} defaultValue={0.86} onChange={(limiter) => onMasterFx({ ...masterFx, limiter })} />
           </View>
         </ScrollView>
-      </View>
-    </Modal>
+    </StudioGlassSheet>
   );
 }
 

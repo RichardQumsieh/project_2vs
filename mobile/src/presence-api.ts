@@ -44,7 +44,7 @@ export type CheckInResponse = {
 export type ReliefKitResponse = {
   intent: ReliefIntent;
   title: string;
-  soundscape: AmbientId;
+  soundscape: AmbientId | null;
   studioWidget: StudioWidget;
   place: RealPlace | null;
   needsLocation: boolean;
@@ -101,6 +101,27 @@ export const presenceApi = {
     request<{ query: string; source: "youtube" | "itunes"; youtubeAvailable: boolean; fallbackNote: string | null; tracks: Array<Record<string, unknown> & { title: string; artist: string; artworkUrl: string; videoId?: string; previewUrl?: string; trackId?: number; album?: string; year?: string; copyright?: string }>; tokenCost: number }>(`/companion/music/search?q=${encodeURIComponent(q)}`),
   isolateAudio: (body: { audioBase64: string; filename?: string; mimeType?: string }) =>
     request<{ ok: boolean; audioBase64: string | null; mimeType: string | null; detail: string; tokenCost: number }>("/companion/music/isolate", { method: "POST", body: JSON.stringify(body) }),
+  isolateAudioFile: (file: { uri: string; name: string; type: string }) => {
+    const form = new FormData();
+    form.append("audio", { uri: file.uri, name: file.name, type: file.type } as unknown as Blob);
+    return request<{ ok: boolean; audioBase64: string | null; mimeType: string | null; detail: string; tokenCost: number }>("/companion/music/isolate", { method: "POST", body: form });
+  },
+  composeFromTake: (file: { uri: string; name: string; type: string }, meta: { prompt: string; key?: string; bpm?: number; notes?: string; durationMs?: number }) => {
+    const form = new FormData();
+    form.append("audio", { uri: file.uri, name: file.name, type: file.type } as unknown as Blob);
+    form.append("prompt", meta.prompt);
+    if (meta.key) form.append("key", meta.key);
+    if (meta.bpm) form.append("bpm", String(meta.bpm));
+    if (meta.notes) form.append("notes", meta.notes);
+    if (meta.durationMs) form.append("durationMs", String(meta.durationMs));
+    return request<{ ok: boolean; audioBase64: string | null; mimeType: string | null; detail: string; modelId: string | null; usedAudioReference: boolean; tokenCost: number }>("/companion/music/from-take", { method: "POST", body: form });
+  },
+  voiceStyle: (file: { uri: string; name: string; type: string }, voiceId?: string) => {
+    const form = new FormData();
+    form.append("audio", { uri: file.uri, name: file.name, type: file.type } as unknown as Blob);
+    if (voiceId) form.append("voiceId", voiceId);
+    return request<{ ok: boolean; audioBase64: string | null; mimeType: string | null; detail: string; tokenCost: number }>("/companion/music/voice-style", { method: "POST", body: form });
+  },
   writeLyrics: (body: { idea: string; genre?: string; vocalStyle?: string; lang: "en" | "ar" }) =>
     request<{ lyrics: string; source: string; tokenCost: number }>("/companion/music/lyrics", { method: "POST", body: JSON.stringify(body) }),
   listMusicSongs: () => request<{ songs: unknown[]; tokenCost: number }>("/companion/music/songs"),

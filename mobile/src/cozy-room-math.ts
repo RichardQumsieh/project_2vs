@@ -57,12 +57,6 @@ export function orbitCamera(orbit: OrbitState, lookY = 1.12) {
   };
 }
 
-export function roomAmbience(room: RoomId): "rain" | "cafe" | "fireplace" | "wind" {
-  if (room === "fireplace") return "fireplace";
-  if (room === "lounge") return "cafe";
-  if (room === "observatory") return "wind";
-  return "rain";
-}
 
 export function shouldDrawFrame(now: number, last: number, paused: boolean, minDelta = 1000 / 40) {
   if (paused) return false;

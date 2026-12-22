@@ -1,12 +1,11 @@
 /**
  * Full-screen photorealistic Music Studio.
- * Center-bottom button only hums. Tap the room to play or pause. Swipe to change rooms.
+ * Tap the room to play or pause. Swipe to change rooms.
  */
 import { Ionicons } from "@expo/vector-icons";
 import React, { useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
-  AppState,
   Modal,
   Pressable,
   StatusBar,
@@ -39,7 +38,6 @@ import {
   stopAmbientAll,
   stopMusic,
 } from "./ambient-audio";
-import { HUM_HOLD_MS, createHumHold, humHoldLatch, humHoldLatchNow, humHoldMove, humHoldPressIn, humHoldRelease, humHoldTick, humOverlayPointerEvents, type HumHoldSnapshot } from "./hum-hold";
 import { clearHumRequest, onMusicRuntime, setStudioOpen } from "./music-controller";
 import { currentMusicPrefs, loadMusicPrefs, saveMusicPrefs } from "./music-prefs-store";
 import { createImportStem } from "./import-stem";
@@ -72,36 +70,21 @@ import {
   type TrackMix,
   type VocalVowel,
 } from "./music-model";
-import { localHumArrangement } from "./music-harmony";
 import { presenceApi } from "./presence-api";
 import { listSavedSongs, saveSong, syncSongsToBackend } from "./studio-library";
 import { vocalFileBase64 } from "./studio-mic";
-import {
-  HUM_STREAM_RATE,
-  analyzeHumFile,
-  analyzeHumPcm,
-  ensureHumMic,
-  liveHumMeter,
-  mergeHumChunks,
-  useAudioStream,
-  beginHumSession,
-  endHumSession,
-  humTakeIsUsable,
-} from "./hum-capture";
-import { decodePcmBuffer } from "./wav-pcm";
-import { formatKeyMatch } from "./key-detect";
-import { midiToNoteName } from "./hum-melody";
 import { StudioCreateWizard } from "./studio-create-wizard";
 import { StudioImportFlow } from "./studio-import-flow";
 import { StudioLibraryFlow } from "./studio-library-flow";
-import { StudioSearchFlow } from "./studio-search-flow";
+import { StudioSearchFlow, type SearchTrack } from "./studio-search-flow";
 import { StudioMixerFlow } from "./studio-mixer-flow";
+import { StudioNowPlaying } from "./studio-now-playing";
+import { YoutubeEmbedPlayer, YOUTUBE_SKIP_ERRORS } from "./youtube-embed-player";
 import type { CreateSongDraft } from "./studio-create-prompt";
 import type { DeviceAudioTrack } from "./device-library";
 
 const EASE = Easing.bezier(0.22, 1, 0.36, 1);
 const lang = appLocale() === "ar" ? "ar" : "en";
-const HOLD_MS = HUM_HOLD_MS;
 
 const GENRE_LABEL: Record<MusicGenre, CopyKey> = {
   classical: "ambient.genre.classical",
@@ -113,41 +96,37 @@ const GENRE_LABEL: Record<MusicGenre, CopyKey> = {
 
 type Flow = "none" | "create" | "import" | "generations" | "library" | "search" | "mixer";
 
+const LEFT_RAIL: Array<{ id: Flow; icon: keyof typeof Ionicons.glyphMap; label: CopyKey }> = [
+  { id: "create", icon: "add-circle-outline", label: "studio.create" },
+  { id: "import", icon: "cloud-upload-outline", label: "studio.import" },
+  { id: "mixer", icon: "options-outline", label: "studio.mixer" },
+];
+const RIGHT_RAIL: Array<{ id: Flow; icon: keyof typeof Ionicons.glyphMap; label: CopyKey }> = [
+  { id: "generations", icon: "sparkles-outline", label: "studio.generations" },
+  { id: "library", icon: "library-outline", label: "studio.library" },
+  { id: "search", icon: "search-outline", label: "studio.search" },
+];
+
 export function CozyStudio({ visible, onClose }: { visible: boolean; onClose: () => void }) {
   const insets = useSafeAreaInsets();
-  const chunks = useRef<Float32Array[]>([]);
-  const holdTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const holdState = useRef<HumHoldSnapshot>(createHumHold());
-  const holding = useRef(false);
-  const humming = useRef(false);
-  const humArmed = useRef(false);
-  const humStartedAt = useRef(0);
-  const finishing = useRef(false);
   const prefsReady = useRef(false);
-  const latched = useRef(false);
-  const recordingLive = useRef(false);
   const devicePlayer = useRef<AudioPlayer | null>(null);
   const energyRef = useRef(0);
   const energyAt = useRef(0);
+  const focusTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [room, setRoom] = useState<RoomId>("loft");
   const [knobs, setKnobs] = useState<VocalKnobs>(() => clampVocalKnobs(null));
-  const [humElapsed, setHumElapsed] = useState(0);
   const [genre, setGenre] = useState<MusicGenre>("classical");
   const [arrangement, setArrangement] = useState<MusicArrangement>(() => localCoproduce(lang, "", null).arrangement);
   const [mixer, setMixer] = useState<Record<TrackId, TrackMix>>(defaultMixer);
   const [playing, setPlaying] = useState(false);
   const [flow, setFlow] = useState<Flow>("none");
-  const [hummingUi, setHummingUi] = useState(false);
-  const [humLevel, setHumLevel] = useState(0);
-  const [humPitch, setHumPitch] = useState("");
   const [detected, setDetected] = useState("");
   const [songActive, setSongActive] = useState(false);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
   const [energy, setEnergy] = useState(0);
   const [vocalUri, setVocalUri] = useState<string | null>(null);
-  const [handsFree, setHandsFree] = useState(false);
-  const [micPending, setMicPending] = useState(false);
   const [importStem, setImportStemState] = useState<ReturnType<typeof createImportStem> | null>(null);
   const [masterFx, setMasterFxState] = useState({ warmth: 0.28, low: 0, mid: 0, high: 0, space: 0.28, limiter: 0.86 });
   const [engineNote, setEngineNote] = useState("");
@@ -161,35 +140,23 @@ export function CozyStudio({ visible, onClose }: { visible: boolean; onClose: ()
   const [bpmDraft, setBpmDraft] = useState("");
   const [pillOpen, setPillOpen] = useState(false);
   const [glyph, setGlyph] = useState<"play" | "pause" | null>(null);
-  const halo = useSharedValue(0);
+  const [nowTitle, setNowTitle] = useState("");
+  const [nowArtist, setNowArtist] = useState("");
+  const [youtube, setYoutube] = useState<{ track: SearchTrack; queue: SearchTrack[]; index: number } | null>(null);
+  const [youtubePlaying, setYoutubePlaying] = useState(false);
+  const [focus, setFocus] = useState(false);
   const glyphOpacity = useSharedValue(0);
+  const chromeOpacity = useSharedValue(1);
 
-  const { stream } = useAudioStream({
-    sampleRate: HUM_STREAM_RATE,
-    channels: 1,
-    encoding: "int16",
-    onBuffer: (buffer) => {
-      if (!humming.current) return;
-      const pcm = decodePcmBuffer(buffer.data, "int16", buffer.channels);
-      chunks.current.push(pcm);
-      const live = liveHumMeter(buffer.data, "int16", buffer.sampleRate, buffer.channels);
-      setHumLevel(live.level);
-      setHumPitch(live.voiced ? midiToNoteName(live.midi) : "");
-    },
-  });
-
-  useEffect(() => {
-    halo.value = withTiming(hummingUi ? 1 : 0, { duration: 220, easing: EASE });
-  }, [hummingUi, halo]);
   useEffect(() => {
     glyphOpacity.value = withTiming(glyph ? 1 : 0, { duration: 220, easing: EASE });
   }, [glyph, glyphOpacity]);
+  useEffect(() => {
+    chromeOpacity.value = withTiming(focus ? 0 : 1, { duration: 280, easing: EASE });
+  }, [chromeOpacity, focus]);
 
-  const haloStyle = useAnimatedStyle(() => ({
-    opacity: 0.18 + halo.value * 0.55 + humLevel * 0.25,
-    transform: [{ scale: 1 + halo.value * 0.18 + humLevel * 0.22 }],
-  }));
   const glyphStyle = useAnimatedStyle(() => ({ opacity: glyphOpacity.value }));
+  const chromeStyle = useAnimatedStyle(() => ({ opacity: chromeOpacity.value }));
 
   useEffect(() => {
     if (!visible) return;
@@ -204,21 +171,12 @@ export function CozyStudio({ visible, onClose }: { visible: boolean; onClose: ()
       if (prefs.lastArrangement) applyArrangement(prefs.lastArrangement);
       prefsReady.current = true;
     }).catch(() => { prefsReady.current = true; stopAmbient(); });
-    const app = AppState.addEventListener("change", (state) => {
-      if (state === "active") return;
-      if (humming.current || humArmed.current) void finishHum().catch(() => undefined);
-    });
     return () => {
-      app.remove();
       prefsReady.current = false;
       setStudioOpen(false);
       stopNeuralPlayback();
       stopAmbientAll();
       try { devicePlayer.current?.pause(); devicePlayer.current?.remove(); } catch { /* closed */ }
-      void endHumSession(async () => {
-        try { await stream.stopFileRecordingAsync(); } catch { /* already closed */ }
-        try { stream.stop(); } catch { /* already stopped */ }
-      }).catch(() => undefined);
     };
   }, [visible]);
 
@@ -229,31 +187,14 @@ export function CozyStudio({ visible, onClose }: { visible: boolean; onClose: ()
   }, [room, visible]);
 
   useEffect(() => onMusicRuntime((runtime) => {
-    if (runtime.humRequested && visible) {
-      clearHumRequest();
-      holdState.current = humHoldPressIn(createHumHold(), Date.now() - HOLD_MS - 1);
-      holding.current = true;
-      humArmed.current = true;
-      void startHum().catch(() => setNotice(t("ambient.needMic")));
-    }
+    if (runtime.humRequested && visible) clearHumRequest();
   }), [visible]);
-
-  useEffect(() => {
-    if (!hummingUi) { setHumElapsed(0); return; }
-    const timer = setInterval(() => setHumElapsed(Date.now() - humStartedAt.current), 100);
-    return () => clearInterval(timer);
-  }, [hummingUi]);
 
   useEffect(() => onNeuralTransport((state) => {
     setPositionMs(state.positionMs);
     if (state.durationMs > 0) setTransportDurationMs(state.durationMs);
     if (engine === "neural") setPlaying(state.isPlaying);
   }), [engine]);
-
-  useEffect(() => {
-    if (engine !== "neural" || !playing) return;
-    void syncNeuralStems({ mixer, importUri: importStem?.uri ?? null, vocalUri, playing: true });
-  }, [engine, playing, mixer, importStem, vocalUri]);
 
   useEffect(() => onAmbientEngine((payload) => {
     if (payload.type === "energy" && typeof payload.value === "number") {
@@ -266,6 +207,15 @@ export function CozyStudio({ visible, onClose }: { visible: boolean; onClose: ()
     }
   }), []);
 
+  useEffect(() => {
+    if (!youtube || !youtubePlaying || focus) return;
+    if (focusTimer.current) clearTimeout(focusTimer.current);
+    focusTimer.current = setTimeout(() => setFocus(true), 4200);
+    return () => {
+      if (focusTimer.current) clearTimeout(focusTimer.current);
+    };
+  }, [youtube, youtubePlaying, focus]);
+
   function applyArrangement(next: MusicArrangement) {
     const nextMixer = completeMixer(next.mixer);
     setArrangement({ ...next, mixer: nextMixer });
@@ -275,6 +225,8 @@ export function CozyStudio({ visible, onClose }: { visible: boolean; onClose: ()
     setSongActive(true);
     setDetected(`${next.key} · ${next.bpm} BPM · ${t(GENRE_LABEL[next.genre])}`);
     setBpmDraft(String(next.bpm));
+    setNowTitle(next.title);
+    setNowArtist(t(GENRE_LABEL[next.genre]));
   }
 
   function patchKnobs(patch: Partial<VocalKnobs>) {
@@ -300,16 +252,32 @@ export function CozyStudio({ visible, onClose }: { visible: boolean; onClose: ()
     setTimeout(() => setGlyph(null), 720);
   }
 
+  function stopDevice() {
+    try { devicePlayer.current?.pause(); devicePlayer.current?.remove(); } catch { /* closed */ }
+    devicePlayer.current = null;
+  }
+
+  function stopYoutube() {
+    setYoutube(null);
+    setYoutubePlaying(false);
+    setFocus(false);
+  }
+
   async function playStudioSynth() {
+    stopYoutube();
+    stopDevice();
     stopNeuralPlayback();
     playArrangement({ ...arrangement, mixer, genre, pitch: knobs });
     setStudioPitch(knobs);
     setEngine("studio");
     setPlaying(true);
     setSongActive(true);
+    setNowTitle(arrangement.title);
   }
 
   async function playNeuralTrack(uri: string, trackId: string) {
+    stopYoutube();
+    stopDevice();
     stopMusic();
     const loaded = await loadNeuralMaster({ trackId, uri, durationMs });
     if (!loaded) {
@@ -326,7 +294,11 @@ export function CozyStudio({ visible, onClose }: { visible: boolean; onClose: ()
   }
 
   async function togglePlay() {
-    if (humming.current || hummingUi) return;
+    if (youtube) {
+      setYoutubePlaying((current) => !current);
+      flashGlyph(!youtubePlaying);
+      return;
+    }
     if (playing) {
       if (engine === "neural") pauseNeuralMaster();
       stopMusic();
@@ -334,6 +306,12 @@ export function CozyStudio({ visible, onClose }: { visible: boolean; onClose: ()
       setPlaying(false);
       flashGlyph(false);
       void saveMusicPrefs({ audioEnabled: false });
+      return;
+    }
+    if (devicePlayer.current) {
+      try { devicePlayer.current.play(); } catch { /* native player may already be released */ }
+      setPlaying(true);
+      flashGlyph(true);
       return;
     }
     if (engine === "neural" && neuralUri) {
@@ -345,193 +323,6 @@ export function CozyStudio({ visible, onClose }: { visible: boolean; onClose: ()
     await playStudioSynth();
     flashGlyph(true);
     void saveMusicPrefs({ lastArrangement: { ...arrangement, mixer }, audioEnabled: true, vocal: knobs, aiPitchAuto: knobs.aiAuto });
-  }
-
-  async function startHum() {
-    setMicPending(true);
-    const started = await beginHumSession(async () => {
-      const ok = await ensureHumMic();
-      if (!ok) throw new Error("mic");
-      chunks.current = [];
-      try { stream.stop(); } catch { /* clear a leftover stream */ }
-      await stream.start();
-      try {
-        await stream.startFileRecordingAsync({ format: "wav" });
-      } catch (error) {
-        try { stream.stop(); } catch { /* already stopped */ }
-        throw error;
-      }
-      humming.current = true;
-      recordingLive.current = true;
-      humStartedAt.current = Date.now();
-      setHummingUi(true);
-      setHumPitch("");
-      setHumElapsed(0);
-    });
-    setMicPending(false);
-    if (!started) {
-      humming.current = false;
-      recordingLive.current = false;
-      setHummingUi(false);
-      if (holding.current || latched.current) setNotice(t("ambient.needMic"));
-    }
-  }
-
-  async function finishHum() {
-    if (finishing.current) return;
-    finishing.current = true;
-    humming.current = false;
-    recordingLive.current = false;
-    latched.current = false;
-    setHandsFree(false);
-    setHummingUi(false);
-    setHumLevel(0);
-    let uri: string | null = null;
-    humArmed.current = false;
-    await endHumSession(async () => {
-      try {
-        const recorded = await stream.stopFileRecordingAsync();
-        uri = recorded.uri;
-      } catch { /* file recording may already be closed */ }
-      try { stream.stop(); } catch { /* already stopped */ }
-    });
-
-    const pcm = mergeHumChunks(chunks.current);
-    chunks.current = [];
-    const takeMs = Date.now() - humStartedAt.current;
-    if (!humTakeIsUsable(takeMs, pcm.length)) {
-      setNotice(t("ambient.humTooShort"));
-      finishing.current = false;
-      return;
-    }
-    let analyzed = analyzeHumPcm(pcm, HUM_STREAM_RATE);
-    if (analyzed.notes.length === 0 && uri) {
-      try {
-        const fromFile = await analyzeHumFile(uri);
-        analyzed = { ...fromFile.analysis, key: fromFile.key };
-      } catch { /* keep pcm analysis */ }
-    }
-    if (!analyzed || analyzed.notes.length === 0) {
-      setNotice(t("ambient.humTooShort"));
-      finishing.current = false;
-      return;
-    }
-
-    const match = formatKeyMatch(analyzed.key);
-    setDetected(`${analyzed.key.label} · ${analyzed.bpm} BPM · ${t(GENRE_LABEL[genre])}`);
-    setNotice(match);
-    setBusy(true);
-    try {
-      if (uri) {
-        setVocalUri(uri);
-        loadStudioVocal(await vocalFileBase64(uri));
-      }
-      const result = await presenceApi.humToMusic({
-        melody: analyzed.notes.map((note) => ({
-          midi: note.midi,
-          startBeat: note.startBeat,
-          durationBeats: note.durationBeats,
-          velocity: note.velocity,
-        })),
-        key: analyzed.key.tonic,
-        scale: analyzed.key.scale,
-        bpm: analyzed.bpm,
-        genre,
-        room,
-        lang,
-      });
-      applyArrangement(result.arrangement);
-      stopNeuralPlayback();
-      setEngine("studio");
-      playArrangement(result.arrangement);
-      setPlaying(true);
-    } catch {
-      const local = localHumArrangement({
-        melody: analyzed.notes.map((note) => ({
-          midi: note.midi,
-          startBeat: note.startBeat,
-          durationBeats: note.durationBeats,
-          velocity: note.velocity,
-        })),
-        key: analyzed.key.tonic,
-        scale: analyzed.key.scale,
-        bpm: analyzed.bpm,
-        genre,
-        lang,
-      });
-      applyArrangement(local);
-      stopNeuralPlayback();
-      setEngine("studio");
-      playArrangement(local);
-      setPlaying(true);
-      setNotice(t("ambient.musicFallback"));
-    } finally {
-      setBusy(false);
-      finishing.current = false;
-    }
-  }
-
-  function armHum() {
-    if (!holding.current) return;
-    const tick = humHoldTick(holdState.current, Date.now(), HOLD_MS);
-    holdState.current = tick.state;
-    if (!tick.startHum && holdState.current.phase !== "humming") return;
-    humArmed.current = true;
-    void startHum().catch(() => {
-      humming.current = false;
-      setHummingUi(false);
-      setNotice(t("ambient.needMic"));
-    });
-  }
-
-  function onHumPressIn(x = 0, y = 0) {
-    holding.current = true;
-    finishing.current = false;
-    holdState.current = humHoldPressIn(createHumHold(), Date.now(), x, y);
-    holdTimer.current = setTimeout(armHum, HOLD_MS);
-  }
-
-  function onHumMove(x: number, y: number) {
-    holdState.current = humHoldMove(holdState.current, x, y);
-    const latch = humHoldLatch(holdState.current, Date.now(), y);
-    if (latch.latched) {
-      holdState.current = latch.state;
-      latched.current = true;
-      setHandsFree(true);
-    }
-  }
-
-  function onHumPressOut() {
-    if (latched.current || holdState.current.phase === "latched") {
-      holding.current = false;
-      return;
-    }
-    holding.current = false;
-    if (holdTimer.current) {
-      clearTimeout(holdTimer.current);
-      holdTimer.current = null;
-    }
-    const released = humHoldRelease(holdState.current.phase === "pressing" && humArmed.current ? { ...holdState.current, phase: "humming" } : holdState.current, Date.now(), HOLD_MS);
-    holdState.current = released.state;
-    if (released.action === "latched") return;
-    if (released.action === "hum-release" || humArmed.current || humming.current || hummingUi) {
-      void finishHum().catch(() => setNotice(t("ambient.humTooShort")));
-    }
-  }
-
-  function toggleHandsFree() {
-    if (latched.current || humming.current || hummingUi) {
-      latched.current = false;
-      setHandsFree(false);
-      void finishHum().catch(() => setNotice(t("ambient.humTooShort")));
-      return;
-    }
-    holdState.current = humHoldLatchNow(humHoldPressIn(createHumHold(), Date.now() - HOLD_MS - 1));
-    holding.current = true;
-    latched.current = true;
-    humArmed.current = true;
-    setHandsFree(true);
-    void startHum().catch(() => setNotice(t("ambient.needMic")));
   }
 
   async function generateFromDraft(draft: CreateSongDraft, prompt: string) {
@@ -564,6 +355,8 @@ export function CozyStudio({ visible, onClose }: { visible: boolean; onClose: ()
         const trackId = `${result.arrangement.title}-${Date.now().toString(36)}`;
         const uri = await loadNeuralMaster({ trackId, audioBase64: neural.audioBase64, durationMs: draft.durationMs });
         if (uri) {
+          stopYoutube();
+          stopDevice();
           stopMusic();
           setNeuralUri(uri);
           setEngine("neural");
@@ -595,14 +388,14 @@ export function CozyStudio({ visible, onClose }: { visible: boolean; onClose: ()
       }
       void saveMusicPrefs({ lastArrangement: result.arrangement, audioEnabled: true, vocal: nextKnobs });
       setFlow("none");
-    } catch {
+    } catch (error) {
       const local = localCoproduce(lang, prompt, arrangement);
       applyArrangement(local.arrangement);
       stopNeuralPlayback();
       setEngine("studio");
       playArrangement(local.arrangement);
       setPlaying(true);
-      setNotice(t("ambient.musicFallback"));
+      setNotice(error instanceof Error ? `${t("ambient.musicFallback")} ${error.message}` : t("ambient.musicFallback"));
     } finally {
       setBusy(false);
     }
@@ -631,6 +424,19 @@ export function CozyStudio({ visible, onClose }: { visible: boolean; onClose: ()
     if (song.neuralUri) {
       await playNeuralTrack(song.neuralUri, song.id);
       setEngineNote(song.modelId ? `ElevenLabs · ${song.modelId}` : t("ambient.engineNeural"));
+    } else if (song.vocalUri) {
+      stopYoutube();
+      stopNeuralPlayback();
+      stopMusic();
+      stopDevice();
+      const player = createAudioPlayer(song.vocalUri);
+      devicePlayer.current = player;
+      try { player.play(); } catch { /* native player may already be released */ }
+      setEngine("studio");
+      setPlaying(true);
+      setSongActive(true);
+      setNowTitle(song.title);
+      setNowArtist("");
     } else {
       stopNeuralPlayback();
       setEngine("studio");
@@ -641,7 +447,8 @@ export function CozyStudio({ visible, onClose }: { visible: boolean; onClose: ()
   }
 
   function playDevice(track: DeviceAudioTrack) {
-    try { devicePlayer.current?.pause(); devicePlayer.current?.remove(); } catch { /* closed */ }
+    stopYoutube();
+    stopDevice();
     stopNeuralPlayback();
     stopMusic();
     const player = createAudioPlayer(track.uri);
@@ -651,7 +458,67 @@ export function CozyStudio({ visible, onClose }: { visible: boolean; onClose: ()
     setPlaying(true);
     setSongActive(true);
     setDetected(track.title);
+    setNowTitle(track.title);
+    setNowArtist("");
     setFlow("none");
+  }
+
+  function playPreview(track: SearchTrack) {
+    if (!track.previewUrl) {
+      setNotice(t("studio.searchFailed"));
+      return;
+    }
+    stopYoutube();
+    stopDevice();
+    stopNeuralPlayback();
+    stopMusic();
+    const player = createAudioPlayer(track.previewUrl);
+    devicePlayer.current = player;
+    try { player.play(); } catch { /* native player may already be released */ }
+    setPlaying(true);
+    setSongActive(true);
+    setNowTitle(track.title);
+    setNowArtist(track.artist);
+    setDetected(`${track.title}`);
+    setFlow("none");
+  }
+
+  function playYoutube(track: SearchTrack, queue: SearchTrack[], index: number) {
+    if (!track.videoId) return;
+    stopDevice();
+    stopNeuralPlayback();
+    stopMusic();
+    setYoutube({ track, queue, index });
+    setYoutubePlaying(true);
+    setPlaying(true);
+    setSongActive(true);
+    setNowTitle(track.title);
+    setNowArtist(track.artist);
+    setFocus(false);
+    setFlow("none");
+  }
+
+  function skipUnplayable(code: number) {
+    if (!youtube || !YOUTUBE_SKIP_ERRORS.has(code)) {
+      setNotice(`${t("studio.youtubeUnplayable")} (${code})`);
+      return;
+    }
+    const nextIndex = youtube.queue.findIndex((row, index) => index > youtube.index && Boolean(row.videoId));
+    if (nextIndex < 0) {
+      setNotice(t("studio.youtubeUnplayable"));
+      stopYoutube();
+      setPlaying(false);
+      return;
+    }
+    setNotice(t("studio.youtubeSkip"));
+    playYoutube(youtube.queue[nextIndex]!, youtube.queue, nextIndex);
+  }
+
+  async function playImportResult(uri: string, title: string) {
+    await playNeuralTrack(uri, title);
+    setNowTitle(title);
+    setNowArtist("");
+    setEngineNote(t("studio.enhanceDone"));
   }
 
   async function exportMix() {
@@ -678,21 +545,25 @@ export function CozyStudio({ visible, onClose }: { visible: boolean; onClose: ()
   function close() {
     stopNeuralPlayback();
     stopAmbientAll();
+    stopDevice();
+    stopYoutube();
     setPlaying(false);
     setFlow("none");
     onClose();
   }
 
+  function onSceneTap() {
+    if (focus) {
+      setFocus(false);
+      return;
+    }
+    if (flow === "none") void togglePlay();
+  }
+
   if (!visible) return null;
 
-  const actions: Array<{ id: Flow; icon: keyof typeof Ionicons.glyphMap; label: CopyKey }> = [
-    { id: "create", icon: "add-circle-outline", label: "studio.create" },
-    { id: "import", icon: "cloud-upload-outline", label: "studio.import" },
-    { id: "generations", icon: "sparkles-outline", label: "studio.generations" },
-    { id: "library", icon: "library-outline", label: "studio.library" },
-    { id: "search", icon: "search-outline", label: "studio.search" },
-    { id: "mixer", icon: "options-outline", label: "studio.mixer" },
-  ];
+  const showChrome = !focus;
+  const showNowPlaying = playing && !youtube && Boolean(nowTitle);
 
   return (
     <Modal visible={visible} animationType="fade" onRequestClose={close} statusBarTranslucent presentationStyle="fullScreen">
@@ -700,106 +571,110 @@ export function CozyStudio({ visible, onClose }: { visible: boolean; onClose: ()
         <StatusBar barStyle="light-content" />
         <PhotoRoomStage
           room={room}
-          energy={playing || hummingUi ? Math.max(energy, humLevel) : 0.12}
+          energy={playing ? Math.max(energy, 0.18) : 0.12}
           active={visible}
           onRoomChange={setRoom}
-          onSceneTap={() => { if (flow === "none") void togglePlay(); }}
+          onSceneTap={onSceneTap}
         />
         <View pointerEvents="none" style={styles.vignette} />
 
-        <View style={[styles.topBar, { paddingTop: insets.top + 8 }]}>
-          <Pressable accessibilityLabel={t("ambient.close")} onPress={close} style={styles.glassBtn}>
-            <Ionicons name="chevron-back" size={22} color="#F7F1E6" />
-          </Pressable>
-          {songActive && detected ? (
-            <Pressable onPress={() => setPillOpen((open) => !open)} style={styles.pill} accessibilityLabel={t("ambient.bpmLock")}>
-              <Text style={styles.pillText}>{detected}</Text>
-            </Pressable>
-          ) : <View />}
-          <Pressable accessibilityLabel={t("ambient.saveSong")} onPress={() => void persist()} style={styles.glassBtn}>
-            <Ionicons name="bookmark-outline" size={18} color="#F7F1E6" />
-          </Pressable>
-        </View>
-
-        {glyph ? (
-          <Animated.View pointerEvents="none" style={[styles.glyph, glyphStyle]}>
-            <Ionicons name={glyph === "play" ? "play" : "pause"} size={34} color="#F7F1E6" />
-          </Animated.View>
-        ) : null}
-
-        {micPending && !hummingUi ? (
-          <View pointerEvents={humOverlayPointerEvents()} style={styles.humHint}>
-            <Text style={styles.humTitle}>{t("ambient.humAllowMic")}</Text>
-          </View>
-        ) : null}
-        {hummingUi ? (
-          <View pointerEvents={humOverlayPointerEvents()} style={styles.humHint}>
-            <Text style={styles.humTitle}>{handsFree ? t("ambient.handsFreeOn") : t("ambient.humListening")}</Text>
-            <Text style={styles.humMeta}>{humPitch ? `${t("ambient.humPitch")} ${humPitch}` : t("ambient.humListen")} · {(humElapsed / 1000).toFixed(1)}s</Text>
-            <View style={styles.levelTrack}><View style={[styles.levelFill, { width: `${Math.round(humLevel * 100)}%` }]} /></View>
-          </View>
-        ) : null}
-        {pillOpen ? (
-          <View style={styles.pillEditor}>
-            <TextInput value={bpmDraft} onChangeText={setBpmDraft} keyboardType="number-pad" style={styles.bpmInput} />
-            <Pressable onPress={() => {
-              const bpm = Math.max(48, Math.min(150, Number(bpmDraft) || arrangement.bpm));
-              setArrangement((current) => ({ ...current, bpm }));
-              setStudioBpm(bpm);
-              setDetected(`${arrangement.key} · ${bpm} BPM · ${t(GENRE_LABEL[genre])}`);
-              setPillOpen(false);
-            }}><Text style={styles.pillText}>BPM</Text></Pressable>
-          </View>
-        ) : null}
-
-        {busy ? <ActivityIndicator color="#F7F1E6" style={styles.busy} /> : null}
-        {notice && !hummingUi ? <Text style={styles.notice}>{notice}</Text> : null}
-
-        <View style={[styles.dock, { paddingBottom: Math.max(insets.bottom, 12) }]}>
-          <View style={styles.actionRow}>
-            {actions.map((action) => (
-              <Pressable key={action.id} onPress={() => setFlow(action.id)} style={styles.actionBtn} accessibilityLabel={t(action.label)}>
-                <Ionicons name={action.icon} size={18} color="#F7F1E6" />
-                <Text style={styles.actionLabel}>{t(action.label)}</Text>
-              </Pressable>
-            ))}
-          </View>
-          <View style={styles.heroWrap}>
-            <Animated.View pointerEvents="none" style={[styles.halo, haloStyle]} />
-            <View
-              key="studio-hum-hold"
-              accessibilityLabel={t("ambient.humHold")}
-              onStartShouldSetResponder={() => true}
-              onMoveShouldSetResponder={() => true}
-              onResponderTerminationRequest={() => false}
-              onResponderGrant={(event) => {
-                if (latched.current) {
-                  toggleHandsFree();
-                  return;
-                }
-                onHumPressIn(event.nativeEvent.pageX, event.nativeEvent.pageY);
+        {youtube?.track.videoId ? (
+          <View style={[styles.youtubeCard, { top: insets.top + 58 }]}>
+            <YoutubeEmbedPlayer
+              videoId={youtube.track.videoId}
+              playing={youtubePlaying}
+              onError={skipUnplayable}
+              onEnded={() => {
+                const next = youtube.queue[youtube.index + 1];
+                if (next?.videoId) playYoutube(next, youtube.queue, youtube.index + 1);
+                else setYoutubePlaying(false);
               }}
-              onResponderMove={(event) => onHumMove(event.nativeEvent.pageX, event.nativeEvent.pageY)}
-              onResponderRelease={onHumPressOut}
-              onResponderTerminate={() => { if (!latched.current) onHumPressOut(); }}
-              hitSlop={28}
-              style={styles.heroHit}
-            >
-              <View style={styles.hero}>
-                <Ionicons name="mic" size={30} color="#1A120C" />
-              </View>
+            />
+            <View style={styles.youtubeMeta}>
+              <Text style={styles.youtubeTitle} numberOfLines={1}>{youtube.track.title}</Text>
+              <Pressable onPress={() => setFocus((current) => !current)} style={styles.focusBtn} accessibilityLabel={t("studio.focus")}>
+                <Text style={styles.focusText}>{t("studio.focus")}</Text>
+              </Pressable>
             </View>
-            <Text style={styles.heroHint}>{hummingUi ? (handsFree ? t("ambient.handsFreeOn") : t("ambient.humRelease")) : t("studio.humHint")}</Text>
-            <Pressable onPress={toggleHandsFree} style={styles.handsFree}>
-              <Text style={styles.heroHint}>{handsFree ? t("ambient.handsFreeOn") : t("ambient.handsFree")}</Text>
+          </View>
+        ) : null}
+
+        <Animated.View pointerEvents={showChrome ? "box-none" : "none"} style={[styles.chrome, chromeStyle]}>
+          <View style={[styles.topBar, { paddingTop: insets.top + 8 }]}>
+            <Pressable accessibilityLabel={t("ambient.close")} onPress={close} style={styles.glassBtn}>
+              <Ionicons name="chevron-back" size={22} color="#F7F1E6" />
+            </Pressable>
+            {songActive && detected ? (
+              <Pressable onPress={() => setPillOpen((open) => !open)} style={styles.pill} accessibilityLabel={t("ambient.bpmLock")}>
+                <Text style={styles.pillText} numberOfLines={1}>{detected}</Text>
+              </Pressable>
+            ) : <View />}
+            <Pressable accessibilityLabel={t("ambient.saveSong")} onPress={() => void persist()} style={styles.glassBtn}>
+              <Ionicons name="bookmark-outline" size={18} color="#F7F1E6" />
             </Pressable>
           </View>
-        </View>
+
+          <StudioNowPlaying
+            visible={showNowPlaying}
+            title={nowTitle}
+            artist={nowArtist}
+            energy={energy}
+            bpm={arrangement.bpm}
+          />
+
+          {flow === "none" ? (
+            <>
+              <View style={[styles.rail, styles.railLeft, { top: insets.top + 92, bottom: insets.bottom + 28 }]}>
+                {LEFT_RAIL.map((action) => (
+                  <Pressable key={action.id} onPress={() => setFlow(action.id)} style={styles.railBtn} accessibilityLabel={t(action.label)}>
+                    <View style={styles.railIcon}><Ionicons name={action.icon} size={18} color="#F7F1E6" /></View>
+                    <Text style={styles.railLabel}>{t(action.label)}</Text>
+                  </Pressable>
+                ))}
+              </View>
+              <View style={[styles.rail, styles.railRight, { top: insets.top + 92, bottom: insets.bottom + 28 }]}>
+                {RIGHT_RAIL.map((action) => (
+                  <Pressable key={action.id} onPress={() => setFlow(action.id)} style={styles.railBtn} accessibilityLabel={t(action.label)}>
+                    <View style={styles.railIcon}><Ionicons name={action.icon} size={18} color="#F7F1E6" /></View>
+                    <Text style={styles.railLabel}>{t(action.label)}</Text>
+                  </Pressable>
+                ))}
+              </View>
+            </>
+          ) : null}
+
+          {glyph ? (
+            <Animated.View pointerEvents="none" style={[styles.glyph, glyphStyle]}>
+              <Ionicons name={glyph === "play" ? "play" : "pause"} size={34} color="#F7F1E6" />
+            </Animated.View>
+          ) : null}
+
+          {pillOpen ? (
+            <View style={[styles.pillEditor, { top: insets.top + 56 }]}>
+              <TextInput value={bpmDraft} onChangeText={setBpmDraft} keyboardType="number-pad" style={styles.bpmInput} />
+              <Pressable onPress={() => {
+                const bpm = Math.max(48, Math.min(150, Number(bpmDraft) || arrangement.bpm));
+                setArrangement((current) => ({ ...current, bpm }));
+                setStudioBpm(bpm);
+                setDetected(`${arrangement.key} · ${bpm} BPM · ${t(GENRE_LABEL[genre])}`);
+                setPillOpen(false);
+              }}><Text style={styles.pillText}>BPM</Text></Pressable>
+            </View>
+          ) : null}
+
+          {busy ? <ActivityIndicator color="#F7F1E6" style={styles.busy} /> : null}
+          {notice ? <Text style={[styles.notice, { bottom: insets.bottom + 24 }]}>{notice}</Text> : null}
+        </Animated.View>
+
+        {focus && youtube ? (
+          <Pressable style={StyleSheet.absoluteFill} onPress={() => setFocus(false)} />
+        ) : null}
 
         <StudioCreateWizard visible={flow === "create"} busy={busy} lang={lang} onClose={() => setFlow("none")} onGenerate={generateFromDraft} />
         <StudioImportFlow
           visible={flow === "import"}
           onClose={() => setFlow("none")}
+          onPlayResult={(uri, title) => { void playImportResult(uri, title); }}
           onUseStem={(uri, name) => {
             const stem = createImportStem(uri, name);
             setImportStemState(stem);
@@ -831,6 +706,8 @@ export function CozyStudio({ visible, onClose }: { visible: boolean; onClose: ()
         <StudioSearchFlow
           visible={flow === "search"}
           onClose={() => setFlow("none")}
+          onPlayYoutube={playYoutube}
+          onPlayPreview={playPreview}
           onInspired={(track) => {
             setFlow("create");
             void generateFromDraft({
@@ -882,28 +759,25 @@ export function CozyStudio({ visible, onClose }: { visible: boolean; onClose: ()
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: "#07060A" },
   vignette: { ...StyleSheet.absoluteFill, backgroundColor: "transparent" },
-  topBar: { position: "absolute", left: 14, right: 14, flexDirection: "row", justifyContent: "space-between", alignItems: "center", zIndex: 20, elevation: 20 },
-  glassBtn: { width: 40, height: 40, borderRadius: 20, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(10,8,12,0.38)" },
-  pill: { maxWidth: "68%", paddingHorizontal: 12, paddingVertical: 7, borderRadius: 16, backgroundColor: "rgba(10,8,12,0.4)" },
+  chrome: { ...StyleSheet.absoluteFill, zIndex: 20 },
+  topBar: { position: "absolute", left: 14, right: 14, flexDirection: "row", justifyContent: "space-between", alignItems: "center", zIndex: 22 },
+  glassBtn: { width: 40, height: 40, borderRadius: 20, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(10,8,12,0.38)", borderWidth: 1, borderColor: "rgba(255,255,255,0.12)" },
+  pill: { maxWidth: "62%", paddingHorizontal: 12, paddingVertical: 7, borderRadius: 16, backgroundColor: "rgba(10,8,12,0.4)", borderWidth: 1, borderColor: "rgba(255,255,255,0.1)" },
   pillText: { color: "#F7F1E6", fontSize: 12, fontWeight: "700" },
-  glyph: { position: "absolute", alignSelf: "center", top: "42%", width: 72, height: 72, borderRadius: 36, backgroundColor: "rgba(10,8,12,0.46)", alignItems: "center", justifyContent: "center" },
-  humHint: { position: "absolute", left: 28, right: 28, bottom: 248, alignItems: "center", gap: 6 },
-  humTitle: { color: "#F7F1E6", fontSize: 16, fontWeight: "700" },
-  humMeta: { color: "rgba(247,241,230,0.78)", fontSize: 13 },
-  levelTrack: { width: 160, height: 4, borderRadius: 4, backgroundColor: "rgba(255,255,255,0.18)", overflow: "hidden" },
-  levelFill: { height: 4, backgroundColor: "#F0C27A" },
+  glyph: { position: "absolute", alignSelf: "center", top: "46%", width: 72, height: 72, borderRadius: 36, backgroundColor: "rgba(10,8,12,0.46)", alignItems: "center", justifyContent: "center" },
   busy: { position: "absolute", alignSelf: "center", top: "46%" },
-  notice: { position: "absolute", left: 24, right: 24, bottom: 228, textAlign: "center", color: "rgba(247,241,230,0.86)", fontSize: 12 },
-  dock: { position: "absolute", left: 0, right: 0, bottom: 0, alignItems: "center", gap: 8, zIndex: 20, elevation: 20 },
-  actionRow: { flexDirection: "row", flexWrap: "wrap", justifyContent: "center", gap: 8, paddingHorizontal: 12 },
-  actionBtn: { minWidth: 54, alignItems: "center", gap: 3, paddingHorizontal: 6, paddingVertical: 6, borderRadius: 14, backgroundColor: "rgba(10,8,12,0.42)" },
-  actionLabel: { color: "rgba(247,241,230,0.86)", fontSize: 10, fontWeight: "700" },
-  heroWrap: { alignItems: "center" },
-  halo: { position: "absolute", top: 0, width: 108, height: 108, borderRadius: 54, backgroundColor: "rgba(240,194,122,0.55)" },
-  heroHit: { width: 112, height: 112, borderRadius: 56, alignItems: "center", justifyContent: "center" },
-  hero: { width: 78, height: 78, borderRadius: 39, backgroundColor: "#F3E6D0", alignItems: "center", justifyContent: "center" },
-  heroHint: { marginTop: 8, color: "rgba(247,241,230,0.78)", fontSize: 12 },
-  handsFree: { marginTop: 4, paddingHorizontal: 12, paddingVertical: 4 },
-  pillEditor: { position: "absolute", top: 72, alignSelf: "center", flexDirection: "row", gap: 8, alignItems: "center", backgroundColor: "rgba(10,8,12,0.72)", paddingHorizontal: 12, paddingVertical: 8, borderRadius: 14 },
+  notice: { position: "absolute", left: 72, right: 72, textAlign: "center", color: "rgba(247,241,230,0.86)", fontSize: 12 },
+  rail: { position: "absolute", justifyContent: "center", gap: 14, zIndex: 21 },
+  railLeft: { left: 10 },
+  railRight: { right: 10 },
+  railBtn: { alignItems: "center", gap: 4 },
+  railIcon: { width: 44, height: 44, borderRadius: 22, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(10,8,12,0.42)", borderWidth: 1, borderColor: "rgba(255,255,255,0.14)" },
+  railLabel: { color: "rgba(247,241,230,0.86)", fontSize: 10, fontWeight: "700" },
+  pillEditor: { position: "absolute", alignSelf: "center", flexDirection: "row", gap: 8, alignItems: "center", backgroundColor: "rgba(10,8,12,0.72)", paddingHorizontal: 12, paddingVertical: 8, borderRadius: 14, zIndex: 24 },
   bpmInput: { minWidth: 56, color: "#F7F1E6", borderBottomWidth: 1, borderBottomColor: "rgba(247,241,230,0.4)", paddingVertical: 2 },
+  youtubeCard: { position: "absolute", alignSelf: "center", width: "88%", borderRadius: 16, overflow: "hidden", backgroundColor: "rgba(8,7,10,0.55)", borderWidth: 1, borderColor: "rgba(255,255,255,0.16)", shadowColor: "#000", shadowOpacity: 0.35, shadowRadius: 18, shadowOffset: { width: 0, height: 8 }, elevation: 12, zIndex: 30 },
+  youtubeMeta: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 12, paddingVertical: 8, gap: 8 },
+  youtubeTitle: { flex: 1, color: "#F7F1E6", fontSize: 12, fontWeight: "700" },
+  focusBtn: { paddingHorizontal: 10, paddingVertical: 5, borderRadius: 12, backgroundColor: "rgba(255,255,255,0.12)" },
+  focusText: { color: "#F7F1E6", fontSize: 11, fontWeight: "800" },
 });

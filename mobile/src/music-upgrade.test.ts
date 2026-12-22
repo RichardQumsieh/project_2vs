@@ -7,7 +7,6 @@ import { knobFromAngle, knobFromVerticalDrag, clampKnob, knobArcPath } from "./r
 import { clampVocalKnobs, retuneGlideSeconds, vocalKnobsForPrompt } from "./pitch-engine";
 import { DEFAULT_MUSIC_PREFS, parseMusicPreferences, rememberMusicPreference, startupAudioState } from "./music-prefs";
 import { AMBIENT_ENGINE_HTML } from "./ambient-engine";
-import { synthesizeAmbient } from "./presence-model";
 
 describe("prompt-to-composition differentiation", () => {
   it("separates sleep, energetic, and counted ensembles on the fallback path", () => {
@@ -79,16 +78,12 @@ describe("gentle ambience and saved preferences", () => {
     const remembered = rememberMusicPreference(DEFAULT_MUSIC_PREFS, "I love sleep music with flutes");
     expect(remembered.favoriteMoods).toContain("sleep");
     expect(remembered.favoriteInstruments).toContain("flute");
-    for (const kind of ["rain", "cafe", "fireplace", "wind"] as const) {
-      const samples = synthesizeAmbient(kind, 0.25, 8000);
-      const peak = samples.reduce((max, sample) => Math.max(max, Math.abs(sample)), 0);
-      expect(peak).toBeLessThanOrEqual(0.181);
-    }
-    expect(AMBIENT_ENGINE_HTML).toContain("makeAmbienceBus");
     expect(AMBIENT_ENGINE_HTML).toContain("playFlute");
     expect(AMBIENT_ENGINE_HTML).toContain("playBowed");
     expect(AMBIENT_ENGINE_HTML).not.toContain("playAmbient(\"rain\")");
-    expect(AMBIENT_ENGINE_HTML).toContain("0.14");
+    expect(AMBIENT_ENGINE_HTML).not.toContain("startRain");
+    expect(AMBIENT_ENGINE_HTML).not.toContain("startFireplace");
+    expect(AMBIENT_ENGINE_HTML).not.toContain("hearthCrackle");
   });
 });
 

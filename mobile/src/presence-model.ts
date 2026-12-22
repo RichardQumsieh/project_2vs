@@ -34,7 +34,7 @@ export function capsuleIsLocked(unlockAt: string, now = Date.now()) {
   return new Date(unlockAt).getTime() > now;
 }
 
-/** Build a looping mono 16-bit WAV. Used for offline ambient soundscapes. */
+/** Build a looping mono 16-bit WAV. */
 export function encodeWav(samples: Float32Array, sampleRate = 22050): Uint8Array {
   const dataSize = samples.length * 2;
   const buffer = new ArrayBuffer(44 + dataSize);
@@ -64,45 +64,3 @@ export function encodeWav(samples: Float32Array, sampleRate = 22050): Uint8Array
   return new Uint8Array(buffer);
 }
 
-function noise() {
-  return Math.random() * 2 - 1;
-}
-
-export function synthesizeAmbient(kind: "rain" | "cafe" | "fireplace" | "wind", seconds = 6, sampleRate = 22050): Float32Array {
-  const n = Math.floor(seconds * sampleRate);
-  const out = new Float32Array(n);
-  let brown = 0;
-  let lp = 0;
-  let rumble = 0;
-  for (let i = 0; i < n; i += 1) {
-    const t = i / sampleRate;
-    const white = noise();
-    brown = (brown + 0.02 * white) / 1.02;
-    lp = lp + 0.08 * (white - lp);
-    rumble = rumble + 0.012 * (white - rumble);
-    if (kind === "rain") {
-      const drop = Math.random() < 0.01 ? noise() * 0.08 : 0;
-      const thunder = rumble * 0.22 * (0.55 + 0.45 * Math.sin(t * 0.17));
-      out[i] = lp * 0.08 + brown * 0.28 + drop + thunder;
-    } else if (kind === "wind") {
-      const sweep = 0.5 + 0.5 * Math.sin(t * 0.28);
-      const high = lp * 0.06 * (0.4 + 0.6 * Math.sin(t * 0.41 + 1.2));
-      out[i] = brown * 0.42 * sweep + high;
-    } else if (kind === "fireplace") {
-      const crackle = Math.random() < 0.006 ? noise() * 0.08 : 0;
-      out[i] = brown * 0.32 + rumble * 0.12 + crackle + Math.sin(t * 48) * 0.008;
-    } else {
-      const murmur = Math.sin(t * 2.1) * 0.016 + Math.sin(t * 3.7) * 0.012;
-      const chord = Math.sin(t * 196) * 0.012 + Math.sin(t * 246.9) * 0.01;
-      out[i] = lp * 0.05 + murmur + chord + brown * 0.1;
-    }
-    out[i] = Math.max(-0.18, Math.min(0.18, out[i] ?? 0));
-  }
-  // Crossfade ends so the loop is seamless.
-  const fade = Math.min(Math.floor(sampleRate * 0.25), Math.floor(n / 4));
-  for (let i = 0; i < fade; i += 1) {
-    const w = i / fade;
-    out[i] = (out[i] ?? 0) * w + (out[n - fade + i] ?? 0) * (1 - w);
-  }
-  return out;
-}
