@@ -9,11 +9,11 @@ import {
   dispatchMusicAction,
   musicRuntime,
   onMusicRuntime,
-  playArrangementNow,
   requestHumCapture,
   toggleSavedMusic,
 } from "./music-controller";
 import { type SavedSong } from "./music-model";
+import { playTrackNow } from "./player/player-runtime";
 import { useColors } from "./theme";
 
 const EASE = Easing.bezier(0.22, 1, 0.36, 1);
@@ -56,7 +56,7 @@ export function MusicQuickBar({ onOpenStudio }: { onOpenStudio: () => void }) {
         <Animated.View style={[styles.drawer, { backgroundColor: colors.paper, borderColor: colors.line }, drawerStyle]}>
           <Pressable onPress={() => { void toggleSavedMusic(); }}><Text style={[styles.item, { color: colors.ink }]}>{playing ? t("music.quickPause") : t("music.quickPlay")}</Text></Pressable>
           {songs.slice(0, 4).map((song) => (
-            <Pressable key={song.id} onPress={() => { void playArrangementNow(song.arrangement); setOpen(false); }}>
+            <Pressable key={song.id} onPress={() => { if (song.neuralUri) void playTrackNow({ id: song.id, source: "neural", title: song.title, artist: "ElevenLabs", uri: song.neuralUri, songId: song.id }); else onOpenStudio(); setOpen(false); }}>
               <Text style={[styles.item, { color: colors.ink }]}>{song.title}</Text>
             </Pressable>
           ))}

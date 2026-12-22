@@ -19,14 +19,27 @@ test("YouTube search URL uses official music filters", () => {
   assert.match(url, /videoEmbeddable=true/);
   assert.match(url, /videoSyndicated=true/);
   assert.match(url, /q=Oppenheimer/);
+  assert.match(url, /maxResults=12/);
+});
+
+test("YouTube search URL pages with nextPageToken", () => {
+  const url = youtubeSearchUrl("Oppenheimer", "yt-key", "PAGE2");
+  assert.match(url, /pageToken=PAGE2/);
 });
 
 test("YouTube search maps embeddable music videos", async () => {
   const fetchImpl = (async (url: string) => {
+    if (String(url).includes("youtube/v3/videos")) {
+      return {
+        ok: true,
+        json: async () => ({ items: [{ id: "abc123XYZ", contentDetails: { duration: "PT3M12S" } }] }),
+      };
+    }
     assert.match(String(url), /youtube\/v3\/search/);
     return {
       ok: true,
       json: async () => ({
+        nextPageToken: "NEXT",
         items: [{
           id: { videoId: "abc123XYZ" },
           snippet: {
@@ -42,6 +55,8 @@ test("YouTube search maps embeddable music videos", async () => {
   const result = await searchYoutubeMusic("Oppenheimer", "yt-key", fetchImpl);
   assert.equal(result.source, "youtube");
   assert.equal(result.tracks[0]?.videoId, "abc123XYZ");
+  assert.equal(result.tracks[0]?.durationMs, 192000);
+  assert.equal(result.nextPageToken, "NEXT");
   assert.equal(mapYoutubeTrack({ id: {}, snippet: { title: "Nope" } }), null);
 });
 

@@ -1,8 +1,8 @@
-import React, { useMemo, useState } from "react";
-import { ActivityIndicator, Image, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import React, { useCallback, useState } from "react";
+import { ActivityIndicator, FlatList, Image, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 import { t } from "./i18n";
 import { presenceApi } from "./presence-api";
-import { copyrightBadge } from "./reference-music";
+import { formatTimecode } from "./neural-audio-model";
 import { StudioGlassSheet } from "./studio-glass-sheet";
 import { useColors } from "./theme";
 
@@ -16,107 +16,108 @@ export type SearchTrack = {
   album?: string;
   year?: string;
   copyright?: string;
+  durationMs?: number;
 };
 
 export function StudioSearchFlow({
   visible,
   onClose,
   onInspired,
-  onPlayYoutube,
-  onPlayPreview,
+  onPlay,
+  onPlayNext,
+  onAddToQueue,
 }: {
   visible: boolean;
   onClose: () => void;
   onInspired: (track: SearchTrack) => void;
-  onPlayYoutube: (track: SearchTrack, queue: SearchTrack[], index: number) => void;
-  onPlayPreview: (track: SearchTrack) => void;
+  onPlay: (track: SearchTrack, queue: SearchTrack[], index: number) => void;
+  onPlayNext: (track: SearchTrack) => void;
+  onAddToQueue: (track: SearchTrack) => void;
 }) {
   const colors = useColors();
   const [query, setQuery] = useState("");
   const [busy, setBusy] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [note, setNote] = useState("");
   const [tracks, setTracks] = useState<SearchTrack[]>([]);
-  const [index, setIndex] = useState(0);
+  const [nextPageToken, setNextPageToken] = useState<string | null>(null);
   const [source, setSource] = useState<"youtube" | "itunes" | null>(null);
-  const current = tracks[index] ?? null;
-  const queue = useMemo(() => tracks, [tracks]);
 
-  async function search() {
+  const mapTracks = useCallback((rows: Array<Record<string, unknown> & { title: string; artist: string; artworkUrl: string }>, offset: number): SearchTrack[] => {
+    return rows.map((track, i) => {
+      if ("videoId" in track && track.videoId) {
+        return {
+          id: String(track.videoId),
+          title: track.title,
+          artist: track.artist,
+          artworkUrl: track.artworkUrl,
+          videoId: String(track.videoId),
+          durationMs: typeof track.durationMs === "number" ? track.durationMs : undefined,
+        };
+      }
+      const itunes = track as { trackId?: number; title: string; artist: string; artworkUrl: string; previewUrl?: string; album?: string; year?: string; copyright?: string };
+      return { id: String(itunes.trackId ?? offset + i), title: itunes.title, artist: itunes.artist, artworkUrl: itunes.artworkUrl, previewUrl: itunes.previewUrl, album: itunes.album, year: itunes.year, copyright: itunes.copyright, durationMs: 30000 };
+    });
+  }, []);
+
+  async function search(pageToken?: string | null) {
     const q = query.trim();
     if (!q) return;
-    setBusy(true);
+    if (pageToken) setLoadingMore(true);
+    else setBusy(true);
     try {
-      const result = await presenceApi.musicSearch(q);
-      const next = (result.tracks ?? []).map((track, i) => {
-        if ("videoId" in track && track.videoId) {
-          return { id: track.videoId, title: track.title, artist: track.artist, artworkUrl: track.artworkUrl, videoId: track.videoId };
-        }
-        const itunes = track as { trackId?: number; title: string; artist: string; artworkUrl: string; previewUrl?: string; album?: string; year?: string; copyright?: string };
-        return { id: String(itunes.trackId ?? i), title: itunes.title, artist: itunes.artist, artworkUrl: itunes.artworkUrl, previewUrl: itunes.previewUrl, album: itunes.album, year: itunes.year, copyright: itunes.copyright };
-      });
-      setTracks(next);
-      setIndex(0);
+      const result = await presenceApi.musicSearch(q, pageToken);
+      const next = mapTracks(result.tracks ?? [], pageToken ? tracks.length : 0);
+      setTracks((current) => pageToken ? [...current, ...next] : next);
+      setNextPageToken(result.nextPageToken ?? null);
       setSource(result.source);
-      setNote(result.fallbackNote ?? (result.source === "youtube" ? t("studio.youtubeNote") : ""));
-      if (next[0]?.videoId) onPlayYoutube(next[0], next, 0);
-      else if (next[0]) onPlayPreview(next[0]);
+      setNote(result.fallbackNote ?? (result.source === "youtube" ? t("studio.youtubeNote") : t("studio.previewOnly")));
     } catch {
-      setTracks([]);
+      if (!pageToken) setTracks([]);
       setNote(t("studio.searchFailed"));
     } finally {
       setBusy(false);
+      setLoadingMore(false);
     }
-  }
-
-  function select(nextIndex: number) {
-    const track = tracks[nextIndex];
-    if (!track) return;
-    setIndex(nextIndex);
-    if (track.videoId) onPlayYoutube(track, tracks, nextIndex);
-    else onPlayPreview(track);
   }
 
   return (
     <StudioGlassSheet visible={visible} title={t("studio.searchTitle")} onClose={onClose}>
       <View style={styles.searchRow}>
-        <TextInput value={query} onChangeText={setQuery} placeholder={t("ambient.referencePlaceholder")} placeholderTextColor={colors.faint} style={[styles.input, { color: colors.ink, borderColor: colors.line, backgroundColor: colors.paper }]} />
+        <TextInput value={query} onChangeText={setQuery} placeholder={t("studio.youtubeSearchPlaceholder")} placeholderTextColor={colors.faint} style={[styles.input, { color: colors.ink, borderColor: colors.line, backgroundColor: colors.paper }]} onSubmitEditing={() => void search()} />
         <Pressable onPress={() => void search()} style={[styles.searchBtn, { backgroundColor: colors.purple }]}>
           {busy ? <ActivityIndicator color="#fff" /> : <Text style={{ color: "#fff", fontWeight: "800" }}>{t("studio.searchAction")}</Text>}
         </Pressable>
       </View>
-      {note ? <Text style={[styles.note, { color: colors.muted }]}>{note}</Text> : source === "youtube" ? <Text style={[styles.note, { color: colors.muted }]}>{t("studio.youtubeNote")}</Text> : null}
-      {current ? (
-        <View style={styles.now}>
-          {current.artworkUrl ? <Image source={{ uri: current.artworkUrl }} style={styles.art} /> : null}
-          <Text style={{ color: colors.ink, fontSize: 18, fontWeight: "800" }}>{current.title}</Text>
-          <Text style={{ color: colors.muted }}>{current.artist}</Text>
-          <Text style={{ color: colors.purple, fontWeight: "800", fontSize: 11 }}>{t("ambient.copyrightBadge")}</Text>
-          {current.copyright ? <Text style={{ color: colors.muted, fontSize: 11 }}>{copyrightBadge({ artist: current.artist, album: current.album ?? "", year: current.year ?? "", copyright: current.copyright }).notice}</Text> : null}
-          {!current.videoId ? <Text style={{ color: colors.muted, fontSize: 12 }}>{t("studio.previewOnly")}</Text> : <Text style={{ color: colors.muted, fontSize: 12 }}>{t("studio.youtubeCardHint")}</Text>}
-          <View style={styles.controls}>
-            <Pressable onPress={() => select(Math.max(0, index - 1))}><Text style={{ color: colors.ink, fontWeight: "800" }}>{t("studio.prev")}</Text></Pressable>
-            <Pressable onPress={() => {
-              if (current.videoId) onPlayYoutube(current, tracks, index);
-              else onPlayPreview(current);
-            }} style={[styles.play, { backgroundColor: colors.purple }]}>
-              <Text style={{ color: "#fff", fontWeight: "800" }}>{t("ambient.referencePlay")}</Text>
-            </Pressable>
-            <Pressable onPress={() => select(Math.min(tracks.length - 1, index + 1))}><Text style={{ color: colors.ink, fontWeight: "800" }}>{t("studio.next")}</Text></Pressable>
+      {note ? <Text style={[styles.note, { color: colors.muted }]}>{note}</Text> : null}
+      {tracks.length === 0 && !busy ? <Text style={[styles.note, { color: colors.muted }]}>{t("studio.searchEmpty")}</Text> : null}
+      <FlatList
+        data={tracks}
+        keyExtractor={(item) => item.id}
+        contentContainerStyle={{ padding: 16, gap: 10 }}
+        keyboardShouldPersistTaps="handled"
+        onEndReached={() => {
+          if (nextPageToken && !loadingMore && source === "youtube") void search(nextPageToken);
+        }}
+        onEndReachedThreshold={0.4}
+        ListFooterComponent={loadingMore ? <Text style={{ color: colors.muted }}>{t("studio.loadingMore")}</Text> : undefined}
+        renderItem={({ item, index }) => (
+          <View style={[styles.row, { borderColor: colors.line }]}>
+            {item.artworkUrl ? <Image source={{ uri: item.artworkUrl }} style={styles.thumb} /> : <View style={[styles.thumb, { backgroundColor: colors.line }]} />}
+            <View style={{ flex: 1, gap: 2 }}>
+              <Text style={{ color: colors.ink, fontWeight: "800" }} numberOfLines={2}>{item.title}</Text>
+              <Text style={{ color: colors.muted, fontSize: 12 }}>{item.artist}{item.durationMs ? ` · ${formatTimecode(item.durationMs)}` : ""}</Text>
+              <Text style={{ color: colors.purple, fontWeight: "800", fontSize: 11 }}>{t("ambient.copyrightBadge")}</Text>
+              <View style={styles.actions}>
+                <Pressable onPress={() => onPlay(item, tracks, index)}><Text style={{ color: colors.purple, fontWeight: "800" }}>{t("studio.playNow")}</Text></Pressable>
+                <Pressable onPress={() => onPlayNext(item)}><Text style={{ color: colors.ink, fontWeight: "700" }}>{t("studio.playNext")}</Text></Pressable>
+                <Pressable onPress={() => onAddToQueue(item)}><Text style={{ color: colors.ink, fontWeight: "700" }}>{t("studio.addToQueue")}</Text></Pressable>
+                <Pressable onPress={() => onInspired(item)}><Text style={{ color: colors.purple, fontWeight: "800" }}>{t("studio.generateSimilar")}</Text></Pressable>
+              </View>
+            </View>
           </View>
-          <Pressable onPress={() => onInspired(current)}><Text style={{ color: colors.purple, fontWeight: "800" }}>{t("ambient.inspiredBy")}</Text></Pressable>
-        </View>
-      ) : (
-        <Text style={[styles.note, { color: colors.muted }]}>{t("studio.searchEmpty")}</Text>
-      )}
-      <ScrollView contentContainerStyle={{ padding: 16, gap: 8 }} keyboardShouldPersistTaps="handled">
-        <Text style={{ color: colors.muted, fontWeight: "700" }}>{t("studio.queue")}</Text>
-        {queue.map((track, i) => (
-          <Pressable key={track.id} onPress={() => select(i)} style={[styles.queueRow, { borderColor: i === index ? colors.purple : colors.line }]}>
-            <Text style={{ color: colors.ink, fontWeight: "700" }}>{track.title}</Text>
-            <Text style={{ color: colors.muted, fontSize: 12 }}>{track.artist}</Text>
-          </Pressable>
-        ))}
-      </ScrollView>
+        )}
+      />
     </StudioGlassSheet>
   );
 }
@@ -126,11 +127,7 @@ const styles = StyleSheet.create({
   input: { flex: 1, borderWidth: 1, borderRadius: 12, minHeight: 44, paddingHorizontal: 12 },
   searchBtn: { minWidth: 84, borderRadius: 12, alignItems: "center", justifyContent: "center", paddingHorizontal: 12 },
   note: { paddingHorizontal: 16, paddingTop: 8, fontSize: 12 },
-  now: { padding: 16, gap: 8 },
-  art: { width: "100%", height: 120, borderRadius: 16 },
-  seek: { height: 8, borderRadius: 8, backgroundColor: "rgba(127,127,127,0.25)", overflow: "hidden" },
-  seekFill: { height: 8 },
-  controls: { flexDirection: "row", alignItems: "center", gap: 12, flexWrap: "wrap" },
-  play: { borderRadius: 14, paddingHorizontal: 14, paddingVertical: 8 },
-  queueRow: { borderWidth: 1, borderRadius: 12, padding: 10 },
+  row: { borderWidth: 1, borderRadius: 14, padding: 10, flexDirection: "row", gap: 10 },
+  thumb: { width: 84, height: 56, borderRadius: 10 },
+  actions: { flexDirection: "row", flexWrap: "wrap", gap: 10, marginTop: 6 },
 });

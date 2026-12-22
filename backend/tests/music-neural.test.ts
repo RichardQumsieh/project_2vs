@@ -167,11 +167,11 @@ test("bad_prompt retries once with prompt_suggestion and 402 falls back with a c
     modelId: "music_v2_5",
     fetchImpl: async () => jsonResponse(402, { detail: "payment required" }),
   });
-  assert.equal(paid.engine, "studio");
+  assert.equal(paid.engine, "neural");
   assert.equal(paid.provider, "elevenlabs");
   assert.equal(paid.audioBase64, null);
   assert.match(paid.detail, /ElevenLabs 402/);
-  assert.match(paid.detail, /Studio Synth/);
+  assert.doesNotMatch(paid.detail, /Studio Synth/);
 
   for (const status of [401, 403] as const) {
     const failed = await renderNeuralMusic({ prompt: `unique prompt ${status}`, durationMs: 30000 }, {
@@ -180,7 +180,8 @@ test("bad_prompt retries once with prompt_suggestion and 402 falls back with a c
       modelId: "music_v2_5",
       fetchImpl: async () => jsonResponse(status, {}),
     });
-    assert.equal(failed.engine, "studio");
+    assert.equal(failed.engine, "neural");
+    assert.equal(failed.audioBase64, null);
     assert.match(failed.detail, new RegExp(`ElevenLabs ${status}`));
   }
 });
@@ -205,7 +206,7 @@ test("successful ElevenLabs audio is cached so identical renders do not spend cr
   assert.equal(hits, 1);
 });
 
-test("renderMode studio skips ElevenLabs and duration clamps to studio lengths", async () => {
+test("renderMode studio still renders with ElevenLabs and duration clamps to studio lengths", async () => {
   assert.equal(clampMusicDurationMs(22000), 15000);
   assert.equal(clampMusicDurationMs(90000), 60000);
   let called = false;
@@ -217,8 +218,9 @@ test("renderMode studio skips ElevenLabs and duration clamps to studio lengths",
       return jsonResponse(200, {}, Uint8Array.from([1]).buffer);
     },
   });
-  assert.equal(studio.engine, "studio");
-  assert.equal(called, false);
+  assert.equal(studio.engine, "neural");
+  assert.equal(called, true);
+  assert.ok(studio.audioBase64);
 });
 
 test("POST /companion/music/coproduce accepts duration, lyrics, and renderMode", async () => {
@@ -230,7 +232,7 @@ test("POST /companion/music/coproduce accepts duration, lyrics, and renderMode",
     model: null,
     renderNeural: async (input) => {
       seen.push(input);
-      return { engine: "studio", provider: "elevenlabs", audioBase64: null, mimeType: null, detail: "ElevenLabs 402: Music API requires a paid plan or credits — using Studio Synth", modelId: "music_v2_5" };
+      return { engine: "neural", provider: "elevenlabs", audioBase64: null, mimeType: null, detail: "ElevenLabs 402: Music API requires a paid plan or credits", modelId: "music_v2_5" };
     },
     now: () => new Date("2026-12-21T12:00:00Z"),
   });
@@ -248,7 +250,7 @@ test("POST /companion/music/coproduce accepts duration, lyrics, and renderMode",
     },
   });
   assert.equal(response.statusCode, 200);
-  assert.equal(response.json().engine, "studio");
+  assert.equal(response.json().engine, "neural");
   assert.match(String(response.json().neural.detail), /402/);
   const payload = seen[0] as { durationMs?: number; instrumental?: boolean; lyrics?: string; renderMode?: string };
   assert.equal(payload.durationMs, 60000);

@@ -43,18 +43,14 @@ export function stopAmbient() {
   current = null;
 }
 
-export function playMusic(composition: MusicComposition) {
-  musicTitle = composition.title;
-  emit({ type: "playMusic", composition, musicVol });
+export function playMusic(_composition: MusicComposition) {
+  // Procedural synth playback is retired. Music plays through the unified player.
+  stopMusic();
 }
 
-export function playArrangement(arrangement: MusicArrangement) {
-  try {
-    musicTitle = arrangement.title;
-    emit({ type: "playArrangement", arrangement });
-  } catch {
-    musicTitle = null;
-  }
+export function playArrangement(_arrangement: MusicArrangement) {
+  // Procedural synth playback is retired. Music plays through the unified player.
+  stopMusic();
 }
 
 export function stopMusic() {

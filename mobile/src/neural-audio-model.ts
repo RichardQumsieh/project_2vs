@@ -91,8 +91,8 @@ export function synthShouldMute(engine: NeuralEngine, neuralPlaying: boolean): b
 }
 
 export function abEngine(side: AbSide, hasNeural: boolean): NeuralEngine {
-  if (!hasNeural) return "studio";
-  return side === "neural" ? "neural" : "studio";
+  if (!hasNeural) return "neural";
+  return side === "neural" ? "neural" : "neural";
 }
 
 function trackGain(row: TrackMix | undefined, anySolo: boolean): number {
@@ -130,7 +130,7 @@ export function waveformBars(seed: string, count = 36): number[] {
 export function persistNeuralSongFields(input: { neuralUri?: string | null; engine?: NeuralEngine | null; modelId?: string | null }) {
   return {
     neuralUri: input.neuralUri ?? null,
-    engine: input.engine ?? (input.neuralUri ? "neural" : "studio"),
+    engine: input.neuralUri ? "neural" : (input.engine ?? "neural"),
     modelId: input.modelId ?? null,
   };
 }

@@ -48,7 +48,7 @@ export async function saveSong(input: { id?: string; title: string; arrangement:
     arrangement: { ...input.arrangement, title: input.title.trim().slice(0, 80) || input.arrangement.title },
     vocalUri: input.vocalUri,
     neuralUri: input.neuralUri ?? null,
-    engine: input.engine ?? (input.neuralUri ? "neural" : "studio"),
+    engine: input.neuralUri ? "neural" : (input.engine ?? "neural"),
     modelId: input.modelId ?? null,
     favorite: input.favorite ?? previous?.favorite ?? false,
   };
