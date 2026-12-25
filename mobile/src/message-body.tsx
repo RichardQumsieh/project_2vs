@@ -30,6 +30,7 @@ import { loadDecryptedAttachment } from "./doc-source";
 import { ChatVideoPlayer, VoiceNotePlayer } from "./media-players";
 import { parseStudioShare } from "../../frontend/lib/studio/spec";
 import { StudioShareCard } from "./studio-card";
+import { MusicChatCard } from "./music-chat-card";
 import { fitCardWidth } from "./bubble-fit";
 import { parseNegotiationPayload } from "../../frontend/lib/agents/negotiation";
 import { parsePromisePayload } from "../../frontend/lib/agents/promises";
@@ -299,6 +300,7 @@ export function NativeMessageBody({
   mediaWidth = 220,
   cardMaxWidth,
   messageId,
+  onReact,
 }: {
   conversationId: string;
   plaintext: string;
@@ -310,6 +312,7 @@ export function NativeMessageBody({
   cardMaxWidth?: number;
   /** The message this body belongs to; lets live previews (Sketch → 3D) know when they are on screen. */
   messageId?: string;
+  onReact?: (emoji: string) => void;
 }) {
   const colors = useColors();
   const studioShare = parseStudioShare(plaintext);
@@ -333,6 +336,7 @@ export function NativeMessageBody({
   if (payload.type === "album") return <EncryptedAlbumView conversationId={conversationId} payload={payload} fromMe={fromMe} mediaWidth={mediaWidth} />;
   if (payload.type === "video") return <EncryptedVideoView conversationId={conversationId} payload={payload} fromMe={fromMe} mediaWidth={mediaWidth} />;
   if (payload.type === "voice") return <EncryptedVoiceView conversationId={conversationId} payload={payload} fromMe={fromMe} mediaWidth={mediaWidth} />;
+  if (payload.type === "music") return <MusicChatCard conversationId={conversationId} payload={payload} fromMe={fromMe} width={fitCardWidth(Math.max(mediaWidth + 40, 270), cardMaxWidth)} onReact={onReact} />;
   if (payload.type === "file") return <EncryptedFileView conversationId={conversationId} payload={payload} fromMe={fromMe} mediaWidth={mediaWidth} />;
   if (payload.type === "reply") return <ReplyView payload={payload} fromMe={fromMe} />;
   if (payload.type === "call") return <CallView payload={payload} fromMe={fromMe} />;

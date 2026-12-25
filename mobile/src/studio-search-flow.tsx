@@ -30,6 +30,7 @@ export function StudioSearchFlow({
   onPlay,
   onPlayNext,
   onAddToQueue,
+  onShare,
 }: {
   visible: boolean;
   initialQuery?: string;
@@ -41,6 +42,7 @@ export function StudioSearchFlow({
   onPlay: (track: SearchTrack, queue: SearchTrack[], index: number) => void;
   onPlayNext: (track: SearchTrack) => void;
   onAddToQueue: (track: SearchTrack) => void;
+  onShare?: (track: SearchTrack) => void;
 }) {
   const colors = useColors();
   const [query, setQuery] = useState("");
@@ -132,6 +134,7 @@ export function StudioSearchFlow({
                   <Pressable onPress={() => onPlayNext(item)} hitSlop={6}><Text style={{ color: colors.ink, fontWeight: "700" }}>{t("studio.playNext")}</Text></Pressable>
                   <Pressable onPress={() => onAddToQueue(item)} hitSlop={6}><Text style={{ color: colors.ink, fontWeight: "700" }}>{t("studio.addToQueue")}</Text></Pressable>
                   <Pressable onPress={() => onInspired(item)} hitSlop={6}><Text style={{ color: colors.purple, fontWeight: "800" }}>{t("studio.generateSimilar")}</Text></Pressable>
+                  {onShare ? <Pressable onPress={() => onShare(item)} hitSlop={6}><Text style={{ color: colors.purple, fontWeight: "800" }}>{t("musicShare.shareToChat")}</Text></Pressable> : null}
                 </View>
               </View>
             </View>

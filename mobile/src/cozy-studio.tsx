@@ -72,6 +72,9 @@ import { StudioMixerFlow } from "./studio-mixer-flow";
 import { StudioNowPlaying } from "./studio-now-playing";
 import { StudioMiniPlayer } from "./studio-mini-player";
 import { StudioNowPlayingPanel } from "./studio-now-playing-panel";
+import { MusicShareSheet } from "./music-share-sheet";
+import { isShareableTrack } from "./music-share";
+import { subscribeOpenMusicInStudio, takePendingMusicTrack } from "./music-share-nav";
 import { StudioQueueSheet } from "./studio-queue-sheet";
 import { DEFAULT_YOUTUBE_RATES, YoutubeEmbedPlayer, type YoutubeEmbedHandle, type YoutubeMeta } from "./youtube-embed-player";
 import type { CreateSongDraft } from "./studio-create-prompt";
@@ -196,6 +199,17 @@ export function CozyStudio({
   const [masterFx, setMasterFxState] = useState({ warmth: 0.28, low: 0, mid: 0, high: 0, space: 0.28, limiter: 0.86 });
   const [engineNote, setEngineNote] = useState("");
   const [neuralUri, setNeuralUri] = useState<string | null>(null);
+  const [shareTrack, setShareTrack] = useState<PlayerTrack | null>(null);
+
+  useEffect(() => {
+    const openShared = (track: PlayerTrack) => {
+      void playTrackNow(track);
+      setFlow("now");
+    };
+    const pending = takePendingMusicTrack();
+    if (pending) openShared(pending);
+    return subscribeOpenMusicInStudio(openShared);
+  }, []);
   const [neuralModelId, setNeuralModelId] = useState<string | null>(null);
   const [durationMs, setDurationMs] = useState<15000 | 30000 | 60000 | 120000>(30000);
   const [loop, setLoop] = useState(false);
@@ -977,6 +991,7 @@ export function CozyStudio({
               onPlayNext={handleQueueNext}
               onAddToQueue={handleQueueAdd}
               onRenderDraft={(song) => void renderDraft(song)}
+              onShare={(track) => { setFlow("none"); setShareTrack(track); }}
             />
             <StudioLibraryFlow
               visible={flow === "library"}
@@ -994,6 +1009,7 @@ export function CozyStudio({
               onPlayNext={handleQueueNext}
               onAddToQueue={handleQueueAdd}
               onRenderDraft={(song) => void renderDraft(song)}
+              onShare={(track) => { setFlow("none"); setShareTrack(track); }}
             />
             <StudioSearchFlow
               visible={flow === "search"}
@@ -1006,6 +1022,7 @@ export function CozyStudio({
               onPlayNext={(track) => handleQueueNext(trackFromSearch(track))}
               onAddToQueue={(track) => handleQueueAdd(trackFromSearch(track))}
               onInspired={(track) => { void openInspired(track); }}
+              onShare={(track) => { setFlow("none"); setShareTrack(trackFromSearch(track)); }}
             />
             <StudioNowPlayingPanel
               visible={flow === "now"}
@@ -1032,7 +1049,9 @@ export function CozyStudio({
               onSelectStyle={(query) => { setSearchSeed(query); setFlow("search"); }}
               onLike={likeCurrent}
               onGenerateSimilar={() => { if (current) void openInspired({ title: current.title, artist: current.artist }); }}
+              onShare={current && isShareableTrack(current) ? () => { setFlow("none"); setShareTrack(current); } : undefined}
             />
+            <MusicShareSheet track={shareTrack} onClose={() => setShareTrack(null)} />
             <StudioQueueSheet
               visible={flow === "queue"}
               items={player.queue.items}

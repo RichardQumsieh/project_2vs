@@ -110,6 +110,7 @@ import { LivingStudio } from "./src/living-studio";
 import { AmbientHost } from "./src/ambient-host";
 import { MusicQuickBar } from "./src/music-quick-bar";
 import { CozyStudio } from "./src/cozy-studio";
+import { subscribeOpenMusicInStudio } from "./src/music-share-nav";
 import { bootMusicRuntime, onMusicRuntime } from "./src/music-controller";
 import { LivingStudioBuilder } from "./src/studio-screen";
 import { requestOpenStudio, subscribeOpenStudio } from "./src/studio-nav";
@@ -445,6 +446,12 @@ const token = currentPushToken();
   const lockGate = cookie ? <AppLockGate onSignOut={() => void signOut()} /> : null;
 
   // Contact links (QR codes) opened from outside: keep the code until signed in, then show the preview.
+  useEffect(() => subscribeOpenMusicInStudio(() => {
+    setChatOpen(false);
+    setMusicInitialFlow("now");
+    setMusicStudioOpen(true);
+  }), []);
+
   const [contactLinkCode, setContactLinkCode] = useState<string | null>(null);
   useEffect(() => {
     const handle = (url: string | null | undefined) => { const code = parseContactLink(url); if (code) setContactLinkCode(code); };

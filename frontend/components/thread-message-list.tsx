@@ -156,6 +156,12 @@ const MessageRow = memo(function MessageRow({
         <p>{payload.actor ? `${payload.actor}: ` : ""}{payload.event}</p>
       ) : payload.type === "waiting" ? (
         <p>Waiting for this message</p>
+      ) : payload.type === "music" ? (
+        <div className="space-y-1 rounded-xl border border-current/15 bg-black/10 px-3 py-2 text-sm">
+          <p className="font-semibold">🎵 {payload.title}</p>
+          <p className="text-xs opacity-75">{payload.artist}</p>
+          {payload.note ? <p className="text-xs opacity-90">{payload.note}</p> : null}
+        </div>
       ) : (
         <LinkSafetyText text={payload.text} />
       )}

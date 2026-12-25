@@ -242,16 +242,87 @@ export const api = {
     senderDeviceId: string; logicalMessageId: string;
     envelopes: { recipientDeviceId: string; ciphertext: string; nonce: string; ratchetHeader: unknown }[];
     archiveEnvelopes: { ownerUserId: string; recipientPublicKey: string; ephemeralPublicKey: string; nonce: string; ciphertext: string }[];
-  }, options: { quiet?: boolean } = {}) => {
+  }, options: { quiet?: boolean; pushHint?: "message" | "music" } = {}) => {
     const path = `/conversations/${encodeURIComponent(conversationId)}/messages`;
     type Sent = { logicalMessageId: string; createdAt: string };
-    if (!options.quiet) return request<Sent>(path, { method: "POST", body: JSON.stringify(body) });
-    // Reactions, edits and votes are marked quiet so they don't count as unread. A server from
-    // before that flag rejects the unknown key, so retry once without it.
-    return request<Sent>(path, { method: "POST", body: JSON.stringify({ ...body, quiet: true }) }).catch((error: unknown) => {
+    const extra: Record<string, unknown> = {};
+    if (options.quiet) extra.quiet = true;
+    if (options.pushHint) extra.pushHint = options.pushHint;
+    if (Object.keys(extra).length === 0) return request<Sent>(path, { method: "POST", body: JSON.stringify(body) });
+    // Older servers reject unknown flags (quiet/pushHint) with 400; retry once without extras.
+    return request<Sent>(path, { method: "POST", body: JSON.stringify({ ...body, ...extra }) }).catch((error: unknown) => {
       if (error instanceof ApiError && error.status === 400) return request<Sent>(path, { method: "POST", body: JSON.stringify(body) });
       throw error;
     });
+  },
+  uploadMusicTrack: (body: {
+    title: string;
+    artist?: string;
+    durationMs?: number;
+    genre?: string;
+    bpm?: number;
+    key?: string;
+    mimeType: "audio/mpeg" | "audio/mp3" | "audio/mp4" | "audio/m4a" | "audio/wav" | "audio/x-wav" | "audio/ogg" | "audio/webm";
+    audioBase64: string;
+    conversationIds?: string[];
+  }) =>
+    request<{
+      track: {
+        id: string;
+        title: string;
+        artist: string;
+        durationMs: number | null;
+        genre: string | null;
+        bpm: number | null;
+        key: string | null;
+        mimeType: string;
+        byteSize: number;
+        createdAt: string;
+      };
+    }>("/music/tracks", { method: "POST", body: JSON.stringify(body) }),
+  shareMusicTrack: (trackId: string, conversationIds: string[]) =>
+    request<{ ok: true; trackId: string; conversationIds: string[] }>(
+      `/music/tracks/${encodeURIComponent(trackId)}/share`,
+      { method: "POST", body: JSON.stringify({ conversationIds }) },
+    ),
+  validateMusicShare: (body:
+    | {
+        kind: "youtube";
+        videoId: string;
+        title: string;
+        artist?: string;
+        channel?: string;
+        artworkUrl?: string;
+        durationMs?: number;
+        conversationIds: string[];
+      }
+    | {
+        kind: "generated";
+        trackId: string;
+        conversationIds: string[];
+      }) =>
+    request<{
+      ok: true;
+      kind: "youtube" | "generated";
+      videoId: string;
+      title: string;
+      artist: string;
+      channel: string;
+      artworkUrl?: string;
+      durationMs?: number;
+      trackId?: string;
+      conversationIds: string[];
+    }>("/music/validate-share", { method: "POST", body: JSON.stringify(body) }),
+  musicTrackStreamUrl: (trackId: string, conversationId?: string) => {
+    const query = conversationId ? `?conversationId=${encodeURIComponent(conversationId)}` : "";
+    return request<{
+      url: string;
+      expiresInSeconds: number;
+      mimeType: string;
+      title: string;
+      artist: string;
+      durationMs: number | null;
+    }>(`/music/tracks/${encodeURIComponent(trackId)}/stream-url${query}`);
   },
   receipts: (conversationId: string) => request<{ receipts: ReceiptView }>(`/conversations/${encodeURIComponent(conversationId)}/receipts`),
   directRead: (conversationId: string, through?: string) => request<{ ok: true; receipts: ReceiptView }>(`/conversations/${encodeURIComponent(conversationId)}/direct-read`, { method: "POST", body: JSON.stringify(through ? { through } : {}) }),

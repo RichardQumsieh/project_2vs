@@ -45,6 +45,7 @@ export function StudioNowPlayingPanel({
   onToggleVideo,
   onLike,
   onGenerateSimilar,
+  onShare,
 }: {
   visible: boolean;
   track: PlayerTrack | null;
@@ -72,6 +73,7 @@ export function StudioNowPlayingPanel({
   onToggleVideo?: () => void;
   onLike: () => void;
   onGenerateSimilar: () => void;
+  onShare?: () => void;
 }) {
   const colors = useColors();
   const repeatLabel = repeat === "one" ? t("studio.repeatOne") : repeat === "all" ? t("studio.repeatAll") : t("studio.repeatOff");
@@ -101,6 +103,12 @@ export function StudioNowPlayingPanel({
             <Ionicons name="list-outline" size={14} color={colors.purple} />
             <Text style={{ color: colors.ink, fontSize: 12, fontWeight: "700" }}>{t("studio.queue")}{queueCount > 0 ? ` (${queueCount})` : ""}</Text>
           </Pressable>
+          {onShare && track ? (
+            <Pressable onPress={onShare} style={[styles.chip, { borderColor: colors.purple }]}>
+              <Ionicons name="paper-plane-outline" size={14} color={colors.purple} />
+              <Text style={{ color: colors.purple, fontSize: 12, fontWeight: "700" }}>{t("musicShare.shareToChat")}</Text>
+            </Pressable>
+          ) : null}
         </View>
         {onSelectStyle ? (
           <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.stylesScroll} contentContainerStyle={styles.stylesRow}>
