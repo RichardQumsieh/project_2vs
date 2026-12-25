@@ -13,7 +13,6 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
-  Switch,
   Text,
   TextInput,
   View,
@@ -28,7 +27,6 @@ import Animated, {
   useSharedValue,
   withDelay,
   withSequence,
-  withSpring,
   withTiming,
 } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -74,6 +72,7 @@ import { markQuest } from "./quest-store";
 import { useMobileTheme } from "./theme-provider";
 import { threadHandle, waitForThread } from "./thread-bridge";
 import { appLocale, t } from "./i18n";
+import { CHARACTER_LIST, characterCopy, useAvatarCharacter, type CharacterId } from "./avatar-characters";
 
 type Line = { id: string; role: "user" | "sophia" | "event"; text: string; performanceId?: number; ok?: boolean };
 type MiniChat = { conversation: Conversation; state: MiniWindowState };
@@ -93,12 +92,6 @@ const USER_ENTER = new Keyframe({
   0: { opacity: 0, transform: [{ translateX: 40 }] },
   100: { opacity: 1, transform: [{ translateX: 0 }], easing: MotionEasing.out(MotionEasing.exp) },
 }).duration(300).reduceMotion(ReduceMotion.System);
-
-const CHIPS: Array<{ label: string; icon: keyof typeof Ionicons.glyphMap; directive: SophiaActionDirective }> = [
-  { label: t("avatarRoom.wave"), icon: "hand-left-outline", directive: directiveFromSentiment("wave hello") },
-  { label: t("avatarRoom.dance"), icon: "musical-notes-outline", directive: directiveFromSentiment("dance") },
-  { label: t("avatarRoom.listen"), icon: "ear-outline", directive: directiveFromSentiment("yes, I'm listening") },
-];
 
 const WORKING: Record<string, string> = {
   list_chats: "Looking through your chats…",
@@ -184,6 +177,11 @@ export function AvatarRoom({
   const [autoSend, setAutoSend] = useState(false);
   const autoSendRef = useRef(false);
   const [reduceMotion, setReduceMotion] = useState(false);
+  const [characterId, setCharacterId] = useAvatarCharacter();
+  const copy = useMemo(() => characterCopy(characterId), [characterId]);
+  const [characterPickerOpen, setCharacterPickerOpen] = useState(false);
+  const [autoHint, setAutoHint] = useState("");
+  const autoHintTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [speaking, setSpeaking] = useState(false);
   const [sceneEditing, setSceneEditing] = useState<StudioScene | null>(null);
   const [sophiaFocused, setSophiaFocused] = useState(false);
@@ -339,7 +337,7 @@ export function AvatarRoom({
     const distance = -kick.direction * (kick.move === "swipe" ? 16 : 10);
     panelX.value = withDelay(kick.atMs + kick.durationMs * 0.2, withSequence(
       withTiming(distance, { duration: 150, easing: MotionEasing.out(MotionEasing.quad), reduceMotion: ReduceMotion.System }),
-      withSpring(0, { damping: 16, stiffness: 200, reduceMotion: ReduceMotion.System }),
+      withTiming(0, { duration: 240, easing: MotionEasing.out(MotionEasing.cubic), reduceMotion: ReduceMotion.System }),
     ));
   }
 
@@ -908,13 +906,30 @@ export function AvatarRoom({
 
   // ----------------------------------------------------------------- render --
 
+  useEffect(() => () => { if (autoHintTimer.current) clearTimeout(autoHintTimer.current); }, []);
+
+  function toggleAuto() {
+    tap();
+    const next = !automatic;
+    onAutomaticChange(next);
+    setAutoHint(next ? `Auto motion on — ${copy.movingOnOwn.toLowerCase()}` : "Auto motion off — stays still");
+    if (autoHintTimer.current) clearTimeout(autoHintTimer.current);
+    autoHintTimer.current = setTimeout(() => setAutoHint(""), 2200);
+  }
+
+  function selectCharacter(nextId: CharacterId) {
+    tap();
+    setCharacterId(nextId);
+    setCharacterPickerOpen(false);
+  }
+
   const tint = colors.scheme === "dark" ? "dark" : "light";
   const activeMedia = activeMediaId ? media[activeMediaId] ?? null : null;
   const confirmMedia = confirm?.mediaId ? media[confirm.mediaId] ?? null : null;
   const miniOpen = mini?.state === "open";
   const status = busy
     ? working || "Thinking…"
-    : speaking ? (muted ? "Speaking (muted)" : "Speaking") : confirm || chatDraft ? "Waiting for you" : automatic ? "Moving on her own" : "Listening";
+    : speaking ? (muted ? "Speaking (muted)" : "Speaking") : confirm || chatDraft ? "Waiting for you" : automatic ? copy.movingOnOwn : "Listening";
 
   const confirmCard = confirm ? (
     <DraftCard
@@ -966,7 +981,7 @@ export function AvatarRoom({
         onContentSizeChange={() => messagesRef.current?.scrollToEnd({ animated: true })}
       >
         {lines.length === 0 ? (
-          <Text style={styles.empty}>{t("avatarRoom.sayHelloAskHer")}</Text>
+          <Text style={styles.empty}>{copy.emptyPrompt}</Text>
         ) : null}
         {lines.map((line) => (
           line.role === "event" ? (
@@ -996,26 +1011,6 @@ export function AvatarRoom({
               )}
             </Animated.View>
           )
-        ))}
-      </ScrollView>
-      <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        style={styles.chipRow}
-        contentContainerStyle={styles.chips}
-        keyboardShouldPersistTaps="handled"
-      >
-        {CHIPS.map((chip) => (
-          <Pressable
-            key={chip.label}
-            accessibilityRole="button"
-            accessibilityLabel={`Ask Sophia to ${chip.label.toLowerCase()}`}
-            onPress={() => { tap(); markQuest("avatar"); onDirectives([chip.directive]); }}
-            style={({ pressed }) => [styles.chip, pressed && styles.chipPressed]}
-          >
-            <Ionicons name={chip.icon} size={14} color={colors.purple} />
-            <Text style={styles.chipText}>{chip.label}</Text>
-          </Pressable>
         ))}
       </ScrollView>
       {!cardsInWindow ? confirmCard : null}
@@ -1081,7 +1076,7 @@ export function AvatarRoom({
           onChangeText={onDraftChange}
           onFocus={() => setSophiaFocused(true)}
           onBlur={() => setSophiaFocused(false)}
-          placeholder={busy ? t("avatarRoom.typeToChangeCourse") : t("avatarRoom.talkToSophia")}
+          placeholder={busy ? t("avatarRoom.typeToChangeCourse") : copy.talkPlaceholder}
           placeholderTextColor={colors.muted}
           selectionColor={colors.purple}
           style={styles.input}
@@ -1092,7 +1087,7 @@ export function AvatarRoom({
         {speaking && !draft.trim() && !busy ? (
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel={t("avatarRoom.stopSophiaSpeaking")}
+            accessibilityLabel={copy.stopSpeakingLabel}
             onPress={() => { tap(); interrupt(); }}
             style={({ pressed }) => [styles.send, styles.stop, pressed && styles.pressed]}
           >
@@ -1101,7 +1096,7 @@ export function AvatarRoom({
         ) : (
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel={t("avatarRoom.sendToSophia")}
+            accessibilityLabel={copy.sendToLabel}
             disabled={!draft.trim()}
             onPress={() => { tap(); playUi("send"); send(); }}
             style={({ pressed }) => [styles.send, !draft.trim() && styles.sendIdle, pressed && styles.pressed]}
@@ -1130,6 +1125,7 @@ export function AvatarRoom({
 
   return (
     <View pointerEvents="box-none" style={StyleSheet.absoluteFill}>
+      {/* Minimal, uncluttered top bar: back button, single-line name & status, character switcher pill */}
       <View pointerEvents="box-none" style={[styles.topBar, { top: chrome.topBarTop }]}>
         <Pressable
           accessibilityRole="button"
@@ -1139,60 +1135,132 @@ export function AvatarRoom({
           onPress={() => { tap(); onExit(); }}
           style={({ pressed }) => [styles.iconButton, pressed && styles.pressed]}
         >
-          <BlurView pointerEvents="none" intensity={40} tint={tint} style={StyleSheet.absoluteFill} />
+          <BlurView pointerEvents="none" intensity={42} tint={tint} style={StyleSheet.absoluteFill} />
           <Ionicons name="people-outline" size={19} color={colors.ink} />
         </Pressable>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={t("avatarRoom.pastChatsWithSophia")}
-          hitSlop={8}
-          onPress={openDrawer}
-          style={({ pressed }) => [styles.iconButton, styles.voiceButton, pressed && styles.pressed]}
-        >
-          <BlurView pointerEvents="none" intensity={40} tint={tint} style={StyleSheet.absoluteFill} />
-          <Ionicons name="chatbubbles-outline" size={17} color={colors.purple} />
-        </Pressable>
         <View style={styles.titleBlock}>
-          <Text accessibilityRole="header" style={styles.title}>{t("appUpdateUi.sophia")}</Text>
+          <Text accessibilityRole="header" numberOfLines={1} ellipsizeMode="tail" style={styles.title}>{copy.name}</Text>
           <View style={styles.statusRow}>
             <View style={[styles.statusDot, busy && { backgroundColor: colors.amber }]} />
-            <Text numberOfLines={1} style={styles.statusText} accessibilityLiveRegion="polite">{status}</Text>
+            <Text numberOfLines={1} ellipsizeMode="tail" style={styles.statusText} accessibilityLiveRegion="polite">{status}</Text>
           </View>
         </View>
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={muted ? t("avatarRoom.unmuteSophiaSVoice") : t("avatarRoom.muteSophiaSVoice")}
-          accessibilityState={{ selected: !muted }}
-          hitSlop={8}
-          onPress={toggleMute}
-          style={({ pressed }) => [styles.iconButton, styles.voiceButton, !muted && styles.voiceOn, pressed && styles.pressed]}
+          accessibilityLabel={`Switch character, currently ${copy.name}`}
+          accessibilityState={{ expanded: characterPickerOpen }}
+          hitSlop={6}
+          onPress={() => { tap(); setCharacterPickerOpen((open) => !open); }}
+          style={({ pressed }) => [styles.characterPill, characterPickerOpen && styles.characterPillOpen, pressed && styles.pressed]}
         >
-          <BlurView pointerEvents="none" intensity={40} tint={tint} style={StyleSheet.absoluteFill} />
-          <Ionicons name={muted ? "volume-mute-outline" : "volume-high-outline"} size={18} color={muted ? colors.muted : colors.purple} />
+          <BlurView pointerEvents="none" intensity={42} tint={tint} style={StyleSheet.absoluteFill} />
+          <Ionicons name="sparkles" size={14} color={colors.purple} />
+          <Text numberOfLines={1} style={styles.characterPillText}>{copy.name}</Text>
+          <Ionicons name={characterPickerOpen ? "chevron-up" : "chevron-down"} size={14} color={colors.muted} />
+        </Pressable>
+      </View>
+
+      {/* Vertical left-edge studio rail: secondary controls with consistent 44px touch targets */}
+      <View pointerEvents="box-none" style={[styles.sideRail, { top: chrome.topBarTop + 62 }]}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={copy.pastChatsLabel}
+          hitSlop={4}
+          onPress={openDrawer}
+          style={({ pressed }) => [styles.railButton, pressed && styles.pressed]}
+        >
+          <BlurView pointerEvents="none" intensity={42} tint={tint} style={StyleSheet.absoluteFill} />
+          <Ionicons name="chatbubbles-outline" size={19} color={colors.purple} />
+        </Pressable>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={muted ? copy.unmuteVoiceLabel : copy.muteVoiceLabel}
+          accessibilityState={{ selected: !muted }}
+          hitSlop={4}
+          onPress={toggleMute}
+          style={({ pressed }) => [styles.railButton, !muted && styles.railButtonActive, pressed && styles.pressed]}
+        >
+          <BlurView pointerEvents="none" intensity={42} tint={tint} style={StyleSheet.absoluteFill} />
+          <Ionicons name={muted ? "volume-mute-outline" : "volume-high-outline"} size={19} color={muted ? colors.muted : colors.purple} />
         </Pressable>
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={t("avatarRoom.changeTheStudioScene")}
-          hitSlop={8}
+          hitSlop={4}
           onPress={openSceneEditor}
-          style={({ pressed }) => [styles.iconButton, styles.voiceButton, pressed && styles.pressed]}
+          style={({ pressed }) => [styles.railButton, pressed && styles.pressed]}
         >
-          <BlurView pointerEvents="none" intensity={40} tint={tint} style={StyleSheet.absoluteFill} />
-          <Ionicons name="partly-sunny-outline" size={18} color={colors.purple} />
+          <BlurView pointerEvents="none" intensity={42} tint={tint} style={StyleSheet.absoluteFill} />
+          <Ionicons name="partly-sunny-outline" size={19} color={colors.purple} />
         </Pressable>
-        <View style={styles.autoPill}>
-          <BlurView pointerEvents="none" intensity={40} tint={tint} style={StyleSheet.absoluteFill} />
-          <Text style={styles.autoLabel}>{t("avatarRoom.auto")}</Text>
-          <Switch
-            accessibilityLabel={t("avatarRoom.letSophiaMoveOn")}
-            value={automatic}
-            onValueChange={(value) => { tap(); onAutomaticChange(value); }}
-            trackColor={{ false: withAlpha(colors.muted, 0.35), true: withAlpha(colors.purple, 0.55) }}
-            thumbColor={automatic ? colors.purple : Platform.OS === "android" ? "#F4F4F5" : undefined}
-            style={styles.switch}
-          />
-        </View>
+        <Pressable
+          accessibilityRole="switch"
+          accessibilityLabel={copy.autoToggleLabel}
+          accessibilityState={{ checked: automatic }}
+          hitSlop={4}
+          onPress={toggleAuto}
+          style={({ pressed }) => [styles.railAutoButton, automatic && styles.railButtonActive, pressed && styles.pressed]}
+        >
+          <BlurView pointerEvents="none" intensity={42} tint={tint} style={StyleSheet.absoluteFill} />
+          <Ionicons name="body-outline" size={17} color={automatic ? colors.purple : colors.muted} />
+          <Text numberOfLines={1} style={[styles.railAutoLabel, automatic && styles.railAutoLabelActive]}>{t("avatarRoom.auto")}</Text>
+        </Pressable>
       </View>
+
+      {autoHint ? (
+        <Animated.View
+          pointerEvents="none"
+          entering={SOPHIA_ENTER}
+          style={[styles.autoTooltip, { top: chrome.topBarTop + 62 + 168 }]}
+        >
+          <BlurView pointerEvents="none" intensity={48} tint={tint} style={StyleSheet.absoluteFill} />
+          <Text numberOfLines={1} style={styles.autoTooltipText}>{autoHint}</Text>
+        </Animated.View>
+      ) : null}
+
+      {characterPickerOpen ? (
+        <View pointerEvents="box-none" style={StyleSheet.absoluteFill}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Close character picker"
+            style={StyleSheet.absoluteFill}
+            onPress={() => setCharacterPickerOpen(false)}
+          />
+          <Animated.View
+            entering={SOPHIA_ENTER}
+            style={[styles.characterSheet, { top: chrome.topBarTop + 56 }]}
+          >
+            <BlurView pointerEvents="none" intensity={56} tint={tint} style={StyleSheet.absoluteFill} />
+            <Text style={styles.characterSheetEyebrow}>STUDIO COMPANION</Text>
+            {CHARACTER_LIST.map((item) => {
+              const selected = item.id === characterId;
+              return (
+                <Pressable
+                  key={item.id}
+                  accessibilityRole="radio"
+                  accessibilityState={{ checked: selected }}
+                  accessibilityLabel={`${item.name}, ${item.subtitle}`}
+                  onPress={() => selectCharacter(item.id)}
+                  style={({ pressed }) => [
+                    styles.characterOption,
+                    selected && styles.characterOptionSelected,
+                    pressed && styles.pressed,
+                  ]}
+                >
+                  <View style={[styles.characterAvatar, { backgroundColor: withAlpha(item.accent, 0.18), borderColor: withAlpha(item.accent, 0.5) }]}>
+                    <Ionicons name={item.id === "sophia" ? "sparkles" : "person"} size={18} color={item.accent} />
+                  </View>
+                  <View style={styles.characterOptionBody}>
+                    <Text numberOfLines={1} style={styles.characterOptionName}>{item.name}</Text>
+                    <Text numberOfLines={1} style={styles.characterOptionSub}>{item.subtitle}</Text>
+                  </View>
+                  {selected ? <Ionicons name="checkmark-circle" size={20} color={colors.purple} /> : null}
+                </Pressable>
+              );
+            })}
+          </Animated.View>
+        </View>
+      ) : null}
       {results ? (
         <View pointerEvents="box-none" style={[styles.linkChrome, { top: chrome.topBarTop + 56 }]}>
           <SearchResultCards
@@ -1251,21 +1319,119 @@ function makeStyles(colors: Palette) {
     statusRow: { flexDirection: "row", alignItems: "center", gap: 6 },
     statusDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: colors.green },
     statusText: { color: colors.muted, fontSize: 12, lineHeight: 16 },
-    autoPill: {
-      height: 36,
-      borderRadius: 18,
+    characterPill: {
+      height: 44,
+      borderRadius: 22,
       overflow: "hidden",
-      paddingLeft: 12,
-      paddingRight: 4,
+      paddingHorizontal: 13,
       flexDirection: "row",
       alignItems: "center",
-      gap: 4,
+      gap: 6,
       backgroundColor: glassFill,
       borderWidth: StyleSheet.hairlineWidth,
       borderColor: glassLine,
     },
-    autoLabel: { color: colors.ink, fontSize: 13, fontWeight: "600" },
-    switch: Platform.OS === "ios" ? { transform: [{ scale: 0.8 }] } : {},
+    characterPillOpen: {
+      borderColor: withAlpha(colors.purple, 0.55),
+    },
+    characterPillText: { color: colors.ink, fontSize: 13, fontWeight: "700", letterSpacing: 0.2 },
+    sideRail: {
+      position: "absolute",
+      left: 12,
+      gap: 10,
+      alignItems: "center",
+      zIndex: 3,
+    },
+    railButton: {
+      width: 44,
+      height: 44,
+      borderRadius: 22,
+      overflow: "hidden",
+      alignItems: "center",
+      justifyContent: "center",
+      backgroundColor: glassFill,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: glassLine,
+    },
+    railAutoButton: {
+      width: 44,
+      minHeight: 48,
+      borderRadius: 22,
+      overflow: "hidden",
+      alignItems: "center",
+      justifyContent: "center",
+      gap: 1,
+      paddingVertical: 4,
+      backgroundColor: glassFill,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: glassLine,
+    },
+    railButtonActive: {
+      borderColor: withAlpha(colors.purple, 0.55),
+    },
+    railAutoLabel: { color: colors.muted, fontSize: 10, fontWeight: "700", letterSpacing: 0.2 },
+    railAutoLabelActive: { color: colors.purple },
+    autoTooltip: {
+      position: "absolute",
+      left: 64,
+      borderRadius: 14,
+      overflow: "hidden",
+      paddingHorizontal: 12,
+      paddingVertical: 7,
+      backgroundColor: glassFill,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: glassLine,
+      zIndex: 5,
+    },
+    autoTooltipText: { color: colors.ink, fontSize: 12, fontWeight: "600" },
+    characterSheet: {
+      position: "absolute",
+      right: 16,
+      width: 268,
+      borderRadius: 22,
+      overflow: "hidden",
+      padding: 12,
+      gap: 8,
+      backgroundColor: glassFill,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: glassLine,
+      zIndex: 10,
+    },
+    characterSheetEyebrow: {
+      color: colors.muted,
+      fontSize: 10,
+      fontWeight: "700",
+      letterSpacing: 1.1,
+      paddingHorizontal: 4,
+      paddingTop: 2,
+    },
+    characterOption: {
+      minHeight: 54,
+      borderRadius: 16,
+      paddingHorizontal: 10,
+      paddingVertical: 8,
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 10,
+      backgroundColor: field,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: "transparent",
+    },
+    characterOptionSelected: {
+      borderColor: withAlpha(colors.purple, 0.55),
+      backgroundColor: withAlpha(colors.purple, 0.12),
+    },
+    characterAvatar: {
+      width: 36,
+      height: 36,
+      borderRadius: 18,
+      borderWidth: 1,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    characterOptionBody: { flex: 1, minWidth: 0 },
+    characterOptionName: { color: colors.ink, fontSize: 15, fontWeight: "700" },
+    characterOptionSub: { color: colors.muted, fontSize: 12, lineHeight: 16 },
     panel: {
       position: "absolute",
       left: 12,
@@ -1300,7 +1466,6 @@ function makeStyles(colors: Palette) {
     mine: { alignSelf: "flex-end", backgroundColor: colors.mine },
     bubbleText: { color: colors.ink, fontSize: 15, lineHeight: 20 },
     mineText: { color: colors.mineInk },
-    chipRow: { flexGrow: 0, flexShrink: 0, marginTop: 8 },
     chips: { gap: 8, alignItems: "center" },
     chip: {
       height: 32,
@@ -1352,12 +1517,10 @@ function makeStyles(colors: Palette) {
       borderWidth: StyleSheet.hairlineWidth,
       borderColor: withAlpha(colors.purple, 0.45),
     },
-    voiceButton: { width: 36, height: 36, borderRadius: 18 },
     event: { flexDirection: "row", alignItems: "center", gap: 6, alignSelf: "flex-start", maxWidth: "92%", paddingHorizontal: 4 },
     eventText: { flexShrink: 1, color: colors.muted, fontSize: 12, lineHeight: 16 },
     picker: { gap: 6, marginTop: 8 },
     pickerTitle: { color: colors.muted, fontSize: 12, fontWeight: "700" },
-    voiceOn: { borderColor: withAlpha(colors.purple, 0.45) },
     pressed: { opacity: 0.75 },
   });
 }

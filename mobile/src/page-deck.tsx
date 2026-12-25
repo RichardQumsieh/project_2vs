@@ -4,11 +4,11 @@ import { playUi } from "./sounds";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { I18nManager, StyleSheet, useWindowDimensions, View } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
-import Animated, { cancelAnimation, useAnimatedStyle, useSharedValue, withSpring, withTiming } from "react-native-reanimated";
+import Animated, { cancelAnimation, Easing, useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
 import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
 import { scheduleOnRN } from "react-native-worklets";
 import { MOTION, PressableScale } from "./motion";
-import { dragTurn, pageAngle, pageShade, PAGE_PERSPECTIVE, settleTarget, spineFor, underScale, underShadow } from "./page-turn-math";
+import { canStartAppPageTurn, dragTurn, pageAngle, pageShade, PAGE_PERSPECTIVE, settleTarget, spineFor, underScale, underShadow } from "./page-turn-math";
 import { t } from "./i18n";
 
 export type DeckSide = "home" | "app";
@@ -76,9 +76,11 @@ export function PageDeck({ side, onSideChange, canTurnFromApp, homeReservedBotto
       "worklet";
       if (finished) scheduleOnRN(settled, target);
     };
-    turn.value = reduceMotion
-      ? withTiming(value, { duration: MOTION.fadeMs }, done)
-      : withSpring(value, MOTION.page, done);
+    turn.value = withTiming(
+      value,
+      { duration: reduceMotion ? MOTION.fadeMs : 320, easing: Easing.out(Easing.cubic) },
+      done,
+    );
   }, [reduceMotion, settled, turn, wake]);
 
   // Turns asked for from outside (header avatar, back button, Sophia opening a chat).
@@ -100,12 +102,22 @@ export function PageDeck({ side, onSideChange, canTurnFromApp, homeReservedBotto
 
   const makePan = (from: DeckSide) => Gesture.Pan()
     .enabled(from === "home" ? interactive === "home" : interactive === "app" && canTurnFromApp)
-    .activeOffsetX([-22, 22])
-    .failOffsetY([-14, 14])
+    .activeOffsetX(from === "app" ? (rtl ? [-28, 9999] : [-9999, 28]) : [-22, 22])
+    .failOffsetY([-12, 12])
     .onTouchesDown((event, manager) => {
       "worklet";
       const touch = event.allTouches[0];
-      if (from === "home" && touch && touch.absoluteY > height - homeReservedBottom) manager.fail();
+      if (!touch) {
+        manager.fail();
+        return;
+      }
+      if (from === "home" && touch.absoluteY > height - homeReservedBottom) {
+        manager.fail();
+        return;
+      }
+      if (from === "app" && !canStartAppPageTurn({ canTurnFromApp, absoluteX: touch.absoluteX, width, rtl })) {
+        manager.fail();
+      }
     })
     .onStart((event) => {
       "worklet";

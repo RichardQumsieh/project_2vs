@@ -68,3 +68,26 @@ export function underShadow(turn: number) {
   "worklet";
   return 0.55 * (1 - clamp01(turn));
 }
+
+/** Width (px) of the screen-edge strip that may start an app -> studio swipe. */
+export const PAGE_EDGE_ZONE_PX = 24;
+
+/** True when a touch starts inside the narrow edge zone on the spine side. */
+export function isInAppTurnEdgeZone(absoluteX: number, width: number, rtl: boolean, edgePx = 24): boolean {
+  "worklet";
+  if (!Number.isFinite(absoluteX) || !Number.isFinite(width) || width <= 0) return false;
+  return rtl ? absoluteX >= width - edgePx : absoluteX <= edgePx;
+}
+
+/** True when an app-side horizontal drag is allowed to turn back to the 3D studio. */
+export function canStartAppPageTurn(input: {
+  canTurnFromApp: boolean;
+  absoluteX: number;
+  width: number;
+  rtl: boolean;
+  edgePx?: number;
+}): boolean {
+  "worklet";
+  if (!input.canTurnFromApp) return false;
+  return isInAppTurnEdgeZone(input.absoluteX, input.width, input.rtl, input.edgePx ?? PAGE_EDGE_ZONE_PX);
+}

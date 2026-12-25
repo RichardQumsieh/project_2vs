@@ -37,6 +37,13 @@ const MODELS = [
     source: "../../avatar-source/01 - Cream Knit - Ultra-v14.glb",
     prefix: "cream-knit",
   },
+  {
+    // Runtime Sophia GLB (scripts/build-sophia-avatar.mjs) refers to `sophia-image<N>.<ext>`;
+    // the pixels come from the full-detail Girl Performance Rig v7 source, which is not bundled.
+    glb: "sophia.glb",
+    source: "../../avatar-source/Girl - Performance Rig-v7.glb",
+    prefix: "sophia",
+  },
   // companion.glb is legacy and no longer bundled; add it back here (external
   // URIs → companion-*-png.bin) only if the app requires it again.
 ];
