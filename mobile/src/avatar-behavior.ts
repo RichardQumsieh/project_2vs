@@ -39,7 +39,25 @@ export type BehaviorChoice = {
   loop: boolean;
   fade: number;
   context: BehaviorContext;
+  /** Optional playback speed multiplier (e.g. calmer idle on Sophia's listening clip). */
+  speed?: number;
 };
+
+/** Girl Performance Rig v7 (Sophia) clip queries. Travelling clips 02 and 03 are excluded. */
+export const SOPHIA_CLIPS_MAP = {
+  conversation: "01 Conversation | gesture and silent mouth acting",
+  walkTraveling: "02 Casual walk | traveling",
+  walkTurnAround: "03 Walk and turn around",
+  jazzTurn: "04 Graceful jazz turn",
+  listening: "05 Listening | gaze and nod",
+  walkInPlace: "06 Casual walk | in place",
+  softLaugh: "07 Soft laugh | cheeks and shoulders",
+} as const;
+
+export const SOPHIA_EXCLUDED_CLIPS = new Set<string>([
+  SOPHIA_CLIPS_MAP.walkTraveling,
+  SOPHIA_CLIPS_MAP.walkTurnAround,
+]);
 
 /**
  * Clips that must never enter a random rotation: face / articulation studies and
@@ -99,6 +117,7 @@ type Slot = { name: string; untilMs: number; context: BehaviorContext; loop: boo
 export class AvatarBehavior {
   private readonly index: ClipIndex;
   private readonly rich: boolean;
+  private readonly girl: boolean;
   private born = false;
   private seed: number;
   private oneShot: Slot | null = null;
@@ -134,12 +153,20 @@ export class AvatarBehavior {
       ? (greetingStart + appearances - 1) % GREETING_ROTATION.length
       : Math.floor(this.random() * GREETING_ROTATION.length);
     this.kiss = this.random() < KISS_CHANCE;
-    // The full Cream Knit set; older rigs keep the legacy mapping.
+    // The full Cream Knit set (Oscar) or Girl Performance Rig v7 (Sophia).
     this.rich = this.has("Idle_15") && this.has("Talk_with_Left_Hand_Raised") && this.has("Big_Wave_Hello");
+    this.girl = !this.rich
+      && this.has(SOPHIA_CLIPS_MAP.conversation)
+      && this.has(SOPHIA_CLIPS_MAP.listening)
+      && this.has(SOPHIA_CLIPS_MAP.softLaugh);
   }
 
   get enabled() {
-    return this.rich;
+    return this.rich || this.girl;
+  }
+
+  get profile(): "oscar" | "sophia" | "legacy" {
+    return this.rich ? "oscar" : this.girl ? "sophia" : "legacy";
   }
 
   has(query: string) {
@@ -175,6 +202,7 @@ export class AvatarBehavior {
   }
 
   choose(input: BehaviorInput, fallback: (logical: string) => string): BehaviorChoice {
+    if (this.girl) return this.chooseGirl(input, fallback);
     const now = input.nowMs;
     if (!this.born) {
       this.born = true;
@@ -318,6 +346,96 @@ export class AvatarBehavior {
     if (!name) name = fallback(input.logicalClip);
     this.held = { name, untilMs: now + holdMs, context, loop };
     return { name, loop, fade: FADE, context };
+  }
+
+
+  /** Context-aware behaviour for Sophia (Girl Performance Rig v7, 7 clips). */
+  private chooseGirl(input: BehaviorInput, fallback: (logical: string) => string): BehaviorChoice {
+    const now = input.nowMs;
+    const listeningClip = this.clip(SOPHIA_CLIPS_MAP.listening) ?? fallback(input.logicalClip);
+    const talkClip = this.clip(SOPHIA_CLIPS_MAP.conversation) ?? listeningClip;
+    const laughClip = this.clip(SOPHIA_CLIPS_MAP.softLaugh) ?? listeningClip;
+    const danceClip = this.clip(SOPHIA_CLIPS_MAP.jazzTurn) ?? laughClip;
+    const walkInPlaceClip = this.clip(SOPHIA_CLIPS_MAP.walkInPlace) ?? listeningClip;
+
+    if (!this.born) {
+      this.born = true;
+      this.ambientAtMs = now + 28_000 + this.random() * 16_000;
+    }
+
+    // Never pick travelling clips 02 or 03; play 06 in place so she always stays centred.
+    if (input.moving) {
+      this.oneShot = null;
+      this.held = null;
+      this.context = "move";
+      this.lastContext = "move";
+      return { name: walkInPlaceClip, loop: true, fade: FADE_QUICK, context: "move", speed: 1 };
+    }
+
+    // Warm greeting on first appearance.
+    if (!this.greeted) {
+      this.greeted = true;
+      this.startOneShot(laughClip, now, "greet");
+      this.lastReactionKey = this.reactionKey(input);
+    }
+
+    const dancing = !input.speaking && (input.musicPlaying || input.logicalClip === "Shake_It_Off_Dance" || input.legacyAction === "dance");
+    const talking = !dancing && (input.speaking || input.logicalClip === "Talk_with_Hands_Open" || input.directiveClip === "talk");
+    const listening = !dancing && !talking && (
+      input.logicalClip === "Listening_Gesture"
+      || input.directiveClip === "listen"
+      || input.legacyAction === "listening"
+    );
+
+    const key = this.reactionKey(input);
+    if (key !== this.lastReactionKey) {
+      this.lastReactionKey = key;
+      const beats = new Set(input.beatGestures);
+      const happyReaction = !dancing && (
+        beats.has("laugh") || beats.has("chuckle") || beats.has("celebrate") || beats.has("cheer")
+        || input.gesture === "wave" || beats.has("wave")
+        || (input.emotion === "happy" && !input.speaking)
+        || input.emotion === "excited"
+      );
+      if (happyReaction && this.oneShot?.context !== "greet") {
+        this.startOneShot(laughClip, now, "react");
+      }
+    }
+
+    if (this.oneShot && now < this.oneShot.untilMs) {
+      this.context = this.oneShot.context;
+      return { name: this.oneShot.name, loop: false, fade: FADE, context: this.oneShot.context, speed: 1 };
+    }
+    if (this.oneShot) {
+      this.oneShot = null;
+      this.held = null;
+    }
+
+    const context: BehaviorContext = dancing ? "dance" : talking ? "talk" : listening ? "listen" : "idle";
+    if (context !== this.lastContext) this.held = null;
+    this.lastContext = context;
+    this.context = context;
+
+    if (context === "dance") {
+      return { name: danceClip, loop: true, fade: FADE, context: "dance", speed: 1 };
+    }
+    if (context === "talk") {
+      return { name: talkClip, loop: true, fade: FADE, context: "talk", speed: 1 };
+    }
+    if (context === "listen") {
+      return { name: listeningClip, loop: true, fade: FADE, context: "listen", speed: 0.9 };
+    }
+
+    // Rare ambient: occasional in-place casual walk one-shot, then ease back to calm rest.
+    if (now >= this.ambientAtMs) {
+      this.ambientAtMs = now + 30_000 + this.random() * 18_000;
+      this.startOneShot(walkInPlaceClip, now, "idle");
+      this.context = "idle";
+      return { name: walkInPlaceClip, loop: false, fade: FADE, context: "idle", speed: 0.85 };
+    }
+
+    // Calm rest: slowed 05 Listening (gaze and nod) with procedural breath & blink morph.
+    return { name: listeningClip, loop: true, fade: FADE, context: "idle", speed: 0.65 };
   }
 
   private reactionKey(input: BehaviorInput) {

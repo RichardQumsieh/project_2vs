@@ -44,12 +44,17 @@ import type { StudioScene } from "../../frontend/lib/sophia/studio-scene";
 import { StudioWeather } from "./studio-weather";
 import { AvatarRuntime } from "./avatar-runtime";
 import { musicRuntime } from "./music-controller";
-import { COMPANION_GLB_MODULE } from "./companion-asset";
+import {
+  avatarCharacterStore,
+  characterCopy,
+  getCharacter,
+  useAvatarCharacter,
+  type CharacterId,
+} from "./avatar-characters";
+import { applyMorphValues, AvatarMorphDriver } from "./avatar-morphs";
 import { pickSpeechMorphNames } from "./clip-resolve";
 import { initialTier } from "./studio-weather-math";
 import { t } from "./i18n";
-
-const MODEL_ASSET = COMPANION_GLB_MODULE;
 
 const LOAD_TIMEOUT_MS = 60_000;
 
@@ -57,9 +62,19 @@ export type AvatarLoadPhase = "model" | "skin" | "stage";
 
 export type PreparedModel = { glb: Uint8Array; plan: SkinPlan };
 
+let cachedCharacterId: CharacterId | null = null;
 let cachedModel: Promise<PreparedModel> | null = null;
 const cachedImages = new Map<string, Promise<DecodedImage>>();
 const decodedImages = new Map<string, DecodedImage>();
+
+/** Release the inactive character's decoded textures and GLB bytes so only one character stays in RAM. */
+export function releaseInactiveCharacterCache(nextId: CharacterId) {
+  if (cachedCharacterId && cachedCharacterId !== nextId) {
+    cachedModel = null;
+    cachedImages.clear();
+    decodedImages.clear();
+  }
+}
 
 /** Lets the JS thread breathe between multi-second decodes so the loader keeps animating. */
 export const breathe = () => new Promise<void>((resolve) => setTimeout(resolve, 16));
@@ -84,13 +99,20 @@ async function readBundledBytes(moduleId: number): Promise<Uint8Array> {
   throw new Error(`The avatar file ${asset.name}.${asset.type} is not readable on this device (${uri}).`);
 }
 
-/** Reads and prepares the GLB once (prepareAvatarGlb rewrites it in place, so never prepare twice). */
-export function loadModel() {
-  cachedModel ??= readBundledBytes(MODEL_ASSET).then((bytes) => {
+/** Reads and prepares the active character's GLB lazily (only one character is held in memory). */
+export function loadModel(characterId: CharacterId = avatarCharacterStore.get()) {
+  releaseInactiveCharacterCache(characterId);
+  if (cachedCharacterId === characterId && cachedModel) return cachedModel;
+  cachedCharacterId = characterId;
+  const moduleId = getCharacter(characterId).loadGlbModule();
+  cachedModel = readBundledBytes(moduleId).then((bytes) => {
     const own = bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength ? bytes : bytes.slice();
     return prepareAvatarGlb(own);
   }).catch((error: unknown) => {
-    cachedModel = null;
+    if (cachedCharacterId === characterId) {
+      cachedModel = null;
+      cachedCharacterId = null;
+    }
     throw error;
   });
   return cachedModel;
@@ -163,8 +185,8 @@ function cachedSkinIfReady(model: PreparedModel, slots: readonly TextureSlot[]):
 }
 
 /** Warm the model, colour skin, and detail maps while the boot screen is up so the Avatar Room opens without stalling. */
-export function preloadAvatar() {
-  void loadModel()
+export function preloadAvatar(characterId: CharacterId = avatarCharacterStore.get()) {
+  void loadModel(characterId)
     .then(async (model) => {
       await loadSkin(model, COLOUR_SLOTS);
       for (const image of skinImagesFor(model.plan, DETAIL_SLOTS)) {
@@ -329,6 +351,7 @@ export function AvatarStage({
   backdrop,
   conductor,
   studioScene = null,
+  characterId: characterIdProp,
 }: {
   person?: AvatarPerson | null;
   size?: number;
@@ -345,7 +368,13 @@ export function AvatarStage({
   conductor?: SophiaConductor;
   /** Full-screen only: live 3D weather and lighting around her (null = bare studio). */
   studioScene?: StudioScene | null;
+  /** Override the active character; defaults to the persisted user selection. */
+  characterId?: CharacterId;
 }) {
+  const [selectedCharacter] = useAvatarCharacter();
+  const characterId = characterIdProp ?? selectedCharacter;
+  const copy = characterCopy(characterId);
+  const stageFade = useRef(new Animated.Value(0)).current;
   const stop = useRef<(() => void) | null>(null);
   const conductorRef = useRef(conductor);
   conductorRef.current = conductor;
@@ -361,6 +390,21 @@ export function AvatarStage({
   const reduceMotionRef = useRef(false);
   const [status, setStatus] = useState<StageStatus>({ kind: "loading", phase: "model" });
   const [attempt, setAttempt] = useState(0);
+
+  useEffect(() => {
+    stageFade.setValue(0);
+    setStatus({ kind: "loading", phase: "model" });
+  }, [characterId, stageFade]);
+
+  useEffect(() => {
+    if (status.kind !== "ready") return;
+    Animated.timing(stageFade, {
+      toValue: 1,
+      duration: reduceMotionRef.current ? 120 : 280,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: true,
+    }).start();
+  }, [status.kind, stageFade]);
   actionRef.current = action;
   directivesRef.current = directives ?? [];
   speechTextRef.current = speechText;
@@ -400,8 +444,9 @@ export function AvatarStage({
       {!fill && status.kind !== "ready" ? (
         <View style={[StyleSheet.absoluteFill, styles.center]}><PersonBadge person={person} size={size} /></View>
       ) : null}
+      <Animated.View pointerEvents="none" style={[fill ? StyleSheet.absoluteFill : { width: size, height: size }, { opacity: stageFade }]}>
       <GLView
-        key={attempt}
+        key={`${characterId}-${attempt}`}
         pointerEvents="none"
         style={fill ? StyleSheet.absoluteFill : { width: size, height: size }}
         onContextCreate={(gl: ExpoWebGLRenderingContext) => {
@@ -435,17 +480,17 @@ export function AvatarStage({
           void (async () => {
             try {
               setPhase("model");
-              const prepared = await withTimeout(loadModel(), LOAD_TIMEOUT_MS, "Reading Sophia's model");
+              const prepared = await withTimeout(loadModel(characterId), LOAD_TIMEOUT_MS, `Reading ${copy.name}'s model`);
               if (!alive) return;
               await breathe();
               const loaded: unknown = await withTimeout(new Promise((resolve, reject) => {
                 new GLTFLoader().parse(prepared.glb.buffer as ArrayBuffer, "", resolve, reject);
-              }), LOAD_TIMEOUT_MS, "Parsing Sophia's model");
+              }), LOAD_TIMEOUT_MS, `Parsing ${copy.name}'s model`);
               if (!alive) return;
               if (!isLoadedAvatar(loaded)) throw new Error("The bundled avatar GLB could not be parsed.");
 
               setPhase("skin");
-              const colours = await withTimeout(loadSkin(prepared, COLOUR_SLOTS), LOAD_TIMEOUT_MS, "Decoding Sophia's colours");
+              const colours = await withTimeout(loadSkin(prepared, COLOUR_SLOTS), LOAD_TIMEOUT_MS, `Decoding ${copy.name}'s colours`);
               if (!alive) return;
               setPhase("stage");
               await breathe();
@@ -479,8 +524,9 @@ export function AvatarStage({
               configureCamera(avatar, camera, width, height, mode, frameRef.current);
               const rig = collectNames(avatar);
               const mouth = speechChannel(rig.bones, rig.morphs);
-              // Pose layer + gaze + locomotion; constructed after configureCamera so her base position is final.
+              // Pose layer + gaze + locomotion; constructed after configureCamera so the base position is final.
               const runtime = new AvatarRuntime(avatar, loaded.animations, avatarMixer);
+              const morphDriver = new AvatarMorphDriver();
 
               const glRenderer = new Renderer({ gl, alpha: true, antialias: false, powerPreference: "low-power" });
               renderer = glRenderer;
@@ -525,7 +571,19 @@ export function AvatarStage({
                     speech: live?.speaking ? { amplitude: live.amplitude, emphasis: live.emphasis } : null,
                     beats: live?.beats,
                   });
-                  applyFace(avatar, rig.boneObjects, stepped, mouth);
+                  const morphValues = morphDriver.step({
+                    dt: delta,
+                    nowMs: now,
+                    jaw: stepped.jaw,
+                    speaking: stepped.speaking,
+                    emotion: runtime.emotion,
+                    context: runtime.context,
+                    clipName: runtime.playing,
+                    externalBlink: stepped.blink,
+                  });
+                  if (!applyMorphValues(avatar, morphValues)) {
+                    applyFace(avatar, rig.boneObjects, stepped, mouth);
+                  }
                   const resizedWidth = Math.max(1, gl.drawingBufferWidth);
                   const resizedHeight = Math.max(1, gl.drawingBufferHeight);
                   if (resizedWidth !== lastWidth || resizedHeight !== lastHeight) {
@@ -616,10 +674,11 @@ export function AvatarStage({
           })();
         }}
       />
+      </Animated.View>
       {fill ? <MotionVeil value={veil} colors={colors} /> : null}
-      {fill && status.kind === "ready" ? <AvatarViewControls frame={band} /> : null}
+      {fill && status.kind === "ready" ? <AvatarViewControls frame={band} characterId={characterId} /> : null}
       {fill && status.kind !== "ready" ? (
-        <StageOverlay status={status} colors={colors} frame={band} onRetry={retry} />
+        <StageOverlay status={status} colors={colors} frame={band} characterId={characterId} onRetry={retry} />
       ) : null}
     </View>
   );
@@ -634,7 +693,8 @@ function percent(value: number) {
  * button brings her back to the home framing. Only empty parts of the room reach it (the room's own
  * UI sits on top), so chat, buttons and the panel keep working.
  */
-function AvatarViewControls({ frame }: { frame: AvatarFrame }) {
+function AvatarViewControls({ frame, characterId }: { frame: AvatarFrame; characterId: CharacterId }) {
+  const copy = characterCopy(characterId);
   const [offHome, setOffHome] = useState(() => isOffHome(avatarViewStore.get()));
   const start = useRef<AvatarView>({ ...VIEW_HOME });
   const width = useRef(360);
@@ -651,14 +711,14 @@ function AvatarViewControls({ frame }: { frame: AvatarFrame }) {
   return <>
     <GestureDetector gesture={gesture}>
       <View
-        accessibilityLabel={t("avatarStage.sophiaDragToTurn")}
+        accessibilityLabel={copy.dragToTurnLabel}
         onLayout={(event) => { width.current = event.nativeEvent.layout.width; }}
         style={{ position: "absolute", left: 0, right: 0, top: percent(frame.top), bottom: percent(1 - frame.bottom) }}
       />
     </GestureDetector>
     {offHome ? <Pressable
       accessibilityRole="button"
-      accessibilityLabel={t("avatarStage.recenterSophia")}
+      accessibilityLabel={copy.recenterLabel}
       onPress={() => avatarViewStore.recenter()}
       style={({ pressed }) => [styles.recenter, { bottom: percent(1 - frame.bottom + 0.015) }, pressed && { opacity: 0.7 }]}
     >
@@ -732,13 +792,16 @@ function StageOverlay({
   status,
   colors,
   frame,
+  characterId,
   onRetry,
 }: {
   status: Exclude<StageStatus, { kind: "ready" }>;
   colors: AvatarBackdrop;
   frame: AvatarFrame;
+  characterId: CharacterId;
   onRetry: () => void;
 }) {
+  const copy = characterCopy(characterId);
   const spin = useRef(new Animated.Value(0)).current;
   const pulse = useRef(new Animated.Value(0)).current;
   const [calm, setCalm] = useState(false);
@@ -770,12 +833,12 @@ function StageOverlay({
           <View style={[styles.errorIcon, { backgroundColor: withAlpha(colors.accent, 0.12) }]}>
             <Ionicons name="sparkles-outline" size={22} color={colors.accent} />
           </View>
-          <Text style={[styles.errorTitle, { color: colors.ink }]}>{t("avatarStage.sophiaCouldnTAppear")}</Text>
-          <Text style={[styles.errorBody, { color: colors.muted }]}>{t("avatarStage.her3dModelDidn")}</Text>
+          <Text style={[styles.errorTitle, { color: colors.ink }]}>{copy.couldntAppear}</Text>
+          <Text style={[styles.errorBody, { color: colors.muted }]}>{copy.modelDidntLoad}</Text>
           <Text numberOfLines={2} style={[styles.errorDetail, { color: colors.muted }]}>{status.message}</Text>
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel={t("avatarStage.tryLoadingSophiaAgain")}
+            accessibilityLabel={copy.tryLoadingAgain}
             onPress={onRetry}
             hitSlop={8}
             style={({ pressed }) => [styles.retry, { backgroundColor: colors.accent }, pressed && styles.retryPressed]}
@@ -797,8 +860,8 @@ function StageOverlay({
         <Animated.View style={[styles.loaderRing, { borderTopColor: colors.accent, borderRightColor: withAlpha(colors.accent, 0.33), transform: [{ rotate }] }]} />
         <Ionicons name="sparkles" size={22} color={colors.accent} />
       </View>
-      <Text style={[styles.loaderTitle, { color: colors.ink }]}>{t("avatarStage.sophiaIsArriving")}</Text>
-      <Text style={[styles.loaderPhase, { color: colors.muted }]}>{PHASE_COPY[status.phase]}</Text>
+      <Text style={[styles.loaderTitle, { color: colors.ink }]}>{copy.arriving}</Text>
+      <Text style={[styles.loaderPhase, { color: colors.muted }]}>{copy.phaseCopy[status.phase]}</Text>
     </View>
   );
 }

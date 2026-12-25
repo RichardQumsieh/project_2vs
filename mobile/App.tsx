@@ -78,6 +78,7 @@ import { publishMyProfile, resetMyProfile, subscribeMyProfile } from "./src/prof
 import { StatusLine } from "./src/status-line";
 import { statusLabel } from "../frontend/lib/profile-status";
 import { AvatarStage, avatarBackdropFor, preloadAvatar } from "./src/avatar-stage";
+import { getCharacter, useAvatarCharacter } from "./src/avatar-characters";
 import { DEFAULT_FILL_FRAME, type AvatarFrame } from "./src/avatar-framing";
 import { AvatarRoom } from "./src/avatar-room";
 import type { StudioScene } from "../frontend/lib/sophia/studio-scene";
@@ -580,7 +581,7 @@ const token = currentPushToken();
       <PageDeck
         side={deck}
         onSideChange={setDeck}
-        canTurnFromApp={!isSubpage && !chatOpen}
+        canTurnFromApp={!isSubpage && !chatOpen && !musicStudioOpen && !tourOpen && !contactLinkCode && activeTab === "inbox"}
         homeReservedBottom={insets.bottom + 180}
         homeBackground={colors.bg}
         appBackground={colors.bg}
@@ -982,6 +983,8 @@ function LanguageRow() {
 
 function You({ profile, cookie, onSignOut, onThemes, onNotifications, onAvatar, onMemory, onConnectedApps, onLiving, onAgent, onQuests, onUsage, onCapsules }: { profile: SessionUser; cookie: string; onSignOut: () => void; onThemes: () => void; onNotifications: () => void; onAvatar: () => void; onMemory: () => void; onConnectedApps: () => void; onLiving: () => void; onAgent: () => void; onQuests: () => void; onUsage: () => void; onCapsules: () => void }) {
   const colors = useColors();
+  const [characterId, setCharacterId] = useAvatarCharacter();
+  const activeCharacter = getCharacter(characterId);
   const [busy, setBusy] = useState(false);
   async function signOut() {
     setBusy(true);
@@ -994,6 +997,7 @@ function You({ profile, cookie, onSignOut, onThemes, onNotifications, onAvatar, 
       <PressableScale accessibilityRole="button" style={styles.settingRow} onPress={() => requestOpenStudio(null)}><View style={[styles.settingIcon,{backgroundColor:C.lilac}]}><Ionicons name="construct" size={18} color={C.purple} /></View><View style={{flex:1}}><Text style={[styles.settingTitle, colors.bg === "#070914" && { color: colors.ink }]}>{t("app.livingStudio")}</Text><Text style={[styles.settingMeta, colors.bg === "#070914" && { color: colors.muted }]}>{t("app.buildRealAppsWith")}</Text></View><Ionicons name={dirIcon("chevron-forward")} size={17} color={C.faint} /></PressableScale>
       <PressableScale accessibilityRole="button" style={styles.settingRow} onPress={onLiving}><View style={[styles.settingIcon,{backgroundColor:C.lilac}]}><Ionicons name="sparkles" size={18} color={C.purple} /></View><View style={{flex:1}}><Text style={[styles.settingTitle, colors.bg === "#070914" && { color: colors.ink }]}>{t("app.livingCanvas")}</Text><Text style={[styles.settingMeta, colors.bg === "#070914" && { color: colors.muted }]}>{t("app.sophiaBuildsScreensThemes")}</Text></View><Ionicons name={dirIcon("chevron-forward")} size={17} color={C.faint} /></PressableScale>
       <PressableScale accessibilityRole="button" style={styles.settingRow} onPress={onAgent}><View style={[styles.settingIcon,{backgroundColor:C.lilac}]}><Ionicons name="git-compare" size={18} color={C.purple} /></View><View style={{flex:1}}><Text style={[styles.settingTitle, colors.bg === "#070914" && { color: colors.ink }]}>{t("app.negotiatingAgent")}</Text><Text style={[styles.settingMeta, colors.bg === "#070914" && { color: colors.muted }]}>{t("app.rulesForTimesAnd")}</Text></View><Ionicons name={dirIcon("chevron-forward")} size={17} color={C.faint} /></PressableScale>
+      <Pressable accessibilityRole="button" hitSlop={4} style={({ pressed }) => [styles.settingRow, pressed && { opacity: 0.72 }]} onPress={() => setCharacterId(characterId === "sophia" ? "oscar" : "sophia")}><View style={[styles.settingIcon,{backgroundColor:C.lilac}]}><Ionicons name={characterId === "sophia" ? "sparkles" : "person-outline"} size={18} color={C.purple} /></View><View style={{flex:1}}><Text style={[styles.settingTitle, colors.bg === "#070914" && { color: colors.ink }]}>Studio companion: {activeCharacter.name}</Text><Text style={[styles.settingMeta, colors.bg === "#070914" && { color: colors.muted }]}>Tap to switch between Sophia and Oscar</Text></View><Ionicons name="swap-horizontal-outline" size={18} color={C.purple} /></Pressable>
       <Pressable accessibilityRole="button" hitSlop={4} style={({ pressed }) => [styles.settingRow, pressed && { opacity: 0.72 }]} onPress={onAvatar}><View style={[styles.settingIcon,{backgroundColor:C.lilac}]}><Ionicons name="body-outline" size={18} color={C.purple} /></View><View style={{flex:1}}><Text style={[styles.settingTitle, colors.bg === "#070914" && { color: colors.ink }]}>{t("app.talkWithSophia")}</Text><Text style={[styles.settingMeta, colors.bg === "#070914" && { color: colors.muted }]}>{t("app.fullLengthAvatarFace")}</Text></View><Ionicons name={dirIcon("chevron-forward")} size={17} color={C.faint} /></Pressable>
       <Pressable accessibilityRole="button" hitSlop={4} style={({ pressed }) => [styles.settingRow, pressed && { opacity: 0.72 }]} onPress={onMemory}><View style={[styles.settingIcon,{backgroundColor:C.lilac}]}><Ionicons name="book-outline" size={18} color={C.purple} /></View><View style={{flex:1}}><Text style={[styles.settingTitle, colors.bg === "#070914" && { color: colors.ink }]}>{t("memory.timelineTitle")}</Text><Text style={[styles.settingMeta, colors.bg === "#070914" && { color: colors.muted }]}>{t("memory.timelineHint")}</Text></View><Ionicons name={dirIcon("chevron-forward")} size={17} color={C.faint} /></Pressable>
       <Pressable accessibilityRole="button" hitSlop={4} style={({ pressed }) => [styles.settingRow, pressed && { opacity: 0.72 }]} onPress={onCapsules}><View style={[styles.settingIcon,{backgroundColor:C.lilac}]}><Ionicons name="hourglass-outline" size={18} color={C.purple} /></View><View style={{flex:1}}><Text style={[styles.settingTitle, colors.bg === "#070914" && { color: colors.ink }]}>{t("capsule.title")}</Text><Text style={[styles.settingMeta, colors.bg === "#070914" && { color: colors.muted }]}>{t("capsule.subtitle")}</Text></View><Ionicons name={dirIcon("chevron-forward")} size={17} color={C.faint} /></Pressable>

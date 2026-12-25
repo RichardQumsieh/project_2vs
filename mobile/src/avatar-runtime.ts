@@ -162,6 +162,11 @@ export class AvatarRuntime {
     return this.behaviorContext;
   }
 
+  /** Active directive emotion (for facial morphs). */
+  get emotion() {
+    return this.activeDirective?.emotion ?? "neutral";
+  }
+
   /** Clip that is fading out, if a crossfade is running. */
   get fadingFrom() {
     return this.fade?.from?.getClip().name ?? null;
@@ -191,7 +196,7 @@ export class AvatarRuntime {
     }, (logical) => this.resolveName(logical));
     this.behaviorContext = choice.context;
     const name = this.clips.has(choice.name) ? choice.name : this.resolveName(choice.name);
-    const speed = frame.speed * (frame.moving ? this.strideRatio.get(name) ?? 1 : 1);
+    const speed = frame.speed * (choice.speed ?? 1) * (frame.moving ? this.strideRatio.get(name) ?? 1 : 1);
     return { name, loop: choice.loop, speed, fade: easedCrossfadeSeconds(choice.fade) };
   }
 

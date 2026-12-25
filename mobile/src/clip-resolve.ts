@@ -33,27 +33,27 @@ export type ClipKind =
  * never an idle: on Cream Knit it raises a hand beside the head and waves it.
  */
 const PREFERRED: Record<ClipKind, string[]> = {
-  idle: ["Idle_9", "Idle", "Standing_Idle", "Breathing_Idle", "Listening_Gesture"],
+  idle: ["Idle_9", "05 Listening | gaze and nod", "Idle", "Standing_Idle", "Breathing_Idle", "Listening_Gesture"],
   idleAlt: ["Idle_15"],
-  walk: ["Walking", "Casual_Walk", "Walk", "Thoughtful_Walk"],
+  walk: ["Walking", "Casual_Walk", "06 Casual walk | in place", "Walk", "Thoughtful_Walk"],
   walkBack: ["Walk_Backward", "Walking_Backward", "WalkBack"],
   run: ["Running", "Run", "Excited_Walk_M"],
-  listen: ["Listening_Gesture", "Listening"],
-  dance: ["Shake_It_Off_Dance", "Hip_Hop_Dance", "Hip_Hop_Dancing", "Dance"],
+  listen: ["Listening_Gesture", "05 Listening | gaze and nod", "Listening"],
+  dance: ["Shake_It_Off_Dance", "Hip_Hop_Dance", "04 Graceful jazz turn", "Hip_Hop_Dancing", "Dance"],
   jump: ["Regular_Jump", "Jump"],
   hop: ["happy_jump_m", "Happy_Jump", "Hop_with_Arms_Raised"],
-  talk: ["Talk_with_Hands_Open", "Talking", "Talk", "Speaking"],
+  talk: ["Talk_with_Hands_Open", "01 Conversation | gesture and silent mouth acting", "Talking", "Talk", "Speaking"],
   talkAlt: ["Talk_with_Left_Hand_Raised"],
-  think: ["Idle_9", "Idle", "Listening_Gesture"],
+  think: ["Idle_9", "05 Listening | gaze and nod", "Idle", "Listening_Gesture"],
   breathe: ["Long_Breathe_and_Look_Around", "Breathing_Idle", "Idle_9"],
   sit: ["Stand_to_Sit_Transition_M", "Sitting", "Sit"],
   stand: ["Sit_to_Stand_Transition_M", "Standing_Up"],
   sad: ["Depressed_Full_Turn_Left", "Acting - dejected turn", "Sad_Idle"],
   wave: ["Wave_One_Hand", "Big_Wave_Hello", "Waving", "Wave"],
-  greet: ["Big_Wave_Hello", "Wave_One_Hand"],
+  greet: ["Big_Wave_Hello", "Wave_One_Hand", "07 Soft laugh | cheeks and shoulders"],
   point: ["Index point — Ahead", "Pointing"],
   shrug: ["Shrug"],
-  celebrate: ["Victory_Fist_Pump", "Cheer_with_One_Hand_Up"],
+  celebrate: ["Victory_Fist_Pump", "Cheer_with_One_Hand_Up", "07 Soft laugh | cheeks and shoulders"],
 };
 
 /** Kinds that must never fall back to an unrelated clip by keyword. */
@@ -72,8 +72,9 @@ export function resolveClipName(kind: ClipKind, available: readonly string[]): s
   const companion = available.includes("Walking") && available.includes("Shake_It_Off_Dance");
   const byNorm = new Map(available.map((name) => [normalize(name), name]));
   for (const raw of PREFERRED[kind]) {
-    const [candidate, scope] = raw.split("|") as [string, string | undefined];
-    if (scope === "companion" && !companion) continue;
+    const isCompanionOnly = raw.endsWith("|companion");
+    if (isCompanionOnly && !companion) continue;
+    const candidate = isCompanionOnly ? raw.slice(0, -10) : raw;
     if (available.includes(candidate)) return candidate;
     const fuzzy = byNorm.get(normalize(candidate));
     if (fuzzy) return fuzzy;

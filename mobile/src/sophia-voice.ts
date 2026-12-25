@@ -11,6 +11,7 @@ import * as Localization from "expo-localization";
 import * as SecureStore from "expo-secure-store";
 import { createCloudSpeechEngine } from "./cloud-voice-engine";
 import { pickVoice, speakableText, speechLanguage, type VoiceInfo, type VoicePersona } from "./voice-select";
+import { avatarCharacterStore, getCharacter } from "./avatar-characters";
 
 export type SpeakCallbacks = {
   /** Audio actually started (engines often lag 100–400 ms). */
@@ -45,8 +46,8 @@ export interface SpeechEngine {
 /** A touch under the default rate and pitch: unhurried and warm, not robotic. */
 export const SOPHIA_RATE = 0.96;
 const SOPHIA_PITCH = 0.98;
-/** The live avatar is male; flip when the female avatar ships. */
-export const SOPHIA_PERSONA: VoicePersona = "masculine";
+/** Default companion persona: Sophia is feminine; Oscar switches dynamically to masculine. */
+export const SOPHIA_PERSONA: VoicePersona = "feminine";
 
 let voiceCache: Promise<VoiceInfo[]> | null = null;
 
@@ -128,10 +129,16 @@ function mapOffsets(original: string, spoken: string) {
 }
 
 let engine: SpeechEngine | null = null;
+let enginePersona: VoicePersona | null = null;
+let customEngine = false;
 
 export function speechEngine(): SpeechEngine {
-  // Cloud neural voice first; the on-device voice only when the server can't produce audio.
-  engine ??= createCloudSpeechEngine({ fallback: createDeviceSpeechEngine(), persona: SOPHIA_PERSONA });
+  if (customEngine && engine) return engine;
+  const persona = getCharacter(avatarCharacterStore.get()).persona;
+  if (!engine || enginePersona !== persona) {
+    enginePersona = persona;
+    engine = createCloudSpeechEngine({ fallback: createDeviceSpeechEngine(persona), persona });
+  }
   return engine;
 }
 
@@ -139,6 +146,7 @@ export function speechEngine(): SpeechEngine {
 export function setSpeechEngine(next: SpeechEngine) {
   engine?.stop();
   engine = next;
+  customEngine = true;
 }
 
 export function stopSophiaVoice() {
