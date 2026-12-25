@@ -159,6 +159,17 @@ export function findClip(index: ClipIndex, query: string): string | null {
   return partial.length === 1 ? partial[0]![1] : null;
 }
 
+/** Girl Performance Rig v7 clips, by the names on the source GLB. */
+export const GIRL_PERFORMANCE_CLIP_QUERIES: readonly string[] = [
+  "01 Conversation | gesture and silent mouth acting",
+  "02 Casual walk | traveling",
+  "03 Walk and turn around",
+  "04 Graceful jazz turn",
+  "05 Listening | gaze and nod",
+  "06 Casual walk | in place",
+  "07 Soft laugh | cheeks and shoulders",
+];
+
 /** The 63 Cream Knit Ultra-v14 clips, by the names Richard gave them. */
 export const CREAM_KNIT_CLIP_QUERIES: readonly string[] = [
   'Speech - "Hello, nice to meet you!"',
