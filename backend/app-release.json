@@ -1,15 +1,16 @@
 {
   "android": {
     "version": "1.0.0",
-    "build": 76,
+    "build": 77,
     "notes": [
-      "Smoother YouTube playback: playback ticks no longer re-render the whole studio, and the scrubber glides smoothly between updates",
-      "Smoother seeking: dragging previews the position and seeks once on release, without extra pause or buffering churn",
-      "Hide the mini YouTube video while the music keeps playing, and show it again from the Now Playing panel"
+      "Meet Sophia, the new default companion, with a lifelike face, blinking and hair motion",
+      "Switch between Sophia and Oscar",
+      "Cleaner studio top bar with a side rail",
+      "Swipes inside other screens no longer open the studio"
     ],
-    "downloadUrl": "https://github.com/RichardQumsieh/project_2vs/releases/download/build-71/Sophia-build-71.apk",
+    "downloadUrl": "https://github.com/RichardQumsieh/project_2vs/releases/download/build-72/Sophia-build-72.apk",
     "minSupportedBuild": 0,
-    "publishedAt": "2026-12-22T16:48:43.000Z"
+    "publishedAt": "2026-12-25T21:02:55.992Z"
   },
   "ios": {
     "version": "1.0.0",
