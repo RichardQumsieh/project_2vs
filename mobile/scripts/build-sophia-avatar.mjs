@@ -114,10 +114,35 @@ function addBufferView(bytes, target) {
 
 for (const oldIdx of [...usedAccessors].sort((a, b) => a - b)) {
   const acc = json.accessors[oldIdx];
-  const oldBv = json.bufferViews[acc.bufferView];
   const compSize = COMPONENT_SIZE[acc.componentType];
   const numComp = TYPE_COMPONENTS[acc.type];
   const elemSize = compSize * numComp;
+
+  // Pass through accessors that are already glTF 2.0 sparse (e.g. from Blender export).
+  if (acc.sparse && acc.bufferView === undefined) {
+    const idxCompSize = COMPONENT_SIZE[acc.sparse.indices.componentType];
+    const oldIdxBv = json.bufferViews[acc.sparse.indices.bufferView];
+    const oldValBv = json.bufferViews[acc.sparse.values.bufferView];
+    const idxOff = (oldIdxBv.byteOffset ?? 0) + (acc.sparse.indices.byteOffset ?? 0);
+    const valOff = (oldValBv.byteOffset ?? 0) + (acc.sparse.values.byteOffset ?? 0);
+    const idxBytes = binary.subarray(idxOff, idxOff + acc.sparse.count * idxCompSize);
+    const valBytes = binary.subarray(valOff, valOff + acc.sparse.count * elemSize);
+    const idxBv = addBufferView(idxBytes);
+    const valBv = addBufferView(valBytes);
+    const nextAcc = {
+      ...acc,
+      sparse: {
+        count: acc.sparse.count,
+        indices: { bufferView: idxBv, byteOffset: 0, componentType: acc.sparse.indices.componentType },
+        values: { bufferView: valBv, byteOffset: 0 },
+      },
+    };
+    accessorRemap.set(oldIdx, newAccessors.length);
+    newAccessors.push(nextAcc);
+    continue;
+  }
+
+  const oldBv = json.bufferViews[acc.bufferView];
   const stride = oldBv.byteStride ?? elemSize;
   const baseOffset = (oldBv.byteOffset ?? 0) + (acc.byteOffset ?? 0);
 
