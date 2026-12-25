@@ -13,4 +13,5 @@ export const AVATAR_SKIN_SIDECARS: Record<string, AvatarSkinSidecar> = {
   "uri:sophia-image0.png": { module: require("../assets/avatars/sophia-image0-normal-png.bin") as number, sidecar: "sophia-image0-normal-png.bin", model: "sophia.glb" }, // normal; 4096x4096 -> 2048x2048; source sha256 6b07dbf3239fc70f
   "uri:sophia-image1.jpg": { module: require("../assets/avatars/sophia-image1-base-color-jpg.bin") as number, sidecar: "sophia-image1-base-color-jpg.bin", model: "sophia.glb" }, // baseColor; 4096x4096 -> 2048x2048; source sha256 bcadde6f3467f52a
   "uri:sophia-image2.jpg": { module: require("../assets/avatars/sophia-image2-metallic-roughness-jpg.bin") as number, sidecar: "sophia-image2-metallic-roughness-jpg.bin", model: "sophia.glb" }, // metallicRoughness; 2048x2048 -> 2048x2048; source sha256 fb9a813c03599d35
+  "uri:sophia-image3.png": { module: require("../assets/avatars/sophia-image3-base-color-png.bin") as number, sidecar: "sophia-image3-base-color-png.bin", model: "sophia.glb" }, // baseColor; 512x256 -> 512x256; source sha256 b685cb011f8f28d0
 };

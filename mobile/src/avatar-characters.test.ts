@@ -79,6 +79,7 @@ describe("avatar-characters registry", () => {
       "uri:sophia-image0.png",
       "uri:sophia-image1.jpg",
       "uri:sophia-image2.jpg",
+      "uri:sophia-image3.png",
     ]);
     const loaded = await new Promise<{ scene: any; animations: Array<{ name: string }> }>((resolve, reject) => {
       new GLTFLoader().parse(glb.buffer as ArrayBuffer, "", resolve as any, reject);
