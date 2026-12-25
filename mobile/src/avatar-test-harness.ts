@@ -10,6 +10,7 @@ import { AVATAR_HEIGHT, DEFAULT_FILL_FRAME, fillCameraPose } from "./avatar-fram
 import { BONES, RAISED_HAND_GESTURES, type MotionBeat, type SophiaActionDirective, type SpeechDrive } from "./avatar-motion";
 import { JOINT_LIMITS } from "./avatar-pose";
 import { AvatarRuntime } from "./avatar-runtime";
+import { clipAllowsRaisedHands } from "./avatar-behavior";
 import { decodeAvatarImage, detachGlbImageReferences, type DecodedImage } from "./avatar-textures";
 
 const root = new URL("../assets/avatars/", import.meta.url);
@@ -51,11 +52,19 @@ export type ScenarioStep = {
   beats?: (tMs: number) => MotionBeat[];
   /** Camera orbit (rad) and zoom over time, like the camera director. */
   camera?: (tMs: number) => { orbit: number; zoom: number; truckX: number };
+  /** Music playing, so the companion dances along. */
+  musicPlaying?: boolean | ((tMs: number) => boolean);
 };
 
 export type FrameSample = {
   tMs: number;
   clip: string;
+  /** Real clip the runtime is playing. */
+  playing: string;
+  /** Behaviour context of the real clip playing (greet, idle, talk, ...), or null on older rigs. */
+  context: string | null;
+  /** Real clip fading out, if a crossfade is running. */
+  fadingFrom: string | null;
   gazeErrorDeg: number;
   glancing: boolean;
   limitViolations: string[];
@@ -114,6 +123,7 @@ export async function runScenario(step: ScenarioStep, seconds: number, options: 
       legacyAction: step.legacyAction ?? "idle",
       speech: step.speech?.(tMs) ?? null,
       beats,
+      musicPlaying: typeof step.musicPlaying === "function" ? step.musicPlaying(tMs) : step.musicPlaying ?? false,
     });
     // Camera follows her like the stage's home framing, plus director moves.
     const shot = step.camera?.(tMs) ?? { orbit: 0, zoom: 1, truckX: 0 };
@@ -125,12 +135,18 @@ export async function runScenario(step: ScenarioStep, seconds: number, options: 
     const headY = head.getWorldPosition(new Vector3()).y;
     const leftHandY = leftHand.getWorldPosition(new Vector3()).y;
     const rightHandY = rightHand.getWorldPosition(new Vector3()).y;
-    const raisedAllowed = motion.clip === "Wave_One_Hand"
+    // Real greeting waves and dances raise the hands on purpose, including while they crossfade in or out.
+    const realClipRaised = clipAllowsRaisedHands(runtime.playing) || (runtime.fadingFrom !== null && clipAllowsRaisedHands(runtime.fadingFrom));
+    const raisedAllowed = realClipRaised
+      || motion.clip === "Wave_One_Hand"
       || step.directives.some((directive) => RAISED_HAND_GESTURES.has(directive.gesture))
       || beats.some((beat) => RAISED_HAND_GESTURES.has(beat.gesture));
     const sample: FrameSample = {
       tMs,
       clip: motion.clip,
+      playing: runtime.playing,
+      context: runtime.behavior.enabled ? runtime.context : null,
+      fadingFrom: runtime.fadingFrom,
       gazeErrorDeg: error / DEG,
       glancing: runtime.presence.glancing,
       limitViolations: limitViolations(runtime),

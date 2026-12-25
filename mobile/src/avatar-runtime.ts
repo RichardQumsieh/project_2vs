@@ -24,7 +24,8 @@ import {
   type SophiaActionDirective,
   type SpeechDrive,
 } from "./avatar-motion";
-import { AvatarRig, Presence, makeInPlace, stepHeading } from "./avatar-pose";
+import { AvatarRig, Presence, makeInPlace, makeRootInPlace, stepHeading } from "./avatar-pose";
+import { AvatarBehavior, type BehaviorContext } from "./avatar-behavior";
 import { resolveClipTable, type ClipKind } from "./clip-resolve";
 
 const DEG = Math.PI / 180;
@@ -34,6 +35,21 @@ const CLIP_GESTURES = ["wave", "point", "shrug", "celebrate"] as const;
 const IDLE_VARIANT_MS = 16_000;
 const TALK_VARIANT_MS = 7_000;
 const GESTURE_FADE = 0.35;
+/** Eased crossfades between real clips, seconds. */
+export const CROSSFADE_MIN = 0.45;
+export const CROSSFADE_MAX = 0.6;
+/** Procedural arm/body offsets shrink to this share while a real clip is acting. */
+const PROCEDURAL_BODY_SCALE = 0.15;
+const ARM_BONES = /(arm|forearm|hand|shoulder)/i;
+
+function smoothstep(t: number) {
+  const x = Math.min(1, Math.max(0, t));
+  return x * x * (3 - 2 * x);
+}
+
+export function easedCrossfadeSeconds(fade: number) {
+  return Math.min(CROSSFADE_MAX, Math.max(CROSSFADE_MIN, fade));
+}
 
 /** Ground speed (m/s at the avatar's world scale) of a clip's hips travel, before it is made in place. */
 export function measureStrideSpeed(clip: AnimationClip, avatar: Object3D) {
@@ -61,6 +77,8 @@ export type RuntimeInput = {
   speechStartedAt?: number | null;
   speech?: SpeechDrive | null;
   beats?: readonly MotionBeat[];
+  /** Music is playing (musicRuntime().playing): the companion dances along. */
+  musicPlaying?: boolean;
 };
 
 export class AvatarRuntime {
@@ -89,6 +107,12 @@ export class AvatarRuntime {
   private first = true;
   lastFrame: MotionFrame | null = null;
   private readonly lastCamera = new Vector3(0, 1.5, 3);
+  /** Context-aware clip choice for the full Cream Knit set (null on older rigs). */
+  readonly behavior: AvatarBehavior;
+  private behaviorContext: BehaviorContext | null = null;
+  private activeDirective: SophiaActionDirective | null = null;
+  private fade: { from: AnimationAction | null; to: AnimationAction; start: number; duration: number } | null = null;
+  private previousName = "";
 
   constructor(avatar: Object3D, animations: readonly AnimationClip[], mixer = new AnimationMixer(avatar)) {
     this.avatar = avatar;
@@ -112,6 +136,13 @@ export class AvatarRuntime {
       // Locomotion plays in place; the runtime moves her at the clip's stride speed.
       makeInPlace(clip);
     }
+    this.behavior = new AvatarBehavior(available);
+    for (const clip of animations) {
+      this.behavior.durations.set(clip.name, clip.duration);
+      // Every clip plays in place (hips and armature root), so turns, dances and
+      // grooves stay centred; locomotion keeps its own stride handling below.
+      if (this.behavior.enabled) makeRootInPlace(clip);
+    }
     this.clips = new Map(animations.map((clip) => [clip.name, clip]));
     for (const [name, clip] of this.clips) this.actions.set(name, mixer.clipAction(clip));
     this.baseX = avatar.position.x;
@@ -119,10 +150,21 @@ export class AvatarRuntime {
     this.rig = new AvatarRig(avatar);
     // Idle from the very first frame, so she never shows the bind pose.
     this.play(this.defaultClip, true, 1, 0);
+    this.applyFadeWeights();
   }
 
   get playing() {
     return this.currentName;
+  }
+
+  /** Behaviour context of the clip playing now (greet, idle, talk, listen, dance, ...). */
+  get context() {
+    return this.behaviorContext;
+  }
+
+  /** Clip that is fading out, if a crossfade is running. */
+  get fadingFrom() {
+    return this.fade?.from?.getClip().name ?? null;
   }
 
   private resolveName(name: string) {
@@ -130,6 +172,27 @@ export class AvatarRuntime {
     if (aliased && this.clips.has(aliased)) return aliased;
     if (this.clips.has(name)) return name;
     return this.defaultClip;
+  }
+
+  /** Cream Knit: the behaviour layer picks one of the model's real clips. */
+  private chooseBehavior(frame: MotionFrame, input: RuntimeInput) {
+    const directive = this.activeDirective;
+    const choice = this.behavior.choose({
+      nowMs: input.nowMs,
+      logicalClip: frame.clip,
+      emotion: directive?.emotion ?? "neutral",
+      gesture: directive?.gesture ?? "none",
+      speaking: frame.speaking,
+      moving: frame.moving,
+      musicPlaying: input.musicPlaying ?? false,
+      beatGestures: (input.beats ?? []).filter((beat) => beat.phase > 0 && beat.phase < 1).map((beat) => beat.gesture),
+      legacyAction: input.legacyAction,
+      directiveClip: directive?.clip,
+    }, (logical) => this.resolveName(logical));
+    this.behaviorContext = choice.context;
+    const name = this.clips.has(choice.name) ? choice.name : this.resolveName(choice.name);
+    const speed = frame.speed * (frame.moving ? this.strideRatio.get(name) ?? 1 : 1);
+    return { name, loop: choice.loop, speed, fade: easedCrossfadeSeconds(choice.fade) };
   }
 
   /** Real clip for this frame: gesture clips, idle/talk variety, stride-matched locomotion. */
@@ -165,24 +228,59 @@ export class AvatarRuntime {
       next.timeScale = speed;
       return;
     }
+    // A fade still running: drop the older outgoing clip so at most two blend.
+    if (this.fade?.from && this.fade.from !== this.currentAction && this.fade.from !== next) this.fade.from.stop();
+    const previous = this.currentAction;
+    if (previous === next) previous.stop();
     next.reset();
+    next.enabled = true;
     next.timeScale = speed;
     next.setLoop(loop ? LoopRepeat : LoopOnce, loop ? Infinity : 1);
     next.clampWhenFinished = !loop;
-    if (fade > 0 && this.currentAction) {
-      next.play();
-      next.crossFadeFrom(this.currentAction, fade, false);
+    next.play();
+    if (fade > 0 && previous && previous !== next) {
+      // Eased crossfade driven by applyFadeWeights (smoothstep), not three's linear fade.
+      previous.stopFading();
+      next.stopFading();
+      next.setEffectiveWeight(0);
+      previous.setEffectiveWeight(1);
+      this.fade = { from: previous, to: next, start: this.mixer.time, duration: fade };
     } else {
-      next.play();
+      next.setEffectiveWeight(1);
+      this.fade = null;
     }
+    this.previousName = this.currentName;
     this.currentAction = next;
     this.currentName = clipName;
+  }
+
+  /** Smoothstep weights for the running crossfade; call before mixer.update. */
+  private applyFadeWeights() {
+    const fade = this.fade;
+    if (!fade) return;
+    const t = fade.duration > 0 ? (this.mixer.time - fade.start) / fade.duration : 1;
+    const eased = smoothstep(t);
+    fade.to.enabled = true;
+    fade.to.setEffectiveWeight(eased);
+    if (fade.from) {
+      fade.from.enabled = true;
+      fade.from.setEffectiveWeight(1 - eased);
+    }
+    if (t >= 1) {
+      fade.to.setEffectiveWeight(1);
+      if (fade.from && fade.from !== fade.to) {
+        fade.from.setEffectiveWeight(0);
+        fade.from.stop();
+      }
+      this.fade = null;
+    }
   }
 
   /** Steps 1–3. Returns the motion frame (camera director and UI read it). */
   step(input: RuntimeInput) {
     const delta = Math.max(0, Math.min(input.delta, 0.05));
     const directives = input.directives.length > 0 ? input.directives : [directiveFromLegacyAction(input.legacyAction)];
+    this.activeDirective = directives[0] ?? null;
     const nextSignature = `${JSON.stringify(directives)}|${input.legacyAction}`;
     if (!this.motion || nextSignature !== this.signature) {
       this.signature = nextSignature;
@@ -199,8 +297,9 @@ export class AvatarRuntime {
     });
     this.motion = stepped.state;
     const frame = stepped.frame;
-    const chosen = this.choose(frame, input.nowMs);
+    const chosen = this.behavior.enabled ? this.chooseBehavior(frame, input) : this.choose(frame, input.nowMs);
     this.play(chosen.name, chosen.loop, chosen.speed, chosen.fade);
+    this.applyFadeWeights();
     this.rig.restoreBase();
     this.mixer.update(delta);
     this.rig.captureBase();
@@ -236,9 +335,30 @@ export class AvatarRuntime {
       nowMs,
       camera,
       gaze: frame.gaze,
-      offsets: frame.offsets,
+      offsets: this.behavior.enabled ? this.temperOffsets(frame) : frame.offsets,
     }, this.first);
     this.first = false;
     return error;
+  }
+
+  /**
+   * Real clips already carry the body acting, so procedural arm and torso offsets
+   * shrink to a tiny additive layer while one plays. Exceptions: the think
+   * hand-to-chin pose stays whole on the calm Idle_9 base, and procedural arm
+   * gestures stay whole when the behaviour is on the plain idle (no clip acting).
+   */
+  private temperOffsets(frame: MotionFrame) {
+    const clip = this.currentName;
+    const idleBase = clip === this.table.idle;
+    if (idleBase) return frame.offsets;
+    return frame.offsets.map((offset) => {
+      if (!ARM_BONES.test(offset.bone) && !/spine/i.test(offset.bone)) return offset;
+      return {
+        ...offset,
+        pitch: offset.pitch * PROCEDURAL_BODY_SCALE,
+        yaw: offset.yaw * PROCEDURAL_BODY_SCALE,
+        roll: offset.roll * PROCEDURAL_BODY_SCALE,
+      };
+    });
   }
 }

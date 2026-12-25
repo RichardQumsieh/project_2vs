@@ -5,6 +5,7 @@ import { AppState, PanResponder, PixelRatio, StyleSheet, View } from "react-nati
 import { AnimationMixer, Clock, Group, PerspectiveCamera, Scene } from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { AvatarRuntime } from "./avatar-runtime";
+import { musicRuntime } from "./music-controller";
 import { speechChannel } from "./avatar-motion";
 import { applySkin, useBindPoseBounds } from "./avatar-skin";
 import { normaliseAvatar } from "./avatar-measure";
@@ -155,6 +156,7 @@ export function CozyRoomStage({
                   nowMs: now,
                   directives: [],
                   legacyAction: energy > 0.35 ? "dance" : "idle",
+                  musicPlaying: musicRuntime().playing || energy > 0.35,
                   speech: voice > 0.08 ? { amplitude: Math.min(1, voice), emphasis: Math.min(1, voice) } : null,
                   beats: energy > 0.2 ? [{ gesture: "nod", phase: (idle * 2) % 1, intensity: energy }] : undefined,
                 });

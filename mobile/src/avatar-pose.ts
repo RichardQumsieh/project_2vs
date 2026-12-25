@@ -284,15 +284,31 @@ export class AvatarRig {
 /** Removes horizontal root travel from a clip so it plays in place (the stage moves her instead). */
 export function makeInPlace(clip: AnimationClip, hipsName = BONES.hips) {
   const track = clip.tracks.find((candidate) => canonicalBoneName(candidate.name.split(".")[0] ?? "") === canonicalBoneName(hipsName) && candidate.name.endsWith(".position"));
-  if (!track) return clip;
-  const values = track.values;
+  if (track) pinHorizontal(track.values);
+  return clip;
+}
+
+/**
+ * Lock horizontal travel on the hips and on the armature root, so turns and
+ * grooves that move the root (step turns, palm balance) stay centred in frame.
+ * Vertical motion (jumps, squats, breathing) is kept.
+ */
+export function makeRootInPlace(clip: AnimationClip) {
+  for (const track of clip.tracks) {
+    if (!track.name.endsWith(".position")) continue;
+    const bone = track.name.slice(0, -(".position".length));
+    if (canonicalBoneName(bone) === canonicalBoneName(BONES.hips) || /^armature$/i.test(bone)) pinHorizontal(track.values);
+  }
+  return clip;
+}
+
+function pinHorizontal(values: ArrayLike<number> & { [index: number]: number }) {
   const x0 = values[0] ?? 0;
   const z0 = values[2] ?? 0;
   for (let index = 0; index < values.length; index += 3) {
     values[index] = x0;
     values[index + 2] = z0;
   }
-  return clip;
 }
 
 export type PresenceInput = {
