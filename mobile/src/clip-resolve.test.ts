@@ -1,6 +1,13 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { pickSpeechMorphNames, resolveClipName, resolveClipTable } from "./clip-resolve";
+import {
+  buildClipIndex,
+  findClip,
+  GIRL_PERFORMANCE_CLIP_QUERIES,
+  pickSpeechMorphNames,
+  resolveClipName,
+  resolveClipTable,
+} from "./clip-resolve";
 
 function clipNames(file: string) {
   const bytes = readFileSync(new URL(`../assets/avatars/${file}`, import.meta.url));
@@ -50,6 +57,25 @@ describe("resolveClipName", () => {
   it("never falls back to an unrelated first clip", () => {
     expect(resolveClipName("run", ["Speech - Hello", "Idle"])).toBeNull();
     expect(resolveClipName("wave", ["Custom_Wave_Hello", "Idle"])).toBe("Custom_Wave_Hello");
+  });
+});
+
+describe("girl performance clips", () => {
+  it("resolves every Girl Performance Rig v7 clip name", () => {
+    const bytes = readFileSync(new URL("../avatar-source/Girl - Performance Rig-v7.glb", import.meta.url));
+    const length = bytes.readUInt32LE(12);
+    const json = JSON.parse(bytes.subarray(20, 20 + length).toString("utf8")) as {
+      animations: Array<{ name: string }>;
+      meshes: Array<{ extras?: { targetNames?: string[] }; primitives: Array<{ targets?: unknown[] }> }>;
+    };
+    const names = json.animations.map((clip) => clip.name);
+    expect(names).toEqual([...GIRL_PERFORMANCE_CLIP_QUERIES]);
+    const index = buildClipIndex(names);
+    for (const query of GIRL_PERFORMANCE_CLIP_QUERIES) {
+      expect(findClip(index, query)).toBe(query);
+    }
+    expect(json.meshes[0]?.extras?.targetNames).toEqual(["blink", "jawOpen", "smile", "cheekRaise"]);
+    expect(json.meshes[0]?.primitives[0]?.targets).toHaveLength(4);
   });
 });
 
