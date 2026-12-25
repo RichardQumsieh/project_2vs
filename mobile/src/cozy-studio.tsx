@@ -683,7 +683,7 @@ export function CozyStudio({
                 videoId={youtubeTrack.videoId}
                 playing={playing}
                 fullscreen={ytFullscreen}
-                onTick={(time, duration, isPlaying) => reportYoutubeTick(time, duration, isPlaying)}
+                onTick={(time, duration, isPlaying, state) => reportYoutubeTick(time, duration, isPlaying, state)}
                 onError={(code) => { void onYoutubeError(code); }}
                 onEnded={() => { void reportYoutubeEnded(); }}
                 onMeta={setYtMeta}

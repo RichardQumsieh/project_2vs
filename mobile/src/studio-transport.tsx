@@ -59,6 +59,7 @@ export const StudioTransport = React.memo(function StudioTransport({
   const [labelMs, setLabelMs] = useState(() => estimatedPositionMs(playerClockSample()) || positionMs);
   const scrubRef = useRef<number | null>(null);
   const lastClockMs = useRef(playerClockSample().positionMs);
+  const lastSeekSeq = useRef(playerClockSample().seekSeq);
   const dragging = useRef(false);
 
   const progress = useSharedValue(0);
@@ -81,26 +82,37 @@ export const StudioTransport = React.memo(function StudioTransport({
     durationSV.value = duration;
     const now = estimatedPositionMs(sample);
     const target = ratioOf(now, duration);
-    const smooth = isSmoothAdvance(lastClockMs.current, sample.positionMs);
+    const smooth = sample.seekSeq === lastSeekSeq.current && isSmoothAdvance(lastClockMs.current, sample.positionMs);
+    lastSeekSeq.current = sample.seekSeq;
     lastClockMs.current = sample.positionMs;
     cancelAnimation(progress);
     if (!sample.playing || duration <= 0) {
-      progress.value = withTiming(target, { duration: 160, easing: EASE });
+      // Paused or buffering: the beat clock is frozen, so hold the bar where the clock is.
+      progress.value = smooth ? withTiming(target, { duration: 160, easing: EASE }) : target;
     } else {
       if (!smooth) progress.value = target;
-      else if (Math.abs(progress.value - target) > 0.02) progress.value = withTiming(target, { duration: 180, easing: EASE });
-      const remaining = Math.max(0, duration - now);
+      // Glide at the beat clock's slewed rate so the bar follows the master without jumping.
+      const rate = sample.rate && sample.rate > 0 ? sample.rate : 1;
+      const remaining = Math.max(0, duration - now) / rate;
       progress.value = withTiming(1, { duration: Math.max(1, remaining), easing: Easing.linear });
     }
-    setLabelMs(Math.round(now));
+    setLabelMs((prev) => (smooth && sample.playing ? Math.max(prev, Math.round(now)) : Math.round(now)));
   }), [durationMs, progress]);
+
+  // The bar and the clock ticks both feed the label; never let the label step backwards
+  // during normal playback (only a user seek or track change may move it back).
+  function updateLabelFromBar(ms: number) {
+    if (dragging.current) return;
+    const seq = playerClockSample().seekSeq;
+    setLabelMs((prev) => (seq === lastSeekSeq.current && ms < prev && prev - ms < 3000 ? prev : ms));
+  }
 
   // Keep the label in sync about once a second while playing, from the UI-thread value.
   useAnimatedReaction(
     () => Math.floor((progress.value * durationSV.value) / 1000),
     (second, previous) => {
       if (second !== previous && !draggingSV.value) {
-        runOnJS(setLabelMs)(Math.round(progress.value * durationSV.value));
+        runOnJS(updateLabelFromBar)(Math.round(progress.value * durationSV.value));
       }
     },
     [durationMs],
@@ -142,8 +154,9 @@ export const StudioTransport = React.memo(function StudioTransport({
     progress.value = ratioOf(target, duration);
   }
 
-  function handleTouchRelease(x?: number) {
-    const target = typeof x === "number" ? msFromX(x) : scrubRef.current;
+  function handleTouchRelease(x?: number, cancelled = false) {
+    // A cancelled gesture (e.g. the scroll view took over) must never seek the video.
+    const target = cancelled ? null : typeof x === "number" ? msFromX(x) : scrubRef.current;
     scrubRef.current = null;
     setScrubMs(null);
     dragging.current = false;
@@ -171,7 +184,7 @@ export const StudioTransport = React.memo(function StudioTransport({
         onResponderGrant={(event) => handleTouchStart(event.nativeEvent.locationX)}
         onResponderMove={(event) => handleTouchMove(event.nativeEvent.locationX)}
         onResponderRelease={(event) => handleTouchRelease(event.nativeEvent.locationX)}
-        onResponderTerminate={() => handleTouchRelease()}
+        onResponderTerminate={() => handleTouchRelease(undefined, true)}
         hitSlop={{ top: 10, bottom: 10, left: 6, right: 6 }}
         style={{ height: 52, justifyContent: "flex-end", paddingBottom: 4 }}
       >
