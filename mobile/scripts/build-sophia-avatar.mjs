@@ -237,6 +237,11 @@ for (const anim of outJson.animations ?? []) {
   }
 }
 
+// Sort animations deterministically by name (Blender NLA export order is bottom-to-top).
+if (Array.isArray(outJson.animations)) {
+  outJson.animations.sort((a, b) => (a.name ?? "").localeCompare(b.name ?? ""));
+}
+
 // Replace embedded images with external URIs matching scripts/bake-avatar-skins.mjs.
 outJson.images = (outJson.images ?? []).map((image, index) => ({
   uri: `sophia-image${index}.${image.mimeType === "image/jpeg" ? "jpg" : "png"}`,

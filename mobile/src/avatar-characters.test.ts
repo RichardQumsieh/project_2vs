@@ -72,11 +72,11 @@ describe("avatar-characters registry", () => {
     expect(seen).toEqual(["oscar", "sophia"]);
   });
 
-  it("ships sophia.glb with all 7 clips, 4 sparse morphs, hair bones, and clean framing", async () => {
+  it("ships sophia.glb with all 7 clips, 9 sparse morphs, hair bones, and clean framing", async () => {
     const raw = new Uint8Array(readFileSync(new URL("../assets/avatars/sophia.glb", import.meta.url)));
     const { glb, plan } = prepareAvatarGlb(raw);
     expect(plan.images.map((img) => img.key)).toEqual([
-      "uri:sophia-image0.jpg",
+      "uri:sophia-image0.png",
       "uri:sophia-image1.jpg",
       "uri:sophia-image2.jpg",
     ]);
@@ -91,7 +91,17 @@ describe("avatar-characters registry", () => {
       if (obj.isBone) boneNames.push(obj.name);
       if (obj instanceof Mesh && obj.morphTargetDictionary) morphDict = obj.morphTargetDictionary;
     });
-    expect(Object.keys(morphDict ?? {})).toEqual(["blink", "jawOpen", "smile", "cheekRaise"]);
+    expect(Object.keys(morphDict ?? {})).toEqual([
+      "blink",
+      "jawOpen",
+      "smile",
+      "cheekRaise",
+      "blinkL",
+      "blinkR",
+      "eyeSquint",
+      "browUp",
+      "browDown",
+    ]);
     expect(boneNames).toEqual(expect.arrayContaining(["Hair_front_lockL", "Hair_front_lockR", "Hair_back_waves"]));
 
     const measured = normaliseAvatar(loaded.scene);

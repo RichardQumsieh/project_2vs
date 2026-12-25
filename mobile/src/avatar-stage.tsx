@@ -505,16 +505,22 @@ export function AvatarStage({
               scene.add(avatar);
               const avatarMixer = new AnimationMixer(avatar);
               mixer = avatarMixer;
-              const hemiLight = new THREE.HemisphereLight(0xf7f8fb, 0xc5ccd4, 0.8);
+              const isSophia = characterId === "sophia";
+              const hemiLight = new THREE.HemisphereLight(isSophia ? 0xfffaf5 : 0xf7f8fb, isSophia ? 0xd2c8c4 : 0xc5ccd4, isSophia ? 0.88 : 0.8);
               scene.add(hemiLight);
-              const keyLight = new THREE.DirectionalLight(0xffffff, 2.15);
-              keyLight.position.set(1.4, 3.4, 2.6);
+              const keyLight = new THREE.DirectionalLight(isSophia ? 0xfff8f1 : 0xffffff, isSophia ? 2.25 : 2.15);
+              if (isSophia) {
+                // Soft beauty key positioned to create a crisp eye catch-light and gentle facial modeling.
+                keyLight.position.set(1.15, 2.85, 2.85);
+              } else {
+                keyLight.position.set(1.4, 3.4, 2.6);
+              }
               scene.add(keyLight);
-              const fillLight = new THREE.DirectionalLight(0xe7eeff, 0.7);
+              const fillLight = new THREE.DirectionalLight(isSophia ? 0xeef2ff : 0xe7eeff, isSophia ? 0.85 : 0.7);
               fillLight.position.set(-2.4, 1.6, 1.8);
               scene.add(fillLight);
-              const rimLight = new THREE.DirectionalLight(0xfff6ee, 0.5);
-              rimLight.position.set(0.2, 2.4, -2.8);
+              const rimLight = new THREE.DirectionalLight(isSophia ? 0xfff1de : 0xfff6ee, isSophia ? 0.95 : 0.5);
+              rimLight.position.set(isSophia ? -0.55 : 0.2, 2.45, -2.5);
               scene.add(rimLight);
 
               const width = Math.max(1, gl.drawingBufferWidth);

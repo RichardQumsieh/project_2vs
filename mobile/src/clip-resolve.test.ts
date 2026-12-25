@@ -69,13 +69,23 @@ describe("girl performance clips", () => {
       meshes: Array<{ extras?: { targetNames?: string[] }; primitives: Array<{ targets?: unknown[] }> }>;
     };
     const names = json.animations.map((clip) => clip.name);
-    expect(names).toEqual([...GIRL_PERFORMANCE_CLIP_QUERIES]);
+    expect([...names].sort()).toEqual([...GIRL_PERFORMANCE_CLIP_QUERIES]);
     const index = buildClipIndex(names);
     for (const query of GIRL_PERFORMANCE_CLIP_QUERIES) {
       expect(findClip(index, query)).toBe(query);
     }
-    expect(json.meshes[0]?.extras?.targetNames).toEqual(["blink", "jawOpen", "smile", "cheekRaise"]);
-    expect(json.meshes[0]?.primitives[0]?.targets).toHaveLength(4);
+    expect(json.meshes[0]?.extras?.targetNames).toEqual([
+      "blink",
+      "jawOpen",
+      "smile",
+      "cheekRaise",
+      "blinkL",
+      "blinkR",
+      "eyeSquint",
+      "browUp",
+      "browDown",
+    ]);
+    expect(json.meshes[0]?.primitives[0]?.targets).toHaveLength(9);
   });
 });
 
