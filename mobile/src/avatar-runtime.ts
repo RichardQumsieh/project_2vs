@@ -27,6 +27,8 @@ import {
 import { AvatarRig, Presence, makeInPlace, makeRootInPlace, stepHeading } from "./avatar-pose";
 import { AvatarBehavior, type BehaviorContext } from "./avatar-behavior";
 import { resolveClipTable, type ClipKind } from "./clip-resolve";
+import { HairFollowThrough } from "./avatar-hair";
+import { BONES } from "./avatar-motion";
 
 const DEG = Math.PI / 180;
 const LOCOMOTION_LOGICAL = ["walk", "walkBack", "run"] as const;
@@ -40,6 +42,11 @@ export const CROSSFADE_MIN = 0.45;
 export const CROSSFADE_MAX = 0.6;
 /** Procedural arm/body offsets shrink to this share while a real clip is acting. */
 const PROCEDURAL_BODY_SCALE = 0.15;
+/** Sophia's calm idle clip (slowed 05 Listening). */
+const SOPHIA_IDLE_CLIP = "05 Listening | gaze and nod";
+/** Idle head lift, degrees: split between neck and head so it stays natural. */
+const IDLE_LIFT_NECK = 2.5;
+const IDLE_LIFT_HEAD = 5;
 const ARM_BONES = /(arm|forearm|hand|shoulder)/i;
 
 function smoothstep(t: number) {
@@ -113,6 +120,10 @@ export class AvatarRuntime {
   private activeDirective: SophiaActionDirective | null = null;
   private fade: { from: AnimationAction | null; to: AnimationAction; start: number; duration: number } | null = null;
   private previousName = "";
+  /** Sophia only: secondary hair motion on top of the clip pose (no-op without hair bones). */
+  readonly hair: HairFollowThrough;
+  /** Sophia idle: eased 0..1 weight of the small head lift toward the viewer. */
+  private idleLift = 0;
 
   constructor(avatar: Object3D, animations: readonly AnimationClip[], mixer = new AnimationMixer(avatar)) {
     this.avatar = avatar;
@@ -148,6 +159,7 @@ export class AvatarRuntime {
     this.baseX = avatar.position.x;
     this.baseZ = avatar.position.z;
     this.rig = new AvatarRig(avatar);
+    this.hair = new HairFollowThrough(avatar);
     // Idle from the very first frame, so she never shows the bind pose.
     this.play(this.defaultClip, true, 1, 0);
     this.applyFadeWeights();
@@ -343,7 +355,30 @@ export class AvatarRuntime {
       offsets: this.behavior.enabled ? this.temperOffsets(frame) : frame.offsets,
     }, this.first);
     this.first = false;
+    // Sophia: lift the slumped idle head a little toward the viewer, then let the
+    // hair follow the final head motion (additive, on top of the clip pose).
+    this.applyIdleLift(delta);
+    if (this.hair.enabled) this.hair.update(delta);
     return error;
+  }
+
+  /**
+   * The slowed 05 Listening idle leaves Sophia's chin tucked and her eyes down,
+   * which reads as sad. On her idle only, add a small neck/head pitch (negative =
+   * up) after gaze, eased in and out so talk, listen and laugh clips are untouched.
+   */
+  private applyIdleLift(delta: number) {
+    if (this.behavior.profile !== "sophia") return;
+    const want = this.behaviorContext === "idle" && this.currentName === SOPHIA_IDLE_CLIP ? 1 : 0;
+    const dt = Math.max(0, Math.min(delta, 0.1));
+    this.idleLift += (want - this.idleLift) * (1 - Math.exp(-dt * 2.5));
+    if (this.idleLift < 1e-3) return;
+    this.rig.applyOffsets([
+      { bone: BONES.neck, pitch: -IDLE_LIFT_NECK * DEG * this.idleLift, yaw: 0, roll: 0 },
+      { bone: BONES.head, pitch: -IDLE_LIFT_HEAD * DEG * this.idleLift, yaw: 0, roll: 0 },
+    ]);
+    this.rig.clampToLimits();
+    this.avatar.updateMatrixWorld(true);
   }
 
   /**
