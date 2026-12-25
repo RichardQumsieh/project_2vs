@@ -24,7 +24,7 @@ describe("resolveClipName", () => {
     expect(names.length).toBeGreaterThan(60);
     const table = resolveClipTable(names);
     expect(table).toMatchObject({
-      idle: "Listening_Gesture",
+      idle: "Idle_9",
       idleAlt: "Idle_15",
       walk: "Casual_Walk",
       walkBack: "Walk_Backward",
@@ -35,7 +35,7 @@ describe("resolveClipName", () => {
       hop: "happy_jump_m",
       talk: "Talk_with_Hands_Open",
       talkAlt: "Talk_with_Left_Hand_Raised",
-      breathe: "Idle_15",
+      breathe: "Idle_9",
       sad: "Acting - dejected turn",
       wave: "Wave_One_Hand",
       greet: "Big_Wave_Hello",

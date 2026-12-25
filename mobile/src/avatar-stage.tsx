@@ -43,6 +43,7 @@ import type { AvatarPerson } from "../../frontend/lib/avatar/config";
 import type { StudioScene } from "../../frontend/lib/sophia/studio-scene";
 import { StudioWeather } from "./studio-weather";
 import { AvatarRuntime } from "./avatar-runtime";
+import { musicRuntime } from "./music-controller";
 import { COMPANION_GLB_MODULE } from "./companion-asset";
 import { pickSpeechMorphNames } from "./clip-resolve";
 import { initialTier } from "./studio-weather-math";
@@ -518,6 +519,7 @@ export function AvatarStage({
                     nowMs: now,
                     directives: directivesRef.current,
                     legacyAction: actionRef.current,
+                    musicPlaying: musicRuntime().playing,
                     speechText: speechTextRef.current,
                     speechStartedAt: speechStartedRef.current,
                     speech: live?.speaking ? { amplitude: live.amplitude, emphasis: live.emphasis } : null,

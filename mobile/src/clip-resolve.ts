@@ -28,11 +28,12 @@ export type ClipKind =
 
 /**
  * Ordered candidates per kind: companion.glb names first (unchanged behaviour),
- * then the Cream Knit Ultra-v14 names. Cream Knit's Idle_9 barely moves (5° in
- * the arms), so its idle prefers the livelier Listening_Gesture / Idle_15.
+ * then the Cream Knit Ultra-v14 names. Calm idle is Idle_9 on every rig (relaxed
+ * standing, arms down). Listening_Gesture is only for listening, and Idle_15 is
+ * never an idle: on Cream Knit it raises a hand beside the head and waves it.
  */
 const PREFERRED: Record<ClipKind, string[]> = {
-  idle: ["Idle_9|companion", "Listening_Gesture", "Idle_15", "Idle", "Standing_Idle", "Breathing_Idle", "Idle_9"],
+  idle: ["Idle_9", "Idle", "Standing_Idle", "Breathing_Idle", "Listening_Gesture"],
   idleAlt: ["Idle_15"],
   walk: ["Walking", "Casual_Walk", "Walk", "Thoughtful_Walk"],
   walkBack: ["Walk_Backward", "Walking_Backward", "WalkBack"],
@@ -43,8 +44,8 @@ const PREFERRED: Record<ClipKind, string[]> = {
   hop: ["happy_jump_m", "Happy_Jump", "Hop_with_Arms_Raised"],
   talk: ["Talk_with_Hands_Open", "Talking", "Talk", "Speaking"],
   talkAlt: ["Talk_with_Left_Hand_Raised"],
-  think: ["Idle_9|companion", "Listening_Gesture", "Idle_15", "Idle_9", "Idle"],
-  breathe: ["Long_Breathe_and_Look_Around", "Idle_15", "Breathing_Idle"],
+  think: ["Idle_9", "Idle", "Listening_Gesture"],
+  breathe: ["Long_Breathe_and_Look_Around", "Breathing_Idle", "Idle_9"],
   sit: ["Stand_to_Sit_Transition_M", "Sitting", "Sit"],
   stand: ["Sit_to_Stand_Transition_M", "Standing_Up"],
   sad: ["Depressed_Full_Turn_Left", "Acting - dejected turn", "Sad_Idle"],
@@ -113,3 +114,114 @@ export function pickSpeechMorphNames(morphNames: readonly string[]): string[] {
   }
   return matched;
 }
+
+/**
+ * Robust clip-name key: case, spaces, underscores, hyphens, quotes and every
+ * dash (ASCII hyphen, en dash, em dash, figure dash, minus) are ignored, and
+ * accents are folded, so "Step turn — 180 degrees right", "step turn-180
+ * degrees right" and "Step_turn_180_degrees_right" all resolve to one clip.
+ */
+export function normalizeClipKey(name: string) {
+  return name
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^a-z0-9]/gi, "")
+    .toLowerCase();
+}
+
+export type ClipIndex = {
+  /** Every clip name on the model, in file order. */
+  names: readonly string[];
+  byKey: ReadonlyMap<string, string>;
+};
+
+export function buildClipIndex(available: readonly string[]): ClipIndex {
+  const byKey = new Map<string, string>();
+  for (const name of available) {
+    const key = normalizeClipKey(name);
+    if (key && !byKey.has(key)) byKey.set(key, name);
+  }
+  return { names: [...available], byKey };
+}
+
+/**
+ * Resolve any spelling of a clip name to the real name on this model, or null.
+ * Falls back to a unique prefix/containment match (e.g. "blown kiss").
+ */
+export function findClip(index: ClipIndex, query: string): string | null {
+  if (index.names.includes(query)) return query;
+  const key = normalizeClipKey(query);
+  if (!key) return null;
+  const exact = index.byKey.get(key);
+  if (exact) return exact;
+  if (key.length < 4) return null;
+  const partial = [...index.byKey.entries()].filter(([candidate]) => candidate.includes(key));
+  return partial.length === 1 ? partial[0]![1] : null;
+}
+
+/** The 63 Cream Knit Ultra-v14 clips, by the names Richard gave them. */
+export const CREAM_KNIT_CLIP_QUERIES: readonly string[] = [
+  'Speech - "Hello, nice to meet you!"',
+  "Greeting - blown kiss",
+  "Cheer_with_One_Hand_Up",
+  "Acting-low squat gesture",
+  "Acting - dejected turn",
+  "Look Around Dumbfounded",
+  "Checkout_Gesture",
+  "Confused Scratch",
+  "Dance-high-knee groove",
+  "Hip-Hop_Dance_4",
+  "Dance-overhead arm groove",
+  "Thoughtful_Walk",
+  "Walk Backward",
+  "Excited Walk M",
+  "Listening Gesture",
+  "Discuss While Moving",
+  "Angry Stomp",
+  "Gymnastics-one-arm palm balance",
+  "happy_jump_m",
+  "jumping_jacks",
+  "Arm_Circle_Shuffle",
+  "Indoor_Swing",
+  "Hip-Hop Dance_3",
+  "Gentlemans Bow",
+  "Talk_with_Left_Hand_Raised",
+  "Hop_with_Arms_Raised",
+  "Shrug",
+  "Victory Fist Pump",
+  "Big_Wave_Hello",
+  "Idle_15",
+  "Step turn-180 degrees right",
+  "Index point - Ahead",
+  "Hip-Hop_Dance",
+  "Walk Turn_Left",
+  "Walk Turn Right_Idle Style",
+  "Idle_9",
+  "Talk with Hands_Open",
+  "Formal Bow",
+  "Walk Turn Right",
+  "Hip Hop Dance_2",
+  "Regular Jump",
+  "Casual_Walk",
+  "Face - silent speech study",
+  "Gaze-articulation test",
+  "Face-jaw opening study",
+  "Face and body-single sneeze study",
+  "Blink-articulation test",
+  "Wave_One Hand",
+  "Hand articulation - index point and release",
+  "Forelock - articulation test",
+  "Index point - Left",
+  "Index point-Right",
+  "Stepping full circle-360 degrees left",
+  "Acting - affirmative double nod",
+  "Acting - quiet disagreement",
+  "Acting - puzzled head tilt",
+  "Acting-pensive downward glance",
+  "Acting - quiet chuckle",
+  "Acting - surprised recoil",
+  "Acting - slow exhale",
+  "Step turn 90 degrees right",
+  "step turn 90 degrees left",
+  "Walk away and turn back - 180 degrees",
+];

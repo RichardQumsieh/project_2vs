@@ -65,6 +65,23 @@ const SCENARIOS: Record<string, { step: ScenarioStep; seconds: number }> = {
   sad: { seconds: 9, step: { directives: [normalizeDirective({ clip: "sad", emotion: "sad" })] } },
 };
 
+/**
+ * A greeting bow lowers the head and turns the body a little on purpose, so
+ * frames where a bow is playing or crossfading (plus the 600 ms it takes to
+ * ease back) may look or face away from the camera.
+ */
+const BOW = /bow/i;
+function bowing(samples: FrameSample[]) {
+  const out = new Set<number>();
+  let lastBow = -Infinity;
+  samples.forEach((sample, index) => {
+    const bow = sample.context === "greet" && (BOW.test(sample.playing) || (sample.fadingFrom !== null && BOW.test(sample.fadingFrom)));
+    if (bow) lastBow = sample.tMs;
+    if (bow || sample.tMs - lastBow < 600) out.add(index);
+  });
+  return out;
+}
+
 /** Frames that may look away: an intended glance, plus the 500 ms it takes to come back. */
 function exempt(samples: FrameSample[]) {
   const out = new Set<number>();
@@ -80,16 +97,18 @@ describe("avatar presence on the shipped GLB", () => {
   for (const [name, scenario] of Object.entries(SCENARIOS)) {
     it(`${name}: eyes on the camera, joints inside limits, hands down unless waving`, async () => {
       const { samples } = await runScenario(scenario.step, scenario.seconds);
-      const skip = exempt(samples);
+      const bows = bowing(samples);
+      const skip = new Set([...exempt(samples), ...bows]);
       const gazeMisses = samples.filter((sample, index) => !skip.has(index) && sample.gazeErrorDeg > GAZE_LIMIT_DEG);
       const limits = samples.flatMap((sample) => sample.limitViolations.map((violation) => `${sample.tMs.toFixed(0)}ms ${violation}`));
-      const raised = samples.filter((sample) => sample.handsAboveHead && !sample.raisedAllowed);
+      const raised = samples.filter((sample, index) => sample.handsAboveHead && !sample.raisedAllowed && !bows.has(index));
       const worst = Math.max(...samples.filter((_, index) => !skip.has(index)).map((sample) => sample.gazeErrorDeg));
       expect(gazeMisses.map((sample) => `${sample.tMs.toFixed(0)}ms ${sample.clip} ${sample.gazeErrorDeg.toFixed(1)}°`).slice(0, 5), `worst ${worst.toFixed(1)}°`).toEqual([]);
       expect(limits.slice(0, 5)).toEqual([]);
       expect(raised.map((sample) => `${sample.tMs.toFixed(0)}ms ${sample.clip} head ${sample.headY.toFixed(2)} hands ${sample.leftHandY.toFixed(2)}/${sample.rightHandY.toFixed(2)}`).slice(0, 5)).toEqual([]);
       // Head never folds: it stays near standing eye height on every frame.
-      expect(Math.min(...samples.map((sample) => sample.headY))).toBeGreaterThan(1.3);
+      // ...except during a greeting bow, which bends forward on purpose.
+      expect(Math.min(...samples.filter((_, index) => !bows.has(index)).map((sample) => sample.headY))).toBeGreaterThan(1.3);
     }, 60_000);
   }
 
@@ -114,12 +133,14 @@ describe("avatar presence on the shipped GLB", () => {
     expect(turned).toBeGreaterThan(-70);
     const last = walk.samples.at(-1)!;
     expect(last.clip).not.toBe("Walking");
-    expect(Math.abs(last.headingDeg)).toBeLessThan(5);
+    // A greeting bow right after the walk may still be easing back to square.
+    if (!bowing(walk.samples).has(walk.samples.length - 1)) expect(Math.abs(last.headingDeg)).toBeLessThan(5);
     expect(last.positionX).toBeLessThan(-0.45);
     const back = await runScenario(SCENARIOS.walkBack!.step, 5);
     expect(back.samples.some((sample) => sample.clip === "Walk_Backward")).toBe(true);
     // Walking backwards keeps her squared to the camera.
-    expect(Math.max(...back.samples.map((sample) => Math.abs(sample.headingDeg)))).toBeLessThan(15);
+    const backBows = bowing(back.samples);
+    expect(Math.max(...back.samples.filter((_, index) => !backBows.has(index)).map((sample) => Math.abs(sample.headingDeg)))).toBeLessThan(15);
   }, 60_000);
 });
 
