@@ -1,5 +1,7 @@
 import { BlurView } from "expo-blur";
 import { GlassOrbs, useChatHeaderInset } from "./chat-glass";
+import { isPinned, notePinsFrame, type PinDuration } from "./chat-pins";
+import { PinDurationSheet, PinnedMessagesBar, useChatPins } from "./pinned-messages";
 import { Ionicons } from "@expo/vector-icons";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { KeyboardStickyView, useKeyboardState } from "react-native-keyboard-controller";
@@ -671,6 +673,7 @@ export function NativeThread({ conversation, cookie, embedded = false }: Props) 
       setTogetherModalOpen(false);
       return;
     }
+    if (notePinsFrame(payload)) return;
     if (payload.type === "playlist:updated" && payload.conversationId === conversation.id) {
       const rawPl = payload as unknown as { playlist?: ChatPlaylist };
       if (rawPl.playlist) upsertPlaylist(rawPl.playlist);
@@ -1171,6 +1174,31 @@ export function NativeThread({ conversation, cookie, embedded = false }: Props) 
 
   // ---- Reactions, edits, polls, stars, translate and catch-up ----
   const starred = useStarred(conversation.id);
+  // ---- Pinned messages (shared with everyone in the chat) ----
+  const chatPins = useChatPins(conversation.id, cookie, !locked);
+  const [pinTarget, setPinTarget] = useState<LocalMessage | null>(null);
+  const [pinBusy, setPinBusy] = useState(false);
+  const [pinError, setPinError] = useState<string | null>(null);
+  const pinPreviewFor = (key: string) => {
+    const found = displayMessages.find((message) => messageKey(message) === key);
+    return found ? { id: found.id, text: messagePreviewText(found.plaintext) } : null;
+  };
+  const jumpToPinned = (key: string, preview: { id: string; text: string } | null) => {
+    // Highlight compares local ids, so jump by the loaded message's own id when we have it.
+    showInChat(preview?.id ?? key);
+  };
+  const runPinChange = async (change: () => Promise<unknown>) => {
+    setPinBusy(true);
+    setPinError(null);
+    try {
+      await change();
+      setPinTarget(null);
+    } catch {
+      setPinError(t("pins.failed"));
+    } finally {
+      setPinBusy(false);
+    }
+  };
   const [editTarget, setEditTarget] = useState<LocalMessage | null>(null);
   const [translations, setTranslations] = useState<Record<string, TranslationState>>({});
   const [pendingConsent, setPendingConsent] = useState<null | (() => void)>(null);
@@ -1540,6 +1568,20 @@ if (locked && !hasSession.current) return unlockView;
         void Haptics.selectionAsync().catch(() => undefined);
       },
     });
+    if (!pendingIds.has(message.id)) {
+      const pinKey = messageKey(message);
+      const pinnedNow = isPinned(chatPins.pins, pinKey, chatPins.now);
+      actions.push({
+        key: "pin",
+        label: pinnedNow ? t("pins.changeDuration") : t("pins.pin"),
+        icon: pinnedNow ? "pin" : "pin-outline",
+        onPress: () => {
+          setMenuMessage(null);
+          setPinError(null);
+          setTimeout(() => setPinTarget(message), later);
+        },
+      });
+    }
     actions.push({
       key: "select",
       label: t("select"),
@@ -1658,6 +1700,13 @@ if (locked && !hasSession.current) return unlockView;
       />
     ) : null}
     {!!sendError && <View style={styles.inlineNotice}><Notice text={sendQueued ? `Message safely queued. Sophia will retry when the connection returns. ${sendError}` : sendError} tone="info" /></View>}
+    <PinnedMessagesBar
+      pins={chatPins.pins}
+      now={chatPins.now}
+      previewFor={pinPreviewFor}
+      onJump={jumpToPinned}
+      onUnpin={(key) => { void chatPins.unpin(key).catch(() => undefined); }}
+    />
     </View>
     <ChatMediaContext.Provider value={{
       openViewer: (messageId, mediaId) => setViewerTarget({ messageId, mediaId }),
@@ -2078,6 +2127,22 @@ if (locked && !hasSession.current) return unlockView;
       onClose={() => setAddToPlaylistTrack(null)}
       onPlaylistUpdated={upsertPlaylist}
       onShareNewPlaylistCard={sharePlaylistCardToChat}
+    />
+    <PinDurationSheet
+      visible={Boolean(pinTarget)}
+      preview={pinTarget ? messagePreviewText(pinTarget.plaintext) : null}
+      alreadyPinned={pinTarget ? isPinned(chatPins.pins, messageKey(pinTarget), chatPins.now) : false}
+      busy={pinBusy}
+      error={pinError}
+      onChoose={(duration: PinDuration) => {
+        const target = pinTarget;
+        if (target) void runPinChange(() => chatPins.pin(messageKey(target), duration));
+      }}
+      onUnpin={() => {
+        const target = pinTarget;
+        if (target) void runPinChange(() => chatPins.unpin(messageKey(target)));
+      }}
+      onClose={() => { setPinTarget(null); setPinError(null); }}
     />
     <MessageFocusOverlay
       visible={Boolean(menuMessage)}
