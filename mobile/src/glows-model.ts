@@ -85,7 +85,34 @@ export type GlowMusic = {
   clipStartMs: number;
   clipDurationMs: number;
   placement: "full" | "sticker";
+  /** Normalized [0..1] sticker center on photo Glows. */
+  x?: number;
+  y?: number;
 };
+
+export const DEFAULT_MUSIC_STICKER_POS = { x: 0.5, y: 0.74 } as const;
+
+export function clampMusicStickerPosition(x: number, y: number): { x: number; y: number } {
+  return {
+    x: Math.round(Math.min(0.88, Math.max(0.12, Number.isFinite(x) ? x : DEFAULT_MUSIC_STICKER_POS.x)) * 1000) / 1000,
+    y: Math.round(Math.min(0.84, Math.max(0.14, Number.isFinite(y) ? y : DEFAULT_MUSIC_STICKER_POS.y)) * 1000) / 1000,
+  };
+}
+
+export function musicStickerLayout(
+  music: Pick<GlowMusic, "x" | "y">,
+  canvas: { width: number; height: number },
+  stickerWidth: number,
+  stickerHeight = 68,
+): { left: number; top: number } {
+  const pos = clampMusicStickerPosition(music.x ?? DEFAULT_MUSIC_STICKER_POS.x, music.y ?? DEFAULT_MUSIC_STICKER_POS.y);
+  const padX = 12;
+  const minTop = 76;
+  const maxTop = Math.max(minTop, canvas.height - stickerHeight - 108);
+  const left = Math.min(Math.max(padX, pos.x * canvas.width - stickerWidth / 2), Math.max(padX, canvas.width - stickerWidth - padX));
+  const top = Math.min(Math.max(minTop, pos.y * canvas.height - stickerHeight / 2), maxTop);
+  return { left, top };
+}
 
 export const DEFAULT_GLOW_DESIGN: GlowDesign = {
   text: "",

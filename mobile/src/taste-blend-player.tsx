@@ -11,8 +11,9 @@ import { Image } from "expo-image";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { ActivityIndicator, FlatList, Modal, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { currentUserId } from "../../frontend/lib/session";
-import { api, getApiCookie, openSignalingSocket } from "./api";
+import { currentUserId, isUnlocked } from "../../frontend/lib/session";
+import { encodeTogetherPayload } from "../../frontend/lib/together-payload";
+import { api, getApiCookie, openSignalingSocket, type Conversation } from "./api";
 import { t } from "./i18n";
 import { ListenTogetherModal } from "./listen-together-modal";
 import { togetherApi, sendTogetherFrame } from "./listen-together-client";
@@ -20,11 +21,15 @@ import type { TogetherMedia } from "./listen-together-sync";
 import {
   buildTogetherMediaFrame,
   canChangeTogetherMedia,
+  computeClockSample,
+  estimateServerClockOffsetMs,
+  type ClockSample,
   type TogetherReactionEvent,
   type TogetherSession,
 } from "./listen-together-sync";
 import { reportMusicPlayback } from "./music-history-tracker";
-import { resolveMusicStreamUrl } from "./music-share";
+import { resolveMusicStreamUrl, sendPlaintextToConversation } from "./music-share";
+import { nextBlendQueueIndex } from "./taste-blend-queue";
 import { blendTrackToTogetherMedia, type BlendTrack } from "./taste-match-api";
 import { useColors } from "./theme";
 import { YoutubeEmbedPlayer } from "./youtube-embed-player";
@@ -264,7 +269,7 @@ export function BlendPlayerModal({
   );
 }
 
-type ChatChoice = { id: string; label: string; group: boolean };
+type ChatChoice = { id: string; label: string; group: boolean; conversation: Conversation };
 
 export function ListenTogetherLauncher({
   visible,
@@ -286,7 +291,13 @@ export function ListenTogetherLauncher({
   const [session, setSession] = useState<TogetherSession | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
   const [queueIndex, setQueueIndex] = useState(0);
+  const queueIndexRef = useRef(0);
+  queueIndexRef.current = queueIndex;
   const [reactions, setReactions] = useState<TogetherReactionEvent[]>([]);
+  const [clockOffsetMs, setClockOffsetMs] = useState(0);
+  const clockSamplesRef = useRef<ClockSample[]>([]);
+  const clockTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const conversationsByIdRef = useRef<Map<string, Conversation>>(new Map());
   const socketRef = useRef<WebSocket | null>(null);
   const sessionRef = useRef<TogetherSession | null>(null);
   sessionRef.current = session;
@@ -294,7 +305,17 @@ export function ListenTogetherLauncher({
 
   const queue = tracks.map(blendTrackToTogetherMedia).filter((m): m is TogetherMedia => Boolean(m));
 
+  const calibrateClock = useCallback(() => {
+    const ws = socketRef.current;
+    if (!ws || ws.readyState !== WebSocket.OPEN) return;
+    sendTogetherFrame(ws, { type: "together:ping", clientSentAt: Date.now() });
+  }, []);
+
   const closeSocket = useCallback(() => {
+    if (clockTimerRef.current) {
+      clearInterval(clockTimerRef.current);
+      clockTimerRef.current = null;
+    }
     const ws = socketRef.current;
     socketRef.current = null;
     try {
@@ -315,13 +336,31 @@ export function ListenTogetherLauncher({
       try {
         const res = await togetherApi.start(convId, { media: first, controlMode: "host-only", playing: true });
         closeSocket();
-        const ws = openSignalingSocket(await getApiCookie());
+        clockSamplesRef.current = [];
+        setClockOffsetMs(0);
+        const cookie = await getApiCookie();
+        const ws = openSignalingSocket(cookie);
         socketRef.current = ws;
-        ws.onopen = () => sendTogetherFrame(ws, { type: "together:join", sessionId: res.session.id });
+        ws.onopen = () => {
+          sendTogetherFrame(ws, { type: "together:join", sessionId: res.session.id });
+          calibrateClock();
+          setTimeout(() => calibrateClock(), 1500);
+          clockTimerRef.current = setInterval(() => calibrateClock(), 25_000);
+        };
         ws.onmessage = (event) => {
           try {
-            const payload = JSON.parse(String(event.data)) as { type?: string; session?: TogetherSession; sessionId?: string } & TogetherReactionEvent;
-            if (payload.type === "together:state" && payload.session && payload.session.id === sessionRef.current?.id) {
+            const payload = JSON.parse(String(event.data)) as {
+              type?: string;
+              session?: TogetherSession;
+              sessionId?: string;
+              clientSentAt?: number;
+              serverNow?: number;
+            } & TogetherReactionEvent;
+            if (payload.type === "together:pong" && typeof payload.clientSentAt === "number" && typeof payload.serverNow === "number") {
+              const sample = computeClockSample(payload.clientSentAt, Date.now(), payload.serverNow);
+              clockSamplesRef.current = [...clockSamplesRef.current.slice(-7), sample];
+              setClockOffsetMs(estimateServerClockOffsetMs(clockSamplesRef.current));
+            } else if (payload.type === "together:state" && payload.session && payload.session.id === sessionRef.current?.id) {
               setSession(payload.session);
             } else if (payload.type === "together:ended" && payload.sessionId === sessionRef.current?.id) {
               setSession(null);
@@ -337,6 +376,37 @@ export function ListenTogetherLauncher({
         setQueueIndex(0);
         setReactions([]);
         setModalOpen(true);
+
+        // Post the normal Listen Together session card in the chat so members can tap to join.
+        if (isUnlocked()) {
+          void (async () => {
+            try {
+              let chat = conversationsByIdRef.current.get(convId);
+              if (!chat) {
+                const list = await api.conversations(cookie ?? "");
+                chat = list.conversations.find((c) => c.id === convId);
+                if (chat) conversationsByIdRef.current.set(convId, chat);
+              }
+              if (!chat) return;
+              const me = chat.members?.find((m) => m.userId === selfId);
+              const hostName = me?.displayName?.trim() || (me?.username ? "@" + me.username : undefined);
+              const card = encodeTogetherPayload({
+                sessionId: res.session.id,
+                kind: first.kind,
+                videoId: first.kind === "youtube" ? first.videoId : undefined,
+                trackId: first.kind === "generated" ? first.trackId : undefined,
+                title: first.title,
+                artist: first.artist,
+                artworkUrl: first.artworkUrl,
+                durationMs: first.durationMs,
+                hostName,
+              });
+              await sendPlaintextToConversation(chat, card, { pushHint: "music" });
+            } catch {
+              // Non-fatal: session is already live and reachable via the active banner
+            }
+          })();
+        }
       } catch {
         setError(t("tasteMatch.startFailed"));
       } finally {
@@ -356,20 +426,23 @@ export function ListenTogetherLauncher({
     setChoices(null);
     void getApiCookie()
       .then((cookie) => api.conversations(cookie ?? ""))
-      .then((res) =>
+      .then((res) => {
+        const usable = res.conversations.filter(
+          (c) => c.requestStatus !== "pending" && c.requestStatus !== "declined",
+        );
+        for (const c of usable) conversationsByIdRef.current.set(c.id, c);
         setChoices(
-          res.conversations
-            .filter((c) => c.requestStatus !== "pending" && c.requestStatus !== "declined")
-            .map((c) => ({
-              id: c.id,
-              group: c.type === "GROUP",
-              label:
-                c.type === "GROUP"
-                  ? c.title?.trim() || t("tasteMatch.groupChat")
-                  : c.peer?.displayName?.trim() || (c.peer ? "@" + c.peer.username : t("tasteMatch.groupChat")),
-            })),
-        ),
-      )
+          usable.map((c) => ({
+            id: c.id,
+            group: c.type === "GROUP",
+            label:
+              c.type === "GROUP"
+                ? c.title?.trim() || t("tasteMatch.groupChat")
+                : c.peer?.displayName?.trim() || (c.peer ? "@" + c.peer.username : t("tasteMatch.groupChat")),
+            conversation: c,
+          })),
+        );
+      })
       .catch(() => setChoices([]));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [visible, conversationId]);
@@ -472,7 +545,7 @@ export function ListenTogetherLauncher({
         session={session}
         selfUserId={selfId}
         socketRef={socketRef}
-        clockOffsetMs={0}
+        clockOffsetMs={clockOffsetMs}
         reactions={reactions}
         onMinimize={() => {
           setModalOpen(false);
@@ -480,6 +553,10 @@ export function ListenTogetherLauncher({
         }}
         onLeave={() => void leave()}
         onEnd={() => void end()}
+        onHostTrackEnded={() => {
+          const next = nextBlendQueueIndex(queueIndexRef.current, queue.length, canChangeTogetherMedia(sessionRef.current, selfId));
+          if (next !== null) goTo(next);
+        }}
         accessory={
           session && isHost && queue.length > 1 ? (
             <View style={[styles.queueBarInner, { backgroundColor: colors.paper, borderColor: colors.line, alignSelf: "center" }]}>

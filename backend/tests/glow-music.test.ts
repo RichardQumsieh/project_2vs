@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { before, describe, it } from "node:test";
 import Fastify from "fastify";
-import { GLOW_LIFETIME_MS, glowDesignSchema, signGlowMusic, verifyGlowMusic } from "../src/glows.js";
+import { GLOW_LIFETIME_MS, glowDesignSchema, glowMusicSchema, signGlowMusic, verifyGlowMusic } from "../src/glows.js";
 import type { GlowStorage } from "../src/glow-storage.js";
 
 type Mod = typeof import("../src/routes/glows.js");
@@ -250,5 +250,34 @@ describe("Glow music access", () => {
     assert.equal((await linkFor(t, yt.json().glow.id)).statusCode, 404);
     const plain = await t.app.inject({ method: "POST", url: "/glows", payload: { kind: "text", design: { text: "hello" } } });
     assert.equal((await linkFor(t, plain.json().glow.id)).statusCode, 404);
+  });
+  it("persists optional sticker x/y position and rejects out-of-range coordinates", () => {
+    const valid = glowMusicSchema.parse({
+      source: "youtube",
+      videoId: "dQw4w9WgXcQ",
+      title: "Never Gonna Give You Up",
+      artist: "Rick Astley",
+      clipStartMs: 0,
+      clipDurationMs: 15_000,
+      placement: "sticker",
+      x: 0.32,
+      y: 0.64,
+    });
+    assert.equal(valid.x, 0.32);
+    assert.equal(valid.y, 0.64);
+
+    assert.throws(() =>
+      glowMusicSchema.parse({
+        source: "youtube",
+        videoId: "dQw4w9WgXcQ",
+        title: "Bad",
+        artist: "Pos",
+        clipStartMs: 0,
+        clipDurationMs: 15_000,
+        placement: "sticker",
+        x: 1.5,
+        y: 0.5,
+      }),
+    );
   });
 });

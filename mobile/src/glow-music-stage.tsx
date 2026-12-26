@@ -6,7 +6,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from "react-native";
 import Animated, { Easing, useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
 import { addGlowMusicToLibrary, formatClipTime, glowMusicStreamUrl } from "./glow-music";
-import type { GlowMusic } from "./glows-model";
+import { musicStickerLayout, type GlowMusic } from "./glows-model";
 import { t } from "./i18n";
 import { requestOpenMusicInStudio } from "./music-share-nav";
 import { YoutubeEmbedPlayer, type YoutubeEmbedHandle } from "./youtube-embed-player";
@@ -103,7 +103,9 @@ export function GlowMusicStage({ glowId, music, active, paused, muted, size }: {
   const playerWidth = Math.min(size.width - 56, 360);
 
   if (music.placement === "sticker") {
-    return <View pointerEvents="none" style={styles.stickerWrap}>
+    const stickerWidth = Math.min(Math.max(220, size.width - 32), 360);
+    const stickerPos = musicStickerLayout(music, size, stickerWidth, 68);
+    return <View pointerEvents="none" style={[styles.stickerWrap, { left: stickerPos.left, top: stickerPos.top, width: stickerWidth }]}>
       <View style={styles.sticker}>
         <BlurView intensity={40} tint="dark" style={StyleSheet.absoluteFill} />
         {art ? <Image source={{ uri: art }} style={styles.stickerArt} contentFit="cover" /> : <View style={[styles.stickerArt, styles.artFallback]}><Ionicons name="musical-notes" size={18} color="#FFFFFF" /></View>}
@@ -191,7 +193,7 @@ const styles = StyleSheet.create({
   time: { color: "rgba(255,255,255,0.6)", fontSize: 11, fontVariant: ["tabular-nums"] },
   ytFrame: { borderRadius: 16, overflow: "hidden", marginTop: 6, backgroundColor: "#000" },
   error: { color: "rgba(255,255,255,0.8)", fontSize: 13 },
-  stickerWrap: { position: "absolute", left: 16, right: 16, bottom: 190, alignItems: "center", gap: 8 },
+  stickerWrap: { position: "absolute", alignItems: "center", gap: 8 },
   sticker: { flexDirection: "row", alignItems: "center", gap: 12, width: "100%", maxWidth: 380, padding: 10, borderRadius: 20, overflow: "hidden", backgroundColor: "rgba(10,8,26,0.45)", borderWidth: 1, borderColor: "rgba(255,255,255,0.18)" },
   stickerArt: { width: 48, height: 48, borderRadius: 12 },
   stickerTitle: { color: "#FFFFFF", fontWeight: "800", fontSize: 14 },

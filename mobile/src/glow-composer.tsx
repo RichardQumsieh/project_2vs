@@ -997,7 +997,7 @@ function GlowComposerBody({ visible, cookie: _cookie, prefill, onClose }: { visi
       })}
     </Animated.View></GestureDetector> : null}
     <DragFeedback ui={ui} canvas={size} />
-    {music && tools ? <GlowMusicPreview music={music} size={size} onEdit={() => setMusicSheetOpen(true)} onRemove={() => patch({ music: null })} /> : null}
+    {music && tools ? <GlowMusicPreview music={music} size={size} onEdit={() => setMusicSheetOpen(true)} onRemove={() => patch({ music: null })} onMove={(pos) => patch({ music: music ? { ...music, x: pos.x, y: pos.y } : null })} /> : null}
 
     {drawing ? <DrawLayer canvas={size} ink={ink} brush={brush} onStroke={(points) => {
       const quantized = quantizeStroke(points, size);

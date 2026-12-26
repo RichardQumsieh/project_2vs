@@ -113,6 +113,8 @@ export const glowMusicSchema = z.object({
   clipStartMs: z.number().int().min(0).max(86_400_000).default(0),
   clipDurationMs: z.number().int().min(GLOW_MUSIC_CLIP_MIN_MS).max(GLOW_MUSIC_CLIP_MAX_MS).default(GLOW_MUSIC_CLIP_MIN_MS),
   placement: z.enum(["full", "sticker"]).default("full"),
+  x: z.number().min(0.05).max(0.95).optional(),
+  y: z.number().min(0.08).max(0.92).optional(),
 }).strip().superRefine((value, ctx) => {
   if (value.source === "generated" && !value.trackId) ctx.addIssue({ code: "custom", message: "This song is missing its track" });
   if (value.source === "youtube" && !value.videoId) ctx.addIssue({ code: "custom", message: "This song is missing its YouTube video" });
