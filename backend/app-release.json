@@ -1,16 +1,18 @@
 {
   "android": {
     "version": "1.0.0",
-    "build": 77,
+    "build": 78,
     "notes": [
-      "Meet Sophia, the new default companion, with a lifelike face, blinking and hair motion",
-      "Switch between Sophia and Oscar",
-      "Cleaner studio top bar with a side rail",
-      "Swipes inside other screens no longer open the studio"
+      "Taste Match & weekly Blends for friends and group chats",
+      "Collaborative playlists in chats and draggable music stickers on Glows",
+      "Music profiles with weekly and yearly listening recaps",
+      "Real-time Listen Together with synced playback and auto-advancing Blends",
+      "Background audio playback, mini player, and floating YouTube PiP",
+      "Improved light and dark colors on Settings and the chat list"
     ],
-    "downloadUrl": "https://github.com/RichardQumsieh/project_2vs/releases/download/build-72/Sophia-build-72.apk",
+    "downloadUrl": "https://github.com/RichardQumsieh/project_2vs/releases/download/build-73/Sophia-build-73.apk",
     "minSupportedBuild": 0,
-    "publishedAt": "2026-12-25T21:02:55.992Z"
+    "publishedAt": "2026-12-26T05:32:46.028Z"
   },
   "ios": {
     "version": "1.0.0",
