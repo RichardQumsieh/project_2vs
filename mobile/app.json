@@ -144,7 +144,8 @@
         }
       ],
       "./plugins/with-app-queries.js",
-      "./plugins/with-alternate-app-icons.js"
+      "./plugins/with-alternate-app-icons.js",
+      "./plugins/with-high-refresh-rate.js"
     ],
     "locales": {
       "en": "./locales/en.json",
