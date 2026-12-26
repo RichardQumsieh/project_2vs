@@ -1363,6 +1363,19 @@ export function NativeThread({ conversation, cookie, embedded = false }: Props) 
 
   useEffect(() => () => { if (highlightTimer.current) clearTimeout(highlightTimer.current); }, []);
 
+  /** Reply-quote tap: jump to the quoted message if it is loaded. */
+  function showQuotedMessage(messageId: string): boolean {
+    const plan = planJump(rowsRef.current, messageId);
+    if (plan.action === "not-loaded") return false;
+    const row = rowsRef.current[plan.index];
+    const targetId = row && row.kind === "message" ? row.message.id : messageId;
+    listRef.current?.scrollToIndex({ index: plan.index, viewPosition: 0.5, animated: true });
+    setHighlightId(targetId);
+    if (highlightTimer.current) clearTimeout(highlightTimer.current);
+    highlightTimer.current = setTimeout(() => setHighlightId(null), HIGHLIGHT_MS + 200);
+    return true;
+  }
+
   useEffect(() => onChatInfoRequest(conversation.id, (tab) => {
     if (locked) return;
     setInfoTab(tab);
@@ -1695,6 +1708,7 @@ if (locked && !hasSession.current) return unlockView;
         const target = displayMessages.find((m) => m.id === messageId);
         if (target) setDeleteTarget(target);
       },
+      showQuotedMessage,
       sendGeneratedPhoto: async (dataUrl, caption) => {
         const decoded = dataUrlToBytes(dataUrl);
         if (!decoded) throw new Error("Invalid generated image");
