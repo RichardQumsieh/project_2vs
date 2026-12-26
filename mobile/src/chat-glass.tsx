@@ -1,6 +1,6 @@
 import { BlurView } from "expo-blur";
-import React, { createContext, useContext, useEffect, useId } from "react";
-import { StyleSheet, View, type StyleProp, type ViewStyle } from "react-native";
+import React, { createContext, useContext, useEffect, useId, useRef, useState } from "react";
+import { AppState, StyleSheet, View, type StyleProp, type ViewStyle } from "react-native";
 import Animated, { Easing, cancelAnimation, useAnimatedStyle, useSharedValue, withRepeat, withTiming } from "react-native-reanimated";
 import Svg, { Circle, Defs, RadialGradient, Stop } from "react-native-svg";
 import { useReduceMotion } from "./motion";
@@ -58,16 +58,32 @@ export function GlassOrbs({ variant = 0 }: { variant?: 0 | 1 }) {
   const reduceMotion = useReduceMotion();
   const uid = useId().replace(/[^a-zA-Z0-9]/g, "");
   const drift = useSharedValue(0.5);
+  // Pause the drift while the app is in the background; it resumes from where it stopped.
+  const started = useRef(false);
+  const [foreground, setForeground] = useState(() => AppState.currentState !== "background");
+  useEffect(() => {
+    const subscription = AppState.addEventListener("change", (state) => setForeground(state !== "background"));
+    return () => subscription.remove();
+  }, []);
   useEffect(() => {
     if (reduceMotion) {
       cancelAnimation(drift);
       drift.value = withTiming(0.5, { duration: 300 });
       return;
     }
-    drift.value = 0;
+    if (!foreground) {
+      // Hold the current position instead of animating unseen.
+      cancelAnimation(drift);
+      return;
+    }
+    if (!started.current) {
+      // First start behaves exactly as before.
+      started.current = true;
+      drift.value = 0;
+    }
     drift.value = withRepeat(withTiming(1, { duration: variant === 0 ? 9000 : 11000, easing: ORB_EASE }), -1, true);
     return () => cancelAnimation(drift);
-  }, [drift, reduceMotion, variant]);
+  }, [drift, reduceMotion, variant, foreground]);
 
   const first = useAnimatedStyle(() => ({
     transform: [

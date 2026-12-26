@@ -1,7 +1,7 @@
 import { Ionicons } from "@expo/vector-icons";
 import * as Notifications from "expo-notifications";
 import * as Haptics from "expo-haptics";
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { memo, useCallback, useEffect, useRef, useState } from "react";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import {
   AppState,
@@ -87,6 +87,7 @@ import type { StudioScene } from "../frontend/lib/sophia/studio-scene";
 import { sophiaConductor } from "./src/sophia-conductor";
 import { avatarActionForPage, type AvatarAction } from "./src/avatar-director";
 import type { SophiaActionDirective } from "./src/avatar-motion";
+import { mergeInboxRows, mergeRequestRows } from "./src/inbox-rows";
 import { SophiaMemoryScreen } from "./src/sophia-memory-screen";
 import { InterviewHost } from "./src/interview-screen";
 import { JourneysHost } from "./src/journeys-ui";
@@ -753,6 +754,19 @@ function Inbox({ cookie, profile, onOpen, onQuest, onQuests, onSeeAllGlows }: { 
   const [qrView, setQrView] = useState<"mine" | "scan" | null>(null);
   // Bumped on pull-to-refresh so the Daily brief card reloads with the conversations.
   const [briefRefresh, setBriefRefresh] = useState(0);
+  // Stable callbacks so memoized rows don't re-render when the Inbox does.
+  const openRow = useCallback((row: Conversation) => {
+    setRows((current) => current.map((item) => item.id === row.id && item.unreadCount ? { ...item, unreadCount: 0 } : item));
+  }, []);
+  // The parent passes a new onOpen each render; route through a ref so rows get a stable callback.
+  const onOpenRef = useRef(onOpen);
+  onOpenRef.current = onOpen;
+  const openConversation = useCallback((conversation: Conversation, origin?: DiveOrigin) => {
+    onOpenRef.current(conversation, origin);
+  }, []);
+  const deleteRow = useCallback((row: Conversation) => {
+    confirmDeleteChat(row, () => { setRows((current) => current.filter((item) => item.id !== row.id)); });
+  }, []);
   const load = useCallback(async () => {
     setError("");
     try {
@@ -760,8 +774,10 @@ function Inbox({ cookie, profile, onOpen, onQuest, onQuests, onSeeAllGlows }: { 
         api.conversations(cookie),
         api.messageRequests(cookie).catch(() => ({ requests: [] })),
       ]);
-      setRows(convos.conversations);
-      setRequests(reqs.requests);
+      // Keep the same array (and row objects) when nothing visible changed, so the 30 s reload
+      // does not re-render every row or decrypt the previews again.
+      setRows((current) => mergeInboxRows(current, convos.conversations));
+      setRequests((current) => mergeRequestRows(current, reqs.requests));
     }
     catch (e) { setError(message(e)); }
     finally { setLoading(false); setRefreshing(false); }
@@ -804,7 +820,7 @@ function Inbox({ cookie, profile, onOpen, onQuest, onQuests, onSeeAllGlows }: { 
       <FadeIn><Heading title={t("app.yourPeople")} subtitle={t("app.aQuieterPlaceFor")} titleColor={sc.ink} subtitleColor={sc.secondary} right={<View style={{ flexDirection: "row", gap: 8 }}><RoundAction icon="qr-code-outline" accessibilityLabel={t("app.myQrCode")} onPress={() => setQrView("mine")} tone={{ fill: sc.control, border: sc.controlBorder, icon: sc.controlIcon, activeFill: sc.accentSoft, activeBorder: sc.accentSoftBorder, activeIcon: sc.accent }} /><RoundAction icon="create-outline" accessibilityLabel={t("app.startAConversation")} active onPress={() => setShowPeople(true)} tone={{ fill: sc.control, border: sc.controlBorder, icon: sc.controlIcon, activeFill: sc.accentSoft, activeBorder: sc.accentSoftBorder, activeIcon: sc.accent }} /></View>} />
         <View style={[styles.encryptionCallout, { backgroundColor: sc.privacyWash, borderWidth: StyleSheet.hairlineWidth, borderColor: sc.privacyWashBorder }]}><Ionicons name="lock-closed" size={16} color={sc.privacy} /><Text style={[styles.encryptionCopy, { color: sc.privacy }]}>{t("app.privateConversationsAreEnd")}</Text></View>
         <MessageRequestsBanner count={requests.length} onPress={() => setShowRequests(true)} />
-        {loading ? <InboxSkeleton /> : error ? <View style={{ gap: 8 }}><Notice text={error} /><ActionButton title="Try again" icon="refresh-outline" onPress={() => { setLoading(true); void load(); }} secondary /></View> : rows.length ? <View style={[styles.conversationList, { backgroundColor: sc.card, borderColor: sc.cardBorder, shadowColor: sc.shadow, shadowOpacity: sc.shadowOpacity }]}>{sc.glass ? <BlurView pointerEvents="none" intensity={26} tint="dark" style={StyleSheet.absoluteFill} /> : null}{rows.map((row) => <ConversationRow key={row.id} onDelete={() => confirmDeleteChat(row, () => { setRows((current) => current.filter((item) => item.id !== row.id)); })} conversation={row} preview={previews[row.id]} draft={drafts[row.id]?.text} onPress={(origin) => { setRows((current) => current.map((item) => item.id === row.id ? { ...item, unreadCount: 0 } : item)); onOpen(row, origin); }} />)}</View> : <Card glassTint={sc.scheme === "dark" ? "dark" : "light"} style={{ backgroundColor: sc.card, borderColor: sc.cardBorder }}><EmptyState icon="chatbubbles-outline" title={t("app.yourInboxStartsHere")} detail={t("app.findSomeoneYouTrust")} tone={{ tile: sc.iconTile, icon: sc.icon, title: sc.ink, detail: sc.secondary }} action={<Pressable accessibilityRole="button" accessibilityLabel={t("app.findSomeone")} hitSlop={8} style={({ pressed }) => [styles.emptyAction, pressed && { opacity: 0.82 }]} onPress={() => setShowPeople(true)}><Text style={[styles.emptyActionText, { color: sc.accent }]}>{t("app.findSomeone")}</Text></Pressable>} /></Card>}
+        {loading ? <InboxSkeleton /> : error ? <View style={{ gap: 8 }}><Notice text={error} /><ActionButton title="Try again" icon="refresh-outline" onPress={() => { setLoading(true); void load(); }} secondary /></View> : rows.length ? <View style={[styles.conversationList, { backgroundColor: sc.card, borderColor: sc.cardBorder, shadowColor: sc.shadow, shadowOpacity: sc.shadowOpacity }]}>{sc.glass ? <BlurView pointerEvents="none" intensity={26} tint="dark" style={StyleSheet.absoluteFill} /> : null}{rows.map((row) => <InboxConversationRow key={row.id} conversation={row} preview={previews[row.id]} draft={drafts[row.id]?.text} onOpen={openConversation} onOpenRow={openRow} onDeleteRow={deleteRow} />)}</View> : <Card glassTint={sc.scheme === "dark" ? "dark" : "light"} style={{ backgroundColor: sc.card, borderColor: sc.cardBorder }}><EmptyState icon="chatbubbles-outline" title={t("app.yourInboxStartsHere")} detail={t("app.findSomeoneYouTrust")} tone={{ tile: sc.iconTile, icon: sc.icon, title: sc.ink, detail: sc.secondary }} action={<Pressable accessibilityRole="button" accessibilityLabel={t("app.findSomeone")} hitSlop={8} style={({ pressed }) => [styles.emptyAction, pressed && { opacity: 0.82 }]} onPress={() => setShowPeople(true)}><Text style={[styles.emptyActionText, { color: sc.accent }]}>{t("app.findSomeone")}</Text></Pressable>} /></Card>}
         <Text style={[styles.inboxFootnote, { color: sc.tertiary }]}>{t("app.messagesAreEncryptedOn")}</Text>
       </FadeIn>
     </ScrollPage>
@@ -853,6 +869,21 @@ function confirmDeleteChat(conversation: Conversation, done: () => void) {
     ],
   );
 }
+
+/**
+ * Memoized Inbox row: only re-renders when its own conversation, preview or draft changes.
+ * Callbacks are stable; the row passes its conversation back to them.
+ */
+const InboxConversationRow = memo(function InboxConversationRow({ conversation, preview, draft, onOpen, onOpenRow, onDeleteRow }: {
+  conversation: Conversation; preview?: string; draft?: string;
+  onOpen: (conversation: Conversation, origin?: DiveOrigin) => void;
+  onOpenRow: (conversation: Conversation) => void;
+  onDeleteRow: (conversation: Conversation) => void;
+}) {
+  const onPress = useCallback((origin?: DiveOrigin) => { onOpenRow(conversation); onOpen(conversation, origin); }, [conversation, onOpen, onOpenRow]);
+  const onDelete = useCallback(() => onDeleteRow(conversation), [conversation, onDeleteRow]);
+  return <ConversationRow conversation={conversation} preview={preview} draft={draft} onPress={onPress} onDelete={onDelete} />;
+});
 
 function ConversationRow({ conversation, preview, draft, onPress, onDelete }: { conversation: Conversation; preview?: string; draft?: string; onPress: (origin?: DiveOrigin) => void; onDelete?: () => void }) {
   const sc = useScreenColors();
