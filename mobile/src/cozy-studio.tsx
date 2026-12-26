@@ -18,6 +18,7 @@ import {
 } from "react-native";
 import Animated, { Easing, useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useCallControls } from "./call-session";
 import { appLocale, t, type CopyKey } from "./i18n";
 import {
   clearStudioVocal,
@@ -70,6 +71,7 @@ import { inferInspiredDraft } from "./player/inspire";
 import { routeCenterTap } from "./player/center-tap";
 import { currentTrack } from "./player/queue-store";
 import { loadMiniVideoHidden, saveMiniVideoHidden } from "./player/mini-video-pref";
+import { bindYoutubePip, subscribeYoutubePip, syncYoutubePipConfig } from "./player/youtube-pip";
 import { songIsDraft, trackFromDevice, trackFromSearch, trackFromSong } from "./player/track-map";
 import {
   bindPlayerAppState,
@@ -198,6 +200,8 @@ export function CozyStudio({
   const [durationMs, setDurationMs] = useState<15000 | 30000 | 60000 | 120000>(30000);
   const [glyph, setGlyph] = useState<"play" | "pause" | null>(null);
   const [player, setPlayer] = useState<PlayerRuntimeState>(() => runtimeState());
+  const calls = useCallControls();
+  const [mediaPipActive, setMediaPipActive] = useState(false);
   const [miniVideoHidden, setMiniVideoHidden] = useState(false);
   // Parked = moved off-screen. Set only after the hide fade finishes, cleared before the show fade.
   const [miniVideoParked, setMiniVideoParked] = useState(false);
@@ -246,6 +250,11 @@ export function CozyStudio({
     // Wait for the saved preference so a stored "hidden" never flashes the card on launch.
     if (!miniVideoPrefLoaded.current) return undefined;
     if (miniVideoHidden) {
+      // YouTube Developer Policies III.I.9 forbid playing video/audio while hidden off-screen.
+      if (youtubeTrack?.videoId && playing) {
+        void pausePlayback();
+        showNotice(t("player.youtubeHiddenPaused"));
+      }
       miniVideoVis.value = withTiming(0, { duration: 220, easing: EASE });
       const timer = setTimeout(() => setMiniVideoParked(true), 240);
       return () => clearTimeout(timer);
@@ -316,6 +325,33 @@ export function CozyStudio({
       prefsReady.current = true;
     }).catch(() => { prefsReady.current = true; stopAmbient(); });
   }, [visible, initialFlow]);
+
+  // If YouTube starts playing while the mini video was hidden, automatically show it so playback is always visible.
+  useEffect(() => {
+    if (youtubeTrack?.videoId && playing && miniVideoHidden) {
+      setMiniVideoPreference(false, setMiniVideoHidden);
+    }
+  }, [youtubeTrack?.videoId, playing, miniVideoHidden]);
+
+  // Android square (1:1) Picture-in-Picture for YouTube; yields to active calls.
+  useEffect(() => {
+    const unsubState = subscribeYoutubePip(setMediaPipActive);
+    const unsubEvents = bindYoutubePip(() => {
+      void pausePlayback();
+    });
+    return () => {
+      unsubState();
+      unsubEvents();
+    };
+  }, []);
+
+  useEffect(() => {
+    syncYoutubePipConfig({
+      youtubePlaying: Boolean(youtubeTrack?.videoId && playing),
+      miniVideoHidden,
+      callActive: calls.inCall,
+    });
+  }, [youtubeTrack?.videoId, playing, miniVideoHidden, calls.inCall]);
 
   useEffect(() => {
     if (!visible) return;
@@ -581,8 +617,8 @@ export function CozyStudio({
     if (flow === "none") void toggleCurrent();
   }
 
-  if (!visible && (!youtubeTrack?.videoId || pipHidden)) return null;
-  const miniHiddenOutside = !visible && miniVideoParked;
+  if (!visible && !mediaPipActive && (!youtubeTrack?.videoId || pipHidden)) return null;
+  const miniHiddenOutside = !visible && !mediaPipActive && miniVideoParked;
 
   const showChrome = visible && !focus;
   const showNowPlaying = visible && Boolean(current) && !youtubeTrack;
@@ -590,10 +626,10 @@ export function CozyStudio({
 
   return (
     <View
-      pointerEvents={visible ? "auto" : (!visible && miniVideoHidden) ? "none" : "box-none"}
-      style={visible ? [styles.overlayRoot, styles.overlaySolid] : miniHiddenOutside ? styles.hiddenHost : [styles.floatingRoot, { bottom: insets.bottom + 92 }]}
+      pointerEvents={visible || mediaPipActive ? "auto" : (!visible && miniVideoHidden) ? "none" : "box-none"}
+      style={mediaPipActive ? styles.androidPipRoot : visible ? [styles.overlayRoot, styles.overlaySolid] : miniHiddenOutside ? styles.hiddenHost : [styles.floatingRoot, { bottom: insets.bottom + 92 }]}
     >
-        {visible ? (
+        {visible && !mediaPipActive ? (
           <>
             <StatusBar barStyle="light-content" hidden={ytFullscreen} />
             <PhotoRoomStage
@@ -609,12 +645,14 @@ export function CozyStudio({
 
         {youtubeTrack?.videoId ? (
           <Animated.View
-            pointerEvents={miniVideoHidden && !ytFullscreen ? "none" : "auto"}
-            style={[ytFullscreen
-              ? styles.youtubeFullscreenOverlay
-              : visible
-                ? (miniVideoParked ? styles.youtubeHiddenKeepAlive : [styles.youtubeCard, { top: insets.top + 58 }])
-                : styles.youtubePipInner, ytFullscreen ? null : miniVideoAnimStyle]}
+            pointerEvents={miniVideoHidden && !ytFullscreen && !mediaPipActive ? "none" : "auto"}
+            style={[mediaPipActive
+              ? styles.androidPipStage
+              : ytFullscreen
+                ? styles.youtubeFullscreenOverlay
+                : visible
+                  ? (miniVideoParked ? styles.youtubeHiddenKeepAlive : [styles.youtubeCard, { top: insets.top + 58 }])
+                  : styles.youtubePipInner, ytFullscreen || mediaPipActive ? null : miniVideoAnimStyle]}
           >
             <Animated.View
               style={ytFullscreen
@@ -702,7 +740,7 @@ export function CozyStudio({
               </ScrollView>
             ) : null}
 
-            <View style={ytFullscreen ? [styles.youtubeMetaFs, { paddingBottom: Math.max(insets.bottom, 12) }] : styles.youtubeMeta}>
+            {!mediaPipActive ? <View style={ytFullscreen ? [styles.youtubeMetaFs, { paddingBottom: Math.max(insets.bottom, 12) }] : styles.youtubeMeta}>
               <Pressable onPress={() => void toggleCurrent()} hitSlop={8} style={styles.ytPlayBtn} accessibilityLabel={playing ? t("studio.pause") : t("studio.playNow")}>
                 <Ionicons name={playing ? "pause" : "play"} size={14} color="#F7F1E6" />
               </Pressable>
@@ -787,11 +825,17 @@ export function CozyStudio({
                   </Pressable>
                 </>
               )}
-            </View>
+            </View> : null}
+            {visible && !ytFullscreen && !mediaPipActive ? (
+              <View style={styles.ytPipHintRow}>
+                <Ionicons name="browsers-outline" size={11} color="rgba(247,241,230,0.68)" />
+                <Text style={styles.ytPipHintText} numberOfLines={1}>{t("player.youtubePipHint")}</Text>
+              </View>
+            ) : null}
           </Animated.View>
         ) : null}
 
-        {visible ? (
+        {visible && !mediaPipActive ? (
           <>
             <Animated.View pointerEvents={showChrome ? "box-none" : "none"} style={[styles.chrome, chromeStyle]}>
               <View style={[styles.topBar, { paddingTop: insets.top + 8 }]}>
@@ -1027,4 +1071,8 @@ const styles = StyleSheet.create({
   ytCtrlBtnActive: { backgroundColor: "rgba(139,92,246,0.55)" },
   focusBtn: { paddingHorizontal: 10, paddingVertical: 5, borderRadius: 12, backgroundColor: "rgba(255,255,255,0.12)" },
   focusText: { color: "#F7F1E6", fontSize: 11, fontWeight: "800" },
+  androidPipRoot: { ...StyleSheet.absoluteFill, backgroundColor: "#000", zIndex: 999, elevation: 999, alignItems: "center", justifyContent: "center" },
+  androidPipStage: { ...StyleSheet.absoluteFill, backgroundColor: "#000", justifyContent: "center" },
+  ytPipHintRow: { flexDirection: "row", alignItems: "center", gap: 5, paddingHorizontal: 10, paddingBottom: 7, paddingTop: 1 },
+  ytPipHintText: { flex: 1, color: "rgba(247,241,230,0.68)", fontSize: 10.5, fontWeight: "500" },
 });

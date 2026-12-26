@@ -112,6 +112,7 @@ import { LivingStudio } from "./src/living-studio";
 import { AmbientHost } from "./src/ambient-host";
 import { MusicQuickBar } from "./src/music-quick-bar";
 import { CozyStudio } from "./src/cozy-studio";
+import { GlobalMiniPlayer } from "./src/global-mini-player";
 import { subscribeOpenMusicInStudio } from "./src/music-share-nav";
 import { bootMusicRuntime, onMusicRuntime } from "./src/music-controller";
 import { LivingStudioBuilder } from "./src/studio-screen";
@@ -564,6 +565,11 @@ const token = currentPushToken();
         </Animated.View> : null}
       </Animated.View>
 
+      <GlobalMiniPlayer
+        studioVisible={musicStudioOpen}
+        bottomOffset={isSubpage ? insets.bottom + 14 : tabBarHeight + 10}
+        onOpenStudio={() => { setMusicInitialFlow("now"); setMusicStudioOpen(true); }}
+      />
       <TabBar
         tabs={TABS}
         active={activeTab}

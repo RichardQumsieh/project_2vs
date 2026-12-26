@@ -1394,6 +1394,13 @@ export const en = {
   "pulse.sourceCredit": "Summaries are written by Sophia from each source's headline and excerpt. Full stories belong to their publishers.",
   "pulse.storyCount": "{count} stories",
   "pulse.openStory": "Open story: {title}",
+  "player.miniPlayerOpen": "Open now playing",
+  "player.miniPlayerPlay": "Play",
+  "player.miniPlayerPause": "Pause",
+  "player.miniPlayerNext": "Next track",
+  "player.miniPlayerClose": "Stop playback",
+  "player.youtubePipHint": "YouTube stays playing in a floating window when you leave the app.",
+  "player.youtubeHiddenPaused": "YouTube paused while the video is hidden.",
 };
 
 export type CopyKey = keyof typeof en;

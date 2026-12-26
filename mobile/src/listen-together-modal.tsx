@@ -1,10 +1,18 @@
 import { Ionicons } from "@expo/vector-icons";
 import { BlurView } from "expo-blur";
-import { createAudioPlayer, type AudioPlayer } from "expo-audio";
+import {
+  pauseSharedLocalAudio,
+  playSharedLocalTrack,
+  resumeSharedLocalAudio,
+  seekSharedLocalAudio,
+  setSharedAudioModalVisible,
+  stopSharedLocalAudio,
+} from "./player/shared-local-audio";
 import { Image } from "expo-image";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
+  AppState,
   Modal,
   Pressable,
   SafeAreaView,
@@ -77,6 +85,7 @@ export function ListenTogetherModal({
   clockOffsetMs,
   reactions,
   onMinimize,
+  onReopen,
   onLeave,
   onEnd,
   accessory,
@@ -88,6 +97,7 @@ export function ListenTogetherModal({
   clockOffsetMs: number;
   reactions: TogetherReactionEvent[];
   onMinimize: () => void;
+  onReopen?: () => void;
   onLeave: () => void;
   onEnd: () => void;
   /** Optional extra controls rendered above the transport controls (e.g. Blend queue navigation). */
@@ -129,7 +139,9 @@ export function ListenTogetherModal({
   const [loadingAudio, setLoadingAudio] = useState(false);
 
   const ytRef = useRef<YoutubeEmbedHandle | null>(null);
-  const audioRef = useRef<AudioPlayer | null>(null);
+  const sharedKeyRef = useRef<string | null>(null);
+  const onReopenRef = useRef(onReopen);
+  onReopenRef.current = onReopen;
   const lastSeekAtRef = useRef(0);
   const localPosRef = useRef(0);
   const localPlayingRef = useRef(false);
@@ -154,12 +166,20 @@ export function ListenTogetherModal({
     setMediaError(null);
   }, [session?.id, session?.media.durationMs]);
 
-  // Generated Studio track audio loader (plays via signed HMAC stream from PR #166)
+  // Keep global mini player aware of whether the Listen Together modal is currently visible
   useEffect(() => {
-    if (!visible || !session || session.media.kind !== "generated") {
-      if (audioRef.current) {
-        audioRef.current.remove();
-        audioRef.current = null;
+    if (sharedKeyRef.current) {
+      setSharedAudioModalVisible(sharedKeyRef.current, visible);
+    }
+  }, [visible]);
+
+  // Generated Studio track audio loader via shared-local-audio.
+  // Stays alive while minimized or backgrounded so Listen Together Studio audio never drops.
+  useEffect(() => {
+    if (!session || session.media.kind !== "generated") {
+      if (sharedKeyRef.current) {
+        stopSharedLocalAudio(sharedKeyRef.current);
+        sharedKeyRef.current = null;
       }
       return;
     }
@@ -169,60 +189,71 @@ export function ListenTogetherModal({
     setMediaError(null);
     const trackId = session.media.trackId;
     const convId = session.conversationId;
+    const key = `together:${session.id}`;
+    sharedKeyRef.current = key;
 
     void api
       .musicTrackStreamUrl(trackId, convId)
-      .then((res) => {
+      .then(async (res) => {
         if (cancelled) return;
         const url = resolveMusicStreamUrl(res.url);
-        if (res.durationMs && res.durationMs > 0) setDurationSec(res.durationMs / 1000);
-        const player = createAudioPlayer({ uri: url }, { updateInterval: 350 });
-        audioRef.current = player;
+        const durSec = res.durationMs && res.durationMs > 0 ? res.durationMs / 1000 : (session.media.durationMs ?? 0) / 1000;
+        if (durSec > 0) setDurationSec(durSec);
 
         const expectedMs = computeExpectedPositionMs(
           session.playback,
           Date.now() + clockOffsetRef.current,
           res.durationMs ?? session.media.durationMs,
         );
-        if (expectedMs > 1000) {
-          void player.seekTo(expectedMs / 1000);
-          lastSeekAtRef.current = Date.now();
-        }
-        if (session.playback.playing) player.play();
+        if (expectedMs > 1000) lastSeekAtRef.current = Date.now();
 
-        player.addListener("playbackStatusUpdate", (status) => {
-          const cur = typeof status.currentTime === "number" ? status.currentTime : 0;
-          const dur = typeof status.duration === "number" ? status.duration : 0;
-          const isBuf = Boolean(status.isBuffering);
-          localPosRef.current = cur * 1000;
-          localPlayingRef.current = Boolean(status.playing);
-          if (localBufferingRef.current !== isBuf) {
-            localBufferingRef.current = isBuf;
-            setLocalBuffering(isBuf);
-            if (sessionRef.current) {
+        const ok = await playSharedLocalTrack({
+          key,
+          source: "together",
+          uri: url,
+          title: session.media.title,
+          artist: session.media.artist || t("together.title"),
+          artworkUrl: session.media.artworkUrl,
+          durationSec: durSec,
+          initialPositionSec: expectedMs > 1000 ? expectedMs / 1000 : 0,
+          autoplay: session.playback.playing,
+          onOpen: () => onReopenRef.current?.(),
+          onStatus: (status) => {
+            const cur = status.currentTime;
+            const dur = status.duration;
+            const isBuf = status.isBuffering;
+            localPosRef.current = cur * 1000;
+            localPlayingRef.current = status.playing;
+            if (localBufferingRef.current !== isBuf) {
+              localBufferingRef.current = isBuf;
+              setLocalBuffering(isBuf);
+              if (sessionRef.current) {
+                sendTogetherFrame(socketRef.current, {
+                  type: "together:buffer",
+                  sessionId: sessionRef.current.id,
+                  buffering: isBuf,
+                });
+              }
+            }
+            setLocalTimeSec(cur);
+            if (dur > 0) setDurationSec(dur);
+            setLocalPlaying(status.playing);
+            const sNow = sessionRef.current;
+            if (
+              sNow?.queue &&
+              sNow.hostUserId === selfUserId &&
+              ((status as { didJustFinish?: boolean }).didJustFinish || (dur > 1 && cur >= dur - 0.35 && !status.playing))
+            ) {
               sendTogetherFrame(socketRef.current, {
-                type: "together:buffer",
-                sessionId: sessionRef.current.id,
-                buffering: isBuf,
+                type: "together:queue_nav",
+                sessionId: sNow.id,
+                direction: "auto",
               });
             }
-          }
-          setLocalTimeSec(cur);
-          if (dur > 0) setDurationSec(dur);
-          setLocalPlaying(Boolean(status.playing));
-          const sNow = sessionRef.current;
-          if (
-            sNow?.queue &&
-            sNow.hostUserId === selfUserId &&
-            ((status as { didJustFinish?: boolean }).didJustFinish || (dur > 1 && cur >= dur - 0.35 && !status.playing))
-          ) {
-            sendTogetherFrame(socketRef.current, {
-              type: "together:queue_nav",
-              sessionId: sNow.id,
-              direction: "auto",
-            });
-          }
+          },
         });
+        if (!ok && !cancelled) setMediaError(t("together.trackError"));
+        else setSharedAudioModalVisible(key, visible);
       })
       .catch(() => {
         if (!cancelled) setMediaError(t("together.trackError"));
@@ -233,15 +264,17 @@ export function ListenTogetherModal({
 
     return () => {
       cancelled = true;
-      audioRef.current?.remove();
-      audioRef.current = null;
+      stopSharedLocalAudio(key);
+      if (sharedKeyRef.current === key) sharedKeyRef.current = null;
     };
-  }, [visible, session?.id, session?.media.kind, session?.media.kind === "generated" ? session?.media.trackId : ""]);
+  }, [session?.id, session?.media.kind, session?.media.kind === "generated" ? session?.media.trackId : ""]);
 
-  // Apply follower sync correction against the host-authoritative clock
+  // Apply follower sync correction against the host-authoritative clock.
+  // Generated Studio tracks stay synced even when minimized or backgrounded.
   const runFollowerSync = useCallback(() => {
     const s = sessionRef.current;
-    if (!s || !visible) return;
+    if (!s) return;
+    if (s.media.kind === "youtube" && !visible) return;
     // Host is authoritative unless another user just updated playback in "everyone" mode
     const isSelfAuthoritative = s.hostUserId === selfUserId && s.playback.updatedBy === selfUserId;
     if (isSelfAuthoritative) {
@@ -282,28 +315,40 @@ export function ListenTogetherModal({
       else if (plan.action === "pause") ytRef.current?.pause();
       else if (plan.action === "nudge") ytRef.current?.setRate(plan.playbackRate);
       else if (plan.action === "seek") ytRef.current?.setRate(1);
-    } else if (audioRef.current) {
+    } else if (sharedKeyRef.current) {
+      const key = sharedKeyRef.current;
       if (plan.seekToMs !== undefined) {
-        void audioRef.current.seekTo(plan.seekToMs / 1000);
+        void seekSharedLocalAudio(plan.seekToMs / 1000, key);
         lastSeekAtRef.current = Date.now();
       }
-      if (plan.action === "play") audioRef.current.play();
-      else if (plan.action === "pause") audioRef.current.pause();
+      if (plan.action === "play") void resumeSharedLocalAudio(key);
+      else if (plan.action === "pause") pauseSharedLocalAudio(key);
     }
   }, [selfUserId, visible]);
 
   // Run sync whenever server pushes a new playback sequence
   useEffect(() => {
-    if (!session || !visible) return;
+    if (!session) return;
+    if (session.media.kind === "youtube" && !visible) return;
     if (session.playback.seq !== lastSeqRef.current) {
       lastSeqRef.current = session.playback.seq;
       runFollowerSync();
     }
   }, [session?.playback.seq, visible, runFollowerSync]);
 
+  // Resync immediately when returning to the foreground after backgrounding
+  useEffect(() => {
+    if (!session || session.media.kind !== "generated") return;
+    const sub = AppState.addEventListener("change", (nextState) => {
+      if (nextState === "active") runFollowerSync();
+    });
+    return () => sub.remove();
+  }, [session?.id, session?.media.kind, runFollowerSync]);
+
   // Periodic drift check (every 1s) for followers & heartbeat (every 2.5s) for host
   useEffect(() => {
-    if (!visible || !session) return;
+    if (!session) return;
+    if (session.media.kind === "youtube" && !visible) return;
     const syncTimer = setInterval(() => {
       runFollowerSync();
     }, 1000);
@@ -334,10 +379,11 @@ export function ListenTogetherModal({
       if (action === "seek") ytRef.current?.seek(positionSec, true);
       if (action === "play") ytRef.current?.play();
       if (action === "pause") ytRef.current?.pause();
-    } else if (audioRef.current) {
-      if (action === "seek") void audioRef.current.seekTo(positionSec);
-      if (action === "play") audioRef.current.play();
-      if (action === "pause") audioRef.current.pause();
+    } else if (sharedKeyRef.current) {
+      const key = sharedKeyRef.current;
+      if (action === "seek") void seekSharedLocalAudio(positionSec, key);
+      if (action === "play") void resumeSharedLocalAudio(key);
+      if (action === "pause") pauseSharedLocalAudio(key);
     }
     localPosRef.current = posMs;
     if (action === "play") {
