@@ -42,6 +42,7 @@ import { pickProfileImage } from "./profile-image";
 import { getMyProfile, publishMyProfile, subscribeMyProfile } from "./profile-store";
 import { StatusLine, StatusPill } from "./status-line";
 import { useColors, type Palette } from "./theme";
+import { useScreenColors } from "./screen-colors";
 import { t, dirIcon } from "./i18n";
 
 const EASE_OUT = Easing.bezier(0.22, 1, 0.36, 1);
@@ -69,23 +70,24 @@ export function useMyProfile(seed: SessionUser | ProfileView): ProfileView {
 /** The You tab's profile card: cover strip, avatar, name, status. Opens the full profile. */
 export function ProfileCard({ profile: seed }: { profile: SessionUser }) {
   const colors = useColors();
+  const sc = useScreenColors();
   const profile = useMyProfile(seed);
   const [open, setOpen] = useState(false);
   const name = profile.displayName || profile.username;
   return <>
     <PressableScale accessibilityRole="button" accessibilityLabel={name + ", open your profile"} pressedScale={0.985} haptic onPress={() => setOpen(true)}
-      style={[styles.card, { backgroundColor: colors.paper, borderColor: colors.line }]}>
+      style={[styles.card, { backgroundColor: sc.card, borderColor: sc.cardBorder }]}>
       <View style={styles.cardCover}><Cover uri={profile.coverUrl} colors={colors} /></View>
       <View style={styles.cardBody}>
-        <View style={[styles.cardAvatar, { backgroundColor: colors.paper }]}><PersonBadge person={profile} title={name} size={60} /></View>
+        <View style={[styles.cardAvatar, { backgroundColor: sc.card }]}><PersonBadge person={profile} title={name} size={60} /></View>
         <View style={{ flex: 1, minWidth: 0, paddingTop: 22 }}>
-          <Text numberOfLines={1} style={[styles.cardName, { color: colors.ink }]}>{name}</Text>
-          <Text numberOfLines={1} style={[styles.cardHandle, { color: colors.muted }]}>@{profile.username}</Text>
+          <Text numberOfLines={1} style={[styles.cardName, { color: sc.ink }]}>{name}</Text>
+          <Text numberOfLines={1} style={[styles.cardHandle, { color: sc.secondary }]}>@{profile.username}</Text>
           {visibleStatus(profile.status)
-            ? <StatusLine status={profile.status} color={colors.ink} size={12.5} style={{ marginTop: 5 }} />
-            : <Text style={[styles.cardHint, { color: colors.purple }]}>{t("profileScreen.addAStatusPhoto")}</Text>}
+            ? <StatusLine status={profile.status} color={sc.ink} size={12.5} style={{ marginTop: 5 }} />
+            : <Text style={[styles.cardHint, { color: sc.accent }]}>{t("profileScreen.addAStatusPhoto")}</Text>}
         </View>
-        <View style={[styles.cardChevron, { backgroundColor: colors.lilac }]}><Ionicons name={dirIcon("chevron-forward")} size={16} color={colors.purple} /></View>
+        <View style={[styles.cardChevron, { backgroundColor: sc.iconTile }]}><Ionicons name={dirIcon("chevron-forward")} size={16} color={sc.icon} /></View>
       </View>
     </PressableScale>
     {open ? <ProfileSheet self={profile} onClose={() => setOpen(false)} /> : null}
