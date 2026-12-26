@@ -1,15 +1,17 @@
 {
   "android": {
     "version": "1.0.0",
-    "build": 79,
+    "build": 80,
     "notes": [
-      "Glassmorphic chat header, composer, floating music player & menus with drifting orbs",
-      "Studio fixes, full Listen Together seek & saved chat, and swipeable photo/video viewer with AI Similar",
-      "First-call ringing fix, custom Sophia notification chime, Sophia/Oscar switch greetings & idle audio fix"
+      "Smoother 90/120 Hz scrolling and quieter inbox reloads",
+      "Working chat video controls and replay, tappable full-width reply quotes, star badges, and message pinning (24h / 7d / 30d / Forever)",
+      "Fresher Listen Together YouTube search, Studio song search, keyboard-safe picker, and steadier playback",
+      "Floating music bar keeps your queue on close, remove or clear listening history, and Glow music replay and duration fixes",
+      "Keyboard-safe song creation inputs and Add to home screen shortcut for AI app icons featuring Sophia"
     ],
-    "downloadUrl": "https://github.com/RichardQumsieh/project_2vs/releases/download/build-74/Sophia-build-74.apk",
+    "downloadUrl": "https://github.com/RichardQumsieh/project_2vs/releases/download/build-75/Sophia-build-75.apk",
     "minSupportedBuild": 0,
-    "publishedAt": "2026-12-26T12:46:29.823Z"
+    "publishedAt": "2026-12-26T16:34:21.050Z"
   },
   "ios": {
     "version": "1.0.0",
