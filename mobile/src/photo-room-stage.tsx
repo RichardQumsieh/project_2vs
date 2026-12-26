@@ -6,7 +6,7 @@ import { ROOM_PHOTOS } from "./room-photos";
 import { RoomAtmosphere } from "./room-atmosphere";
 import { ROOM_IDS, type RoomId } from "./music-model";
 import { nextRoom, roomIndex, roomSwipeDirection } from "./room-swipe";
-import { roomPanGestureConfig, sceneTapGestureConfig } from "./studio-gestures";
+import { roomPanGestureConfig, sceneTapGestureConfig, sceneTapShouldToggle } from "./studio-gestures";
 
 const EASE = Easing.bezier(0.22, 1, 0.36, 1);
 
@@ -16,12 +16,15 @@ export function PhotoRoomStage({
   active = true,
   onRoomChange,
   onSceneTap,
+  tapBlocked = false,
 }: {
   room: RoomId;
   energy: number;
   active?: boolean;
   onRoomChange?: (room: RoomId) => void;
   onSceneTap?: () => void;
+  /** True while a sheet or panel covers the room, so taps never toggle playback. */
+  tapBlocked?: boolean;
 }) {
   const scale = useSharedValue(1);
   const fade = useSharedValue(1);
@@ -34,6 +37,8 @@ export function PhotoRoomStage({
   changeRef.current = onRoomChange;
   const tapRef = useRef(onSceneTap);
   tapRef.current = onSceneTap;
+  const tapBlockedRef = useRef(tapBlocked);
+  tapBlockedRef.current = tapBlocked;
 
   useEffect(() => {
     if (!active) return;
@@ -70,7 +75,17 @@ export function PhotoRoomStage({
       .runOnJS(true)
       .maxDistance(tapCfg.maxDistance)
       .maxDuration(tapCfg.maxDuration)
-      .onEnd(() => {
+      .onEnd((_event, success) => {
+        if (!success) return;
+        // Tap gestures carry no translation; distance and duration are already
+        // bounded by the gesture config, so only the sheet guard is checked here.
+        const allowed = sceneTapShouldToggle({
+          dx: 0,
+          dy: 0,
+          durationMs: 0,
+          sheetOpen: tapBlockedRef.current,
+        });
+        if (!allowed) return;
         tapRef.current?.();
       });
     return Gesture.Exclusive(pan, tap);
