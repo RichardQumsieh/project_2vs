@@ -109,7 +109,7 @@ import { parseContactLink } from "./src/contact-qr";
 import { ConnectedAppsScreen } from "./src/connected-apps-screen";
 import { LoadingExperience } from "./src/loading-experience";
 import { LivingStudio } from "./src/living-studio";
-import { AmbientHost } from "./src/ambient-host";
+import { bindIdleAudioRelease } from "./src/idle-audio";
 import { MusicQuickBar } from "./src/music-quick-bar";
 import { CozyStudio } from "./src/cozy-studio";
 import { GlobalMiniPlayer } from "./src/global-mini-player";
@@ -169,6 +169,7 @@ function conversationName(item: Conversation) {
 
 export default function App() {
   useEffect(() => { prepareSounds(); }, []);
+  useEffect(() => bindIdleAudioRelease(), []);
   useEffect(() => {
     // Arabic lays the whole app out right to left. The native direction only changes on a reload,
     // so a mismatch (first Arabic start, or a language picked "for next time") reloads once.
@@ -592,7 +593,6 @@ const token = currentPushToken();
   return <MobileThemeProvider cookie={cookie}><CallProvider cookie={cookie} userId={profile.id}>
     <View style={[styles.fill, { backgroundColor: colors.bg }]}>
       <StatusBar barStyle={colors.statusBar} />
-      <AmbientHost />
       <PageDeck
         side={deck}
         onSideChange={setDeck}

@@ -17,15 +17,14 @@ describe("startup path never plays room ambience", () => {
     expect(startupAudioState({ roomAmbienceEnabled: true, audioEnabled: true }).shouldPlayAmbience).toBe(false);
 
     const app = readFileSync(join(root, "..", "App.tsx"), "utf8");
-    const host = read("ambient-host.tsx");
     const audio = read("ambient-audio.ts");
     const controller = read("music-controller.ts");
     const sounds = read("sounds.ts");
 
     expect(app).toContain("bootMusicRuntime");
     expect(app).not.toMatch(/playAmbient|synthesizeAmbient|startRain|fireplace\.wav|rain\.wav/);
-    expect(host).toContain("unlock");
-    expect(host).not.toMatch(/playAmbient|rain|fireplace/);
+    // The retired ambient WebView host is no longer mounted, so no idle Web Audio context runs.
+    expect(app).not.toContain("AmbientHost");
     expect(audio).not.toContain("createAudioPlayer");
     expect(audio).not.toContain("synthesizeAmbient");
     expect(controller).toContain("stopAmbient()");

@@ -20,6 +20,7 @@ import {
 } from "../../frontend/lib/calls/signaling-reconnect";
 import { deliverCallLog } from "./call-log-bridge";
 import { assertDtlsSrtp, shouldCreateGroupOffer } from "./call-media";
+import { setCallActiveFlag } from "./call-activity";
 import { playCallEnd, startCallLoop, stopCallLoop, type CallLoop } from "./sounds";
 import { configureCallPictureInPicture, dismissCallAlert, presentIncomingCall, presentOngoingCall, requestCallPictureInPicture, sophiaCall, subscribeCallEvents } from "./call-native";
 import { CallScreen, useCallClock, type CallControl } from "./call-screen";
@@ -153,6 +154,7 @@ export function CallProvider({ cookie, userId, children }: { cookie: string; use
 
   const updateCall = useCallback((next: LiveCall | null) => {
     callRef.current = next;
+    setCallActiveFlag(Boolean(next));
     setCall(next);
   }, []);
 

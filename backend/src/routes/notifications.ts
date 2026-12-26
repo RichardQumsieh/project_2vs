@@ -16,6 +16,9 @@ const deviceSchema = z.object({
     p256dh: z.string().trim().min(8).max(256),
     auth: z.string().trim().min(4).max(256),
   }).strict().optional(),
+  /// Capability flag: notification channels this install has (new apps send messages_v2 and ai_v2).
+  channels: z.array(z.string().trim().min(1).max(64)).max(16).optional(),
+  chimeChannels: z.boolean().optional(),
 }).strict();
 
 const tokenSchema = z.object({
@@ -69,6 +72,9 @@ export async function notificationRoutes(app: FastifyInstance) {
     const keys = parsed.data.keys
       ? { endpoint: parsed.data.keys.endpoint, p256dh: parsed.data.keys.p256dh, auth: parsed.data.keys.auth }
       : undefined;
+    // Only overwrite the stored capability when the app sent one.
+    const channels = parsed.data.channels
+      ?? (parsed.data.chimeChannels === undefined ? undefined : parsed.data.chimeChannels ? ["messages_v2", "ai_v2"] : []);
     const device = await prisma.pushDevice.upsert({
       where: { userId_token: { userId: session.sub, token: parsed.data.token } },
       create: {
@@ -76,12 +82,14 @@ export async function notificationRoutes(app: FastifyInstance) {
         platform: parsed.data.platform,
         token: parsed.data.token,
         keys,
+        channels: channels ?? [],
       },
       update: {
         platform: parsed.data.platform,
         keys,
         revokedAt: null,
         lastSeenAt: new Date(),
+        ...(channels ? { channels } : {}),
       },
     });
     return { id: device.id, platform: device.platform };

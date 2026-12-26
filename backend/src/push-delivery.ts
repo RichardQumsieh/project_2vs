@@ -19,7 +19,8 @@ export function expoMessage(delivery: PlannedDelivery): Record<string, unknown> 
   if (delivery.title) message.title = delivery.title;
   if (delivery.body) message.body = delivery.body;
   if (delivery.badge !== null) message.badge = delivery.badge;
-  if (delivery.channelId === "messages") message.categoryId = "message";
+  if (delivery.channelId !== "calls") message.categoryId = "message";
+  if (delivery.sound) message.sound = delivery.sound;
   if (delivery.channelId === "calls") message.categoryId = "incoming-call";
   return message;
 }

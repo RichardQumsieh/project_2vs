@@ -8,11 +8,13 @@ import {
   CHECK_INTERVAL_MS, parseLatestRelease, releaseKey, shouldCheck, updateStatus,
   type InstalledApp, type LatestRelease, type UpdateStatus,
 } from "./app-update";
+import { CHIME_SOUND } from "./push-registration";
 
 const DISMISSED_KEY = "sophia_update_dismissed";
 const NOTIFIED_KEY = "sophia_update_notified";
 const BANNER_HIDDEN_KEY = "sophia_update_banner_hidden";
-const UPDATE_CHANNEL = "app-updates";
+// New id: Android keeps the sound a channel was first created with, so the chime needs a fresh channel.
+const UPDATE_CHANNEL = "app-updates-v2";
 
 export type UpdateState = {
   installed: InstalledApp;
@@ -110,13 +112,14 @@ async function notifyIfBackgrounded(latest: LatestRelease) {
     const permission = await Notifications.getPermissionsAsync();
     if (!permission.granted) return;
     if (Platform.OS === "android") {
-      await Notifications.setNotificationChannelAsync(UPDATE_CHANNEL, { name: "App updates", importance: Notifications.AndroidImportance.DEFAULT });
+      await Notifications.setNotificationChannelAsync(UPDATE_CHANNEL, { name: "App updates", importance: Notifications.AndroidImportance.DEFAULT, sound: CHIME_SOUND });
     }
     await Notifications.scheduleNotificationAsync({
       identifier: "sophia-app-update",
       content: {
         title: "Sophia " + latest.version + " is here",
         body: latest.notes[0] ? latest.notes[0] + " · Tap to see what's new." : "A new version is ready. Tap to see what's new.",
+        sound: CHIME_SOUND,
         data: { kind: "app-update", release: key },
       },
       trigger: Platform.OS === "android" ? { channelId: UPDATE_CHANNEL } : null,
