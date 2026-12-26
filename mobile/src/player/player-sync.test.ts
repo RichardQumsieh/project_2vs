@@ -92,7 +92,7 @@ describe("Build 68 & 69 player sync, persistence, controls, and external link gu
     expect(yt).toContain("resumeSecondsOnReload");
     expect(yt).toContain("if (!ready.current) scheduleTransientRetry(5)");
     expect(studio).toContain("setRate");
-    expect(studio).toContain("setCaptions");
+    expect(studio).not.toContain('t("studio.captions")');
     expect(studio).toContain("ytFullscreen");
     expect(studio).toContain("onExternalOpen");
   });

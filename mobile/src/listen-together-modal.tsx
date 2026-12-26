@@ -13,11 +13,15 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
   AppState,
+  FlatList,
+  KeyboardAvoidingView,
   Modal,
+  Platform,
   Pressable,
-  SafeAreaView,
+  ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   useWindowDimensions,
   View,
 } from "react-native";
@@ -30,12 +34,17 @@ import Animated, {
 import { api } from "./api";
 import { t } from "./i18n";
 import { LivePulseDot, ParticipantAvatarStack } from "./listen-together-card";
-import { sendTogetherFrame } from "./listen-together-client";
+import { GestureHandlerRootView } from "react-native-gesture-handler";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { sendTogetherFrame, togetherApi } from "./listen-together-client";
 import {
   canControlTogetherSession,
   computeExpectedPositionMs,
   isHostBuffering,
   planSyncCorrection,
+  mergeTogetherChatMessage,
+  TOGETHER_REACTIONS,
+  type TogetherChatMessage,
   type TogetherControlMode,
   type TogetherReactionEvent,
   type TogetherSession,
@@ -47,7 +56,6 @@ import { useColors } from "./theme";
 import { reportMusicPlayback } from "./music-history-tracker";
 import { YoutubeEmbedPlayer, type YoutubeEmbedHandle } from "./youtube-embed-player";
 
-const REACTIONS = ["❤️", "🔥", "🎵", "😂", "✨", "👏"] as const;
 
 function FloatingReaction({
   item,
@@ -107,6 +115,7 @@ export function ListenTogetherModal({
   accessory?: React.ReactNode;
 }) {
   const colors = useColors();
+  const insets = useSafeAreaInsets();
   const isDark = colors.scheme === "dark";
 
   useEffect(() => {
@@ -443,6 +452,81 @@ export function ListenTogetherModal({
     });
   }
 
+  // Persistent text-only live session chat
+  const [chatOpen, setChatOpen] = useState(false);
+  const [chatMessages, setChatMessages] = useState<TogetherChatMessage[]>([]);
+  const [chatDraft, setChatDraft] = useState("");
+  const [chatSending, setChatSending] = useState(false);
+  const [chatUnread, setChatUnread] = useState(0);
+  const chatOpenRef = useRef(chatOpen);
+  chatOpenRef.current = chatOpen;
+  const chatListRef = useRef<FlatList<TogetherChatMessage> | null>(null);
+
+  // Load saved messages for this session when opened or session changes
+  useEffect(() => {
+    if (!visible || !session?.id) return;
+    let cancelled = false;
+    void togetherApi
+      .listMessages(session.id, session.conversationId)
+      .then((res) => {
+        if (!cancelled && Array.isArray(res.messages)) {
+          setChatMessages(res.messages);
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [visible, session?.id, session?.conversationId]);
+
+  // Listen for live together:chat frames on the shared WebSocket without overriding onmessage
+  useEffect(() => {
+    const ws = socketRef.current;
+    const sessionId = session?.id;
+    if (!ws || !sessionId || typeof ws.addEventListener !== "function") return;
+    const onMessage = (event: { data?: unknown }) => {
+      if (typeof event.data !== "string") return;
+      try {
+        const parsed = JSON.parse(event.data) as {
+          type?: string;
+          sessionId?: string;
+          message?: TogetherChatMessage;
+        };
+        if (parsed.type === "together:chat" && parsed.sessionId === sessionId && parsed.message?.id) {
+          setChatMessages((prev) => mergeTogetherChatMessage(prev, parsed.message!));
+          if (!chatOpenRef.current && parsed.message.userId !== selfUserId) {
+            setChatUnread((n) => n + 1);
+          }
+        }
+      } catch {
+        // Ignore non-JSON frames
+      }
+    };
+    ws.addEventListener("message", onMessage as never);
+    return () => {
+      ws.removeEventListener("message", onMessage as never);
+    };
+  }, [socketRef, session?.id, selfUserId, visible]);
+
+  async function handleSendChat() {
+    if (!session || chatSending) return;
+    const clean = chatDraft.trim();
+    if (!clean) return;
+    setChatSending(true);
+    setChatDraft("");
+    try {
+      const res = await togetherApi.sendMessage(session.id, clean);
+      if (res.message?.id) {
+        setChatMessages((prev) => mergeTogetherChatMessage(prev, res.message));
+      }
+    } catch {
+      // Restore draft if send failed
+      setChatDraft(clean);
+    } finally {
+      setChatSending(false);
+    }
+  }
+
   if (!session) return null;
 
   const shownSec = scrubSec ?? localTimeSec;
@@ -459,6 +543,7 @@ export function ListenTogetherModal({
 
   return (
     <Modal visible={visible} animationType="fade" transparent onRequestClose={onMinimize}>
+      <GestureHandlerRootView style={{ flex: 1 }}>
       <BlurView
         intensity={isDark ? 65 : 75}
         tint={isDark ? "dark" : "light"}
@@ -467,7 +552,16 @@ export function ListenTogetherModal({
           { backgroundColor: isDark ? "rgba(10,10,18,0.92)" : "rgba(248,250,252,0.94)" },
         ]}
       >
-        <SafeAreaView style={styles.safe}>
+        <KeyboardAvoidingView
+          behavior={Platform.OS === "ios" ? "padding" : "height"}
+          style={[
+            styles.safe,
+            {
+              paddingTop: Math.max(insets.top + 8, 16),
+              paddingBottom: Math.max(insets.bottom + 8, 12),
+            },
+          ]}
+        >
           {/* Top Bar */}
           <View style={styles.topBar}>
             <Pressable onPress={onMinimize} style={[styles.iconBtn, { borderColor: colors.line }]} accessibilityLabel={t("together.minimize")}>
@@ -599,6 +693,15 @@ export function ListenTogetherModal({
 
           {/* Transport Controls */}
           <View style={styles.controlsCard}>
+            {scrubSec !== null ? (
+              <View style={styles.scrubPillWrap}>
+                <View style={[styles.scrubPill, { backgroundColor: colors.purple }]}>
+                  <Text style={styles.scrubPillText}>
+                    {formatClock(scrubSec)} / {formatClock(durationSec)}
+                  </Text>
+                </View>
+              </View>
+            ) : null}
             <SeekBar
               time={shownSec}
               duration={durationSec}
@@ -736,26 +839,181 @@ export function ListenTogetherModal({
             ) : null}
           </View>
 
-          {/* Reactions Bar */}
-          <View style={styles.reactionTray}>
-            {REACTIONS.map((emoji) => (
-              <Pressable
-                key={emoji}
-                onPress={() => sendReaction(emoji)}
-                style={[
-                  styles.reactionBtn,
-                  {
-                    borderColor: colors.line,
-                    backgroundColor: isDark ? "rgba(255,255,255,0.07)" : "rgba(255,255,255,0.8)",
-                  },
-                ]}
-              >
-                <Text style={styles.reactionEmoji}>{emoji}</Text>
-              </Pressable>
-            ))}
+          {/* Live Text-Only Session Chat Panel (collapsible, saved on server) */}
+          {chatOpen ? (
+            <View
+              style={[
+                styles.chatPanel,
+                {
+                  borderColor: colors.line,
+                  backgroundColor: isDark ? "rgba(18,18,30,0.86)" : "rgba(255,255,255,0.9)",
+                },
+              ]}
+            >
+              <View style={[styles.chatHeader, { borderBottomColor: colors.line }]}>
+                <View style={styles.chatHeaderLeft}>
+                  <Ionicons name="chatbubble-ellipses-outline" size={14} color={colors.purple} />
+                  <Text style={[styles.chatHeaderTitle, { color: colors.ink }]}>
+                    {t("together.liveChat")}
+                  </Text>
+                  <Text style={[styles.chatSavedTag, { color: colors.muted }]} numberOfLines={1}>
+                    · {chatMessages.length}
+                  </Text>
+                </View>
+                <Pressable
+                  onPress={() => setChatOpen(false)}
+                  hitSlop={6}
+                  accessibilityLabel={t("together.close")}
+                >
+                  <Ionicons name="chevron-down" size={18} color={colors.muted} />
+                </Pressable>
+              </View>
+
+              <FlatList
+                ref={chatListRef}
+                data={chatMessages}
+                keyExtractor={(item) => item.id}
+                style={styles.chatList}
+                contentContainerStyle={styles.chatListContent}
+                onContentSizeChange={() => chatListRef.current?.scrollToEnd({ animated: true })}
+                ListEmptyComponent={
+                  <Text style={[styles.chatEmpty, { color: colors.muted }]}>
+                    {t("together.chatEmpty")}
+                  </Text>
+                }
+                renderItem={({ item }) => {
+                  const mine = item.userId === selfUserId;
+                  return (
+                    <View
+                      style={[
+                        styles.chatRow,
+                        mine ? styles.chatRowMine : styles.chatRowOther,
+                      ]}
+                    >
+                      {!mine ? (
+                        <Text style={[styles.chatSender, { color: colors.purple }]} numberOfLines={1}>
+                          {item.displayName}
+                        </Text>
+                      ) : null}
+                      <View
+                        style={[
+                          styles.chatBubble,
+                          {
+                            backgroundColor: mine
+                              ? colors.purple
+                              : isDark
+                                ? "rgba(255,255,255,0.09)"
+                                : "rgba(15,23,42,0.06)",
+                          },
+                        ]}
+                      >
+                        <Text style={[styles.chatBody, { color: mine ? "#FFFFFF" : colors.ink }]}>
+                          {item.body}
+                        </Text>
+                      </View>
+                    </View>
+                  );
+                }}
+              />
+
+              <View style={[styles.chatInputRow, { borderTopColor: colors.line }]}>
+                <TextInput
+                  value={chatDraft}
+                  onChangeText={setChatDraft}
+                  placeholder={t("together.chatPlaceholder")}
+                  placeholderTextColor={colors.muted}
+                  maxLength={500}
+                  returnKeyType="send"
+                  onSubmitEditing={() => void handleSendChat()}
+                  style={[
+                    styles.chatInput,
+                    {
+                      color: colors.ink,
+                      backgroundColor: isDark ? "rgba(255,255,255,0.06)" : "rgba(15,23,42,0.05)",
+                      borderColor: colors.line,
+                    },
+                  ]}
+                />
+                <Pressable
+                  onPress={() => void handleSendChat()}
+                  disabled={!chatDraft.trim() || chatSending}
+                  accessibilityLabel={t("together.send")}
+                  style={[
+                    styles.chatSendBtn,
+                    {
+                      backgroundColor: colors.purple,
+                      opacity: !chatDraft.trim() || chatSending ? 0.45 : 1,
+                    },
+                  ]}
+                >
+                  <Ionicons name="send" size={15} color="#FFFFFF" />
+                </Pressable>
+              </View>
+            </View>
+          ) : null}
+
+          {/* Bottom Bar: Live Chat Toggle + Expanded Scrollable Reactions */}
+          <View style={styles.bottomBar}>
+            <Pressable
+              onPress={() => {
+                setChatOpen((v) => !v);
+                setChatUnread(0);
+              }}
+              accessibilityRole="button"
+              accessibilityLabel={t("together.liveChat")}
+              style={[
+                styles.chatToggleBtn,
+                {
+                  borderColor: chatOpen ? colors.purple : colors.line,
+                  backgroundColor: chatOpen
+                    ? colors.purple
+                    : isDark
+                      ? "rgba(255,255,255,0.08)"
+                      : "rgba(255,255,255,0.86)",
+                },
+              ]}
+            >
+              <Ionicons
+                name="chatbubble-ellipses-outline"
+                size={16}
+                color={chatOpen ? "#FFFFFF" : colors.ink}
+              />
+              <Text style={[styles.chatToggleText, { color: chatOpen ? "#FFFFFF" : colors.ink }]}>
+                {t("together.liveChat")}
+              </Text>
+              {chatUnread > 0 && !chatOpen ? (
+                <View style={styles.unreadDot}>
+                  <Text style={styles.unreadDotText}>{chatUnread > 9 ? "9+" : chatUnread}</Text>
+                </View>
+              ) : null}
+            </Pressable>
+
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.reactionScroll}
+              style={{ flex: 1 }}
+            >
+              {TOGETHER_REACTIONS.map((emoji) => (
+                <Pressable
+                  key={emoji}
+                  onPress={() => sendReaction(emoji)}
+                  style={[
+                    styles.reactionBtn,
+                    {
+                      borderColor: colors.line,
+                      backgroundColor: isDark ? "rgba(255,255,255,0.07)" : "rgba(255,255,255,0.8)",
+                    },
+                  ]}
+                >
+                  <Text style={styles.reactionEmoji}>{emoji}</Text>
+                </Pressable>
+              ))}
+            </ScrollView>
           </View>
-        </SafeAreaView>
+        </KeyboardAvoidingView>
       </BlurView>
+      </GestureHandlerRootView>
     </Modal>
   );
 }
@@ -906,4 +1164,150 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   reactionEmoji: { fontSize: 20 },
+  bottomBar: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    paddingHorizontal: 14,
+    paddingTop: 6,
+  },
+  reactionScroll: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    paddingRight: 8,
+  },
+  scrubPillWrap: {
+    alignItems: "center",
+    marginBottom: 4,
+  },
+  scrubPill: {
+    paddingHorizontal: 10,
+    paddingVertical: 3,
+    borderRadius: 999,
+  },
+  scrubPillText: {
+    color: "#FFFFFF",
+    fontSize: 11.5,
+    fontWeight: "700",
+    fontVariant: ["tabular-nums"],
+  },
+  chatToggleBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    borderRadius: 999,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  chatToggleText: {
+    fontSize: 12.5,
+    fontWeight: "700",
+  },
+  unreadDot: {
+    minWidth: 18,
+    height: 18,
+    borderRadius: 9,
+    backgroundColor: "#EF4444",
+    alignItems: "center",
+    justifyContent: "center",
+    paddingHorizontal: 4,
+  },
+  unreadDotText: {
+    color: "#FFFFFF",
+    fontSize: 10,
+    fontWeight: "800",
+  },
+  chatPanel: {
+    marginHorizontal: 14,
+    marginTop: 8,
+    borderRadius: 18,
+    borderWidth: StyleSheet.hairlineWidth,
+    overflow: "hidden",
+    maxHeight: 220,
+  },
+  chatHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  chatHeaderLeft: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    flex: 1,
+  },
+  chatHeaderTitle: {
+    fontSize: 12.5,
+    fontWeight: "700",
+  },
+  chatSavedTag: {
+    fontSize: 11.5,
+    fontWeight: "500",
+  },
+  chatList: {
+    maxHeight: 132,
+  },
+  chatListContent: {
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    gap: 6,
+  },
+  chatEmpty: {
+    fontSize: 12,
+    textAlign: "center",
+    paddingVertical: 14,
+  },
+  chatRow: {
+    maxWidth: "85%",
+    gap: 2,
+  },
+  chatRowMine: {
+    alignSelf: "flex-end",
+    alignItems: "flex-end",
+  },
+  chatRowOther: {
+    alignSelf: "flex-start",
+    alignItems: "flex-start",
+  },
+  chatSender: {
+    fontSize: 10.5,
+    fontWeight: "700",
+    paddingHorizontal: 4,
+  },
+  chatBubble: {
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+    borderRadius: 14,
+  },
+  chatBody: {
+    fontSize: 13,
+    lineHeight: 17,
+  },
+  chatInputRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    padding: 8,
+    borderTopWidth: StyleSheet.hairlineWidth,
+  },
+  chatInput: {
+    flex: 1,
+    height: 36,
+    borderRadius: 18,
+    borderWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: 12,
+    fontSize: 13,
+  },
+  chatSendBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    alignItems: "center",
+    justifyContent: "center",
+  },
 });

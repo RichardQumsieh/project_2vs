@@ -267,3 +267,43 @@ export function togetherMediaKey(media: TogetherMedia | null | undefined): strin
 export function buildTogetherMediaFrame(sessionId: string, media: TogetherMedia): Record<string, unknown> {
   return { type: "together:media", sessionId, media };
 }
+
+export type TogetherChatMessage = {
+  id: string;
+  sessionId: string;
+  conversationId: string;
+  userId: string;
+  displayName: string;
+  avatarUrl?: string | null;
+  body: string;
+  createdAt: string;
+};
+
+/** Expanded, wholesome reaction set for Listen Together sessions. */
+export const TOGETHER_REACTIONS = [
+  "❤️",
+  "🔥",
+  "🎵",
+  "🎶",
+  "✨",
+  "👏",
+  "🙌",
+  "😍",
+  "😂",
+  "🤩",
+  "🥳",
+  "🎧",
+  "💃",
+  "🕺",
+  "🌟",
+  "💯",
+] as const;
+
+/** Deduplicate and append a session chat message while keeping chronological order. */
+export function mergeTogetherChatMessage(
+  existing: TogetherChatMessage[],
+  incoming: TogetherChatMessage,
+): TogetherChatMessage[] {
+  if (existing.some((m) => m.id === incoming.id)) return existing;
+  return [...existing, incoming];
+}

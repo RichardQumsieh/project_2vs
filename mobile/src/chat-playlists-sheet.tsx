@@ -1,6 +1,5 @@
 import { Ionicons } from "@expo/vector-icons";
 import { BlurView } from "expo-blur";
-import { createAudioPlayer, type AudioPlayer } from "expo-audio";
 import { File } from "expo-file-system";
 import * as Haptics from "expo-haptics";
 import { Image } from "expo-image";
@@ -11,7 +10,6 @@ import {
   FlatList,
   Modal,
   Pressable,
-  SafeAreaView,
   ScrollView,
   StyleSheet,
   Text,
@@ -19,6 +17,7 @@ import {
   View,
 } from "react-native";
 import { Gesture, GestureDetector, GestureHandlerRootView } from "react-native-gesture-handler";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Animated, {
   Easing,
   useAnimatedStyle,
@@ -27,7 +26,6 @@ import Animated, {
 } from "react-native-reanimated";
 import { api } from "./api";
 import {
-  computeSoloNextIndex,
   formatPlaylistDuration,
   formatTrackDuration,
   playlistsApi,
@@ -43,7 +41,6 @@ import {
   type TogetherControlMode,
   type TogetherMedia,
   type TogetherQueueState,
-  type TogetherRepeatMode,
 } from "./listen-together-sync";
 import { mimeForAudioUri, resolveMusicStreamUrl } from "./music-share";
 import type { SavedSong } from "./music-model";
@@ -51,7 +48,18 @@ import { PlaylistMosaic } from "./playlist-mosaic";
 import { presenceApi } from "./presence-api";
 import { listSavedSongs } from "./studio-library";
 import { useColors } from "./theme";
-import { YoutubeEmbedPlayer, type YoutubeEmbedHandle } from "./youtube-embed-player";
+import {
+  onPlayerRuntime,
+  playTracks,
+  repeatQueue,
+  runtimeState,
+  shuffleQueue,
+  skipNext,
+  skipPrevious,
+  togglePlay,
+} from "./player/player-runtime";
+import { currentTrack } from "./player/queue-store";
+import type { PlayerTrack } from "./player/types";
 
 const ROW_HEIGHT = 76;
 
@@ -276,6 +284,7 @@ export function ChatPlaylistsSheet({
   ) => Promise<void>;
 }) {
   const colors = useColors();
+  const insets = useSafeAreaInsets();
   const isDark = colors.scheme === "dark";
 
   const [selectedId, setSelectedId] = useState<string | null>(initialPlaylistId ?? null);
@@ -292,25 +301,44 @@ export function ChatPlaylistsSheet({
   const [renameDraft, setRenameDraft] = useState("");
   const [error, setError] = useState<string | null>(null);
 
-  // Solo playback state
-  const [soloIndex, setSoloIndex] = useState<number | null>(null);
-  const [soloPlaying, setSoloPlaying] = useState(false);
-  const [soloShuffle, setSoloShuffle] = useState(false);
-  const [soloRepeat, setSoloRepeat] = useState<TogetherRepeatMode>("off");
-  const [soloLoading, setSoloLoading] = useState(false);
-  const ytRef = useRef<YoutubeEmbedHandle | null>(null);
-  const audioRef = useRef<AudioPlayer | null>(null);
+  // Global music player state (playlists route into the shared player queue)
+  const [globalRuntime, setGlobalRuntime] = useState(() => runtimeState());
+  const [loadingQueue, setLoadingQueue] = useState(false);
+  const [toastText, setToastText] = useState<string | null>(null);
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const toastVis = useSharedValue(0);
+
+  useEffect(() => onPlayerRuntime(setGlobalRuntime), []);
+
+  const showToast = useCallback(
+    (msg: string) => {
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+      setToastText(msg);
+      toastVis.value = withTiming(1, { duration: 180, easing: Easing.out(Easing.cubic) });
+      toastTimerRef.current = setTimeout(() => {
+        toastVis.value = withTiming(0, { duration: 200, easing: Easing.in(Easing.cubic) });
+        toastTimerRef.current = setTimeout(() => setToastText(null), 210);
+      }, 2200);
+    },
+    [toastVis],
+  );
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    };
+  }, []);
+
+  const toastAnimStyle = useAnimatedStyle(() => ({
+    opacity: toastVis.value,
+    transform: [{ translateY: (1 - toastVis.value) * -8 }],
+  }));
 
   useEffect(() => {
     if (visible) {
       onRefresh();
       if (initialPlaylistId) setSelectedId(initialPlaylistId);
     } else {
-      // Stop solo audio when sheet closes
-      audioRef.current?.remove();
-      audioRef.current = null;
-      setSoloIndex(null);
-      setSoloPlaying(false);
       setAddingMode(false);
       setRenaming(false);
       setError(null);
@@ -330,96 +358,76 @@ export function ChatPlaylistsSheet({
     [playlists, selectedId],
   );
 
-  const soloItem =
-    activePlaylist && soloIndex !== null ? activePlaylist.items[soloIndex] ?? null : null;
+  const globalCurrent = currentTrack(globalRuntime.queue);
+  const activePlayingIndex = useMemo(() => {
+    if (!activePlaylist || !globalCurrent) return null;
+    const idx = activePlaylist.items.findIndex(
+      (it) =>
+        globalCurrent.id === `pl:${it.id}` ||
+        (it.kind === "youtube" && it.videoId && globalCurrent.source === "youtube" && globalCurrent.videoId === it.videoId),
+    );
+    return idx >= 0 ? idx : null;
+  }, [activePlaylist, globalCurrent]);
 
-  const advanceSolo = useCallback(
-    (direction: "next" | "prev" | "auto") => {
-      if (!activePlaylist || soloIndex === null) return;
-      const next = computeSoloNextIndex({
-        length: activePlaylist.items.length,
-        currentIndex: soloIndex,
-        shuffle: soloShuffle,
-        repeat: soloRepeat,
-        direction,
-      });
-      if (next === null) {
-        setSoloPlaying(false);
-        return;
+  const activePlayingItem =
+    activePlaylist && activePlayingIndex !== null
+      ? activePlaylist.items[activePlayingIndex] ?? null
+      : null;
+
+  const playPlaylistInGlobal = useCallback(
+    async (playlist: ChatPlaylist, startIndex: number) => {
+      if (!playlist.items.length || loadingQueue) return;
+      setLoadingQueue(true);
+      setError(null);
+      try {
+        const resolved = await Promise.all(
+          playlist.items.map(async (item): Promise<PlayerTrack | null> => {
+            if (item.kind === "youtube" && item.videoId) {
+              return {
+                id: `pl:${item.id}`,
+                source: "youtube",
+                videoId: item.videoId,
+                title: item.title,
+                artist: item.artist,
+                artworkUrl: item.artworkUrl,
+                durationMs: item.durationMs,
+              };
+            }
+            if (item.kind === "generated" && item.trackId) {
+              try {
+                const res = await api.musicTrackStreamUrl(item.trackId, conversationId);
+                return {
+                  id: `pl:${item.id}`,
+                  source: "neural",
+                  uri: resolveMusicStreamUrl(res.url),
+                  title: item.title,
+                  artist: item.artist,
+                  artworkUrl: item.artworkUrl,
+                  durationMs: item.durationMs,
+                };
+              } catch {
+                return null;
+              }
+            }
+            return null;
+          }),
+        );
+        const targetId = `pl:${playlist.items[startIndex]?.id ?? ""}`;
+        const tracks = resolved.filter((tr): tr is PlayerTrack => tr !== null);
+        if (!tracks.length) {
+          setError(t("together.trackError"));
+          return;
+        }
+        const mappedIndex = Math.max(0, tracks.findIndex((tr) => tr.id === targetId));
+        await playTracks(tracks, mappedIndex);
+      } catch {
+        setError(t("together.trackError"));
+      } finally {
+        setLoadingQueue(false);
       }
-      setSoloIndex(next);
-      setSoloPlaying(true);
     },
-    [activePlaylist, soloIndex, soloShuffle, soloRepeat],
+    [conversationId, loadingQueue],
   );
-
-  // Load generated audio when soloItem is a Studio track
-  useEffect(() => {
-    audioRef.current?.remove();
-    audioRef.current = null;
-    if (!visible || !soloItem || soloItem.kind !== "generated" || !soloItem.trackId) {
-      setSoloLoading(false);
-      return;
-    }
-    let cancelled = false;
-    setSoloLoading(true);
-    void api
-      .musicTrackStreamUrl(soloItem.trackId, conversationId)
-      .then((res) => {
-        if (cancelled) return;
-        const player = createAudioPlayer(resolveMusicStreamUrl(res.url));
-        audioRef.current = player;
-        player.play();
-        setSoloPlaying(true);
-        player.addListener("playbackStatusUpdate", (status) => {
-          if (cancelled) return;
-          setSoloPlaying(Boolean(status.playing));
-          const dur = typeof status.duration === "number" ? status.duration : 0;
-          const cur = typeof status.currentTime === "number" ? status.currentTime : 0;
-          if ((status as { didJustFinish?: boolean }).didJustFinish || (dur > 1 && cur >= dur - 0.35 && !status.playing)) {
-            advanceSolo("auto");
-          }
-        });
-      })
-      .catch(() => {
-        if (!cancelled) setError(t("together.trackError"));
-      })
-      .finally(() => {
-        if (!cancelled) setSoloLoading(false);
-      });
-
-    return () => {
-      cancelled = true;
-      audioRef.current?.remove();
-      audioRef.current = null;
-    };
-  }, [visible, soloItem?.id, soloItem?.kind, soloItem?.trackId]);
-
-  const toggleSoloPlayPause = () => {
-    if (!soloItem) return;
-    if (soloItem.kind === "youtube") {
-      if (soloPlaying) {
-        ytRef.current?.pause();
-        setSoloPlaying(false);
-      } else {
-        ytRef.current?.play();
-        setSoloPlaying(true);
-      }
-    } else if (audioRef.current) {
-      if (soloPlaying) {
-        audioRef.current.pause();
-        setSoloPlaying(false);
-      } else {
-        audioRef.current.play();
-        setSoloPlaying(true);
-      }
-    }
-  };
-
-  const cycleRepeat = () => {
-    void Haptics.selectionAsync().catch(() => undefined);
-    setSoloRepeat((cur) => (cur === "off" ? "all" : cur === "all" ? "one" : "off"));
-  };
 
   async function handleCreatePlaylist() {
     const clean = creatingName.trim();
@@ -482,7 +490,6 @@ export function ChatPlaylistsSheet({
               .then(() => {
                 onPlaylistDeleted(id);
                 setSelectedId(null);
-                setSoloIndex(null);
               })
               .catch(() => setError(t("playlist.deleteFailed")));
           },
@@ -536,15 +543,11 @@ export function ChatPlaylistsSheet({
     if (!activePlaylist) return;
     const queue = playlistToTogetherQueue(activePlaylist, {
       startIndex,
-      shuffle: soloShuffle,
-      repeat: soloRepeat,
+      shuffle: globalRuntime.queue.shuffle,
+      repeat: globalRuntime.queue.repeat,
     });
     if (!queue) return;
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => undefined);
-    audioRef.current?.remove();
-    audioRef.current = null;
-    setSoloIndex(null);
-    setSoloPlaying(false);
     try {
       await onStartListenTogetherQueue(queue.items[queue.currentIndex], "host-only", queue);
       onClose();
@@ -604,6 +607,7 @@ export function ChatPlaylistsSheet({
       const res = await playlistsApi.addItem(activePlaylist.id, input);
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => undefined);
       onPlaylistUpdated(res.playlist);
+      showToast(t("playlist.musicAdded"));
     } catch {
       setError(t("playlist.addFailed"));
     } finally {
@@ -633,6 +637,7 @@ export function ChatPlaylistsSheet({
       });
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => undefined);
       onPlaylistUpdated(res.playlist);
+      showToast(t("playlist.musicAdded"));
     } catch {
       setError(t("playlist.addFailed"));
     } finally {
@@ -645,9 +650,9 @@ export function ChatPlaylistsSheet({
   return (
     <Modal visible={visible} animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose}>
       <GestureHandlerRootView style={{ flex: 1 }}>
-        <SafeAreaView style={[styles.root, { backgroundColor: colors.bg }]}>
+        <View style={[styles.root, { backgroundColor: colors.bg }]}>
           {/* Top Navigation Bar */}
-          <View style={[styles.navBar, { borderBottomColor: colors.line }]}>
+          <View style={[styles.navBar, { borderBottomColor: colors.line, paddingTop: Math.max(insets.top + 8, 16), backgroundColor: colors.paper }]}>
             {activePlaylist ? (
               <Pressable
                 accessibilityRole="button"
@@ -657,10 +662,6 @@ export function ChatPlaylistsSheet({
                     setAddingMode(false);
                   } else {
                     setSelectedId(null);
-                    setSoloIndex(null);
-                    setSoloPlaying(false);
-                    audioRef.current?.remove();
-                    audioRef.current = null;
                   }
                 }}
                 style={[styles.navIconBtn, { backgroundColor: colors.lilac }]}
@@ -704,6 +705,23 @@ export function ChatPlaylistsSheet({
             <View style={[styles.errorBanner, { backgroundColor: isDark ? "rgba(239,68,68,0.16)" : "rgba(239,68,68,0.1)" }]}>
               <Text style={[styles.errorText, { color: "#EF4444" }]}>{error}</Text>
             </View>
+          ) : null}
+
+          {toastText ? (
+            <Animated.View
+              pointerEvents="none"
+              style={[
+                styles.toastBanner,
+                {
+                  backgroundColor: isDark ? "rgba(139,92,246,0.22)" : "rgba(139,92,246,0.12)",
+                  borderColor: colors.purple,
+                },
+                toastAnimStyle,
+              ]}
+            >
+              <Ionicons name="checkmark-circle" size={16} color={colors.purple} />
+              <Text style={[styles.toastText, { color: colors.ink }]}>{toastText}</Text>
+            </Animated.View>
           ) : null}
 
           {/* VIEW 1: PLAYLIST LIST */}
@@ -909,36 +927,63 @@ export function ChatPlaylistsSheet({
                         </Text>
                       </View>
                     }
-                    renderItem={({ item }) => (
-                      <Pressable
-                        onPress={() => void addYoutubeItem(item)}
-                        disabled={Boolean(busyAddId)}
-                        style={({ pressed }) => [
-                          styles.pickerRow,
-                          {
-                            backgroundColor: colors.paper,
-                            borderColor: colors.line,
-                            opacity: pressed ? 0.8 : 1,
-                          },
-                        ]}
-                      >
-                        <Image source={{ uri: item.artworkUrl }} style={styles.thumb} contentFit="cover" />
-                        <View style={{ flex: 1 }}>
-                          <Text style={[styles.trackTitle, { color: colors.ink }]} numberOfLines={1}>
-                            {item.title}
-                          </Text>
-                          <Text style={[styles.trackSub, { color: colors.muted }]} numberOfLines={1}>
-                            {item.artist}
-                            {item.durationMs ? ` · ${formatTrackDuration(item.durationMs)}` : ""}
-                          </Text>
-                        </View>
-                        {busyAddId === item.videoId ? (
-                          <ActivityIndicator size="small" color={colors.purple} />
-                        ) : (
-                          <Ionicons name="add-circle-outline" size={24} color={colors.purple} />
-                        )}
-                      </Pressable>
-                    )}
+                    renderItem={({ item }) => {
+                      const existingItem = activePlaylist?.items.find(
+                        (it) => it.kind === "youtube" && it.videoId === item.videoId,
+                      );
+                      return (
+                        <Pressable
+                          onPress={() => {
+                            if (!existingItem) void addYoutubeItem(item);
+                          }}
+                          disabled={Boolean(busyAddId) || Boolean(existingItem)}
+                          style={({ pressed }) => [
+                            styles.pickerRow,
+                            {
+                              backgroundColor: colors.paper,
+                              borderColor: existingItem ? colors.purple : colors.line,
+                              opacity: pressed ? 0.85 : 1,
+                            },
+                          ]}
+                        >
+                          <Image source={{ uri: item.artworkUrl }} style={styles.thumb} contentFit="cover" />
+                          <View style={{ flex: 1 }}>
+                            <Text style={[styles.trackTitle, { color: colors.ink }]} numberOfLines={1}>
+                              {item.title}
+                            </Text>
+                            <Text style={[styles.trackSub, { color: colors.muted }]} numberOfLines={1}>
+                              {item.artist}
+                              {item.durationMs ? ` · ${formatTrackDuration(item.durationMs)}` : ""}
+                            </Text>
+                          </View>
+                          {busyAddId === item.videoId ? (
+                            <ActivityIndicator size="small" color={colors.purple} />
+                          ) : existingItem ? (
+                            <View style={styles.addedRowActions}>
+                              <View style={[styles.addedChip, { backgroundColor: colors.lilac }]}>
+                                <Ionicons name="checkmark" size={13} color={colors.purple} />
+                                <Text style={[styles.addedChipText, { color: colors.purple }]}>
+                                  {t("playlist.added")}
+                                </Text>
+                              </View>
+                              {existingItem.canRemove ? (
+                                <Pressable
+                                  accessibilityRole="button"
+                                  accessibilityLabel={t("playlist.removeSong")}
+                                  onPress={() => void handleRemoveItem(existingItem)}
+                                  hitSlop={6}
+                                  style={styles.removeBtn}
+                                >
+                                  <Ionicons name="trash-outline" size={17} color="#EF4444" />
+                                </Pressable>
+                              ) : null}
+                            </View>
+                          ) : (
+                            <Ionicons name="add-circle-outline" size={24} color={colors.purple} />
+                          )}
+                        </Pressable>
+                      );
+                    }}
                   />
                 </View>
               ) : (
@@ -954,37 +999,64 @@ export function ChatPlaylistsSheet({
                       </Text>
                     </View>
                   }
-                  renderItem={({ item }) => (
-                    <Pressable
-                      onPress={() => void addStudioSong(item)}
-                      disabled={Boolean(busyAddId)}
-                      style={({ pressed }) => [
-                        styles.pickerRow,
-                        {
-                          backgroundColor: colors.paper,
-                          borderColor: colors.line,
-                          opacity: pressed ? 0.8 : 1,
-                        },
-                      ]}
-                    >
-                      <View style={[styles.thumb, { backgroundColor: colors.lilac }]}>
-                        <Ionicons name="sparkles" size={18} color={colors.purple} />
-                      </View>
-                      <View style={{ flex: 1 }}>
-                        <Text style={[styles.trackTitle, { color: colors.ink }]} numberOfLines={1}>
-                          {item.title}
-                        </Text>
-                        <Text style={[styles.trackSub, { color: colors.muted }]} numberOfLines={1}>
-                          Sophia Studio
-                        </Text>
-                      </View>
-                      {busyAddId === item.id ? (
-                        <ActivityIndicator size="small" color={colors.purple} />
-                      ) : (
-                        <Ionicons name="add-circle-outline" size={24} color={colors.purple} />
-                      )}
-                    </Pressable>
-                  )}
+                  renderItem={({ item }) => {
+                    const existingItem = activePlaylist?.items.find(
+                      (it) => it.kind === "generated" && it.title === item.title,
+                    );
+                    return (
+                      <Pressable
+                        onPress={() => {
+                          if (!existingItem) void addStudioSong(item);
+                        }}
+                        disabled={Boolean(busyAddId) || Boolean(existingItem)}
+                        style={({ pressed }) => [
+                          styles.pickerRow,
+                          {
+                            backgroundColor: colors.paper,
+                            borderColor: existingItem ? colors.purple : colors.line,
+                            opacity: pressed ? 0.85 : 1,
+                          },
+                        ]}
+                      >
+                        <View style={[styles.thumb, { backgroundColor: colors.lilac }]}>
+                          <Ionicons name="sparkles" size={18} color={colors.purple} />
+                        </View>
+                        <View style={{ flex: 1 }}>
+                          <Text style={[styles.trackTitle, { color: colors.ink }]} numberOfLines={1}>
+                            {item.title}
+                          </Text>
+                          <Text style={[styles.trackSub, { color: colors.muted }]} numberOfLines={1}>
+                            Sophia Studio
+                          </Text>
+                        </View>
+                        {busyAddId === item.id ? (
+                          <ActivityIndicator size="small" color={colors.purple} />
+                        ) : existingItem ? (
+                          <View style={styles.addedRowActions}>
+                            <View style={[styles.addedChip, { backgroundColor: colors.lilac }]}>
+                              <Ionicons name="checkmark" size={13} color={colors.purple} />
+                              <Text style={[styles.addedChipText, { color: colors.purple }]}>
+                                {t("playlist.added")}
+                              </Text>
+                            </View>
+                            {existingItem.canRemove ? (
+                              <Pressable
+                                accessibilityRole="button"
+                                accessibilityLabel={t("playlist.removeSong")}
+                                onPress={() => void handleRemoveItem(existingItem)}
+                                hitSlop={6}
+                                style={styles.removeBtn}
+                              >
+                                <Ionicons name="trash-outline" size={17} color="#EF4444" />
+                              </Pressable>
+                            ) : null}
+                          </View>
+                        ) : (
+                          <Ionicons name="add-circle-outline" size={24} color={colors.purple} />
+                        )}
+                      </Pressable>
+                    );
+                  }}
                 />
               )}
             </View>
@@ -1047,8 +1119,9 @@ export function ChatPlaylistsSheet({
                       <View style={styles.heroUtilityRow}>
                         <Pressable
                           onPress={() => {
-                            void Haptics.selectionAsync().catch(() => undefined);
+                            void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => undefined);
                             onSharePlaylistCard(activePlaylist);
+                            showToast(t("playlist.sharedInChat"));
                           }}
                           style={[styles.miniChip, { backgroundColor: colors.lilac }]}
                         >
@@ -1075,8 +1148,7 @@ export function ChatPlaylistsSheet({
                       disabled={activePlaylist.items.length === 0}
                       onPress={() => {
                         void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => undefined);
-                        setSoloIndex(0);
-                        setSoloPlaying(true);
+                        void playPlaylistInGlobal(activePlaylist, 0);
                       }}
                       style={({ pressed }) => [
                         styles.heroBtn,
@@ -1092,7 +1164,7 @@ export function ChatPlaylistsSheet({
 
                     <Pressable
                       disabled={activePlaylist.items.length === 0}
-                      onPress={() => void handleLaunchTogether(soloIndex ?? 0)}
+                      onPress={() => void handleLaunchTogether(activePlayingIndex ?? 0)}
                       style={({ pressed }) => [
                         styles.heroBtn,
                         {
@@ -1187,12 +1259,11 @@ export function ChatPlaylistsSheet({
                         item={item}
                         index={idx}
                         total={activePlaylist.items.length}
-                        isPlaying={soloIndex === idx}
+                        isPlaying={activePlayingIndex === idx}
                         dragEnabled={!activePlaylist.sortByVotes}
                         onPlay={() => {
                           void Haptics.selectionAsync().catch(() => undefined);
-                          setSoloIndex(idx);
-                          setSoloPlaying(true);
+                          void playPlaylistInGlobal(activePlaylist, idx);
                         }}
                         onVote={() => void handleVote(item)}
                         onRemove={() => void handleRemoveItem(item)}
@@ -1203,81 +1274,67 @@ export function ChatPlaylistsSheet({
                 )}
               </ScrollView>
 
-              {/* Inline Solo Player Bar */}
-              {soloItem ? (
-                <View style={[styles.soloBar, { backgroundColor: colors.paper, borderTopColor: colors.line }]}>
+              {/* Synced Global Player Bar (controls global queue without hiding YouTube video) */}
+              {activePlayingItem ? (
+                <View style={[styles.soloBar, { backgroundColor: colors.paper, borderTopColor: colors.line, paddingBottom: Math.max(insets.bottom + 8, 12) }]}>
                   <BlurView
                     pointerEvents="none"
                     intensity={34}
                     tint={isDark ? "dark" : "light"}
                     style={StyleSheet.absoluteFill}
                   />
-                  {soloItem.kind === "youtube" && soloItem.videoId ? (
-                    <View style={styles.hiddenYt}>
-                      <YoutubeEmbedPlayer
-                        ref={ytRef}
-                        videoId={soloItem.videoId}
-                        playing={soloPlaying}
-                        onTick={(_sec, _dur, isNowPlaying) => {
-                          if (isNowPlaying !== null) setSoloPlaying(isNowPlaying);
-                        }}
-                        onEnded={() => advanceSolo("auto")}
-                      />
-                    </View>
-                  ) : null}
-
                   <View style={styles.soloRow}>
                     <View style={[styles.soloThumb, { backgroundColor: colors.lilac }]}>
-                      {soloItem.artworkUrl ? (
-                        <Image source={{ uri: soloItem.artworkUrl }} style={StyleSheet.absoluteFill} contentFit="cover" />
+                      {activePlayingItem.artworkUrl ? (
+                        <Image source={{ uri: activePlayingItem.artworkUrl }} style={StyleSheet.absoluteFill} contentFit="cover" />
                       ) : (
                         <Ionicons name="musical-note" size={16} color={colors.purple} />
                       )}
                     </View>
-                    <View style={{ flex: 1 }}>
+                    <View style={{ flex: 1, minWidth: 0 }}>
                       <Text style={[styles.soloTitle, { color: colors.ink }]} numberOfLines={1}>
-                        {soloItem.title}
+                        {activePlayingItem.title}
                       </Text>
                       <Text style={[styles.soloArtist, { color: colors.muted }]} numberOfLines={1}>
-                        {soloItem.artist}
+                        {activePlayingItem.artist}
                       </Text>
                     </View>
                     <Pressable
                       onPress={() => {
                         void Haptics.selectionAsync().catch(() => undefined);
-                        setSoloShuffle((v) => !v);
+                        shuffleQueue();
                       }}
                       hitSlop={6}
                     >
                       <Ionicons
                         name="shuffle"
                         size={18}
-                        color={soloShuffle ? colors.purple : colors.faint}
+                        color={globalRuntime.queue.shuffle ? colors.purple : colors.faint}
                       />
                     </Pressable>
-                    <Pressable onPress={() => advanceSolo("prev")} hitSlop={6}>
+                    <Pressable onPress={() => void skipPrevious()} hitSlop={6}>
                       <Ionicons name="play-skip-back" size={19} color={colors.ink} />
                     </Pressable>
                     <Pressable
-                      onPress={toggleSoloPlayPause}
+                      onPress={() => void togglePlay()}
                       style={[styles.soloPlayBtn, { backgroundColor: colors.purple }]}
                     >
-                      {soloLoading ? (
+                      {loadingQueue ? (
                         <ActivityIndicator size="small" color="#FFFFFF" />
                       ) : (
-                        <Ionicons name={soloPlaying ? "pause" : "play"} size={16} color="#FFFFFF" />
+                        <Ionicons name={globalRuntime.queue.playing ? "pause" : "play"} size={16} color="#FFFFFF" />
                       )}
                     </Pressable>
-                    <Pressable onPress={() => advanceSolo("next")} hitSlop={6}>
+                    <Pressable onPress={() => void skipNext()} hitSlop={6}>
                       <Ionicons name="play-skip-forward" size={19} color={colors.ink} />
                     </Pressable>
-                    <Pressable onPress={cycleRepeat} hitSlop={6} style={styles.repeatBtn}>
+                    <Pressable onPress={() => repeatQueue()} hitSlop={6} style={styles.repeatBtn}>
                       <Ionicons
                         name="repeat"
                         size={18}
-                        color={soloRepeat !== "off" ? colors.purple : colors.faint}
+                        color={globalRuntime.queue.repeat !== "off" ? colors.purple : colors.faint}
                       />
-                      {soloRepeat === "one" ? (
+                      {globalRuntime.queue.repeat === "one" ? (
                         <Text style={[styles.repeatOne, { color: colors.purple }]}>1</Text>
                       ) : null}
                     </Pressable>
@@ -1286,7 +1343,7 @@ export function ChatPlaylistsSheet({
               ) : null}
             </View>
           )}
-        </SafeAreaView>
+        </View>
       </GestureHandlerRootView>
     </Modal>
   );
@@ -1665,12 +1722,6 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
     overflow: "hidden",
   },
-  hiddenYt: {
-    height: 1,
-    width: 1,
-    opacity: 0.01,
-    overflow: "hidden",
-  },
   soloRow: {
     flexDirection: "row",
     alignItems: "center",
@@ -1707,5 +1758,34 @@ const styles = StyleSheet.create({
     position: "absolute",
     fontSize: 8,
     fontWeight: "800",
+  },
+  toastBanner: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    marginHorizontal: 16,
+    marginTop: 8,
+    paddingHorizontal: 14,
+    paddingVertical: 9,
+    borderRadius: 12,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  toastText: { fontSize: 13, fontWeight: "700" },
+  addedRowActions: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+  },
+  addedChip: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 999,
+  },
+  addedChipText: {
+    fontSize: 11.5,
+    fontWeight: "700",
   },
 });

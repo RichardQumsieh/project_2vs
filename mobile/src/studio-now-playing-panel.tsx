@@ -95,12 +95,6 @@ export function StudioNowPlayingPanel({
               <Text style={{ color: colors.ink, fontSize: 12, fontWeight: "700" }}>{t("studio.youtube")}</Text>
             </Pressable>
           ) : null}
-          {onToggleVideo && track?.source === "youtube" ? (
-            <Pressable onPress={onToggleVideo} style={[styles.chip, { borderColor: colors.line }]}>
-              <Ionicons name={videoHidden ? "eye-outline" : "eye-off-outline"} size={14} color={colors.purple} />
-              <Text style={{ color: colors.ink, fontSize: 12, fontWeight: "700" }}>{videoHidden ? t("studio.showVideo") : t("studio.hideVideo")}</Text>
-            </Pressable>
-          ) : null}
           <Pressable onPress={onQueue} style={[styles.chip, { borderColor: colors.line }]}>
             <Ionicons name="list-outline" size={14} color={colors.purple} />
             <Text style={{ color: colors.ink, fontSize: 12, fontWeight: "700" }}>{t("studio.queue")}{queueCount > 0 ? ` (${queueCount})` : ""}</Text>

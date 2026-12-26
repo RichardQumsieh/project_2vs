@@ -70,7 +70,6 @@ import type { DeviceAudioTrack } from "./device-library";
 import { inferInspiredDraft } from "./player/inspire";
 import { routeCenterTap } from "./player/center-tap";
 import { currentTrack } from "./player/queue-store";
-import { loadMiniVideoHidden, saveMiniVideoHidden } from "./player/mini-video-pref";
 import { bindYoutubePip, subscribeYoutubePip, syncYoutubePipConfig } from "./player/youtube-pip";
 import { songIsDraft, trackFromDevice, trackFromSearch, trackFromSong } from "./player/track-map";
 import {
@@ -143,11 +142,6 @@ function sameStudioPlayerView(a: PlayerRuntimeState, b: PlayerRuntimeState) {
     && a.studioVisible === b.studioVisible;
 }
 
-function setMiniVideoPreference(hidden: boolean, setter: (value: boolean) => void) {
-  setter(hidden);
-  void saveMiniVideoHidden(hidden);
-}
-
 export function CozyStudio({
   visible,
   initialFlow = "none",
@@ -202,15 +196,11 @@ export function CozyStudio({
   const [player, setPlayer] = useState<PlayerRuntimeState>(() => runtimeState());
   const calls = useCallControls();
   const [mediaPipActive, setMediaPipActive] = useState(false);
-  const [miniVideoHidden, setMiniVideoHidden] = useState(false);
-  // Parked = moved off-screen. Set only after the hide fade finishes, cleared before the show fade.
-  const [miniVideoParked, setMiniVideoParked] = useState(false);
-  const miniVideoVis = useSharedValue(1);
-  const miniVideoPrefLoaded = useRef(false);
+
   const [focus, setFocus] = useState(false);
   const [ytFullscreen, setYtFullscreen] = useState(false);
   const [ytLandscape, setYtLandscape] = useState(false);
-  const [ytMenu, setYtMenu] = useState<"none" | "speed" | "captions">("none");
+  const [ytMenu, setYtMenu] = useState<"none" | "speed">("none");
   const [ytMeta, setYtMeta] = useState<YoutubeMeta>({
     rates: DEFAULT_YOUTUBE_RATES,
     rate: 1,
@@ -238,35 +228,7 @@ export function CozyStudio({
   useEffect(() => onPlayerRuntime((next) => {
     setPlayer((prev) => (sameStudioPlayerView(prev, next) ? prev : next));
   }), []);
-  useEffect(() => {
-    void loadMiniVideoHidden().then((hidden) => {
-      miniVideoPrefLoaded.current = true;
-      setMiniVideoHidden(hidden);
-      setMiniVideoParked(hidden);
-      miniVideoVis.value = hidden ? 0 : 1;
-    }).catch(() => { miniVideoPrefLoaded.current = true; });
-  }, [miniVideoVis]);
-  useEffect(() => {
-    // Wait for the saved preference so a stored "hidden" never flashes the card on launch.
-    if (!miniVideoPrefLoaded.current) return undefined;
-    if (miniVideoHidden) {
-      // YouTube Developer Policies III.I.9 forbid playing video/audio while hidden off-screen.
-      if (youtubeTrack?.videoId && playing) {
-        void pausePlayback();
-        showNotice(t("player.youtubeHiddenPaused"));
-      }
-      miniVideoVis.value = withTiming(0, { duration: 220, easing: EASE });
-      const timer = setTimeout(() => setMiniVideoParked(true), 240);
-      return () => clearTimeout(timer);
-    }
-    setMiniVideoParked(false);
-    miniVideoVis.value = withTiming(1, { duration: 260, easing: EASE });
-    return undefined;
-  }, [miniVideoHidden, miniVideoVis]);
-  const miniVideoAnimStyle = useAnimatedStyle(() => ({
-    opacity: miniVideoVis.value,
-    transform: [{ translateY: (1 - miniVideoVis.value) * 10 }],
-  }));
+
   useEffect(() => bindPlayerAppState(), []);
   useEffect(() => { void hydratePlayer(); }, []);
 
@@ -326,12 +288,12 @@ export function CozyStudio({
     }).catch(() => { prefsReady.current = true; stopAmbient(); });
   }, [visible, initialFlow]);
 
-  // If YouTube starts playing while the mini video was hidden, automatically show it so playback is always visible.
+  // Ensure the visible floating YouTube window appears whenever a YouTube track starts playing (e.g. from a chat playlist).
   useEffect(() => {
-    if (youtubeTrack?.videoId && playing && miniVideoHidden) {
-      setMiniVideoPreference(false, setMiniVideoHidden);
+    if (youtubeTrack?.videoId && playing && pipHidden) {
+      setPipHidden(false);
     }
-  }, [youtubeTrack?.videoId, playing, miniVideoHidden]);
+  }, [youtubeTrack?.videoId, playing, pipHidden]);
 
   // Android square (1:1) Picture-in-Picture for YouTube; yields to active calls.
   useEffect(() => {
@@ -348,10 +310,10 @@ export function CozyStudio({
   useEffect(() => {
     syncYoutubePipConfig({
       youtubePlaying: Boolean(youtubeTrack?.videoId && playing),
-      miniVideoHidden,
+      miniVideoHidden: false,
       callActive: calls.inCall,
     });
-  }, [youtubeTrack?.videoId, playing, miniVideoHidden, calls.inCall]);
+  }, [youtubeTrack?.videoId, playing, calls.inCall]);
 
   useEffect(() => {
     if (!visible) return;
@@ -618,7 +580,6 @@ export function CozyStudio({
   }
 
   if (!visible && !mediaPipActive && (!youtubeTrack?.videoId || pipHidden)) return null;
-  const miniHiddenOutside = !visible && !mediaPipActive && miniVideoParked;
 
   const showChrome = visible && !focus;
   const showNowPlaying = visible && Boolean(current) && !youtubeTrack;
@@ -626,8 +587,8 @@ export function CozyStudio({
 
   return (
     <View
-      pointerEvents={visible || mediaPipActive ? "auto" : (!visible && miniVideoHidden) ? "none" : "box-none"}
-      style={mediaPipActive ? styles.androidPipRoot : visible ? [styles.overlayRoot, styles.overlaySolid] : miniHiddenOutside ? styles.hiddenHost : [styles.floatingRoot, { bottom: insets.bottom + 92 }]}
+      pointerEvents={visible || mediaPipActive ? "auto" : "box-none"}
+      style={mediaPipActive ? styles.androidPipRoot : visible ? [styles.overlayRoot, styles.overlaySolid] : [styles.floatingRoot, { bottom: insets.bottom + 92 }]}
     >
         {visible && !mediaPipActive ? (
           <>
@@ -645,14 +606,14 @@ export function CozyStudio({
 
         {youtubeTrack?.videoId ? (
           <Animated.View
-            pointerEvents={miniVideoHidden && !ytFullscreen && !mediaPipActive ? "none" : "auto"}
-            style={[mediaPipActive
+            pointerEvents="auto"
+            style={mediaPipActive
               ? styles.androidPipStage
               : ytFullscreen
                 ? styles.youtubeFullscreenOverlay
                 : visible
-                  ? (miniVideoParked ? styles.youtubeHiddenKeepAlive : [styles.youtubeCard, { top: insets.top + 58 }])
-                  : styles.youtubePipInner, ytFullscreen || mediaPipActive ? null : miniVideoAnimStyle]}
+                  ? [styles.youtubeCard, { top: insets.top + 58 }]
+                  : styles.youtubePipInner}
           >
             <Animated.View
               style={ytFullscreen
@@ -704,42 +665,6 @@ export function CozyStudio({
               </ScrollView>
             ) : null}
 
-            {visible && ytMenu === "captions" && ytMeta.captionTracks.length > 0 ? (
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                style={ytFullscreen ? [styles.ytSubMenuFs, { bottom: insets.bottom + 64 }] : styles.ytSubMenu}
-                contentContainerStyle={styles.ytSubMenuContent}
-              >
-                <Pressable
-                  onPress={() => {
-                    youtubeRef.current?.setCaptions(false);
-                    setYtMeta((prev) => ({ ...prev, captionsEnabled: false, activeCaptionCode: null }));
-                    setYtMenu("none");
-                  }}
-                  style={[styles.ytChip, !ytMeta.captionsEnabled ? styles.ytChipActive : null]}
-                >
-                  <Text style={styles.ytChipText}>Off</Text>
-                </Pressable>
-                {ytMeta.captionTracks.map((track) => {
-                  const active = ytMeta.captionsEnabled && ytMeta.activeCaptionCode === track.languageCode;
-                  return (
-                    <Pressable
-                      key={track.languageCode}
-                      onPress={() => {
-                        youtubeRef.current?.setCaptions(true, track.languageCode);
-                        setYtMeta((prev) => ({ ...prev, captionsEnabled: true, activeCaptionCode: track.languageCode }));
-                        setYtMenu("none");
-                      }}
-                      style={[styles.ytChip, active ? styles.ytChipActive : null]}
-                    >
-                      <Text style={styles.ytChipText}>{track.displayName}</Text>
-                    </Pressable>
-                  );
-                })}
-              </ScrollView>
-            ) : null}
-
             {!mediaPipActive ? <View style={ytFullscreen ? [styles.youtubeMetaFs, { paddingBottom: Math.max(insets.bottom, 12) }] : styles.youtubeMeta}>
               <Pressable onPress={() => void toggleCurrent()} hitSlop={8} style={styles.ytPlayBtn} accessibilityLabel={playing ? t("studio.pause") : t("studio.playNow")}>
                 <Ionicons name={playing ? "pause" : "play"} size={14} color="#F7F1E6" />
@@ -749,23 +674,6 @@ export function CozyStudio({
               </Pressable>
               {visible ? (
                 <>
-                  <Pressable
-                    onPress={() => {
-                      if (ytMeta.captionTracks.length > 1) {
-                        setYtMenu((m) => (m === "captions" ? "none" : "captions"));
-                        return;
-                      }
-                      const next = !ytMeta.captionsEnabled;
-                      youtubeRef.current?.setCaptions(next);
-                      setYtMeta((prev) => ({ ...prev, captionsEnabled: next }));
-                      setYtMenu("none");
-                    }}
-                    hitSlop={6}
-                    style={[styles.ytCtrlBtn, ytMeta.captionsEnabled ? styles.ytCtrlBtnActive : null]}
-                    accessibilityLabel={t("studio.captions")}
-                  >
-                    <Text style={styles.focusText}>{t("studio.captions")}</Text>
-                  </Pressable>
                   <Pressable
                     onPress={() => setYtMenu((m) => (m === "speed" ? "none" : "speed"))}
                     hitSlop={6}
@@ -802,11 +710,6 @@ export function CozyStudio({
                     <Ionicons name={ytFullscreen ? "contract-outline" : "expand-outline"} size={14} color="#F7F1E6" />
                   </Pressable>
                   {!ytFullscreen ? (
-                    <Pressable onPress={() => setMiniVideoPreference(true, setMiniVideoHidden)} hitSlop={6} style={styles.ytCtrlBtn} accessibilityLabel={t("studio.hideVideo")}>
-                      <Ionicons name="eye-off-outline" size={14} color="#F7F1E6" />
-                    </Pressable>
-                  ) : null}
-                  {!ytFullscreen ? (
                     <Pressable onPress={() => setFocus((currentFocus) => !currentFocus)} style={styles.focusBtn} accessibilityLabel={t("studio.focus")}>
                       <Text style={styles.focusText}>{t("studio.focus")}</Text>
                     </Pressable>
@@ -816,9 +719,6 @@ export function CozyStudio({
                 <>
                   <Pressable onPress={() => onOpen?.()} hitSlop={6} style={styles.focusBtn} accessibilityLabel={t("music.openStudio")}>
                     <Ionicons name="expand-outline" size={13} color="#F7F1E6" />
-                  </Pressable>
-                  <Pressable onPress={() => setMiniVideoPreference(true, setMiniVideoHidden)} hitSlop={8} style={styles.focusBtn} accessibilityLabel={t("studio.hideVideo")}>
-                    <Ionicons name="chevron-down" size={14} color="#F7F1E6" />
                   </Pressable>
                   <Pressable onPress={() => { void pausePlayback(); setPipHidden(true); }} hitSlop={6} style={styles.focusBtn} accessibilityLabel={t("ambient.close")}>
                     <Ionicons name="close" size={13} color="#F7F1E6" />
@@ -995,8 +895,6 @@ export function CozyStudio({
               onRepeat={repeatQueue}
               onQueue={() => setFlow("queue")}
               onOpenLibrary={() => setFlow("library")}
-              videoHidden={miniVideoHidden}
-              onToggleVideo={() => setMiniVideoPreference(!miniVideoHidden, setMiniVideoHidden)}
               onOpenYoutube={() => { setSearchSeed(undefined); setFlow("search"); }}
               onSelectStyle={(query) => { setSearchSeed(query); setFlow("search"); }}
               onLike={likeCurrent}

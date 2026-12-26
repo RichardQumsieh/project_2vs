@@ -134,7 +134,9 @@ export function PlaylistChatCard({
 
 const styles = StyleSheet.create({
   card: {
-    width: 262,
+    width: "100%",
+    maxWidth: 262,
+    alignSelf: "stretch",
     borderRadius: 18,
     borderWidth: StyleSheet.hairlineWidth,
     overflow: "hidden",
@@ -144,9 +146,11 @@ const styles = StyleSheet.create({
     alignItems: "center",
     padding: 12,
     gap: 12,
+    minWidth: 0,
   },
   meta: {
     flex: 1,
+    minWidth: 0,
     gap: 3,
   },
   badgeRow: {
@@ -178,6 +182,7 @@ const styles = StyleSheet.create({
   },
   btn: {
     flex: 1,
+    minWidth: 0,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",

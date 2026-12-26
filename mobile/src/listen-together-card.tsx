@@ -1,8 +1,9 @@
 import { Ionicons } from "@expo/vector-icons";
 import { BlurView } from "expo-blur";
 import { Image } from "expo-image";
-import React, { createContext, useContext, useEffect } from "react";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import React, { createContext, useContext, useEffect, useState } from "react";
+import { ActivityIndicator, FlatList, Modal, Pressable, StyleSheet, Text, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Animated, {
   Easing,
   useAnimatedStyle,
@@ -15,7 +16,8 @@ import { memberColor, memberInitials } from "../../frontend/lib/group-presentati
 import type { TogetherChatPayload } from "../../frontend/lib/together-payload";
 import { API_URL } from "./api";
 import { t } from "./i18n";
-import type { TogetherParticipant, TogetherSession } from "./listen-together-sync";
+import { togetherApi } from "./listen-together-client";
+import type { TogetherChatMessage, TogetherParticipant, TogetherSession } from "./listen-together-sync";
 import { useColors } from "./theme";
 
 export type TogetherContextValue = {
@@ -229,6 +231,7 @@ export function TogetherChatCard({
 }) {
   const colors = useColors();
   const ctx = useContext(TogetherSessionContext);
+  const [historyOpen, setHistoryOpen] = useState(false);
   const liveSession =
     ctx?.activeSession && ctx.activeSession.id === payload.sessionId ? ctx.activeSession : null;
   const isLive = Boolean(liveSession);
@@ -309,6 +312,17 @@ export function TogetherChatCard({
         )}
 
         <View style={styles.cardButtons}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={t("together.sessionChat")}
+            onPress={() => setHistoryOpen(true)}
+            style={[styles.cardSecondaryBtn, { borderColor: hairline, flexDirection: "row", alignItems: "center", gap: 4 }]}
+          >
+            <Ionicons name="chatbubble-ellipses-outline" size={12} color={ink} />
+            <Text style={[styles.cardSecondaryText, { color: ink }]}>
+              {t("together.sessionChat")}
+            </Text>
+          </Pressable>
           {isLive && ctx ? (
             <>
               {isJoined ? (
@@ -350,7 +364,145 @@ export function TogetherChatCard({
           ) : null}
         </View>
       </View>
+      {historyOpen ? (
+        <TogetherChatHistoryModal
+          visible={historyOpen}
+          sessionId={payload.sessionId}
+          title={payload.title}
+          selfUserId={ctx?.selfUserId ?? ""}
+          onClose={() => setHistoryOpen(false)}
+        />
+      ) : null}
     </View>
+  );
+}
+
+function TogetherChatHistoryModal({
+  visible,
+  sessionId,
+  title,
+  selfUserId,
+  onClose,
+}: {
+  visible: boolean;
+  sessionId: string;
+  title: string;
+  selfUserId: string;
+  onClose: () => void;
+}) {
+  const colors = useColors();
+  const insets = useSafeAreaInsets();
+  const isDark = colors.scheme === "dark";
+  const [loading, setLoading] = useState(true);
+  const [messages, setMessages] = useState<TogetherChatMessage[]>([]);
+
+  useEffect(() => {
+    if (!visible) return;
+    let cancelled = false;
+    setLoading(true);
+    void togetherApi
+      .listMessages(sessionId)
+      .then((res) => {
+        if (!cancelled && Array.isArray(res.messages)) setMessages(res.messages);
+      })
+      .catch(() => {
+        if (!cancelled) setMessages([]);
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [visible, sessionId]);
+
+  return (
+    <Modal visible={visible} animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose}>
+      <View style={[styles.historyRoot, { backgroundColor: colors.bg }]}>
+        <View
+          style={[
+            styles.historyHeader,
+            {
+              borderBottomColor: colors.line,
+              backgroundColor: colors.paper,
+              paddingTop: Math.max(insets.top + 8, 16),
+            },
+          ]}
+        >
+          <View style={{ flex: 1, minWidth: 0 }}>
+            <Text style={[styles.historyTitle, { color: colors.ink }]} numberOfLines={1}>
+              {t("together.sessionChat")}
+            </Text>
+            <Text style={[styles.historySub, { color: colors.muted }]} numberOfLines={1}>
+              {title}
+            </Text>
+          </View>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={t("together.close")}
+            onPress={onClose}
+            style={[styles.historyCloseBtn, { backgroundColor: colors.lilac }]}
+          >
+            <Ionicons name="close" size={18} color={colors.ink} />
+          </Pressable>
+        </View>
+
+        <Text style={[styles.historyHint, { color: colors.muted }]}>
+          {t("together.chatSavedHint")}
+        </Text>
+
+        {loading ? (
+          <View style={styles.historyCenter}>
+            <ActivityIndicator color={colors.purple} />
+          </View>
+        ) : (
+          <FlatList
+            data={messages}
+            keyExtractor={(item) => item.id}
+            contentContainerStyle={[
+              styles.historyList,
+              { paddingBottom: Math.max(insets.bottom + 16, 24) },
+            ]}
+            ListEmptyComponent={
+              <View style={styles.historyCenter}>
+                <Ionicons name="chatbubble-outline" size={28} color={colors.faint} />
+                <Text style={[styles.historyEmpty, { color: colors.muted }]}>
+                  {t("together.chatEmpty")}
+                </Text>
+              </View>
+            }
+            renderItem={({ item }) => {
+              const mine = item.userId === selfUserId;
+              return (
+                <View style={[styles.historyRow, mine ? styles.historyRowMine : styles.historyRowOther]}>
+                  {!mine ? (
+                    <Text style={[styles.historySender, { color: colors.purple }]}>
+                      {item.displayName}
+                    </Text>
+                  ) : null}
+                  <View
+                    style={[
+                      styles.historyBubble,
+                      {
+                        backgroundColor: mine
+                          ? colors.purple
+                          : isDark
+                            ? "rgba(255,255,255,0.08)"
+                            : "rgba(15,23,42,0.06)",
+                      },
+                    ]}
+                  >
+                    <Text style={[styles.historyBody, { color: mine ? "#FFFFFF" : colors.ink }]}>
+                      {item.body}
+                    </Text>
+                  </View>
+                </View>
+              );
+            }}
+          />
+        )}
+      </View>
+    </Modal>
   );
 }
 
@@ -427,4 +579,47 @@ const styles = StyleSheet.create({
   cardPrimaryText: { fontSize: 12, fontWeight: "700" },
   cardSecondaryBtn: { paddingHorizontal: 11, paddingVertical: 6, borderRadius: 999, borderWidth: 1 },
   cardSecondaryText: { fontSize: 12, fontWeight: "600" },
+  historyRoot: { flex: 1 },
+  historyHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    paddingHorizontal: 16,
+    paddingBottom: 12,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  historyTitle: { fontSize: 16, fontWeight: "700" },
+  historySub: { fontSize: 12, fontWeight: "500", marginTop: 2 },
+  historyCloseBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  historyHint: {
+    fontSize: 11.5,
+    textAlign: "center",
+    paddingVertical: 8,
+    paddingHorizontal: 16,
+  },
+  historyCenter: {
+    flex: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    paddingVertical: 48,
+    gap: 8,
+  },
+  historyEmpty: { fontSize: 13 },
+  historyList: {
+    paddingHorizontal: 16,
+    paddingTop: 8,
+    gap: 10,
+  },
+  historyRow: { maxWidth: "82%", gap: 3 },
+  historyRowMine: { alignSelf: "flex-end", alignItems: "flex-end" },
+  historyRowOther: { alignSelf: "flex-start", alignItems: "flex-start" },
+  historySender: { fontSize: 11, fontWeight: "700", paddingHorizontal: 4 },
+  historyBubble: { paddingHorizontal: 13, paddingVertical: 8, borderRadius: 16 },
+  historyBody: { fontSize: 14, lineHeight: 19 },
 });

@@ -173,4 +173,51 @@ export async function listenTogetherRoutes(
       }
     },
   );
+
+  app.get<{ Params: { sessionId: string }; Querystring: { conversationId?: string; limit?: string } }>(
+    "/together/:sessionId/messages",
+    async (request, reply) => {
+      const session = await requireUser(request, reply);
+      if (!session) return;
+      const { sessionId } = request.params;
+      if (!UUID_RE.test(sessionId)) return reply.code(400).send({ error: "Invalid session id." });
+      const rawConv = request.query?.conversationId;
+      const conversationId = rawConv && UUID_RE.test(rawConv) ? rawConv : undefined;
+      const rawLimit = Number(request.query?.limit);
+      const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(Math.round(rawLimit), 200) : 100;
+      try {
+        const messages = await hub.getChatMessages(sessionId, session.sub, {
+          conversationId,
+          limit,
+        });
+        return { messages };
+      } catch (error) {
+        if (error instanceof ListenTogetherError) {
+          return reply.code(error.status).send({ error: error.message });
+        }
+        throw error;
+      }
+    },
+  );
+
+  app.post<{ Params: { sessionId: string } }>(
+    "/together/:sessionId/messages",
+    async (request, reply) => {
+      const session = await requireUser(request, reply);
+      if (!session) return;
+      const { sessionId } = request.params;
+      if (!UUID_RE.test(sessionId)) return reply.code(400).send({ error: "Invalid session id." });
+      const body = (request.body ?? {}) as Record<string, unknown>;
+      const text = typeof body.text === "string" ? body.text : "";
+      try {
+        const message = await hub.sendChatMessage(sessionId, session.sub, text);
+        return reply.code(201).send({ message });
+      } catch (error) {
+        if (error instanceof ListenTogetherError) {
+          return reply.code(error.status).send({ error: error.message });
+        }
+        throw error;
+      }
+    },
+  );
 }

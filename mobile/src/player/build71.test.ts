@@ -49,15 +49,11 @@ describe("Build 71 smoothness and hide mini video", () => {
     expect(transport).not.toContain("onSeekPreview(target)");
   });
 
-  it("hides the mini video by moving it off-screen while keeping the WebView mounted", () => {
+  it("removes the Hide video button so YouTube embeds stay visible per YouTube policy", () => {
     const studio = read("cozy-studio.tsx");
     const panel = read("studio-now-playing-panel.tsx");
-    expect(studio).toContain("hiddenHost");
-    expect(studio).toContain("youtubeHiddenKeepAlive");
-    expect(studio).toContain('left: -4000');
-    expect(studio).not.toMatch(/display:\s*"none"/);
-    expect(studio).toContain('t("studio.hideVideo")');
-    expect(panel).toContain('t("studio.showVideo")');
-    expect(read("player/mini-video-pref.ts")).toContain("mini-video.json");
+    expect(studio).not.toContain('t("studio.hideVideo")');
+    expect(panel).not.toContain('t("studio.hideVideo")');
+    expect(panel).not.toContain('t("studio.showVideo")');
   });
 });
