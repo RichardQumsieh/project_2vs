@@ -8,7 +8,6 @@ import { allowedFrontendOrigins, isAllowedFrontendOrigin } from "./cors-allowlis
 import { env, trustProxy } from "./env.js";
 import { createLoggerOptions } from "./log-redaction.js";
 import { apiSecurityHeaders } from "./security-config.js";
-import { STUDIO_AUDIO_MAX_BYTES } from "./multipart-audio.js";
 import { sanitizeYoutubeVideoId, youtubePlayerHeaders, youtubePlayerHtml, youtubePlayerOrigin } from "./youtube-player.js";
 import { prisma } from "./db.js";
 import { redis, redisSub } from "./redis.js";
@@ -104,10 +103,6 @@ await app.register(websocket, {
 await app.register(rateLimit, {
   max: 120,
   timeWindow: "1 minute",
-});
-
-app.addContentTypeParser("multipart/form-data", { parseAs: "buffer", bodyLimit: STUDIO_AUDIO_MAX_BYTES + 1024 * 1024 }, (_request, body, done) => {
-  done(null, body);
 });
 
 app.addHook("onRequest", async (request, reply) => {

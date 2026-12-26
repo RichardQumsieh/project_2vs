@@ -11,6 +11,8 @@ import Svg, { Polyline } from "react-native-svg";
 import { withExternalActivity } from "./app-lock";
 import { TemplateSwatch } from "./glow-backdrops";
 import { GlowCanvas } from "./glow-canvas";
+import { GlowMusicShareSheet } from "./glow-music-share-sheet";
+import { GlowMusicPreview } from "./glow-music-preview";
 import {
   activeMentionQuery,
   allDesignTexts,
@@ -307,6 +309,7 @@ function GlowComposerBody({ visible, cookie: _cookie, prefill, onClose }: { visi
   const [ink, setInk] = useState(INKS[1]!);
   const [brush, setBrush] = useState(BRUSHES[1]!);
   const [emojiSheetOpen, setEmojiSheetOpen] = useState(false);
+  const [musicSheetOpen, setMusicSheetOpen] = useState(false);
   const [audience, setAudience] = useState<GlowAudience>("contacts");
   const [customIds, setCustomIds] = useState<string[]>([]);
   const [closeIds, setCloseIds] = useState<string[]>([]);
@@ -703,12 +706,13 @@ function GlowComposerBody({ visible, cookie: _cookie, prefill, onClose }: { visi
     setKind("text"); setDesign(freshDesign()); setMedia(null); setPanel(null);
     setEditingLayerId(null); setSelectedLayerNum(null); setDrawing(false);
     setAudience("contacts"); setCustomIds([]); setError(""); setBusy(false);
-    setSheet(null); setConfirmDiscard(false);
+    setSheet(null); setConfirmDiscard(false); setMusicSheetOpen(false);
   }
 
   const patch = (next: Partial<GlowDesign>) => setDesign((current) => ({ ...current, ...next }));
   const hasAnyText = design.textLayers.some((l) => l.text.trim().length > 0);
-  const dirty = !!(media || hasAnyText || design.stickers.length || design.strokes.length);
+  const music = design.music ?? null;
+  const dirty = !!(media || hasAnyText || design.stickers.length || design.strokes.length || music);
 
   function finishEditing() {
     if (!editingLayerId) return;
@@ -739,7 +743,10 @@ function GlowComposerBody({ visible, cookie: _cookie, prefill, onClose }: { visi
     setMedia(null);
     setError("");
     setPanel(null);
-    patch({ palette: [] });
+    // Music follows the mode: a full music Glow on text, a sticker on a photo; videos carry no song.
+    const current = design.music ?? null;
+    const nextMusic = !current ? null : next === "video" ? null : { ...current, placement: next === "text" ? "full" as const : "sticker" as const };
+    patch({ palette: [], music: nextMusic });
   }
 
   async function pickPhoto(source: "camera" | "library") {
@@ -879,7 +886,7 @@ function GlowComposerBody({ visible, cookie: _cookie, prefill, onClose }: { visi
         const clamped = clampTransform({ x: l.x, y: l.y, scale: l.scale, rotate: l.rotate });
         return { ...l, x: clamped.x, y: clamped.y, scale: clamped.scale, rotate: clamped.rotate };
       });
-    if (kind === "text" && nonEmptyLayers.length === 0) return;
+    if (kind === "text" && nonEmptyLayers.length === 0 && design.music?.placement !== "full") return;
     if (kind !== "text" && !media) return;
     setBusy(true);
     const primary = nonEmptyLayers[0] ?? null;
@@ -933,7 +940,7 @@ function GlowComposerBody({ visible, cookie: _cookie, prefill, onClose }: { visi
     }
   }
 
-  const canShare = !busy && (kind === "text" ? hasAnyText : !!media) && (audience !== "custom" || customIds.length > 0);
+  const canShare = !busy && (kind === "text" ? (hasAnyText || design.music?.placement === "full") : !!media) && (audience !== "custom" || customIds.length > 0);
   const maxWidth = size.width * 0.86;
   const tools = !editingLayer && !drawing;
 
@@ -942,7 +949,7 @@ function GlowComposerBody({ visible, cookie: _cookie, prefill, onClose }: { visi
 
     {/* Placed layers: Canva-style multiple text layers and stickers, driven by one full-screen canvas GestureDetector. */}
     {!editingLayer ? <GestureDetector gesture={canvasGesture}><Animated.View collapsable={false} pointerEvents={drawing ? "none" : "auto"} style={[StyleSheet.absoluteFill, styles.ltr]}>
-      {kind === "text" && design.textLayers.length === 0 ? <View pointerEvents="none" style={[styles.placeholder, { top: defaultTextTransform(design.background).y * size.height - 30 }]}>
+      {kind === "text" && design.textLayers.length === 0 && music?.placement !== "full" ? <View pointerEvents="none" style={[styles.placeholder, { top: defaultTextTransform(design.background).y * size.height - 30 }]}>
         <Text style={[fontStyle(design.font, "rgba(255,255,255,0.7)", 30), { textAlign: "center" }]}>{t("glows.tapToType")}</Text>
       </View> : null}
       {design.textLayers.map((layer, index) => {
@@ -990,6 +997,7 @@ function GlowComposerBody({ visible, cookie: _cookie, prefill, onClose }: { visi
       })}
     </Animated.View></GestureDetector> : null}
     <DragFeedback ui={ui} canvas={size} />
+    {music && tools ? <GlowMusicPreview music={music} size={size} onEdit={() => setMusicSheetOpen(true)} onRemove={() => patch({ music: null })} /> : null}
 
     {drawing ? <DrawLayer canvas={size} ink={ink} brush={brush} onStroke={(points) => {
       const quantized = quantizeStroke(points, size);
@@ -1177,6 +1185,7 @@ function GlowComposerBody({ visible, cookie: _cookie, prefill, onClose }: { visi
           </Pressable>
           <Tool icon="happy-outline" label={t("glows.emoji")} active={emojiSheetOpen} onPress={() => { setPanel(null); setEmojiSheetOpen(true); }} />
           <Tool icon="brush-outline" label={t("glows.draw")} active={design.strokes.length > 0} onPress={() => { setPanel(null); setDrawing(true); }} />
+          {kind !== "video" ? <Tool icon="musical-notes-outline" label={t(kind === "text" ? "glowMusic.music" : "glowMusic.addMusicSticker")} active={Boolean(music)} onPress={() => { setPanel(null); setMusicSheetOpen(true); }} /> : null}
           {kind === "text" ? <Tool icon="color-palette-outline" label={t("glows.background")} active={panel === "background"} onPress={() => setPanel(panel === "background" ? null : "background")} /> : null}
           <Pressable accessibilityRole="button" accessibilityLabel={t("glows.share")} disabled={!canShare} onPress={() => void share()} style={[styles.shareButton, !canShare && { opacity: 0.45 }]}>
             {busy && media ? <ActivityIndicator color="#0B0820" /> : <>
@@ -1202,6 +1211,7 @@ function GlowComposerBody({ visible, cookie: _cookie, prefill, onClose }: { visi
       }}
       onClose={() => setSheet(null)}
     />
+    <GlowMusicShareSheet visible={musicSheetOpen} attach placement={kind === "text" ? "full" : "sticker"} onAttach={(next) => patch({ music: next })} onClose={() => setMusicSheetOpen(false)} />
     <EmojiPickerSheet open={emojiSheetOpen} onClose={() => setEmojiSheetOpen(false)} onPick={(emoji) => { setEmojiSheetOpen(false); addSticker(emoji); }} />
   </>;
 }

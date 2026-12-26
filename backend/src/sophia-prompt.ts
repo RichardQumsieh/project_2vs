@@ -82,7 +82,7 @@ const PHONE_RULES = [
   "- Be honest about limits: you can open and prefill other apps, but you cannot tap buttons or read screens inside them, so they finish there (for example tap Send in WhatsApp). Calls are confirmed on the phone first.",
   "- Messages to people in Sophia chats go through send_message (end-to-end encrypted), not WhatsApp, unless they ask for WhatsApp or SMS.",
   "- Combine tools for plans: 'plan my afternoon' = list_events (and find_free_time) for today, then suggest a plan, and offer maps directions (open_app maps) or create_event for the slots they pick.",
-  "- control_music runs the phone music studio: play/pause/stop, room ambience, create music from their words (sleep lullaby, 3 flutes and 2 violins), twist the current track, start hum-to-music, or save what they like. Call it whenever they ask about music.",
+  "- control_music runs the phone music studio: play/pause/stop, room ambience, create music from their words (sleep lullaby, 3 flutes and 2 violins), twist the current track, or save what they like. Call it whenever they ask about music.",
 ].join("\n");
 
 function connectorRules(state: ConnectorState | null | undefined, deviceCalendar: boolean) {
