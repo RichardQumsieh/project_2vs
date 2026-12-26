@@ -1,0 +1,769 @@
+import { randomUUID } from "node:crypto";
+import type { WebSocket } from "@fastify/websocket";
+// Lazy-loaded inside defaultDeps so pure unit tests don't require DB/Redis env vars.
+
+export const YOUTUBE_VIDEO_ID_RE = /^[A-Za-z0-9_-]{11}$/;
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+export type TogetherMedia =
+  | {
+      kind: "youtube";
+      videoId: string;
+      title: string;
+      artist: string;
+      artworkUrl?: string;
+      durationMs?: number;
+    }
+  | {
+      kind: "generated";
+      trackId: string;
+      title: string;
+      artist: string;
+      artworkUrl?: string;
+      durationMs?: number;
+    };
+
+export type TogetherControlMode = "host-only" | "everyone";
+
+export type TogetherParticipant = {
+  userId: string;
+  displayName?: string;
+  username?: string;
+  avatarUrl?: string | null;
+  joinedAt: number;
+  buffering: boolean;
+  lastSeenAt: number;
+};
+
+export type TogetherPlaybackState = {
+  playing: boolean;
+  positionMs: number;
+  anchorServerMs: number;
+  playbackRate: number;
+  seq: number;
+  updatedBy: string;
+};
+
+export type TogetherSession = {
+  id: string;
+  conversationId: string;
+  hostUserId: string;
+  controlMode: TogetherControlMode;
+  media: TogetherMedia;
+  playback: TogetherPlaybackState;
+  participants: TogetherParticipant[];
+  createdAt: number;
+  updatedAt: number;
+};
+
+export type TogetherUserProfile = {
+  userId: string;
+  displayName?: string;
+  username?: string;
+  avatarUrl?: string | null;
+};
+
+export interface ListenTogetherDeps {
+  isConversationMember(conversationId: string, userId: string): Promise<boolean>;
+  getConversationMemberIds(conversationId: string): Promise<string[]>;
+  getUserProfile(userId: string): Promise<TogetherUserProfile>;
+  publishToUsers(userIds: string[], payload: string): Promise<void>;
+  now(): number;
+}
+
+export class ListenTogetherError extends Error {
+  status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
+function defaultDeps(): ListenTogetherDeps {
+  return {
+    async isConversationMember(conversationId: string, userId: string) {
+      const { userIsConversationMember } = await import("./conversation-membership.js");
+      return userIsConversationMember(conversationId, userId);
+    },
+    async getConversationMemberIds(conversationId: string) {
+      const { prisma } = await import("./db.js");
+      const members = await prisma.conversationMember.findMany({
+        where: { conversationId },
+        select: { userId: true },
+      });
+      return members.map((m) => m.userId);
+    },
+    async getUserProfile(userId: string) {
+      const { prisma } = await import("./db.js");
+      const user = await prisma.user.findUnique({
+        where: { id: userId },
+        select: { id: true, displayName: true, username: true, avatarUrl: true },
+      });
+      return {
+        userId,
+        displayName: user?.displayName ?? undefined,
+        username: user?.username ?? undefined,
+        avatarUrl: user?.avatarUrl ?? null,
+      };
+    },
+    async publishToUsers(userIds: string[], payload: string) {
+      const { redis } = await import("./redis.js");
+      await Promise.all(
+        [...new Set(userIds)].map((uid) =>
+          redis.publish(`user:${uid}`, payload).catch(() => undefined),
+        ),
+      );
+    },
+    now: () => Date.now(),
+  };
+}
+
+export function validateTogetherMedia(raw: unknown): TogetherMedia | null {
+  if (!raw || typeof raw !== "object") return null;
+  const r = raw as Record<string, unknown>;
+  const title = typeof r.title === "string" ? r.title.trim().slice(0, 160) : "";
+  const artist = typeof r.artist === "string" ? r.artist.trim().slice(0, 120) : "";
+  const artworkUrl =
+    typeof r.artworkUrl === "string" && /^https?:\/\//i.test(r.artworkUrl.trim())
+      ? r.artworkUrl.trim().slice(0, 500)
+      : undefined;
+  const durationMs =
+    typeof r.durationMs === "number" && Number.isFinite(r.durationMs) && r.durationMs > 0
+      ? Math.min(Math.round(r.durationMs), 24 * 60 * 60 * 1000)
+      : undefined;
+
+  if (!title) return null;
+
+  if (r.kind === "youtube") {
+    const videoId = typeof r.videoId === "string" ? r.videoId.trim() : "";
+    if (!YOUTUBE_VIDEO_ID_RE.test(videoId)) return null;
+    return {
+      kind: "youtube",
+      videoId,
+      title,
+      artist: artist || "YouTube",
+      artworkUrl: artworkUrl || `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
+      durationMs,
+    };
+  }
+
+  if (r.kind === "generated") {
+    const trackId = typeof r.trackId === "string" ? r.trackId.trim() : "";
+    if (!UUID_RE.test(trackId)) return null;
+    return {
+      kind: "generated",
+      trackId,
+      title,
+      artist: artist || "Sophia Studio",
+      artworkUrl,
+      durationMs,
+    };
+  }
+
+  return null;
+}
+
+function clampPositionMs(pos: number, durationMs?: number): number {
+  if (!Number.isFinite(pos) || pos < 0) return 0;
+  const rounded = Math.round(pos);
+  if (durationMs && durationMs > 0) return Math.min(rounded, durationMs);
+  return Math.min(rounded, 24 * 60 * 60 * 1000);
+}
+
+const SESSION_IDLE_TTL_MS = 3 * 60 * 60 * 1000;
+const REACTION_WINDOW_MS = 10_000;
+const MAX_REACTIONS_PER_WINDOW = 15;
+const CONTROL_WINDOW_MS = 10_000;
+const MAX_CONTROLS_PER_WINDOW = 40;
+
+type InternalSession = Omit<TogetherSession, "participants"> & {
+  participants: Map<string, TogetherParticipant>;
+};
+
+export class ListenTogetherHub {
+  private readonly deps: ListenTogetherDeps;
+  private readonly sessionsById = new Map<string, InternalSession>();
+  private readonly sessionByConversation = new Map<string, string>();
+  private readonly reactionRate = new Map<string, { startedAt: number; count: number }>();
+  private readonly controlRate = new Map<string, { startedAt: number; count: number }>();
+  private readonly socketSubscriptions = new Map<WebSocket, { userId: string; sessionIds: Set<string> }>();
+  private readonly userSessionSockets = new Map<string, Set<WebSocket>>();
+
+  constructor(deps?: Partial<ListenTogetherDeps>) {
+    const base = defaultDeps();
+    this.deps = { ...base, ...deps };
+  }
+
+  private toPublic(session: InternalSession): TogetherSession {
+    const participants = [...session.participants.values()].sort(
+      (a, b) => a.joinedAt - b.joinedAt,
+    );
+    return {
+      id: session.id,
+      conversationId: session.conversationId,
+      hostUserId: session.hostUserId,
+      controlMode: session.controlMode,
+      media: session.media,
+      playback: { ...session.playback },
+      participants,
+      createdAt: session.createdAt,
+      updatedAt: session.updatedAt,
+    };
+  }
+
+  private sweepExpired() {
+    const now = this.deps.now();
+    for (const [id, session] of this.sessionsById) {
+      if (now - session.updatedAt > SESSION_IDLE_TTL_MS || session.participants.size === 0) {
+        this.sessionsById.delete(id);
+        if (this.sessionByConversation.get(session.conversationId) === id) {
+          this.sessionByConversation.delete(session.conversationId);
+        }
+      }
+    }
+  }
+
+  private checkRate(
+    map: Map<string, { startedAt: number; count: number }>,
+    key: string,
+    windowMs: number,
+    maxCount: number,
+  ): boolean {
+    const now = this.deps.now();
+    const entry = map.get(key);
+    if (!entry || now - entry.startedAt >= windowMs) {
+      map.set(key, { startedAt: now, count: 1 });
+      if (map.size > 5_000) {
+        for (const [k, v] of map) {
+          if (now - v.startedAt >= windowMs) map.delete(k);
+        }
+      }
+      return true;
+    }
+    if (entry.count >= maxCount) return false;
+    entry.count += 1;
+    return true;
+  }
+
+  private async broadcastState(session: InternalSession, reason?: string) {
+    const memberIds = await this.deps.getConversationMemberIds(session.conversationId);
+    const payload = JSON.stringify({
+      type: "together:state",
+      conversationId: session.conversationId,
+      session: this.toPublic(session),
+      serverNow: this.deps.now(),
+      ...(reason ? { reason } : {}),
+    });
+    await this.deps.publishToUsers(memberIds, payload);
+  }
+
+  private async broadcastEnded(conversationId: string, sessionId: string, endedBy: string) {
+    const memberIds = await this.deps.getConversationMemberIds(conversationId);
+    const payload = JSON.stringify({
+      type: "together:ended",
+      conversationId,
+      sessionId,
+      endedBy,
+      serverNow: this.deps.now(),
+    });
+    await this.deps.publishToUsers(memberIds, payload);
+  }
+
+  async getActiveSession(conversationId: string, userId: string): Promise<{ session: TogetherSession | null; serverNow: number }> {
+    this.sweepExpired();
+    const isMember = await this.deps.isConversationMember(conversationId, userId);
+    if (!isMember) throw new ListenTogetherError(403, "Not a member of this conversation.");
+    const sessionId = this.sessionByConversation.get(conversationId);
+    const session = sessionId ? this.sessionsById.get(sessionId) ?? null : null;
+    return {
+      session: session ? this.toPublic(session) : null,
+      serverNow: this.deps.now(),
+    };
+  }
+
+  async startSession(input: {
+    conversationId: string;
+    userId: string;
+    media: TogetherMedia;
+    controlMode?: TogetherControlMode;
+    initialPositionMs?: number;
+    playing?: boolean;
+  }): Promise<{ session: TogetherSession; serverNow: number }> {
+    this.sweepExpired();
+    const isMember = await this.deps.isConversationMember(input.conversationId, input.userId);
+    if (!isMember) throw new ListenTogetherError(403, "Not a member of this conversation.");
+
+    const existingId = this.sessionByConversation.get(input.conversationId);
+    if (existingId) {
+      const existing = this.sessionsById.get(existingId);
+      if (existing) {
+        // End previous session in this conversation cleanly before starting a new one.
+        this.sessionsById.delete(existingId);
+        this.sessionByConversation.delete(input.conversationId);
+        await this.broadcastEnded(input.conversationId, existingId, input.userId);
+      }
+    }
+
+    const now = this.deps.now();
+    const profile = await this.deps.getUserProfile(input.userId);
+    const id = randomUUID();
+    const participant: TogetherParticipant = {
+      userId: input.userId,
+      displayName: profile.displayName,
+      username: profile.username,
+      avatarUrl: profile.avatarUrl,
+      joinedAt: now,
+      buffering: false,
+      lastSeenAt: now,
+    };
+
+    const session: InternalSession = {
+      id,
+      conversationId: input.conversationId,
+      hostUserId: input.userId,
+      controlMode: input.controlMode === "everyone" ? "everyone" : "host-only",
+      media: input.media,
+      playback: {
+        playing: input.playing !== false,
+        positionMs: clampPositionMs(input.initialPositionMs ?? 0, input.media.durationMs),
+        anchorServerMs: now,
+        playbackRate: 1,
+        seq: 1,
+        updatedBy: input.userId,
+      },
+      participants: new Map([[input.userId, participant]]),
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    this.sessionsById.set(id, session);
+    this.sessionByConversation.set(input.conversationId, id);
+    await this.broadcastState(session, "started");
+    return { session: this.toPublic(session), serverNow: now };
+  }
+
+  async joinSession(sessionId: string, userId: string, socket?: WebSocket): Promise<{ session: TogetherSession; serverNow: number }> {
+    this.sweepExpired();
+    const session = this.sessionsById.get(sessionId);
+    if (!session) throw new ListenTogetherError(404, "Live session not found or already ended.");
+
+    const isMember = await this.deps.isConversationMember(session.conversationId, userId);
+    if (!isMember) throw new ListenTogetherError(403, "Not a member of this conversation.");
+
+    const now = this.deps.now();
+    const existing = session.participants.get(userId);
+    if (existing) {
+      existing.lastSeenAt = now;
+      existing.buffering = false;
+    } else {
+      const profile = await this.deps.getUserProfile(userId);
+      session.participants.set(userId, {
+        userId,
+        displayName: profile.displayName,
+        username: profile.username,
+        avatarUrl: profile.avatarUrl,
+        joinedAt: now,
+        buffering: false,
+        lastSeenAt: now,
+      });
+    }
+    session.updatedAt = now;
+    if (socket) this.trackSocket(socket, userId, sessionId);
+
+    await this.broadcastState(session, "joined");
+    return { session: this.toPublic(session), serverNow: now };
+  }
+
+  async leaveSession(
+    sessionId: string,
+    userId: string,
+    options: { endForAll?: boolean; nextHostUserId?: string; socket?: WebSocket } = {},
+  ): Promise<{ ended: boolean; session: TogetherSession | null }> {
+    if (options.socket) this.untrackSocket(options.socket, userId, sessionId);
+    const session = this.sessionsById.get(sessionId);
+    if (!session) return { ended: true, session: null };
+
+    const isMember = await this.deps.isConversationMember(session.conversationId, userId);
+    if (!isMember) throw new ListenTogetherError(403, "Not a member of this conversation.");
+
+    const wasHost = session.hostUserId === userId;
+    if (options.endForAll && wasHost) {
+      this.sessionsById.delete(sessionId);
+      if (this.sessionByConversation.get(session.conversationId) === sessionId) {
+        this.sessionByConversation.delete(session.conversationId);
+      }
+      await this.broadcastEnded(session.conversationId, sessionId, userId);
+      return { ended: true, session: null };
+    }
+
+    session.participants.delete(userId);
+    if (session.participants.size === 0) {
+      this.sessionsById.delete(sessionId);
+      if (this.sessionByConversation.get(session.conversationId) === sessionId) {
+        this.sessionByConversation.delete(session.conversationId);
+      }
+      await this.broadcastEnded(session.conversationId, sessionId, userId);
+      return { ended: true, session: null };
+    }
+
+    if (wasHost) {
+      const remaining = [...session.participants.values()].sort((a, b) => a.joinedAt - b.joinedAt);
+      const explicit = options.nextHostUserId
+        ? session.participants.get(options.nextHostUserId)
+        : undefined;
+      session.hostUserId = (explicit ?? remaining[0]).userId;
+    }
+
+    session.updatedAt = this.deps.now();
+    await this.broadcastState(session, wasHost ? "host_handoff" : "left");
+    return { ended: false, session: this.toPublic(session) };
+  }
+
+  async endSession(sessionId: string, userId: string): Promise<{ ended: true }> {
+    const session = this.sessionsById.get(sessionId);
+    if (!session) return { ended: true };
+    const isMember = await this.deps.isConversationMember(session.conversationId, userId);
+    if (!isMember) throw new ListenTogetherError(403, "Not a member of this conversation.");
+    if (session.hostUserId !== userId) {
+      throw new ListenTogetherError(403, "Only the host can end the session for everyone.");
+    }
+    this.sessionsById.delete(sessionId);
+    if (this.sessionByConversation.get(session.conversationId) === sessionId) {
+      this.sessionByConversation.delete(session.conversationId);
+    }
+    await this.broadcastEnded(session.conversationId, sessionId, userId);
+    return { ended: true };
+  }
+
+  async controlPlayback(input: {
+    sessionId: string;
+    userId: string;
+    action: "play" | "pause" | "seek" | "heartbeat";
+    positionMs: number;
+    playing?: boolean;
+  }): Promise<TogetherSession> {
+    const session = this.sessionsById.get(input.sessionId);
+    if (!session) throw new ListenTogetherError(404, "Live session not found.");
+    const isMember = await this.deps.isConversationMember(session.conversationId, input.userId);
+    if (!isMember) throw new ListenTogetherError(403, "Not a member of this conversation.");
+
+    const isHost = session.hostUserId === input.userId;
+    if (!isHost && session.controlMode !== "everyone") {
+      throw new ListenTogetherError(403, "Only the host can control playback right now.");
+    }
+    if (!session.participants.has(input.userId)) {
+      throw new ListenTogetherError(403, "Join the session before controlling playback.");
+    }
+    // Heartbeats are host-authoritative even in "everyone" mode so followers don't fight over clock drift.
+    if (input.action === "heartbeat" && !isHost) {
+      return this.toPublic(session);
+    }
+    if (!this.checkRate(this.controlRate, `${input.userId}:${input.sessionId}`, CONTROL_WINDOW_MS, MAX_CONTROLS_PER_WINDOW)) {
+      throw new ListenTogetherError(429, "Too many playback updates. Slow down a moment.");
+    }
+
+    const now = this.deps.now();
+    const pos = clampPositionMs(input.positionMs, session.media.durationMs);
+    let nextPlaying = session.playback.playing;
+    if (input.action === "play") nextPlaying = true;
+    else if (input.action === "pause") nextPlaying = false;
+    else if (typeof input.playing === "boolean") nextPlaying = input.playing;
+
+    session.playback = {
+      playing: nextPlaying,
+      positionMs: pos,
+      anchorServerMs: now,
+      playbackRate: 1,
+      seq: session.playback.seq + 1,
+      updatedBy: input.userId,
+    };
+    const actor = session.participants.get(input.userId);
+    if (actor) {
+      actor.lastSeenAt = now;
+      actor.buffering = false;
+    }
+    session.updatedAt = now;
+
+    await this.broadcastState(session, input.action);
+    return this.toPublic(session);
+  }
+
+  async setControlMode(
+    sessionId: string,
+    userId: string,
+    controlMode: TogetherControlMode,
+  ): Promise<TogetherSession> {
+    const session = this.sessionsById.get(sessionId);
+    if (!session) throw new ListenTogetherError(404, "Live session not found.");
+    const isMember = await this.deps.isConversationMember(session.conversationId, userId);
+    if (!isMember) throw new ListenTogetherError(403, "Not a member of this conversation.");
+    if (session.hostUserId !== userId) {
+      throw new ListenTogetherError(403, "Only the host can change playback permissions.");
+    }
+    session.controlMode = controlMode;
+    session.updatedAt = this.deps.now();
+    await this.broadcastState(session, "mode");
+    return this.toPublic(session);
+  }
+
+  async handoffHost(sessionId: string, userId: string, nextHostUserId: string): Promise<TogetherSession> {
+    const session = this.sessionsById.get(sessionId);
+    if (!session) throw new ListenTogetherError(404, "Live session not found.");
+    if (session.hostUserId !== userId) {
+      throw new ListenTogetherError(403, "Only the host can hand off host controls.");
+    }
+    if (!session.participants.has(nextHostUserId)) {
+      throw new ListenTogetherError(400, "Selected participant is not in the session.");
+    }
+    session.hostUserId = nextHostUserId;
+    session.updatedAt = this.deps.now();
+    await this.broadcastState(session, "host_handoff");
+    return this.toPublic(session);
+  }
+
+  async setBuffering(sessionId: string, userId: string, buffering: boolean): Promise<TogetherSession> {
+    const session = this.sessionsById.get(sessionId);
+    if (!session) throw new ListenTogetherError(404, "Live session not found.");
+    const isMember = await this.deps.isConversationMember(session.conversationId, userId);
+    if (!isMember) throw new ListenTogetherError(403, "Not a member of this conversation.");
+    const participant = session.participants.get(userId);
+    if (!participant) throw new ListenTogetherError(403, "Not in this session.");
+
+    const now = this.deps.now();
+    participant.buffering = buffering;
+    participant.lastSeenAt = now;
+    session.updatedAt = now;
+    await this.broadcastState(session, "buffering");
+    return this.toPublic(session);
+  }
+
+  async sendReaction(sessionId: string, userId: string, emoji: string): Promise<void> {
+    const session = this.sessionsById.get(sessionId);
+    if (!session) throw new ListenTogetherError(404, "Live session not found.");
+    const isMember = await this.deps.isConversationMember(session.conversationId, userId);
+    if (!isMember) throw new ListenTogetherError(403, "Not a member of this conversation.");
+    const clean = emoji.trim();
+    if (!clean || clean.length > 16) {
+      throw new ListenTogetherError(400, "Invalid reaction.");
+    }
+    if (!this.checkRate(this.reactionRate, `${userId}:${sessionId}`, REACTION_WINDOW_MS, MAX_REACTIONS_PER_WINDOW)) {
+      throw new ListenTogetherError(429, "Reaction rate limit reached.");
+    }
+    const participant = session.participants.get(userId);
+    const memberIds = await this.deps.getConversationMemberIds(session.conversationId);
+    const payload = JSON.stringify({
+      type: "together:reaction",
+      sessionId,
+      conversationId: session.conversationId,
+      id: randomUUID(),
+      userId,
+      displayName: participant?.displayName ?? participant?.username,
+      emoji: clean,
+      serverNow: this.deps.now(),
+    });
+    await this.deps.publishToUsers(memberIds, payload);
+  }
+
+  private trackSocket(socket: WebSocket, userId: string, sessionId: string) {
+    let entry = this.socketSubscriptions.get(socket);
+    if (!entry) {
+      entry = { userId, sessionIds: new Set() };
+      this.socketSubscriptions.set(socket, entry);
+    }
+    entry.sessionIds.add(sessionId);
+
+    const key = `${userId}:${sessionId}`;
+    let set = this.userSessionSockets.get(key);
+    if (!set) {
+      set = new Set();
+      this.userSessionSockets.set(key, set);
+    }
+    set.add(socket);
+  }
+
+  private untrackSocket(socket: WebSocket, userId: string, sessionId: string) {
+    const entry = this.socketSubscriptions.get(socket);
+    entry?.sessionIds.delete(sessionId);
+    const key = `${userId}:${sessionId}`;
+    const set = this.userSessionSockets.get(key);
+    if (set) {
+      set.delete(socket);
+      if (set.size === 0) this.userSessionSockets.delete(key);
+    }
+  }
+
+  async handleDisconnect(socket: WebSocket) {
+    const entry = this.socketSubscriptions.get(socket);
+    if (!entry) return;
+    this.socketSubscriptions.delete(socket);
+    for (const sessionId of entry.sessionIds) {
+      const key = `${entry.userId}:${sessionId}`;
+      const set = this.userSessionSockets.get(key);
+      if (set) {
+        set.delete(socket);
+        if (set.size === 0) {
+          this.userSessionSockets.delete(key);
+          await this.leaveSession(sessionId, entry.userId).catch(() => undefined);
+        }
+      }
+    }
+  }
+
+  async handleSocketMessage(socket: WebSocket, userId: string, payload: Record<string, unknown>) {
+    const type = payload.type;
+    if (typeof type !== "string" || !type.startsWith("together:")) return;
+
+    const sendError = (message: string, code?: number) => {
+      if (socket.readyState === socket.OPEN) {
+        socket.send(JSON.stringify({ type: "together:error", message, ...(code ? { code } : {}) }));
+      }
+    };
+
+    try {
+      if (type === "together:ping") {
+        const clientSentAt =
+          typeof payload.clientSentAt === "number" && Number.isFinite(payload.clientSentAt)
+            ? payload.clientSentAt
+            : 0;
+        if (socket.readyState === socket.OPEN) {
+          socket.send(
+            JSON.stringify({
+              type: "together:pong",
+              clientSentAt,
+              serverNow: this.deps.now(),
+            }),
+          );
+        }
+        return;
+      }
+
+      const sessionId = typeof payload.sessionId === "string" ? payload.sessionId : "";
+      if (!UUID_RE.test(sessionId)) {
+        sendError("Invalid session id.", 400);
+        return;
+      }
+
+      if (type === "together:join") {
+        await this.joinSession(sessionId, userId, socket);
+        return;
+      }
+
+      if (type === "together:leave") {
+        await this.leaveSession(sessionId, userId, {
+          endForAll: payload.endForAll === true,
+          nextHostUserId:
+            typeof payload.nextHostUserId === "string" ? payload.nextHostUserId : undefined,
+          socket,
+        });
+        return;
+      }
+
+      if (type === "together:end") {
+        await this.endSession(sessionId, userId);
+        return;
+      }
+
+      if (type === "together:control") {
+        const action = payload.action;
+        if (
+          action !== "play" &&
+          action !== "pause" &&
+          action !== "seek" &&
+          action !== "heartbeat"
+        ) {
+          sendError("Invalid playback action.", 400);
+          return;
+        }
+        const positionMs =
+          typeof payload.positionMs === "number" && Number.isFinite(payload.positionMs)
+            ? payload.positionMs
+            : 0;
+        await this.controlPlayback({
+          sessionId,
+          userId,
+          action,
+          positionMs,
+          playing: typeof payload.playing === "boolean" ? payload.playing : undefined,
+        });
+        return;
+      }
+
+      if (type === "together:mode") {
+        const mode = payload.controlMode;
+        if (mode !== "host-only" && mode !== "everyone") {
+          sendError("Invalid control mode.", 400);
+          return;
+        }
+        await this.setControlMode(sessionId, userId, mode);
+        return;
+      }
+
+      if (type === "together:buffer") {
+        await this.setBuffering(sessionId, userId, payload.buffering === true);
+        return;
+      }
+
+      if (type === "together:react") {
+        const emoji = typeof payload.emoji === "string" ? payload.emoji : "";
+        await this.sendReaction(sessionId, userId, emoji);
+        return;
+      }
+
+      if (type === "together:handoff") {
+        const nextHostUserId =
+          typeof payload.nextHostUserId === "string" ? payload.nextHostUserId : "";
+        if (!UUID_RE.test(nextHostUserId)) {
+          sendError("Invalid next host user id.", 400);
+          return;
+        }
+        await this.handoffHost(sessionId, userId, nextHostUserId);
+        return;
+      }
+    } catch (error) {
+      if (error instanceof ListenTogetherError) {
+        sendError(error.message, error.status);
+      } else {
+        sendError("Watch together action failed.", 500);
+      }
+    }
+  }
+}
+
+export const listenTogetherHub = new ListenTogetherHub();
+
+export function attachListenTogether(
+  socket: WebSocket,
+  userId: string,
+  hub: ListenTogetherHub = listenTogetherHub,
+) {
+  let queue = Promise.resolve();
+
+  socket.on("message", (data: Buffer | ArrayBuffer | Buffer[], isBinary: boolean) => {
+    if (isBinary) return;
+    queue = queue.then(async () => {
+      const raw = Buffer.isBuffer(data)
+        ? data.toString("utf8")
+        : Array.isArray(data)
+          ? Buffer.concat(data).toString("utf8")
+          : Buffer.from(data).toString("utf8");
+      if (Buffer.byteLength(raw, "utf8") > 16 * 1024) return;
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(raw);
+      } catch {
+        return;
+      }
+      if (!parsed || typeof parsed !== "object") return;
+      const record = parsed as Record<string, unknown>;
+      if (typeof record.type !== "string" || !record.type.startsWith("together:")) return;
+      await hub.handleSocketMessage(socket, userId, record);
+    }).catch(() => undefined);
+  });
+
+  socket.on("close", () => {
+    void hub.handleDisconnect(socket);
+  });
+  socket.on("error", () => {
+    void hub.handleDisconnect(socket);
+  });
+}

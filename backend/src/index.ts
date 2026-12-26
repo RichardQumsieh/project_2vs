@@ -75,6 +75,7 @@ import { placesRoutes } from "./routes/places.js";
 import { companionRoutes } from "./routes/companion.js";
 import { presenceRoutes } from "./routes/presence.js";
 import { musicShareRoutes } from "./routes/music-share.js";
+import { listenTogetherRoutes } from "./routes/listen-together.js";
 import { horizonRoutes, startHorizonScheduler } from "./routes/horizon.js";
 
 const app = Fastify({
@@ -316,6 +317,7 @@ await app.register(horizonRoutes);
 await app.register(companionRoutes);
 await app.register(presenceRoutes);
   await app.register(musicShareRoutes);
+  await app.register(listenTogetherRoutes);
 startHorizonScheduler((fields) => {
   app.log.info(fields, "horizon scheduler");
 });
