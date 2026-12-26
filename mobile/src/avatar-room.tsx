@@ -740,7 +740,7 @@ export function AvatarRoom({
       const music = parseMusicAction(text);
       if (!music) return;
       void import("./music-controller").then(({ dispatchMusicAction }) => dispatchMusicAction(music, appLocale() === "ar" ? "ar" : "en"));
-      onDirectives([{ emotion: "curious", gesture: "none", clip: music.action === "hum" ? "listen" : "talk", lookAt: "user", moveTo: null, intensity: 0.55, procedural: [] }]);
+      onDirectives([{ emotion: "curious", gesture: "none", clip: "talk", lookAt: "user", moveTo: null, intensity: 0.55, procedural: [] }]);
     }).catch(() => undefined);
     setBusy(true);
     setWorking("");

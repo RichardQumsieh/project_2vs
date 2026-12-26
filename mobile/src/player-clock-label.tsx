@@ -13,14 +13,13 @@ export const PlayerClockLabel = React.memo(function PlayerClockLabel({
   fallbackDurationMs: number;
   color: string;
 }) {
-  const [sample, setSample] = useState(() => playerClockSample());
+  const [shown, setShown] = useState(() => ({ ms: estimatedPositionMs(playerClockSample()), durationMs: playerClockSample().durationMs }));
   useEffect(() => onPlayerClock((next) => {
-    setSample((prev) => {
-      if (Math.floor(estimatedPositionMs(prev) / 1000) === Math.floor(next.positionMs / 1000) && prev.durationMs === next.durationMs && prev.seekSeq === next.seekSeq) return prev;
-      return next;
-    });
-  }), []);
-  const position = sample.at > 0 ? sample.positionMs : fallbackPositionMs;
-  const duration = sample.durationMs || fallbackDurationMs;
+    // Read the smoothed, monotonic beat clock instead of the raw tick.
+    const ms = next.started !== false ? estimatedPositionMs(next) : fallbackPositionMs;
+    setShown((prev) => (Math.floor(prev.ms / 1000) === Math.floor(ms / 1000) && prev.durationMs === next.durationMs ? prev : { ms, durationMs: next.durationMs }));
+  }), [fallbackPositionMs]);
+  const position = shown.durationMs > 0 || playerClockSample().started !== false ? shown.ms : fallbackPositionMs;
+  const duration = shown.durationMs || fallbackDurationMs;
   return <Text style={{ color, textAlign: "center" }}>{formatTimecode(position)} / {formatTimecode(duration)}</Text>;
 });

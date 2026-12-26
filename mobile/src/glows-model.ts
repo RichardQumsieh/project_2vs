@@ -70,6 +70,21 @@ export type GlowDesign = {
   mentions: GlowMention[];
   /** Independent text layers (Canva-style multi-text). Empty on older Glows (use text + caption). */
   textLayers: GlowTextItem[];
+  /** Song attached to this Glow: a music Glow ("full") or a music sticker on a photo ("sticker"). */
+  music?: GlowMusic | null;
+};
+
+export type GlowMusic = {
+  source: "generated" | "youtube";
+  trackId?: string;
+  videoId?: string;
+  title: string;
+  artist: string;
+  artworkUrl?: string;
+  durationMs?: number;
+  clipStartMs: number;
+  clipDurationMs: number;
+  placement: "full" | "sticker";
 };
 
 export const DEFAULT_GLOW_DESIGN: GlowDesign = {
@@ -121,6 +136,9 @@ export function normalizeFeed(feed: GlowFeed): GlowFeed {
   const fix = (glow: GlowItem): GlowItem => ({ ...glow, design: withDesignDefaults(glow.design) });
   return { mine: (feed.mine ?? []).map(fix), people: (feed.people ?? []).map((row) => ({ ...row, glows: row.glows.map(fix) })) };
 }
+
+export const GLOW_MUSIC_CLIP_MIN_MS = 15_000;
+export const GLOW_MUSIC_CLIP_MAX_MS = 30_000;
 
 export type GlowPerson = { id: string; username: string; displayName: string | null; avatarUrl: string | null };
 export type GlowMedia = { mime: string; durationSec: number | null; width: number | null; height: number | null; bytes: number | null };
@@ -284,6 +302,8 @@ export function bubbleColors(design: Pick<GlowDesign, "palette" | "background">,
 
 /** How long a Glow stays on screen before advancing. */
 export function glowDurationMs(glow: Pick<GlowItem, "kind" | "media" | "design">) {
+  const music = glow.design.music;
+  if (music?.placement === "full") return Math.max(GLOW_MUSIC_CLIP_MIN_MS, Math.min(GLOW_MUSIC_CLIP_MAX_MS, music.clipDurationMs || GLOW_MUSIC_CLIP_MIN_MS));
   if (glow.kind === "video" && glow.media?.durationSec) return Math.round(glow.media.durationSec * 1000);
   if (glow.kind === "text") {
     const words = (glow.design.text + " " + glow.design.caption).trim().split(/\s+/).filter(Boolean).length;
