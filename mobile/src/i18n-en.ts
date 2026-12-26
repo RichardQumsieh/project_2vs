@@ -692,7 +692,7 @@ export const en = {
   "groupPlanUi.dislikes": "Dislikes",
   "groupPlanUi.seafoodLoud": "seafood, loud",
   "groupPlanUi.homeArea": "Home area",
-  "groupPlanUi.abdoun": "Abdoun",
+  "groupPlanUi.abdoun": "City or area",
   "groupPlanUi.bestTimes": "Best times",
   "groupPlanUi.daysIDonT": "Days I don't go out",
   "groupPlanUi.alsoLearnedFrom": "Also learned from",

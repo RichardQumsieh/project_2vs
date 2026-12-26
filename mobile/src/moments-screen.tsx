@@ -112,7 +112,7 @@ export function MomentsScreen({ cookie, profile }: { cookie: string; profile: Se
     contentContainerStyle={styles.page}
     refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); setRefreshKey((value) => value + 1); }} tintColor={colors.purple} colors={[colors.purple]} />}
   >
-    <Heading title={t("tabs.moments")} subtitle={t("moments.subtitle")} />
+    <Heading title={t("tabs.moments")} subtitle={t("moments.subtitle")} titleColor={colors.ink} subtitleColor={colors.muted} />
     <PressableScale accessibilityRole="button" accessibilityLabel="Add people" haptic pressedScale={0.98} onPress={() => setAddPeopleOpen(true)} style={[styles.sophia, { backgroundColor: colors.paper, borderColor: colors.line }]}>
       <View style={[styles.sophiaIcon, { backgroundColor: colors.lilac }]}><Ionicons name="person-add-outline" size={18} color={colors.purple} /></View>
       <View style={{ flex: 1 }}>

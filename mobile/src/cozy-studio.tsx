@@ -75,6 +75,7 @@ import { songIsDraft, trackFromDevice, trackFromSearch, trackFromSong } from "./
 import { ensureBackgroundAudioMode } from "./player/background-local-player";
 import {
   bindPlayerAppState,
+  clearPlayerHistory,
   clearPlayerQueue,
   dropQueueItem,
   enqueueLast,
@@ -91,6 +92,7 @@ import {
   repeatQueue,
   reportYoutubeEnded,
   reportYoutubeTick,
+  removeHistoryTrack,
   resumeHistoryTrack,
   retryCurrentPlayback,
   runtimeState,
@@ -613,7 +615,8 @@ export function CozyStudio({
     if (flow === "none") void toggleCurrent();
   }
 
-  if (!visible && !mediaPipActive && (!youtubeTrack?.videoId || pipHidden)) return null;
+  // After X on the global bar the queue is kept, but a paused floating YouTube mini video must not linger.
+  if (!visible && !mediaPipActive && (!youtubeTrack?.videoId || pipHidden || player.barDismissed)) return null;
 
   const showChrome = visible && !focus;
   const showNowPlaying = visible && Boolean(current) && !youtubeTrack;
@@ -885,6 +888,8 @@ export function CozyStudio({
               onPlayDevice={playDevice}
               onPlayTrack={(track: PlayerTrack) => { void playTrackNow(track); setFlow("none"); }}
               onResumeHistory={(entry: HistoryEntry) => { void resumeHistoryTrack(entry.track, entry.positionMs); setFlow("none"); }}
+              onRemoveHistory={(entry: HistoryEntry) => removeHistoryTrack(entry.track.id)}
+              onClearHistory={() => clearPlayerHistory()}
               onPlayNext={handleQueueNext}
               onAddToQueue={handleQueueAdd}
               onRenderDraft={(song) => void renderDraft(song)}
@@ -905,6 +910,8 @@ export function CozyStudio({
               onPlayDevice={playDevice}
               onPlayTrack={(track: PlayerTrack) => { void playTrackNow(track); setFlow("none"); }}
               onResumeHistory={(entry: HistoryEntry) => { void resumeHistoryTrack(entry.track, entry.positionMs); setFlow("none"); }}
+              onRemoveHistory={(entry: HistoryEntry) => removeHistoryTrack(entry.track.id)}
+              onClearHistory={() => clearPlayerHistory()}
               onPlayNext={handleQueueNext}
               onAddToQueue={handleQueueAdd}
               onRenderDraft={(song) => void renderDraft(song)}

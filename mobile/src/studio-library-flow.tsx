@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { Ionicons } from "@expo/vector-icons";
 import * as Sharing from "expo-sharing";
 import { t } from "./i18n";
 import { listDeviceAudio, type DeviceAudioTrack } from "./device-library";
@@ -28,6 +29,8 @@ export function StudioLibraryFlow({
   onPlayDevice,
   onPlayTrack,
   onResumeHistory,
+  onRemoveHistory,
+  onClearHistory,
   onPlayNext,
   onAddToQueue,
   onRenderDraft,
@@ -47,6 +50,8 @@ export function StudioLibraryFlow({
   onPlayDevice: (track: DeviceAudioTrack) => void;
   onPlayTrack: (track: PlayerTrack) => void;
   onResumeHistory: (entry: HistoryEntry) => void;
+  onRemoveHistory?: (entry: HistoryEntry) => void;
+  onClearHistory?: () => void;
   onPlayNext: (track: PlayerTrack) => void;
   onAddToQueue: (track: PlayerTrack) => void;
   onRenderDraft: (song: SavedSong) => void;
@@ -60,6 +65,8 @@ export function StudioLibraryFlow({
   const [renameId, setRenameId] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState("");
   const [pendingDelete, setPendingDelete] = useState<SavedSong | null>(null);
+  const [pendingHistoryRemove, setPendingHistoryRemove] = useState<HistoryEntry | null>(null);
+  const [confirmClearHistory, setConfirmClearHistory] = useState(false);
   const [permissionNote, setPermissionNote] = useState("");
   const [tab, setTab] = useState<LibraryTab>(mode === "generations" ? "generated" : "saved");
 
@@ -245,18 +252,37 @@ export function StudioLibraryFlow({
         {tab === "history" ? (
           <>
             {filteredHistory.length === 0 ? <Text style={{ color: colors.muted }}>{t("studio.historyEmpty")}</Text> : null}
+            {history.length > 0 && onClearHistory ? (
+              <View style={styles.historyHeader}>
+                <Text style={{ color: colors.muted, fontSize: 12, flex: 1 }}>{onRemoveHistory ? t("studio.historyRemoveHint") : ""}</Text>
+                <Pressable accessibilityRole="button" accessibilityLabel={t("studio.clearHistory")} onPress={() => setConfirmClearHistory(true)} hitSlop={8} style={styles.clearHistoryBtn}>
+                  <Ionicons name="trash-outline" size={14} color={colors.purple} />
+                  <Text style={{ color: colors.purple, fontSize: 12, fontWeight: "800" }}>{t("studio.clearHistory")}</Text>
+                </Pressable>
+              </View>
+            ) : null}
             {filteredHistory.map((entry) => {
               const activePlaying = isTrackPlaying(entry.track.id);
               return (
-                <View key={entry.track.id} style={[styles.row, { borderColor: activePlaying ? colors.purple : colors.line }]}>
+                <Pressable
+                  key={entry.track.id}
+                  onLongPress={onRemoveHistory ? () => setPendingHistoryRemove(entry) : undefined}
+                  delayLongPress={380}
+                  style={[styles.row, { borderColor: activePlaying ? colors.purple : colors.line }]}
+                >
                   <View style={styles.rowTop}>
-                    <Pressable onPress={() => (activePlaying && onTogglePlay ? onTogglePlay() : onResumeHistory(entry))} style={{ flex: 1 }}>
+                    <Pressable onPress={() => (activePlaying && onTogglePlay ? onTogglePlay() : onResumeHistory(entry))} onLongPress={onRemoveHistory ? () => setPendingHistoryRemove(entry) : undefined} delayLongPress={380} style={{ flex: 1 }}>
                       <Text style={{ color: colors.ink, fontWeight: "700" }}>{entry.track.title}</Text>
                       <Text style={{ color: colors.muted, fontSize: 12 }}>{t("studio.resumeAt", { time: formatTimecode(entry.positionMs) })}</Text>
                     </Pressable>
                     <Pressable onPress={() => (activePlaying && onTogglePlay ? onTogglePlay() : onResumeHistory(entry))} hitSlop={6}>
                       <Text style={{ color: colors.purple, fontWeight: "800" }}>{activePlaying ? t("studio.pause") : t("studio.playNow")}</Text>
                     </Pressable>
+                    {onRemoveHistory ? (
+                      <Pressable accessibilityRole="button" accessibilityLabel={t("studio.removeFromHistory")} onPress={() => setPendingHistoryRemove(entry)} hitSlop={8} style={styles.historyRemove}>
+                        <Ionicons name="close" size={16} color={colors.muted} />
+                      </Pressable>
+                    ) : null}
                   </View>
                   <View style={styles.actions}>
                     <Pressable onPress={() => onPlayNext(entry.track)} hitSlop={6}>
@@ -266,7 +292,7 @@ export function StudioLibraryFlow({
                       <Text style={{ color: colors.ink, fontSize: 12, fontWeight: "700" }}>{t("studio.addToQueue")}</Text>
                     </Pressable>
                   </View>
-                </View>
+                </Pressable>
               );
             })}
           </>
@@ -313,6 +339,29 @@ export function StudioLibraryFlow({
           if (song) void deleteSong(song.id).then(reload);
         }}
       />
+      <StudioConfirm
+        visible={Boolean(pendingHistoryRemove)}
+        title={t("studio.removeFromHistory")}
+        body={pendingHistoryRemove ? t("studio.removeFromHistoryConfirm", { title: pendingHistoryRemove.track.title }) : ""}
+        confirmLabel={t("studio.removeFromHistory")}
+        onCancel={() => setPendingHistoryRemove(null)}
+        onConfirm={() => {
+          const entry = pendingHistoryRemove;
+          setPendingHistoryRemove(null);
+          if (entry) onRemoveHistory?.(entry);
+        }}
+      />
+      <StudioConfirm
+        visible={confirmClearHistory}
+        title={t("studio.clearHistory")}
+        body={t("studio.clearHistoryConfirm")}
+        confirmLabel={t("studio.clearHistory")}
+        onCancel={() => setConfirmClearHistory(false)}
+        onConfirm={() => {
+          setConfirmClearHistory(false);
+          onClearHistory?.();
+        }}
+      />
     </StudioGlassSheet>
   );
 }
@@ -327,4 +376,7 @@ const styles = StyleSheet.create({
   row: { borderWidth: 1, borderRadius: 12, padding: 10, gap: 6 },
   rowTop: { flexDirection: "row", alignItems: "center", gap: 10 },
   actions: { flexDirection: "row", flexWrap: "wrap", gap: 12, alignItems: "center" },
+  historyHeader: { flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 2 },
+  clearHistoryBtn: { flexDirection: "row", alignItems: "center", gap: 5, paddingVertical: 4, paddingHorizontal: 6 },
+  historyRemove: { width: 28, height: 28, borderRadius: 14, alignItems: "center", justifyContent: "center" },
 });

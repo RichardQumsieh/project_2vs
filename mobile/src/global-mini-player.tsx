@@ -26,7 +26,7 @@ import {
   type FloatingPlayerPosition,
 } from "./player/floating-player-position";
 import {
-  clearPlayerQueue,
+  dismissPlayerBar,
   onPlayerRuntime,
   runtimeState,
   skipNext,
@@ -86,6 +86,7 @@ export function GlobalMiniPlayer({
     studioCanNext: studio.queue.items.length > 1,
     studioCanPrev: studio.queue.items.length > 1,
     studioQueueCount: studio.queue.items.length,
+    studioBarDismissed: studio.barDismissed,
     shared,
   });
 
@@ -228,7 +229,8 @@ export function GlobalMiniPlayer({
     if (!model) return;
     setExpanded(false);
     if (model.kind === "studio") {
-      void clearPlayerQueue();
+      // Stop and hide only; the queue stays intact for the studio.
+      void dismissPlayerBar();
     } else {
       stopSharedLocalAudio();
     }
