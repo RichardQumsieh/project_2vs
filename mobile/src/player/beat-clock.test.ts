@@ -199,7 +199,12 @@ describe("shared playback clock uses the master follower", () => {
     const transport = read("studio-transport.tsx");
     expect(embed).toContain("reportedPlaying, typeof payload.state");
     expect(studio).toContain("reportYoutubeTick(time, duration, isPlaying, state)");
-    expect(runtime).toContain('state === 3 ? "buffering"');
+    const ytClock = read("player/youtube-beat-clock.ts");
+    expect(runtime).toContain("youtubeClockStatus(state, playing, snapshot.queue.playing)");
+    expect(ytClock).toContain('if (state === 3) return "buffering";');
+    expect(ytClock).toContain('if (state === 5 || state === -1) return "cued";');
+    expect(ytClock).toContain('if (state === 2 || state === 0) return "paused";');
+    expect(ytClock).not.toContain("seekTo");
     expect(runtime).toContain("publishMasterClock(");
     expect(transport).toContain("onResponderTerminate={() => handleTouchRelease(undefined, true)}");
     expect(read("player/beat-clock.ts")).not.toContain("seekTo");

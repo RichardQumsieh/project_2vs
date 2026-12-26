@@ -76,11 +76,42 @@ export type TogetherUserProfile = {
   avatarUrl?: string | null;
 };
 
+export const TOGETHER_CHAT_MAX_LENGTH = 500;
+export const TOGETHER_CHAT_DEFAULT_LIMIT = 100;
+
+export type TogetherChatMessage = {
+  id: string;
+  sessionId: string;
+  conversationId: string;
+  userId: string;
+  displayName: string;
+  avatarUrl?: string | null;
+  body: string;
+  createdAt: string;
+};
+
+/** Text-only sanitizer for Listen Together live session chat (strips control chars, caps length). */
+export function sanitizeTogetherChatBody(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const cleaned = raw.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, "").trim();
+  if (!cleaned) return null;
+  return cleaned.slice(0, TOGETHER_CHAT_MAX_LENGTH);
+}
+
 export interface ListenTogetherDeps {
   isConversationMember(conversationId: string, userId: string): Promise<boolean>;
   getConversationMemberIds(conversationId: string): Promise<string[]>;
   getUserProfile(userId: string): Promise<TogetherUserProfile>;
   publishToUsers(userIds: string[], payload: string): Promise<void>;
+  saveSessionMessage?(input: {
+    sessionId: string;
+    conversationId: string;
+    userId: string;
+    displayName: string;
+    avatarUrl?: string | null;
+    body: string;
+  }): Promise<TogetherChatMessage>;
+  listSessionMessages?(sessionId: string, limit: number): Promise<TogetherChatMessage[]>;
   now(): number;
 }
 
@@ -126,6 +157,48 @@ function defaultDeps(): ListenTogetherDeps {
           redis.publish(`user:${uid}`, payload).catch(() => undefined),
         ),
       );
+    },
+    async saveSessionMessage(input) {
+      const { prisma } = await import("./db.js");
+      const row = await prisma.listenTogetherMessage.create({
+        data: {
+          sessionId: input.sessionId,
+          conversationId: input.conversationId,
+          userId: input.userId,
+          displayName: input.displayName.slice(0, 80),
+          avatarUrl: input.avatarUrl ?? null,
+          body: input.body.slice(0, TOGETHER_CHAT_MAX_LENGTH),
+        },
+      });
+      return {
+        id: row.id,
+        sessionId: row.sessionId,
+        conversationId: row.conversationId,
+        userId: row.userId,
+        displayName: row.displayName,
+        avatarUrl: row.avatarUrl,
+        body: row.body,
+        createdAt: row.createdAt.toISOString(),
+      };
+    },
+    async listSessionMessages(sessionId: string, limit: number) {
+      const { prisma } = await import("./db.js");
+      const take = Math.max(1, Math.min(limit, 200));
+      const rows = await prisma.listenTogetherMessage.findMany({
+        where: { sessionId },
+        orderBy: { createdAt: "desc" },
+        take,
+      });
+      return rows.reverse().map((row) => ({
+        id: row.id,
+        sessionId: row.sessionId,
+        conversationId: row.conversationId,
+        userId: row.userId,
+        displayName: row.displayName,
+        avatarUrl: row.avatarUrl,
+        body: row.body,
+        createdAt: row.createdAt.toISOString(),
+      }));
     },
     now: () => Date.now(),
   };
@@ -278,6 +351,8 @@ export class ListenTogetherHub {
   private readonly sessionsById = new Map<string, InternalSession>();
   private readonly sessionByConversation = new Map<string, string>();
   private readonly reactionRate = new Map<string, { startedAt: number; count: number }>();
+  private readonly chatRate = new Map<string, { startedAt: number; count: number }>();
+  private readonly fallbackMessages = new Map<string, TogetherChatMessage[]>();
   private readonly controlRate = new Map<string, { startedAt: number; count: number }>();
   private readonly socketSubscriptions = new Map<WebSocket, { userId: string; sessionIds: Set<string> }>();
   private readonly userSessionSockets = new Map<string, Set<WebSocket>>();
@@ -692,6 +767,102 @@ export class ListenTogetherHub {
     await this.deps.publishToUsers(memberIds, payload);
   }
 
+  async sendChatMessage(
+    sessionId: string,
+    userId: string,
+    rawText: string,
+  ): Promise<TogetherChatMessage> {
+    const session = this.sessionsById.get(sessionId);
+    if (!session) throw new ListenTogetherError(404, "Live session not found.");
+    const isMember = await this.deps.isConversationMember(session.conversationId, userId);
+    if (!isMember) throw new ListenTogetherError(403, "Not a member of this conversation.");
+    const body = sanitizeTogetherChatBody(rawText);
+    if (!body) {
+      throw new ListenTogetherError(400, "Message text is required.");
+    }
+    if (!this.checkRate(this.chatRate, `${userId}:${sessionId}`, 10_000, 20)) {
+      throw new ListenTogetherError(429, "Chat rate limit reached.");
+    }
+    const participant = session.participants.get(userId);
+    const profile = participant
+      ? {
+          displayName: participant.displayName,
+          username: participant.username,
+          avatarUrl: participant.avatarUrl,
+        }
+      : await this.deps.getUserProfile(userId);
+    const displayName = (profile.displayName || profile.username || "Listener").slice(0, 80);
+
+    let message: TogetherChatMessage;
+    if (this.deps.saveSessionMessage) {
+      message = await this.deps.saveSessionMessage({
+        sessionId,
+        conversationId: session.conversationId,
+        userId,
+        displayName,
+        avatarUrl: profile.avatarUrl ?? null,
+        body,
+      });
+    } else {
+      message = {
+        id: randomUUID(),
+        sessionId,
+        conversationId: session.conversationId,
+        userId,
+        displayName,
+        avatarUrl: profile.avatarUrl ?? null,
+        body,
+        createdAt: new Date(this.deps.now()).toISOString(),
+      };
+      const existing = this.fallbackMessages.get(sessionId) ?? [];
+      existing.push(message);
+      this.fallbackMessages.set(sessionId, existing.slice(-200));
+    }
+
+    const memberIds = await this.deps.getConversationMemberIds(session.conversationId);
+    const payload = JSON.stringify({
+      type: "together:chat",
+      sessionId,
+      conversationId: session.conversationId,
+      message,
+      serverNow: this.deps.now(),
+    });
+    await this.deps.publishToUsers(memberIds, payload);
+    return message;
+  }
+
+  async getChatMessages(
+    sessionId: string,
+    userId: string,
+    options?: { conversationId?: string; limit?: number },
+  ): Promise<TogetherChatMessage[]> {
+    const limit = Math.max(1, Math.min(options?.limit ?? TOGETHER_CHAT_DEFAULT_LIMIT, 200));
+    const active = this.sessionsById.get(sessionId);
+    if (active) {
+      const isMember = await this.deps.isConversationMember(active.conversationId, userId);
+      if (!isMember) throw new ListenTogetherError(403, "Not a member of this conversation.");
+      const list = this.deps.listSessionMessages
+        ? await this.deps.listSessionMessages(sessionId, limit)
+        : (this.fallbackMessages.get(sessionId) ?? []).slice(-limit);
+      return list;
+    }
+
+    // Session may have ended: load saved messages and verify membership against their conversationId.
+    const list = this.deps.listSessionMessages
+      ? await this.deps.listSessionMessages(sessionId, limit)
+      : (this.fallbackMessages.get(sessionId) ?? []).slice(-limit);
+
+    const convId = list[0]?.conversationId ?? options?.conversationId;
+    if (!convId) {
+      return [];
+    }
+    const isMember = await this.deps.isConversationMember(convId, userId);
+    if (!isMember) {
+      throw new ListenTogetherError(403, "Not a member of this conversation.");
+    }
+    return list;
+  }
+
   async advanceQueue(input: {
     sessionId: string;
     userId: string;
@@ -930,6 +1101,12 @@ export class ListenTogetherHub {
       if (type === "together:react") {
         const emoji = typeof payload.emoji === "string" ? payload.emoji : "";
         await this.sendReaction(sessionId, userId, emoji);
+        return;
+      }
+
+      if (type === "together:chat") {
+        const text = typeof payload.text === "string" ? payload.text : "";
+        await this.sendChatMessage(sessionId, userId, text);
         return;
       }
 

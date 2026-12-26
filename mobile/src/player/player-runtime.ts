@@ -37,7 +37,8 @@ import {
   toggleLiked,
   toggleShuffle,
 } from "./queue-store";
-import { publishClock, publishClockSeek, publishMasterClock, resetClock } from "./player-clock";
+import { publishClock, publishClockSeek, publishMasterClock, publishYoutubeClock, publishYoutubeClockSeek, resetClock } from "./player-clock";
+import { youtubeClockStatus } from "./youtube-beat-clock";
 import { POSITION_SAVE_MS, type PlayerError, type PlayerSnapshot, type PlayerTrack, type QueueState } from "./types";
 
 const YOUTUBE_EMBED_BLOCKED = new Set([101, 150, 152, 153]);
@@ -331,7 +332,8 @@ export function reportYoutubeTick(timeSec: number, durationSec: number, playing:
   };
   // The beat clock follows YouTube (the master). Buffering (3) freezes it; a tick
   // hidden by the command grace window keeps following the last known motion.
-  const masterStatus = state === 3 ? "buffering" : nextPlaying ? "playing" : "paused";
+  // Buffering (3), cued (5), unstarted (-1), paused (2) and ended (0) freeze the clock.
+  const masterStatus = youtubeClockStatus(state, playing, snapshot.queue.playing);
   publishMasterClock(snapshot.queue.positionMs, snapshot.queue.durationMs, masterStatus);
   if (nextPlaying) startTicker();
   else if (playing === false) stopTicker();
@@ -451,7 +453,7 @@ export async function togglePlay() {
   error = null;
   if (track.source === "youtube") {
     loadYoutube(track, snapshot.queue.positionMs, true, false, false);
-    publishClock(snapshot.queue.positionMs, snapshot.queue.durationMs, true);
+    publishYoutubeClock(snapshot.queue.positionMs, snapshot.queue.durationMs, "playing");
     emit();
     return;
   }
@@ -475,7 +477,8 @@ export async function pausePlayback() {
   if (track?.source === "youtube") pauseYoutube();
   try { local?.pause(); } catch { /* already paused */ }
   snapshot = { ...snapshot, queue: setQueuePlaying(snapshot.queue, false) };
-  publishClock(snapshot.queue.positionMs, snapshot.queue.durationMs, false);
+  if (track?.source === "youtube") publishYoutubeClock(snapshot.queue.positionMs, snapshot.queue.durationMs, "paused");
+  else publishClock(snapshot.queue.positionMs, snapshot.queue.durationMs, false);
   rememberHistory();
   persistSoon(true);
   stopTicker();
@@ -486,7 +489,8 @@ export async function seekPlayback(positionMs: number, allowSeekAhead = true) {
   const track = currentTrack(snapshot.queue);
   const clamped = Math.max(0, Math.round(positionMs));
   snapshot = { ...snapshot, queue: setQueuePosition(snapshot.queue, clamped) };
-  publishClockSeek(snapshot.queue.positionMs, snapshot.queue.durationMs, snapshot.queue.playing);
+  if (track?.source === "youtube") publishYoutubeClockSeek(snapshot.queue.positionMs, snapshot.queue.durationMs, snapshot.queue.playing);
+  else publishClockSeek(snapshot.queue.positionMs, snapshot.queue.durationMs, snapshot.queue.playing);
   emit();
   if (track?.source === "youtube") {
     try { youtube?.seek(clamped / 1000, allowSeekAhead); } catch { /* player may not be ready */ }
@@ -605,7 +609,8 @@ export function pauseStudioForExternalSource() {
   }
   if (snapshot.queue.playing) {
     snapshot = { ...snapshot, queue: setQueuePlaying(snapshot.queue, false) };
-    publishClock(snapshot.queue.positionMs, snapshot.queue.durationMs, false);
+    if (track.source === "youtube") publishYoutubeClock(snapshot.queue.positionMs, snapshot.queue.durationMs, "paused");
+    else publishClock(snapshot.queue.positionMs, snapshot.queue.durationMs, false);
     stopTicker();
     emit();
   }

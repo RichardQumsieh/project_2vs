@@ -264,7 +264,7 @@ export async function playSharedLocalTrack(track: SharedLocalTrack): Promise<boo
   return true;
 }
 
-/** Pure selector for deciding whether the global mini player should be visible. */
+/** Pure selector for deciding whether the global floating music controller should be visible. */
 export function selectGlobalMiniPlayer(input: {
   studioVisible: boolean;
   studioTrack: { id: string; source: string; title: string; artist?: string; artworkUrl?: string } | null;
@@ -272,6 +272,8 @@ export function selectGlobalMiniPlayer(input: {
   studioPositionMs: number;
   studioDurationMs: number;
   studioCanNext: boolean;
+  studioCanPrev?: boolean;
+  studioQueueCount?: number;
   shared: SharedLocalAudioState;
 }):
   | {
@@ -283,14 +285,17 @@ export function selectGlobalMiniPlayer(input: {
       positionSec: number;
       durationSec: number;
       canNext: boolean;
+      canPrev: boolean;
+      queueCount: number;
+      isYoutube: boolean;
     }
   | null {
   if (input.studioVisible) return null;
 
-  // Prefer active shared audio (chat card or minimized Listen Together) if it is playing or Studio has no local track
+  // Prefer active shared audio (chat card or minimized Listen Together) if it is playing or Studio has no playing track
   if (input.shared.key && input.shared.source) {
     if (input.shared.source === "together" && input.shared.modalVisible) return null;
-    if (input.shared.playing || !input.studioTrack || input.studioTrack.source === "youtube" || !input.studioPlaying) {
+    if (input.shared.playing || !input.studioTrack || !input.studioPlaying) {
       return {
         kind: input.shared.source,
         title: input.shared.title,
@@ -300,21 +305,29 @@ export function selectGlobalMiniPlayer(input: {
         positionSec: input.shared.currentTime,
         durationSec: input.shared.duration,
         canNext: false,
+        canPrev: false,
+        queueCount: 1,
+        isYoutube: false,
       };
     }
   }
 
-  // Studio local/neural track
-  if (input.studioTrack && input.studioTrack.source !== "youtube") {
+  // Global queue track (Studio local/neural OR playlist/Studio YouTube track).
+  // Note: YouTube tracks always stay visible in the floating/PiP video window and never play audio-only in background.
+  if (input.studioTrack) {
+    const isYoutube = input.studioTrack.source === "youtube";
     return {
       kind: "studio",
       title: input.studioTrack.title,
-      artist: input.studioTrack.artist || "Sophia Studio",
+      artist: input.studioTrack.artist || (isYoutube ? "YouTube" : "Sophia Studio"),
       artworkUrl: input.studioTrack.artworkUrl,
       playing: input.studioPlaying,
       positionSec: input.studioPositionMs / 1000,
       durationSec: input.studioDurationMs / 1000,
       canNext: input.studioCanNext,
+      canPrev: Boolean(input.studioCanPrev ?? input.studioCanNext),
+      queueCount: input.studioQueueCount ?? (input.studioCanNext ? 2 : 1),
+      isYoutube,
     };
   }
 

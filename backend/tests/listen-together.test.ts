@@ -4,6 +4,8 @@ import test from "node:test";
 import Fastify from "fastify";
 import {
   ListenTogetherError,
+  sanitizeTogetherChatBody,
+  type TogetherChatMessage,
   ListenTogetherHub,
   validateTogetherMedia,
   type ListenTogetherDeps,
@@ -23,6 +25,7 @@ function createTestHub() {
     [CONV_GROUP]: [USER_HOST, USER_PEER, USER_PEER2],
   };
   const broadcasts: Array<{ userIds: string[]; event: Record<string, unknown> }> = [];
+  const messagesBySession = new Map<string, TogetherChatMessage[]>();
 
   const deps: ListenTogetherDeps = {
     async isConversationMember(conversationId, userId) {
@@ -46,6 +49,25 @@ function createTestHub() {
     },
     async publishToUsers(userIds, payload) {
       broadcasts.push({ userIds, event: JSON.parse(payload) });
+    },
+    async saveSessionMessage(input) {
+      const msg: TogetherChatMessage = {
+        id: randomUUID(),
+        sessionId: input.sessionId,
+        conversationId: input.conversationId,
+        userId: input.userId,
+        displayName: input.displayName,
+        avatarUrl: input.avatarUrl ?? null,
+        body: input.body,
+        createdAt: new Date(clock).toISOString(),
+      };
+      const arr = messagesBySession.get(input.sessionId) ?? [];
+      arr.push(msg);
+      messagesBySession.set(input.sessionId, arr);
+      return msg;
+    },
+    async listSessionMessages(sessionId, limit) {
+      return (messagesBySession.get(sessionId) ?? []).slice(-limit);
     },
     now: () => clock,
   };
@@ -354,4 +376,71 @@ test("together:media lets only the host change the track and broadcasts it to ev
     () => hub.changeMedia(session.id, USER_OUTSIDER, { kind: "youtube", videoId: "oHg5SJYRHA0", title: "X", artist: "YT" }),
     (err: unknown) => err instanceof ListenTogetherError && err.status === 403,
   );
+});
+
+test("live text-only session chat persists, broadcasts, enforces membership, and stays readable after session ends", async () => {
+  assert.equal(sanitizeTogetherChatBody("   "), null);
+  assert.equal(sanitizeTogetherChatBody("hello\u0000 world  "), "hello world");
+  assert.equal(sanitizeTogetherChatBody("a".repeat(600))?.length, 500);
+
+  const saved: TogetherChatMessage[] = [];
+  const { hub, broadcasts } = createTestHub();
+  // Wire custom persistence into a second hub with saved message store
+  const { session } = await hub.startSession({
+    conversationId: CONV_DIRECT,
+    userId: USER_HOST,
+    media: { kind: "youtube", videoId: "dQw4w9WgXcQ", title: "Live Track", artist: "Artist" },
+  });
+  await hub.joinSession(session.id, USER_PEER);
+
+  // Send text-only message via method
+  const msg1 = await hub.sendChatMessage(session.id, USER_HOST, "  Love this part!  ");
+  assert.equal(msg1.body, "Love this part!");
+  assert.equal(msg1.userId, USER_HOST);
+  assert.equal(msg1.sessionId, session.id);
+  const b1 = broadcasts.at(-1)!;
+  assert.equal(b1.event.type, "together:chat");
+  assert.ok(b1.userIds.includes(USER_PEER));
+
+  // Send text-only message via WebSocket frame
+  const peerWs = fakeSocket();
+  await hub.handleSocketMessage(peerWs.socket, USER_PEER, {
+    type: "together:chat",
+    sessionId: session.id,
+    text: "Me too!",
+  });
+  const b2 = broadcasts.at(-1)!;
+  assert.equal(b2.event.type, "together:chat");
+
+  // Blank message is rejected
+  await assert.rejects(
+    () => hub.sendChatMessage(session.id, USER_HOST, "   "),
+    (err: unknown) => err instanceof ListenTogetherError && err.status === 400,
+  );
+
+  // Outsider cannot send or read
+  await assert.rejects(
+    () => hub.sendChatMessage(session.id, USER_OUTSIDER, "Sneak"),
+    (err: unknown) => err instanceof ListenTogetherError && err.status === 403,
+  );
+  await assert.rejects(
+    () => hub.getChatMessages(session.id, USER_OUTSIDER),
+    (err: unknown) => err instanceof ListenTogetherError && err.status === 403,
+  );
+
+  // Messages are readable during active session
+  const during = await hub.getChatMessages(session.id, USER_PEER);
+  assert.equal(during.length, 2);
+  assert.equal(during[0]!.body, "Love this part!");
+  assert.equal(during[1]!.body, "Me too!");
+
+  // End the session; messages remain readable for conversation members, blocked for outsiders
+  await hub.endSession(session.id, USER_HOST);
+  const after = await hub.getChatMessages(session.id, USER_PEER);
+  assert.equal(after.length, 2);
+  await assert.rejects(
+    () => hub.getChatMessages(session.id, USER_OUTSIDER),
+    (err: unknown) => err instanceof ListenTogetherError && err.status === 403,
+  );
+  void saved;
 });

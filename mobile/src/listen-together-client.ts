@@ -1,5 +1,6 @@
 import { request } from "./api";
 import type {
+  TogetherChatMessage,
   TogetherControlMode,
   TogetherMedia,
   TogetherQueueState,
@@ -62,6 +63,22 @@ export const togetherApi = {
     request<{ session: TogetherSession }>(
       `/together/${encodeURIComponent(sessionId)}/queue/options`,
       { method: "PATCH", body: JSON.stringify(body) },
+    ),
+
+  listMessages: (sessionId: string, conversationId?: string, limit = 100) => {
+    const qs = new URLSearchParams();
+    if (conversationId) qs.set("conversationId", conversationId);
+    if (limit) qs.set("limit", String(limit));
+    const q = qs.toString();
+    return request<{ messages: TogetherChatMessage[] }>(
+      `/together/${encodeURIComponent(sessionId)}/messages${q ? `?${q}` : ""}`,
+    );
+  },
+
+  sendMessage: (sessionId: string, text: string) =>
+    request<{ message: TogetherChatMessage }>(
+      `/together/${encodeURIComponent(sessionId)}/messages`,
+      { method: "POST", body: JSON.stringify({ text }) },
     ),
 };
 

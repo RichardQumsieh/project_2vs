@@ -113,14 +113,16 @@ export function GlassOrbs({ variant = 0 }: { variant?: 0 | 1 }) {
  * Glass backdrop: drifting orbs, then blur, then a translucent tint and a hairline edge.
  * Put it as the first child of an overflow-hidden bar.
  */
-export function ChatGlassBackdrop({ edge, variant = 0, orbs = true }: { edge: "top" | "bottom" | "all"; variant?: 0 | 1; orbs?: boolean }) {
+export function ChatGlassBackdrop({ edge, variant = 0, orbs = true }: { edge: "top" | "bottom" | "all" | "none"; variant?: 0 | 1; orbs?: boolean }) {
   const colors = useColors();
   const glass = chatGlassTokens(colors.scheme === "dark" ? "dark" : "light");
   const edgeStyle: StyleProp<ViewStyle> = edge === "bottom"
     ? { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: glass.border }
     : edge === "top"
       ? { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: glass.border }
-      : { borderWidth: StyleSheet.hairlineWidth, borderColor: glass.border, borderRadius: 999 };
+      : edge === "all"
+        ? { borderWidth: StyleSheet.hairlineWidth, borderColor: glass.border, borderRadius: 999 }
+        : null;
   return (
     <View pointerEvents="none" style={[StyleSheet.absoluteFill, { overflow: "hidden" }, edge === "all" ? { borderRadius: 999 } : null, edgeStyle]}>
       {orbs ? <GlassOrbs variant={variant} /> : null}

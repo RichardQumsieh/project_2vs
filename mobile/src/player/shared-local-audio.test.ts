@@ -45,7 +45,7 @@ describe("selectGlobalMiniPlayer", () => {
     ).toBeNull();
   });
 
-  it("hides for YouTube studio tracks (YouTube uses floating/PiP video)", () => {
+  it("shows floating global controls for active YouTube tracks (while visible PiP stays on screen)", () => {
     expect(
       selectGlobalMiniPlayer({
         studioVisible: false,
@@ -56,7 +56,15 @@ describe("selectGlobalMiniPlayer", () => {
         studioCanNext: true,
         shared: EMPTY_SHARED,
       }),
-    ).toBeNull();
+    ).toMatchObject({
+      kind: "studio",
+      title: "Worship Live",
+      artist: "YouTube",
+      playing: true,
+      isYoutube: true,
+      canNext: true,
+      canPrev: true,
+    });
   });
 
   it("shows studio local track when studio is closed", () => {

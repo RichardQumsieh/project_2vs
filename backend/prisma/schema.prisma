@@ -224,6 +224,7 @@ model User {
   chatPlaylistItemsAdded ChatPlaylistItem[]
   chatPlaylistVotes      ChatPlaylistVote[]
   musicPlayEvents        MusicPlayEvent[]
+  listenTogetherMessages ListenTogetherMessage[]
   musicProfile           UserMusicProfile?
 
   @@index([interests], type: Gin)
@@ -453,7 +454,8 @@ model Conversation {
   mutes ConversationMute[]
   chatActivities ChatActivity[]
   sharedMusicAccess SharedMusicAccess[]
-  chatPlaylists     ChatPlaylist[]
+  chatPlaylists          ChatPlaylist[]
+  listenTogetherMessages ListenTogetherMessage[]
 }
 
 /// Opaque MLS (RFC 9420) wire bytes for a small group.
@@ -1811,4 +1813,22 @@ model TasteBlend {
   generatedAt DateTime @default(now())
 
   @@unique([kind, scopeKey])
+}
+
+/// Saved text-only chat messages sent during a Listen Together session.
+model ListenTogetherMessage {
+  id             String   @id @default(uuid())
+  sessionId      String   @db.VarChar(64)
+  conversationId String
+  userId         String
+  displayName    String   @db.VarChar(80)
+  avatarUrl      String?  @db.VarChar(512)
+  body           String   @db.VarChar(500)
+  createdAt      DateTime @default(now())
+
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([sessionId, createdAt])
+  @@index([conversationId, sessionId, createdAt])
 }

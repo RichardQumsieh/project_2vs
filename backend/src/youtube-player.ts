@@ -68,6 +68,7 @@ function onYouTubeIframeAPIReady(){
       enablejsapi: 1,
       rel: 0,
       modestbranding: 1,
+      // Native YouTube controls (including native CC/subtitles toggle; cc_load_policy left optional)
       controls: 1,
       fs: 0,
       origin: origin,
