@@ -475,7 +475,7 @@ export const api = {
     request<{ hidePreviews: boolean; badgeCount: number }>("/notifications/settings", {}, cookie),
   saveNotificationSettings: (hidePreviews: boolean, cookie?: string | null) =>
     request<{ hidePreviews: boolean }>("/notifications/settings", { method: "PUT", body: JSON.stringify({ hidePreviews }) }, cookie),
-  registerPushDevice: (body: { platform: "ios" | "android" | "web"; token: string }, cookie?: string | null) =>
+  registerPushDevice: (body: { platform: "ios" | "android" | "web"; token: string; channels?: string[] }, cookie?: string | null) =>
     request<{ id: string }>("/notifications/devices", { method: "POST", body: JSON.stringify(body) }, cookie),
   unregisterPushDevice: (token: string, cookie?: string | null) =>
     request<{ ok: true }>("/notifications/devices", { method: "DELETE", body: JSON.stringify({ token }) }, cookie),
