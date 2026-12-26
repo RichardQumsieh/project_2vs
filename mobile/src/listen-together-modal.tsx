@@ -15,6 +15,7 @@ import {
   AppState,
   FlatList,
   KeyboardAvoidingView,
+  Linking,
   Modal,
   Platform,
   Pressable,
@@ -43,6 +44,7 @@ import {
   isHostBuffering,
   planSyncCorrection,
   mergeTogetherChatMessage,
+  shouldSendYoutubeHeartbeat,
   TOGETHER_REACTIONS,
   type TogetherChatMessage,
   type TogetherControlMode,
@@ -183,6 +185,9 @@ export function ListenTogetherModal({
   const localPlayingRef = useRef(false);
   const localBufferingRef = useRef(false);
   const lastSeqRef = useRef(0);
+  const ytStateRef = useRef<number | null>(null);
+  const lastHeartbeatPosRef = useRef<number | null>(null);
+  const [ytErrorCode, setYtErrorCode] = useState<number | null>(null);
   const sessionRef = useRef(session);
   sessionRef.current = session;
   const clockOffsetRef = useRef(clockOffsetMs);
@@ -201,6 +206,9 @@ export function ListenTogetherModal({
     }
     endedTrackKeyRef.current = null;
     setMediaError(null);
+    setYtErrorCode(null);
+    ytStateRef.current = null;
+    lastHeartbeatPosRef.current = null;
   }, [session?.id, session?.media.kind, session?.media.kind === "youtube" ? session?.media.videoId : session?.media.trackId, session?.media.durationMs, session?.queue?.currentIndex]);
 
   // Keep global mini player aware of whether the Listen Together modal is currently visible
@@ -388,11 +396,31 @@ export function ListenTogetherModal({
       const s = sessionRef.current;
       if (!s || s.hostUserId !== selfUserId) return;
       if (!localPlayingRef.current) return;
+      const positionMs = Math.round(localPosRef.current);
+      if (s.media.kind === "youtube") {
+        const expected = computeExpectedPositionMs(
+          s.playback,
+          Date.now() + clockOffsetRef.current,
+          s.media.durationMs,
+        );
+        if (
+          !shouldSendYoutubeHeartbeat({
+            reportedPlaying: localPlayingRef.current,
+            playerState: ytStateRef.current,
+            positionMs,
+            lastHeartbeatPositionMs: lastHeartbeatPosRef.current,
+            expectedPositionMs: expected,
+          })
+        ) {
+          return;
+        }
+        lastHeartbeatPosRef.current = positionMs;
+      }
       sendTogetherFrame(socketRef.current, {
         type: "together:control",
         sessionId: s.id,
         action: "heartbeat",
-        positionMs: Math.round(localPosRef.current),
+        positionMs,
         playing: true,
       });
     }, 2500);
@@ -530,8 +558,8 @@ export function ListenTogetherModal({
   if (!session) return null;
 
   const shownSec = scrubSec ?? localTimeSec;
-  const stageWidth = Math.min(width - 28, 520);
-  const stageHeight = Math.round((stageWidth * 9) / 16);
+  const stageWidth = Math.max(200, Math.min(width - 28, 520));
+  const stageHeight = Math.max(200, Math.round((stageWidth * 9) / 16));
 
   const statusText = hostBuf
     ? t("together.hostBuffering")
@@ -646,10 +674,25 @@ export function ListenTogetherModal({
                   ref={ytRef}
                   videoId={session.media.videoId}
                   playing={session.playback.playing}
-                  onTick={(sec, dur, isNowPlaying) => {
+                  fullscreen
+                  onTick={(sec, dur, isNowPlaying, state) => {
                     localPosRef.current = sec * 1000;
                     setLocalTimeSec(sec);
                     if (dur > 0) setDurationSec(dur);
+                    if (typeof state === "number") {
+                      ytStateRef.current = state;
+                      // State 3 = buffering. Hold sync corrections while it buffers so a
+                      // slow network never turns into repeated corrective seeks.
+                      const buffering = state === 3;
+                      if (localBufferingRef.current !== buffering) {
+                        localBufferingRef.current = buffering;
+                        setLocalBuffering(buffering);
+                      }
+                      if (state === 1) {
+                        setMediaError((prev) => (prev ? null : prev));
+                        setYtErrorCode(null);
+                      }
+                    }
                     if (isNowPlaying !== null) {
                       localPlayingRef.current = isNowPlaying;
                       setLocalPlaying(isNowPlaying);
@@ -658,7 +701,10 @@ export function ListenTogetherModal({
                   onEnded={() => {
                     triggerHostTrackEnded(sessionRef.current);
                   }}
-                  onError={() => setMediaError(t("together.youtubeError"))}
+                  onError={(code) => {
+                    setYtErrorCode(typeof code === "number" ? code : null);
+                    setMediaError(t("together.youtubeError"));
+                  }}
                 />
               ) : (
                 <View style={[styles.audioStage, { backgroundColor: isDark ? "rgba(139,92,246,0.14)" : "rgba(139,92,246,0.08)" }]}>
@@ -686,7 +732,41 @@ export function ListenTogetherModal({
                 ))}
               </View>
             </View>
-            {mediaError ? <Text style={styles.errorText}>{mediaError}</Text> : null}
+            {mediaError ? (
+              <View style={styles.errorBox}>
+                <Text style={styles.errorText}>{mediaError}</Text>
+                {isYoutube && session.media.kind === "youtube" ? (
+                  <View style={styles.errorActions}>
+                    <Pressable
+                      accessibilityRole="button"
+                      onPress={() => {
+                        setMediaError(null);
+                        setYtErrorCode(null);
+                        ytRef.current?.reload();
+                      }}
+                      style={[styles.errorBtn, { borderColor: colors.line }]}
+                    >
+                      <Ionicons name="refresh" size={14} color={colors.ink} />
+                      <Text style={[styles.errorBtnText, { color: colors.ink }]}>{t("together.tryAgain")}</Text>
+                    </Pressable>
+                    <Pressable
+                      accessibilityRole="button"
+                      onPress={() => {
+                        const id = session.media.kind === "youtube" ? session.media.videoId : "";
+                        void Linking.openURL("https://www.youtube.com/watch?v=" + encodeURIComponent(id)).catch(() => undefined);
+                      }}
+                      style={[styles.errorBtn, { borderColor: colors.line }]}
+                    >
+                      <Ionicons name="logo-youtube" size={14} color="#FF0033" />
+                      <Text style={[styles.errorBtnText, { color: colors.ink }]}>{t("together.openInYoutube")}</Text>
+                    </Pressable>
+                  </View>
+                ) : null}
+                {isYoutube && (ytErrorCode === 101 || ytErrorCode === 150) ? (
+                  <Text style={[styles.errorHint, { color: colors.muted }]}>{t("together.youtubeEmbedBlocked")}</Text>
+                ) : null}
+              </View>
+            ) : null}
           </View>
 
           {accessory ?? null}
@@ -1090,6 +1170,19 @@ const styles = StyleSheet.create({
   floatingReaction: { position: "absolute", bottom: 14 },
   floatingEmoji: { fontSize: 28 },
   errorText: { color: "#EF4444", fontSize: 12, marginTop: 8, textAlign: "center" },
+  errorBox: { alignItems: "center", gap: 6, marginTop: 2 },
+  errorActions: { flexDirection: "row", gap: 8 },
+  errorBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 999,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  errorBtnText: { fontSize: 12, fontWeight: "600" },
+  errorHint: { fontSize: 11, textAlign: "center", paddingHorizontal: 16 },
 
   controlsCard: { paddingHorizontal: 6, paddingVertical: 8, gap: 6 },
   timeRow: { flexDirection: "row", justifyContent: "space-between" },
