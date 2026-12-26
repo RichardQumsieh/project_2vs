@@ -36,6 +36,7 @@ import type { SessionUser } from "./api";
 import { PressableScale, useReduceMotion } from "./motion";
 import { PersonBadge } from "./person-badge";
 import { BirthdayRow, BirthdaySettings, useMyBirthday } from "./birthdays-ui";
+import { MusicProfileSection } from "./music-profile-section";
 import { profileApi, type ProfileImageKind, type ProfileView } from "./profile-api";
 import { pickProfileImage } from "./profile-image";
 import { getMyProfile, publishMyProfile, subscribeMyProfile } from "./profile-store";
@@ -200,6 +201,7 @@ export function ProfileSheet({ self, person, onClose }: { self?: ProfileView; pe
             {editable ? <ReadReceiptsRow /> : null}
             {editable ? <BirthdayRow mine={birthday} onPress={() => setBirthdayOpen(true)} /> : null}
             {!editable && profile ? <BlockUserAction userId={profile.id} label={name} /> : null}
+            {profile ? <MusicProfileSection userId={profile.id} editable={editable} /> : null}
             {live.error ? <Text style={[styles.error, { color: colors.red }]}>{live.error}</Text> : null}
           </Animated.View> : <ProfileSkeleton colors={colors} />}
         </View>

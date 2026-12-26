@@ -18,6 +18,7 @@ import { formatClock, isAtEnd } from "./media-time";
 import { resolveMusicStreamUrl, trackFromMusicPayload } from "./music-share";
 import { requestOpenMusicInStudio } from "./music-share-nav";
 import { useColors } from "./theme";
+import { reportMusicPlayback } from "./music-history-tracker";
 import { YoutubeEmbedPlayer, type YoutubeEmbedHandle } from "./youtube-embed-player";
 
 const QUICK_REACTIONS = ["❤️", "🔥", "🎵", "✨"] as const;
@@ -61,7 +62,29 @@ export function MusicChatCard({
   const ytRef = useRef<YoutubeEmbedHandle | null>(null);
 
   useEffect(() => {
+    if (!playing) {
+      reportMusicPlayback(null, false);
+      return;
+    }
+    reportMusicPlayback(
+      {
+        source: payload.kind === "youtube" ? "youtube" : "sophia",
+        surface: "chat_card",
+        videoId: payload.kind === "youtube" ? payload.videoId : null,
+        sharedTrackId: payload.kind === "generated" ? payload.trackId : null,
+        title: payload.title,
+        artist: payload.artist || "Sophia Studio",
+        artworkUrl: payload.artworkUrl ?? null,
+        durationMs: duration > 0 ? Math.round(duration * 1000) : payload.durationMs ?? null,
+      },
+      true,
+      duration > 0 ? Math.round(duration * 1000) : payload.durationMs ?? null,
+    );
+  }, [playing, duration, payload]);
+
+  useEffect(() => {
     return () => {
+      reportMusicPlayback(null, false);
       audioRef.current?.remove();
       audioRef.current = null;
     };

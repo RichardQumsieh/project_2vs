@@ -13,6 +13,7 @@ import { loadNeuralMaster, stopNeuralPlayback } from "./neural-audio-player";
 import { listSavedSongs } from "./studio-library";
 import { hydratePlayer, onPlayerRuntime, pausePlayback, playTrackNow, playerQueue, togglePlay } from "./player/player-runtime";
 import { currentTrack } from "./player/queue-store";
+import { reportMusicPlayback } from "./music-history-tracker";
 
 export type MusicRuntimeState = {
   playing: boolean;
@@ -41,6 +42,25 @@ onPlayerRuntime((player) => {
   const track = currentTrack(player.queue);
   const nextPlaying = player.queue.playing;
   const nextTitle = track?.title ?? state.title;
+  if (track) {
+    const src = track.source === "youtube" ? "youtube" : track.source === "neural" ? "sophia" : "device";
+    reportMusicPlayback(
+      {
+        source: src,
+        surface: "studio",
+        videoId: track.videoId ?? null,
+        sharedTrackId: track.songId ?? null,
+        title: track.title,
+        artist: track.artist || "Sophia Studio",
+        artworkUrl: track.artworkUrl ?? null,
+        durationMs: player.queue.durationMs || track.durationMs || null,
+      },
+      nextPlaying,
+      player.queue.durationMs || track.durationMs || null,
+    );
+  } else {
+    reportMusicPlayback(null, false);
+  }
   if (state.playing !== nextPlaying || state.title !== nextTitle) {
     state = { ...state, playing: nextPlaying, title: nextTitle, conducting: nextPlaying };
     emit();

@@ -223,6 +223,8 @@ model User {
   chatPlaylistsCreated   ChatPlaylist[]
   chatPlaylistItemsAdded ChatPlaylistItem[]
   chatPlaylistVotes      ChatPlaylistVote[]
+  musicPlayEvents        MusicPlayEvent[]
+  musicProfile           UserMusicProfile?
 
   @@index([interests], type: Gin)
 }
@@ -1737,4 +1739,58 @@ model ChatPlaylistVote {
 
   @@id([itemId, userId])
   @@index([userId])
+}
+
+/// Recorded listening history entry (metadata only; no audio stored).
+model MusicPlayEvent {
+  id            String   @id @default(uuid())
+  userId        String
+  clientEventId String?  @db.VarChar(80)
+  source        String   @db.VarChar(24)
+  surface       String   @db.VarChar(24)
+  trackKey      String   @db.VarChar(180)
+  videoId       String?  @db.VarChar(32)
+  sharedTrackId String?  @db.VarChar(64)
+  title         String   @db.VarChar(160)
+  artist        String   @db.VarChar(120)
+  artworkUrl    String?  @db.VarChar(512)
+  genre         String?  @db.VarChar(48)
+  mood          String?  @db.VarChar(48)
+  durationMs    Int?
+  playedMs      Int
+  playedAt      DateTime
+  createdAt     DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, clientEventId])
+  @@index([userId, playedAt])
+  @@index([userId, trackKey, playedAt])
+}
+
+/// User music profile settings, live opt-in Now Playing, and pinned Song of the Week.
+model UserMusicProfile {
+  userId                   String    @id
+  historyPaused            Boolean   @default(false)
+  profileVisibility        String    @default("contacts") @db.VarChar(16)
+  shareNowPlaying          Boolean   @default(false)
+  pinnedTrackKey           String?   @db.VarChar(180)
+  pinnedSource             String?   @db.VarChar(24)
+  pinnedVideoId            String?   @db.VarChar(32)
+  pinnedSharedTrackId      String?   @db.VarChar(64)
+  pinnedTitle              String?   @db.VarChar(160)
+  pinnedArtist             String?   @db.VarChar(120)
+  pinnedArtworkUrl         String?   @db.VarChar(512)
+  pinnedNote               String?   @db.VarChar(160)
+  pinnedWeekStart          DateTime?
+  nowPlayingTitle          String?   @db.VarChar(160)
+  nowPlayingArtist         String?   @db.VarChar(120)
+  nowPlayingSource         String?   @db.VarChar(24)
+  nowPlayingVideoId        String?   @db.VarChar(32)
+  nowPlayingArtworkUrl     String?   @db.VarChar(512)
+  nowPlayingUpdatedAt      DateTime?
+  lastWeeklyRecapPushKey   String?   @db.VarChar(16)
+  updatedAt                DateTime  @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 }
