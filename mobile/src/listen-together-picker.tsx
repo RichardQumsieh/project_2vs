@@ -2,11 +2,15 @@ import { Ionicons } from "@expo/vector-icons";
 import { BlurView } from "expo-blur";
 import { File } from "expo-file-system";
 import { Image } from "expo-image";
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
+  Animated,
+  Easing,
   FlatList,
+  Keyboard,
   Modal,
+  Platform,
   Pressable,
   StyleSheet,
   Text,
@@ -14,9 +18,11 @@ import {
   View,
 } from "react-native";
 import { api } from "./api";
-import { t } from "./i18n";
+import { appLocale, t } from "./i18n";
 import {
   extractYoutubeVideoId,
+  formatPublishedAge,
+  studioSongMatchesQuery,
   type TogetherControlMode,
   type TogetherMedia,
 } from "./listen-together-sync";
@@ -24,6 +30,7 @@ import { mimeForAudioUri } from "./music-share";
 import type { SavedSong } from "./music-model";
 import { presenceApi } from "./presence-api";
 import { listSavedSongs } from "./studio-library";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useColors } from "./theme";
 
 type PickerTab = "youtube" | "studio";
@@ -35,6 +42,7 @@ type YtResult = {
   artist: string;
   artworkUrl: string;
   durationMs?: number;
+  publishedAt?: string;
 };
 
 export function ListenTogetherPicker({
@@ -56,11 +64,50 @@ export function ListenTogetherPicker({
   const [searching, setSearching] = useState(false);
   const [results, setResults] = useState<YtResult[]>([]);
   const [studioSongs, setStudioSongs] = useState<SavedSong[]>([]);
+  const [studioQuery, setStudioQuery] = useState("");
+  const [keyboardHeight, setKeyboardHeight] = useState(0);
+  // Lifts the sheet above the keyboard with a smooth timing curve (no springs).
+  const keyboardLift = useRef(new Animated.Value(0)).current;
+  const insets = useSafeAreaInsets();
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  // Android Modals live in their own window that ignores adjustResize, so the keyboard
+  // would cover this bottom sheet. Track the keyboard height and lift the sheet by it.
   useEffect(() => {
-    if (!visible) return;
+    const showEvent = Platform.OS === "ios" ? "keyboardWillShow" : "keyboardDidShow";
+    const hideEvent = Platform.OS === "ios" ? "keyboardWillHide" : "keyboardDidHide";
+    const animateLift = (toValue: number, duration?: number) => {
+      Animated.timing(keyboardLift, {
+        toValue,
+        duration: duration && duration > 0 ? Math.min(duration, 320) : 220,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: false,
+      }).start();
+    };
+    const show = Keyboard.addListener(showEvent, (e) => {
+      const height = Math.max(0, e.endCoordinates?.height ?? 0);
+      setKeyboardHeight(height);
+      animateLift(height, e.duration);
+    });
+    const hide = Keyboard.addListener(hideEvent, (e) => {
+      setKeyboardHeight(0);
+      animateLift(0, e?.duration);
+    });
+    return () => {
+      show.remove();
+      hide.remove();
+    };
+  }, [keyboardLift]);
+
+  useEffect(() => {
+    if (!visible) {
+      setKeyboardHeight(0);
+      keyboardLift.setValue(0);
+      Keyboard.dismiss();
+      return;
+    }
+    setStudioQuery("");
     setError(null);
     void listSavedSongs()
       .then((songs) => setStudioSongs(songs.filter((s) => Boolean(s.neuralUri))))
@@ -68,6 +115,9 @@ export function ListenTogetherPicker({
   }, [visible]);
 
   const pastedVideoId = extractYoutubeVideoId(query);
+  const visibleStudioSongs = studioSongs.filter((song) => studioSongMatchesQuery(song, studioQuery));
+  const uiLang = appLocale() === "ar" ? "ar" : "en";
+  const keyboardUp = keyboardHeight > 0;
 
   async function runSearch() {
     const q = query.trim();
@@ -75,7 +125,9 @@ export function ListenTogetherPicker({
     setSearching(true);
     setError(null);
     try {
-      const res = await presenceApi.musicSearch(q);
+      // "watch" scope searches every YouTube category in relevance order, like youtube.com,
+      // so newly uploaded videos that are not filed under Music still appear.
+      const res = await presenceApi.musicSearch(q, null, "watch");
       const ytItems: YtResult[] = [];
       for (const item of res.tracks) {
         if (typeof item.videoId === "string" && item.videoId.length === 11) {
@@ -87,6 +139,7 @@ export function ListenTogetherPicker({
             artworkUrl:
               item.artworkUrl || `https://i.ytimg.com/vi/${item.videoId}/hqdefault.jpg`,
             durationMs: item.durationMs,
+            publishedAt: typeof item.publishedAt === "string" ? item.publishedAt : undefined,
           });
         }
       }
@@ -163,7 +216,10 @@ export function ListenTogetherPicker({
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
       <Pressable style={[styles.scrim, { backgroundColor: colors.scrim }]} onPress={onClose} />
-      <View style={styles.sheetWrap} pointerEvents="box-none">
+      <Animated.View
+        style={[styles.sheetWrap, { paddingBottom: keyboardLift }]}
+        pointerEvents="box-none"
+      >
         <BlurView
           intensity={isDark ? 48 : 60}
           tint={isDark ? "dark" : "light"}
@@ -173,9 +229,14 @@ export function ListenTogetherPicker({
               borderColor: colors.line,
               backgroundColor: isDark ? "rgba(18,18,28,0.92)" : "rgba(255,255,255,0.94)",
             },
+          keyboardUp
+            ? [styles.sheetKeyboard, { marginTop: Math.max(insets.top, 12), paddingBottom: 12 }]
+            : null,
           ]}
         >
           <View style={[styles.handle, { backgroundColor: colors.line }]} />
+          {/* While typing, drop the title and control-mode rows so results stay visible above the keyboard. */}
+          {keyboardUp ? null : (
           <View style={styles.headerRow}>
             <View style={{ flex: 1 }}>
               <Text style={[styles.title, { color: colors.ink }]}>{t("together.pickerTitle")}</Text>
@@ -187,8 +248,10 @@ export function ListenTogetherPicker({
               <Ionicons name="close" size={20} color={colors.muted} />
             </Pressable>
           </View>
+          )}
 
           {/* Control mode toggle */}
+          {keyboardUp ? null : (
           <View style={styles.modeRow}>
             <Text style={[styles.modeLabel, { color: colors.muted }]}>
               {t("together.controlMode")}
@@ -218,6 +281,7 @@ export function ListenTogetherPicker({
               })}
             </View>
           </View>
+          )}
 
           {/* Source tabs */}
           <View style={[styles.tabs, { borderBottomColor: colors.line }]}>
@@ -293,6 +357,7 @@ export function ListenTogetherPicker({
                 data={results}
                 keyExtractor={(item) => item.id}
                 keyboardShouldPersistTaps="handled"
+                keyboardDismissMode="on-drag"
                 style={styles.list}
                 ListEmptyComponent={
                   <Text style={[styles.empty, { color: colors.muted }]}>
@@ -311,7 +376,9 @@ export function ListenTogetherPicker({
                         {item.title}
                       </Text>
                       <Text numberOfLines={1} style={[styles.rowSub, { color: colors.muted }]}>
-                        {item.artist}
+                        {[item.artist, formatPublishedAge(item.publishedAt, Date.now(), uiLang)]
+                          .filter(Boolean)
+                          .join(" · ")}
                       </Text>
                     </View>
                     {busyId === item.videoId ? (
@@ -324,13 +391,35 @@ export function ListenTogetherPicker({
               />
             </View>
           ) : (
+            <View style={styles.body}>
+            <View style={[styles.searchBox, { borderColor: colors.line, backgroundColor: isDark ? "rgba(255,255,255,0.06)" : "rgba(15,23,42,0.04)" }]}>
+              <Ionicons name="search" size={16} color={colors.muted} />
+              <TextInput
+                value={studioQuery}
+                onChangeText={setStudioQuery}
+                placeholder={t("together.studioSearchPlaceholder")}
+                placeholderTextColor={colors.muted}
+                returnKeyType="search"
+                autoCorrect={false}
+                style={[styles.searchInput, { color: colors.ink }]}
+              />
+              {studioQuery ? (
+                <Pressable onPress={() => setStudioQuery("")} hitSlop={8} accessibilityRole="button" accessibilityLabel={t("together.close")}>
+                  <Ionicons name="close-circle" size={18} color={colors.muted} />
+                </Pressable>
+              ) : null}
+            </View>
             <FlatList
-              data={studioSongs}
+              data={visibleStudioSongs}
+              keyboardShouldPersistTaps="handled"
+              keyboardDismissMode="on-drag"
               keyExtractor={(item) => item.id}
               style={styles.list}
               ListEmptyComponent={
                 <Text style={[styles.empty, { color: colors.muted }]}>
-                  {t("together.noStudioTracks")}
+                  {studioSongs.length > 0 && studioQuery.trim()
+                    ? t("together.studioSearchNoMatch")
+                    : t("together.noStudioTracks")}
                 </Text>
               }
               renderItem={({ item }) => (
@@ -358,9 +447,10 @@ export function ListenTogetherPicker({
                 </Pressable>
               )}
             />
+            </View>
           )}
         </BlurView>
-      </View>
+      </Animated.View>
     </Modal>
   );
 }
@@ -406,6 +496,7 @@ const styles = StyleSheet.create({
   tabText: { fontSize: 13, fontWeight: "700" },
   errorText: { color: "#EF4444", fontSize: 12, marginBottom: 8 },
   body: { flexShrink: 1 },
+  sheetKeyboard: { maxHeight: "100%", flexShrink: 1 },
   searchBox: {
     flexDirection: "row",
     alignItems: "center",
@@ -428,7 +519,7 @@ const styles = StyleSheet.create({
     marginBottom: 10,
   },
   pasteText: { flex: 1, fontSize: 13, fontWeight: "600" },
-  list: { maxHeight: 310 },
+  list: { maxHeight: 310, flexShrink: 1 },
   empty: { textAlign: "center", paddingVertical: 28, fontSize: 13 },
   row: {
     flexDirection: "row",

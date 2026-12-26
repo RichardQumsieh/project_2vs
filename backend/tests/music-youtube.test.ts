@@ -1,7 +1,17 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import Fastify from "fastify";
-import { mapYoutubeTrack, searchStudioMusic, searchYoutubeMusic, youtubeSearchUrl } from "../src/music-youtube.js";
+import {
+  clearWatchSearchCache,
+  decodeHtmlEntities,
+  mapYoutubeTrack,
+  searchStudioMusic,
+  searchYoutubeMusic,
+  searchYoutubeWatch,
+  WATCH_SEARCH_CACHE_TTL_MS,
+  youtubeSearchUrl,
+  youtubeVideosUrl,
+} from "../src/music-youtube.js";
 
 test.before(() => {
   process.env.DATABASE_URL ??= "postgresql://messenger:messenger@127.0.0.1:55432/messenger";
@@ -105,4 +115,92 @@ test("GET /companion/music/search uses the injected searcher", async () => {
   assert.equal(response.json().source, "youtube");
   assert.equal(response.json().tracks[0].videoId, "vid1");
   await app.close();
+});
+
+test("watch scope searches every category in relevance order, like youtube.com", () => {
+  const url = youtubeSearchUrl("new song", "yt-key", null, "watch");
+  assert.doesNotMatch(url, /videoCategoryId/);
+  assert.match(url, /order=relevance/);
+  assert.match(url, /safeSearch=moderate/);
+  assert.match(url, /maxResults=25/);
+  assert.match(url, /videoEmbeddable=true/);
+  assert.match(url, /type=video/);
+  // Default music scope is unchanged for Studio search.
+  const music = youtubeSearchUrl("new song", "yt-key");
+  assert.match(music, /videoCategoryId=10/);
+  assert.match(music, /maxResults=12/);
+  assert.match(youtubeVideosUrl(["a"], "yt-key", true), /part=contentDetails%2Cstatus/);
+  assert.match(youtubeVideosUrl(["a"], "yt-key"), /part=contentDetails&/);
+});
+
+function watchFetch(calls: string[], details: Array<Record<string, unknown>>) {
+  return (async (url: string) => {
+    calls.push(String(url));
+    if (String(url).includes("youtube/v3/videos")) {
+      return { ok: true, json: async () => ({ items: details }) };
+    }
+    return {
+      ok: true,
+      json: async () => ({
+        items: [
+          {
+            id: { videoId: "freshVideo1" },
+            snippet: { title: "Brand &amp; New &#39;Song&#39;", channelTitle: "Artist &quot;Live&quot;", publishedAt: new Date().toISOString(), thumbnails: {} },
+          },
+          {
+            id: { videoId: "blockedVid2" },
+            snippet: { title: "Embedding disabled", channelTitle: "Label", publishedAt: "2026-12-01T00:00:00Z", thumbnails: {} },
+          },
+          {
+            id: { videoId: "privateVid3" },
+            snippet: { title: "Private", channelTitle: "Label", publishedAt: "2026-12-01T00:00:00Z", thumbnails: {} },
+          },
+          {
+            id: { videoId: "goneVideo04" },
+            snippet: { title: "Removed", channelTitle: "Label", publishedAt: "2026-12-01T00:00:00Z", thumbnails: {} },
+          },
+        ],
+      }),
+    };
+  }) as unknown as typeof fetch;
+}
+
+const watchDetails = [
+  { id: "freshVideo1", contentDetails: { duration: "PT3M" }, status: { embeddable: true, privacyStatus: "public", uploadStatus: "processed" } },
+  { id: "blockedVid2", contentDetails: { duration: "PT3M" }, status: { embeddable: false, privacyStatus: "public", uploadStatus: "processed" } },
+  { id: "privateVid3", contentDetails: { duration: "PT3M" }, status: { embeddable: true, privacyStatus: "private", uploadStatus: "processed" } },
+];
+
+test("watch scope drops videos that cannot play embedded and decodes titles", async () => {
+  clearWatchSearchCache();
+  const calls: string[] = [];
+  const result = await searchYoutubeWatch("filter me", "yt-key", watchFetch(calls, watchDetails));
+  assert.deepEqual(result.tracks.map((t) => t.videoId), ["freshVideo1"]);
+  assert.equal(result.tracks[0]?.title, "Brand & New 'Song'");
+  assert.equal(result.tracks[0]?.artist, 'Artist "Live"');
+  assert.equal(result.tracks[0]?.durationMs, 180000);
+  assert.ok(calls.some((u) => u.includes("youtube/v3/videos") && u.includes("status")));
+  assert.equal(decodeHtmlEntities("Tom &amp; Jerry &lt;3"), "Tom & Jerry <3");
+});
+
+test("watch scope caches identical searches briefly, then refreshes", async () => {
+  clearWatchSearchCache();
+  const calls: string[] = [];
+  const fetchImpl = watchFetch(calls, watchDetails);
+  const t0 = 1_000_000;
+  await searchYoutubeWatch("Cache Me", "yt-key", fetchImpl, null, t0);
+  const afterFirst = calls.length;
+  assert.equal(afterFirst, 2);
+  await searchYoutubeWatch("cache me", "yt-key", fetchImpl, null, t0 + 1000);
+  assert.equal(calls.length, afterFirst, "same query within TTL is served from cache");
+  await searchYoutubeWatch("cache me", "yt-key", fetchImpl, null, t0 + WATCH_SEARCH_CACHE_TTL_MS + 1);
+  assert.equal(calls.length, afterFirst + 2, "expired cache refetches so new uploads appear");
+});
+
+test("searchStudioMusic with watch scope uses the all-category search", async () => {
+  clearWatchSearchCache();
+  const calls: string[] = [];
+  const result = await searchStudioMusic("scope check", { youtubeApiKey: "yt-key", fetchImpl: watchFetch(calls, watchDetails), scope: "watch" });
+  assert.equal(result.source, "youtube");
+  assert.ok(calls.some((u) => u.includes("youtube/v3/search") && !u.includes("videoCategoryId")));
 });

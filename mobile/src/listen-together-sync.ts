@@ -185,7 +185,11 @@ export function planSyncCorrection(input: {
   }
 
   if (input.localPlaying !== input.targetPlaying) {
-    const needsSeek = Math.abs(driftMs) > SYNC_SEEK_THRESHOLD_MS;
+    // Respect the seek cooldown here too: a play/pause mismatch that repeats every
+    // tick (e.g. a player stuck re-buffering) must not turn into a seek storm.
+    const needsSeek =
+      Math.abs(driftMs) > SYNC_SEEK_THRESHOLD_MS &&
+      input.nowMs - input.lastSeekAtMs >= SYNC_SEEK_COOLDOWN_MS;
     return {
       action: input.targetPlaying ? "play" : "pause",
       driftMs,
@@ -306,4 +310,79 @@ export function mergeTogetherChatMessage(
 ): TogetherChatMessage[] {
   if (existing.some((m) => m.id === incoming.id)) return existing;
   return [...existing, incoming];
+}
+
+/**
+ * Host heartbeat guard for YouTube. While the embedded player is buffering, cued,
+ * or freshly reloaded it can report 0 or a stale time. Publishing that would drag
+ * every follower back (seek storm). Skip heartbeats that are not trustworthy.
+ */
+export function shouldSendYoutubeHeartbeat(input: {
+  reportedPlaying: boolean;
+  playerState: number | null;
+  positionMs: number;
+  lastHeartbeatPositionMs: number | null;
+  expectedPositionMs: number;
+}): boolean {
+  if (!input.reportedPlaying) return false;
+  // 1 = playing. Anything else (buffering 3, paused 2, cued 5, unstarted -1) is not a clock.
+  if (input.playerState !== null && input.playerState !== 1) return false;
+  if (input.positionMs <= 0 && input.expectedPositionMs > 3000) return false;
+  if (
+    input.lastHeartbeatPositionMs !== null &&
+    input.positionMs + 4000 < input.lastHeartbeatPositionMs &&
+    input.expectedPositionMs > input.lastHeartbeatPositionMs - 4000
+  ) {
+    // Position jumped far backwards without anyone seeking: treat as a glitch.
+    return false;
+  }
+  return true;
+}
+
+/** Case- and accent-insensitive match for filtering the Studio library locally. */
+export function studioSongMatchesQuery(
+  song: { title?: string | null; arrangement?: { title?: string | null; genre?: string | null; mood?: string | null } | null },
+  query: string,
+): boolean {
+  const normalize = (value: string) =>
+    value
+      .toLowerCase()
+      .normalize("NFKD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .replace(/\s+/g, " ")
+      .trim();
+  const q = normalize(query);
+  if (!q) return true;
+  const haystack = [song.title, song.arrangement?.title, song.arrangement?.genre, song.arrangement?.mood]
+    .filter((v): v is string => typeof v === "string")
+    .map(normalize)
+    .join(" ");
+  return q.split(" ").every((word) => haystack.includes(word));
+}
+
+/** Short "3 days ago"-style age label for YouTube search results, so fresh uploads are visible. */
+export function formatPublishedAge(publishedAt: string | null | undefined, nowMs: number, lang: "en" | "ar" = "en"): string | null {
+  if (!publishedAt) return null;
+  const at = Date.parse(publishedAt);
+  if (!Number.isFinite(at)) return null;
+  const diff = Math.max(0, nowMs - at);
+  const minute = 60_000;
+  const hour = 60 * minute;
+  const day = 24 * hour;
+  const units: Array<[number, string, string, string, string]> = [
+    [365 * day, "year", "years", "سنة", "سنوات"],
+    [30 * day, "month", "months", "شهر", "أشهر"],
+    [7 * day, "week", "weeks", "أسبوع", "أسابيع"],
+    [day, "day", "days", "يوم", "أيام"],
+    [hour, "hour", "hours", "ساعة", "ساعات"],
+    [minute, "minute", "minutes", "دقيقة", "دقائق"],
+  ];
+  for (const [size, one, many, arOne, arMany] of units) {
+    if (diff >= size) {
+      const n = Math.floor(diff / size);
+      if (lang === "ar") return "قبل " + n + " " + (n === 1 ? arOne : arMany);
+      return n + " " + (n === 1 ? one : many) + " ago";
+    }
+  }
+  return lang === "ar" ? "الآن" : "Just now";
 }
