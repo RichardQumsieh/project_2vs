@@ -33,3 +33,33 @@ describe("voice recorder phases", () => {
     expect(nextVoicePhase("holding", "release")).toBe("idle");
   });
 });
+
+describe("hold-to-record release", () => {
+  it("sends when the finger is lifted after holding", async () => {
+    const { voiceReleaseOutcome } = await import("./voice-gesture");
+    expect(voiceReleaseOutcome({ locked: false, cancelArmed: false, heldMs: 2400, moved: false })).toBe("send");
+    expect(voiceReleaseOutcome({ locked: false, cancelArmed: false, heldMs: 150, moved: true })).toBe("send");
+  });
+  it("cancels when slid to cancel", async () => {
+    const { voiceReleaseOutcome } = await import("./voice-gesture");
+    expect(voiceReleaseOutcome({ locked: false, cancelArmed: true, heldMs: 2000, moved: true })).toBe("cancel");
+  });
+  it("locks on a quick tap, and keeps a locked recording until its buttons decide", async () => {
+    const { voiceReleaseOutcome } = await import("./voice-gesture");
+    expect(voiceReleaseOutcome({ locked: false, cancelArmed: false, heldMs: 120, moved: false })).toBe("lock");
+    expect(voiceReleaseOutcome({ locked: true, cancelArmed: true, heldMs: 5000, moved: true })).toBe("lock");
+  });
+  it("locks instead of losing the note when the touch is interrupted", async () => {
+    const { voiceReleaseOutcome } = await import("./voice-gesture");
+    expect(voiceReleaseOutcome({ locked: false, cancelArmed: false, heldMs: 3000, moved: false, interrupted: true })).toBe("lock");
+  });
+  it("tracks progress toward cancel and lock", async () => {
+    const { voiceCancelProgress, voiceLockProgress } = await import("./voice-gesture");
+    expect(voiceCancelProgress(-48, false)).toBeCloseTo(0.5);
+    expect(voiceCancelProgress(48, true)).toBeCloseTo(0.5);
+    expect(voiceCancelProgress(30, false)).toBe(0);
+    expect(voiceCancelProgress(-400, false)).toBe(1);
+    expect(voiceLockProgress(-32)).toBeCloseTo(0.5);
+    expect(voiceLockProgress(10)).toBe(0);
+  });
+});

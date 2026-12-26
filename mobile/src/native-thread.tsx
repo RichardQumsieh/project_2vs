@@ -1943,11 +1943,8 @@ function makeStyles(C: Palette) {
     width: 40,
     height: 40,
     borderRadius: 20,
-    shadowColor: "#000000",
-    shadowOpacity: 0.16,
-    shadowRadius: 10,
-    shadowOffset: { width: 0, height: 4 },
-    elevation: 3,
+    // No elevation or shadow: on Android a shadow under a see-through view shows up as a
+    // dark polygon (the "octagon") inside the circle.
   },
   jumpPressed: { transform: [{ scale: 0.94 }], opacity: 0.85 },
   jumpGlass: {
@@ -1956,9 +1953,10 @@ function makeStyles(C: Palette) {
     overflow: "hidden",
     alignItems: "center",
     justifyContent: "center",
-    backgroundColor: withAlpha(C.scheme === "dark" ? "#FFFFFF" : C.paper, C.scheme === "dark" ? 0.12 : 0.6),
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: withAlpha(C.scheme === "dark" ? "#FFFFFF" : C.ink, C.scheme === "dark" ? 0.2 : 0.1),
+    // Pure glass: blur plus a thin rim, no solid fill.
+    backgroundColor: withAlpha(C.scheme === "dark" ? "#FFFFFF" : "#FFFFFF", C.scheme === "dark" ? 0.06 : 0.18),
+    borderWidth: 1,
+    borderColor: withAlpha(C.scheme === "dark" ? "#FFFFFF" : C.ink, C.scheme === "dark" ? 0.22 : 0.14),
   },
   jumpBadge: { position: "absolute", top: -6, end: -4, minWidth: 18, height: 18, borderRadius: 9, alignItems: "center", justifyContent: "center", paddingHorizontal: 4, backgroundColor: C.mine },
   jumpBadgeText: { color: C.mineInk, fontSize: 10, fontWeight: "700" },
