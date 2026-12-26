@@ -5,6 +5,7 @@ import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from "react-nati
 import { SafeAreaView } from "react-native-safe-area-context";
 import { ApiError, api } from "./api";
 import { useColors } from "./theme";
+import { useScreenColors } from "./screen-colors";
 import { ActionButton, C, Card, Input, Notice } from "./ui";
 import { t, dirIcon } from "./i18n";
 
@@ -203,7 +204,7 @@ function EmailSecurityScreen({ cookie, onClose }: { cookie: string; onClose: () 
 
 /** You → Email & recovery. Opens its own full-screen modal so it needs no navigation changes. */
 export function EmailSecurityRow({ cookie }: { cookie: string }) {
-  const colors = useColors();
+  const sc = useScreenColors();
   const [open, setOpen] = useState(false);
   useEffect(() => {
     // Tell the server our timezone so friendly emails respect quiet hours.
@@ -211,10 +212,10 @@ export function EmailSecurityRow({ cookie }: { cookie: string }) {
     if (timezone) void api.setEmailPreferences({ timezone }, cookie).catch(() => undefined);
   }, [cookie]);
   return <>
-    <Pressable style={styles.row} onPress={() => setOpen(true)}>
-      <View style={[styles.rowIcon, { backgroundColor: C.lilac }]}><Ionicons name="mail-outline" size={18} color={C.purple} /></View>
-      <View style={{ flex: 1 }}><Text style={{ color: colors.ink, fontSize: 15, fontWeight: "600" }}>{t("accountRecovery.emailRecovery")}</Text><Text style={{ color: colors.muted, fontSize: 12 }}>{t("accountRecovery.verifyYourEmailRecovery")}</Text></View>
-      <Ionicons name={dirIcon("chevron-forward")} size={17} color={C.faint} />
+    <Pressable accessibilityRole="button" style={({ pressed }) => [styles.row, styles.rowBleed, pressed && { backgroundColor: sc.pressed }]} onPress={() => setOpen(true)}>
+      <View style={[styles.rowIcon, { backgroundColor: sc.iconTile }]}><Ionicons name="mail-outline" size={18} color={sc.icon} /></View>
+      <View style={{ flex: 1 }}><Text style={{ color: sc.ink, fontSize: 15, fontWeight: "600" }}>{t("accountRecovery.emailRecovery")}</Text><Text style={{ color: sc.secondary, fontSize: 12, marginTop: 2 }}>{t("accountRecovery.verifyYourEmailRecovery")}</Text></View>
+      <Ionicons name={dirIcon("chevron-forward")} size={17} color={sc.chevron} />
     </Pressable>
     <Modal visible={open} animationType="slide" onRequestClose={() => setOpen(false)}>
       <EmailSecurityScreen cookie={cookie} onClose={() => setOpen(false)} />
@@ -234,5 +235,6 @@ const styles = StyleSheet.create({
   option: { flexDirection: "row", alignItems: "center", gap: 12, borderWidth: 1, borderRadius: 14, padding: 12 },
   codes: { fontFamily: "Courier", fontSize: 14, lineHeight: 22 },
   row: { flexDirection: "row", alignItems: "center", gap: 14, paddingVertical: 12 },
+  rowBleed: { marginHorizontal: -16, paddingHorizontal: 16, minHeight: 72, gap: 12 },
   rowIcon: { width: 38, height: 38, borderRadius: 12, alignItems: "center", justifyContent: "center" },
 });
