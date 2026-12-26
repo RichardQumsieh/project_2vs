@@ -195,7 +195,7 @@ export const exploreEn = {
   // Places Search
   "places.searchPlaceholder": "Restaurants, cafes, meeting rooms, parks…",
   "places.nearMe": "Near me",
-  "places.areaPlaceholder": "City or area anywhere (e.g. Brooklyn, Lisbon, Abdoun)",
+  "places.areaPlaceholder": "Search a city or area",
   "places.viewSplit": "Map & List",
   "places.viewMap": "Map",
   "places.viewList": "List",
@@ -419,7 +419,7 @@ export const exploreAr: Record<keyof typeof exploreEn, string> = {
   // Places Search
   "places.searchPlaceholder": "مطاعم، مقاهي، غرف اجتماعات، حدائق…",
   "places.nearMe": "بالقرب مني",
-  "places.areaPlaceholder": "مدينة أو منطقة في أي مكان (مثل عمّان، لشبونة، نيويورك)",
+  "places.areaPlaceholder": "ابحث عن مدينة أو منطقة",
   "places.viewSplit": "خريطة وقائمة",
   "places.viewMap": "خريطة",
   "places.viewList": "قائمة",

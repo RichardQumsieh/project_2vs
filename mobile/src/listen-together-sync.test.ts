@@ -5,7 +5,10 @@ import {
   computeExpectedPositionMs,
   estimateServerClockOffsetMs,
   extractYoutubeVideoId,
+  formatPublishedAge,
   planSyncCorrection,
+  shouldSendYoutubeHeartbeat,
+  studioSongMatchesQuery,
   type TogetherSession,
 } from "./listen-together-sync";
 import {
@@ -165,5 +168,72 @@ describe("listen-together sync math", () => {
     expect(parsed?.sessionId).toBe("sess-1");
     expect(parsed?.title).toBe("Midnight Rain");
     expect(togetherPreviewText(parsed!)).toContain("Midnight Rain");
+  });
+});
+
+describe("listen-together YouTube heartbeat guard", () => {
+  const base = {
+    reportedPlaying: true,
+    playerState: 1 as number | null,
+    positionMs: 30_000,
+    lastHeartbeatPositionMs: 27_500 as number | null,
+    expectedPositionMs: 30_000,
+  };
+
+  it("sends while the player is really playing and advancing", () => {
+    expect(shouldSendYoutubeHeartbeat(base)).toBe(true);
+    expect(shouldSendYoutubeHeartbeat({ ...base, playerState: null })).toBe(true);
+  });
+
+  it("holds heartbeats while buffering, paused, cued or unstarted", () => {
+    for (const state of [3, 2, 5, -1, 0]) {
+      expect(shouldSendYoutubeHeartbeat({ ...base, playerState: state })).toBe(false);
+    }
+    expect(shouldSendYoutubeHeartbeat({ ...base, reportedPlaying: false })).toBe(false);
+  });
+
+  it("ignores a zero position or a backward jump that nobody asked for", () => {
+    expect(shouldSendYoutubeHeartbeat({ ...base, positionMs: 0, expectedPositionMs: 30_000 })).toBe(false);
+    expect(shouldSendYoutubeHeartbeat({ ...base, positionMs: 0, expectedPositionMs: 500 })).toBe(true);
+    expect(
+      shouldSendYoutubeHeartbeat({ ...base, positionMs: 5_000, lastHeartbeatPositionMs: 27_500, expectedPositionMs: 30_000 }),
+    ).toBe(false);
+  });
+
+  it("does not seek on every tick when play state mismatches", () => {
+    const plan = planSyncCorrection({
+      localPositionMs: 10_000,
+      localPlaying: false,
+      localBuffering: false,
+      expectedPositionMs: 20_000,
+      targetPlaying: true,
+      lastSeekAtMs: 9_500,
+      nowMs: 10_000,
+      supportsRateNudge: false,
+    });
+    expect(plan.action).toBe("play");
+    expect(plan.seekToMs).toBeUndefined();
+  });
+});
+
+describe("listen-together picker helpers", () => {
+  const song = { title: "Café Nights", arrangement: { title: "Cafe Nights", genre: "lofi", mood: "calm" } };
+
+  it("filters Studio songs case- and accent-insensitively across title, genre and mood", () => {
+    expect(studioSongMatchesQuery(song, "")).toBe(true);
+    expect(studioSongMatchesQuery(song, "cafe")).toBe(true);
+    expect(studioSongMatchesQuery(song, "LOFI calm")).toBe(true);
+    expect(studioSongMatchesQuery(song, "rock")).toBe(false);
+    expect(studioSongMatchesQuery({ title: "أغنية" }, "أغنية")).toBe(true);
+  });
+
+  it("formats upload age so fresh uploads are visible", () => {
+    const now = Date.parse("2026-12-26T12:00:00Z");
+    expect(formatPublishedAge("2026-12-26T11:59:40Z", now)).toBe("Just now");
+    expect(formatPublishedAge("2026-12-26T09:00:00Z", now)).toBe("3 hours ago");
+    expect(formatPublishedAge("2026-12-25T10:00:00Z", now)).toBe("1 day ago");
+    expect(formatPublishedAge("2026-12-26T09:00:00Z", now, "ar")).toBe("قبل 3 ساعات");
+    expect(formatPublishedAge("", now)).toBeNull();
+    expect(formatPublishedAge("not a date", now)).toBeNull();
   });
 });

@@ -274,6 +274,8 @@ export function selectGlobalMiniPlayer(input: {
   studioCanNext: boolean;
   studioCanPrev?: boolean;
   studioQueueCount?: number;
+  /** True after X closed the bar: the studio queue is kept but the bar stays hidden until playback resumes. */
+  studioBarDismissed?: boolean;
   shared: SharedLocalAudioState;
 }):
   | {
@@ -314,7 +316,7 @@ export function selectGlobalMiniPlayer(input: {
 
   // Global queue track (Studio local/neural OR playlist/Studio YouTube track).
   // Note: YouTube tracks always stay visible in the floating/PiP video window and never play audio-only in background.
-  if (input.studioTrack) {
+  if (input.studioTrack && !input.studioBarDismissed) {
     const isYoutube = input.studioTrack.source === "youtube";
     return {
       kind: "studio",

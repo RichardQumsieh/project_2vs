@@ -330,13 +330,20 @@ export function bubbleColors(design: Pick<GlowDesign, "palette" | "background">,
 /** How long a Glow stays on screen before advancing. */
 export function glowDurationMs(glow: Pick<GlowItem, "kind" | "media" | "design">) {
   const music = glow.design.music;
-  if (music?.placement === "full") return Math.max(GLOW_MUSIC_CLIP_MIN_MS, Math.min(GLOW_MUSIC_CLIP_MAX_MS, music.clipDurationMs || GLOW_MUSIC_CLIP_MIN_MS));
   if (glow.kind === "video" && glow.media?.durationSec) return Math.round(glow.media.durationSec * 1000);
+  let base: number;
   if (glow.kind === "text") {
     const words = (glow.design.text + " " + glow.design.caption).trim().split(/\s+/).filter(Boolean).length;
-    return clamp(4500 + words * 280, 5000, 15000);
+    base = clamp(4500 + words * 280, 5000, 15000);
+  } else {
+    base = GLOW_PHOTO_MS + Math.min(4000, glow.design.caption.length * 30);
   }
-  return GLOW_PHOTO_MS + Math.min(4000, glow.design.caption.length * 30);
+  // Any non-video Glow with music stays up for the whole clip (never shorter than usual), up to 30 s.
+  if (music && glow.kind !== "video") {
+    const clip = Math.min(GLOW_MUSIC_CLIP_MAX_MS, music.clipDurationMs || 0);
+    return Math.min(GLOW_MUSIC_CLIP_MAX_MS, Math.max(base, clip));
+  }
+  return base;
 }
 
 /** Fill (0..1) of the progress segment at index, while index current plays at progress. */

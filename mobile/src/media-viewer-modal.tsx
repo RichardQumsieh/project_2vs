@@ -12,7 +12,7 @@ import {
   ActivityIndicator,
   Alert,
   FlatList,
-  KeyboardAvoidingView,
+  Keyboard,
   Modal,
   Platform,
   Pressable,
@@ -40,6 +40,7 @@ import { getCachedDecryptedUri, resolveDecryptedMedia, useDecryptedMedia } from 
 import { extensionForMime } from "./media-bytes";
 import { SeekBar } from "./media-players";
 import { formatClock, isAtEnd, nextSpeed, speedLabel, stepSeek } from "./media-time";
+import { shouldResumeAfterSeek, videoControlsBottom } from "./video-controls-layout";
 import {
   closestAspectRatio,
   formatMediaCounter,
@@ -195,22 +196,43 @@ function PhotoSlide({
   );
 }
 
+type VideoControlsHandle = {
+  togglePlay: () => void;
+  seekTo: (sec: number) => void;
+  cycleSpeed: () => void;
+  toggleMute: () => void;
+  setScrub: (sec: number | null) => void;
+};
+
+type VideoControlsState = {
+  playing: boolean;
+  atEnd: boolean;
+  current: number;
+  duration: number;
+  speed: number;
+  muted: boolean;
+};
+
 function VideoSlide({
   item,
   active,
+  stageKey,
   width,
   height,
-  bottomInset,
   onToggleChrome,
   onSwipeDismiss,
+  onControlsState,
+  controlsRef,
 }: {
   item: MediaGalleryItem;
   active: boolean;
+  stageKey: string;
   width: number;
   height: number;
-  bottomInset: number;
   onToggleChrome: () => void;
   onSwipeDismiss: () => void;
+  onControlsState: (state: VideoControlsState | null) => void;
+  controlsRef: React.MutableRefObject<VideoControlsHandle | null>;
 }) {
   const file = useDecryptedMedia({
     conversationId: item.conversationId,
@@ -266,19 +288,25 @@ function VideoSlide({
     );
   }
 
+  // Only the video itself sits inside the swipe-down gesture (and its transform). The
+  // controls are drawn by MediaViewerModal above the bottom action bar, outside both.
   return (
-    <GestureDetector gesture={dismissPan}>
-      <Animated.View style={[styles.slide, { width, height }, animStyle]}>
-        <FullscreenVideoStage
-          uri={file.uri}
-          active={active}
-          width={width}
-          height={height}
-          bottomInset={bottomInset}
-          onToggleChrome={onToggleChrome}
-        />
-      </Animated.View>
-    </GestureDetector>
+    <View style={[styles.slide, { width, height }]}>
+      <GestureDetector gesture={dismissPan}>
+        <Animated.View style={[styles.slide, { width, height }, animStyle]}>
+          <FullscreenVideoStage
+            key={stageKey + ":" + file.uri}
+            uri={file.uri}
+            active={active}
+            width={width}
+            height={height}
+            onToggleChrome={onToggleChrome}
+            onControlsState={onControlsState}
+            controlsRef={controlsRef}
+          />
+        </Animated.View>
+      </GestureDetector>
+    </View>
   );
 }
 
@@ -287,15 +315,17 @@ function FullscreenVideoStage({
   active,
   width,
   height,
-  bottomInset,
   onToggleChrome,
+  onControlsState,
+  controlsRef,
 }: {
   uri: string;
   active: boolean;
   width: number;
   height: number;
-  bottomInset: number;
   onToggleChrome: () => void;
+  onControlsState: (state: VideoControlsState | null) => void;
+  controlsRef: React.MutableRefObject<VideoControlsHandle | null>;
 }) {
   const player = useVideoPlayer(uri, (p) => {
     p.timeUpdateEventInterval = 0.25;
@@ -312,6 +342,8 @@ function FullscreenVideoStage({
   const [muted, setMuted] = useState(false);
   const [scrub, setScrub] = useState<number | null>(null);
   const [ended, setEnded] = useState(false);
+  const playingRef = useRef(false);
+  playingRef.current = playing;
 
   useEffect(() => {
     if (active) {
@@ -326,20 +358,36 @@ function FullscreenVideoStage({
     return () => sub.remove();
   }, [player]);
 
+  // Stop playback as soon as this stage goes away (viewer closed, swiped to another item).
+  // useVideoPlayer then releases the native player itself, so the next open (keyed per open)
+  // starts from a fresh player instead of a stuck one.
+  useEffect(() => {
+    return () => {
+      try {
+        player.pause();
+      } catch {
+        // Already released.
+      }
+    };
+  }, [player]);
+
   const duration = Math.max(0, player.duration || 0);
   const current = scrub ?? timeUpdate.currentTime;
   const atEnd = ended || (!playing && isAtEnd(timeUpdate.currentTime, duration));
 
   const seekTo = (sec: number) => {
     const clamped = Math.max(0, Math.min(duration || sec, sec));
+    const resume = shouldResumeAfterSeek({ wasPlaying: playingRef.current, ended: atEnd, target: clamped, duration });
     player.currentTime = clamped;
     setEnded(false);
+    if (resume) player.play();
   };
 
   const togglePlay = () => {
     if (atEnd) {
-      player.currentTime = 0;
       setEnded(false);
+      // replay() rewinds to the start; play() makes sure it actually starts again.
+      player.replay();
       player.play();
     } else if (playing) {
       player.pause();
@@ -350,15 +398,54 @@ function FullscreenVideoStage({
 
   const cycleSpeed = () => {
     const next = nextSpeed(speed);
-    player.playbackRate = next;
+    try {
+      player.playbackRate = next;
+    } catch {
+      // Some devices reject a rate change while idle; the label still follows the choice.
+    }
     setSpeed(next);
   };
+
+  // Keep the chosen speed if the platform resets the rate when playback (re)starts.
+  useEffect(() => {
+    if (playing && Math.abs((player.playbackRate || 1) - speed) > 0.01) {
+      try {
+        player.playbackRate = speed;
+      } catch {
+        // Ignore.
+      }
+    }
+  }, [playing, speed, player]);
 
   const toggleMute = () => {
     const next = !muted;
     player.muted = next;
     setMuted(next);
   };
+
+  const latest = useRef({ togglePlay, seekTo, cycleSpeed, toggleMute });
+  latest.current = { togglePlay, seekTo, cycleSpeed, toggleMute };
+
+  useEffect(() => {
+    if (!active) return;
+    const handle: VideoControlsHandle = {
+      togglePlay: () => latest.current.togglePlay(),
+      seekTo: (sec) => latest.current.seekTo(sec),
+      cycleSpeed: () => latest.current.cycleSpeed(),
+      toggleMute: () => latest.current.toggleMute(),
+      setScrub,
+    };
+    controlsRef.current = handle;
+    return () => {
+      if (controlsRef.current === handle) controlsRef.current = null;
+      onControlsState(null);
+    };
+  }, [active, controlsRef, onControlsState]);
+
+  useEffect(() => {
+    if (!active) return;
+    onControlsState({ playing, atEnd, current, duration, speed, muted });
+  }, [active, playing, atEnd, current, duration, speed, muted, onControlsState]);
 
   return (
     <View style={{ width, height, justifyContent: "center", alignItems: "center" }}>
@@ -368,59 +455,88 @@ function FullscreenVideoStage({
           style={{ width, height: height * 0.72 }}
           contentFit="contain"
           nativeControls={false}
+          // TextureView draws inside the normal view hierarchy, so it works inside a Modal and a
+          // transformed view (the default SurfaceView can swallow touches or freeze on Android).
+          surfaceType="textureView"
+          pointerEvents="none"
         />
       </Pressable>
-      <View style={[styles.videoControlsDock, { bottom: bottomInset + 90 }]}>
-        <BlurView intensity={40} tint="dark" style={StyleSheet.absoluteFill} />
-        <View style={styles.videoScrubRow}>
-          <Text style={styles.videoClock}>{formatClock(current)}</Text>
-          <View style={styles.videoSeekWrap}>
-            <SeekBar time={current} duration={duration} onSeek={seekTo} onScrubbing={setScrub} />
-          </View>
-          <Text style={styles.videoClock}>{formatClock(duration)}</Text>
+    </View>
+  );
+}
+
+/** Glass transport controls for the fullscreen video, drawn above the bottom action bar. */
+function VideoControlsDock({
+  state,
+  bottom,
+  controlsRef,
+}: {
+  state: VideoControlsState;
+  bottom: number;
+  controlsRef: React.MutableRefObject<VideoControlsHandle | null>;
+}) {
+  const { playing, atEnd, current, duration, speed, muted } = state;
+  return (
+    <View style={[styles.videoControlsDock, { bottom }]} pointerEvents="box-none">
+      <BlurView intensity={40} tint="dark" style={StyleSheet.absoluteFill} pointerEvents="none" />
+      <View style={styles.videoScrubRow}>
+        <Text style={styles.videoClock}>{formatClock(current)}</Text>
+        <View style={styles.videoSeekWrap}>
+          <SeekBar
+            time={current}
+            duration={duration}
+            onSeek={(sec) => controlsRef.current?.seekTo(sec)}
+            onScrubbing={(sec) => controlsRef.current?.setScrub(sec)}
+          />
         </View>
-        <View style={styles.videoButtonsRow}>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={t("mediaPlayers.back10Seconds")}
-            onPress={() => seekTo(stepSeek(timeUpdate.currentTime, -10, duration))}
-            style={styles.videoCtrlBtn}
-          >
-            <Ionicons name="play-back" size={20} color="#FFFFFF" />
-          </Pressable>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={playing ? t("mediaViewer.pauseVideo") : t("mediaViewer.playVideo")}
-            onPress={togglePlay}
-            style={styles.videoPlayBtn}
-          >
-            <Ionicons name={atEnd ? "refresh" : playing ? "pause" : "play"} size={22} color="#0B0A10" />
-          </Pressable>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={t("mediaPlayers.forward10Seconds")}
-            onPress={() => seekTo(stepSeek(timeUpdate.currentTime, 10, duration))}
-            style={styles.videoCtrlBtn}
-          >
-            <Ionicons name="play-forward" size={20} color="#FFFFFF" />
-          </Pressable>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={speedLabel(speed)}
-            onPress={cycleSpeed}
-            style={styles.videoPillBtn}
-          >
-            <Text style={styles.videoPillText}>{speedLabel(speed)}</Text>
-          </Pressable>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={muted ? t("mediaViewer.unmute") : t("mediaViewer.mute")}
-            onPress={toggleMute}
-            style={styles.videoCtrlBtn}
-          >
-            <Ionicons name={muted ? "volume-mute" : "volume-high"} size={20} color="#FFFFFF" />
-          </Pressable>
-        </View>
+        <Text style={styles.videoClock}>{formatClock(duration)}</Text>
+      </View>
+      <View style={styles.videoButtonsRow}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={t("mediaPlayers.back10Seconds")}
+          hitSlop={6}
+          onPress={() => controlsRef.current?.seekTo(stepSeek(current, -10, duration))}
+          style={styles.videoCtrlBtn}
+        >
+          <Ionicons name="play-back" size={20} color="#FFFFFF" />
+        </Pressable>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={playing ? t("mediaViewer.pauseVideo") : t("mediaViewer.playVideo")}
+          hitSlop={6}
+          onPress={() => controlsRef.current?.togglePlay()}
+          style={styles.videoPlayBtn}
+        >
+          <Ionicons name={atEnd ? "refresh" : playing ? "pause" : "play"} size={22} color="#0B0A10" />
+        </Pressable>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={t("mediaPlayers.forward10Seconds")}
+          hitSlop={6}
+          onPress={() => controlsRef.current?.seekTo(stepSeek(current, 10, duration))}
+          style={styles.videoCtrlBtn}
+        >
+          <Ionicons name="play-forward" size={20} color="#FFFFFF" />
+        </Pressable>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={speedLabel(speed)}
+          hitSlop={6}
+          onPress={() => controlsRef.current?.cycleSpeed()}
+          style={styles.videoPillBtn}
+        >
+          <Text style={styles.videoPillText}>{speedLabel(speed)}</Text>
+        </Pressable>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={muted ? t("mediaViewer.unmute") : t("mediaViewer.mute")}
+          hitSlop={6}
+          onPress={() => controlsRef.current?.toggleMute()}
+          style={styles.videoCtrlBtn}
+        >
+          <Ionicons name={muted ? "volume-mute" : "volume-high"} size={20} color="#FFFFFF" />
+        </Pressable>
       </View>
     </View>
   );
@@ -450,12 +566,77 @@ export function MediaViewerModal({
   const [aiBusy, setAiBusy] = useState(false);
   const [aiPreview, setAiPreview] = useState<string | null>(null);
   const [aiSending, setAiSending] = useState(false);
+  // Bumped on every open so each open gets a fresh video player (released on close).
+  const [openSeq, setOpenSeq] = useState(0);
+  const [bottomBarHeight, setBottomBarHeight] = useState(0);
+  const [videoState, setVideoState] = useState<VideoControlsState | null>(null);
+  const videoControlsRef = useRef<VideoControlsHandle | null>(null);
+  // Inside a Modal, Android ignores adjustResize, so the reply composer is lifted by hand
+  // to sit just above the keyboard, with a smooth withTiming.
+  const replyLift = useSharedValue(0);
+  const replyLiftStyle = useAnimatedStyle(() => ({ transform: [{ translateY: -replyLift.value }] }));
+  const pausedForReply = useRef(false);
+  useEffect(() => {
+    if (!replyOpen) {
+      replyLift.value = withTiming(0, TIMING_OUT);
+      return;
+    }
+    const showEvent = Platform.OS === "ios" ? "keyboardWillShow" : "keyboardDidShow";
+    const hideEvent = Platform.OS === "ios" ? "keyboardWillHide" : "keyboardDidHide";
+    const shown = Keyboard.addListener(showEvent, (event) => {
+      const height = Math.max(0, event.endCoordinates?.height ?? 0);
+      replyLift.value = withTiming(height, { duration: event.duration && event.duration > 0 ? event.duration : 220, easing: Easing.out(Easing.cubic) });
+    });
+    const hidden = Keyboard.addListener(hideEvent, () => {
+      replyLift.value = withTiming(0, TIMING_OUT);
+    });
+    const metrics = Keyboard.metrics?.();
+    if (metrics && metrics.height > 0) replyLift.value = withTiming(metrics.height, TIMING_IN);
+    return () => {
+      shown.remove();
+      hidden.remove();
+    };
+  }, [replyOpen, replyLift]);
+
+  // Pause the video while writing a reply; resume it when the reply closes if it was playing.
+  useEffect(() => {
+    if (replyOpen) {
+      if (videoState?.playing) {
+        videoControlsRef.current?.togglePlay();
+        pausedForReply.current = true;
+      }
+    } else if (pausedForReply.current) {
+      pausedForReply.current = false;
+      if (videoState && !videoState.playing && !videoState.atEnd) videoControlsRef.current?.togglePlay();
+    }
+    // Only react to opening/closing the reply composer.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [replyOpen]);
+
+  const onVideoControlsState = useCallback((state: VideoControlsState | null) => {
+    setVideoState((current) => {
+      if (state === null) return current === null ? current : null;
+      if (
+        current &&
+        current.playing === state.playing &&
+        current.atEnd === state.atEnd &&
+        current.current === state.current &&
+        current.duration === state.duration &&
+        current.speed === state.speed &&
+        current.muted === state.muted
+      ) {
+        return current;
+      }
+      return state;
+    });
+  }, []);
 
   const backdropOpacity = useSharedValue(0);
   const contentScale = useSharedValue(0.94);
 
   useEffect(() => {
     if (visible) {
+      setOpenSeq((n) => n + 1);
       const clamped = Math.max(0, Math.min(Math.max(0, items.length - 1), initialIndex));
       setIndex(clamped);
       setShowChrome(true);
@@ -613,11 +794,13 @@ export function MediaViewerModal({
           <VideoSlide
             item={item}
             active={visible && itemIdx === index && !aiPreview}
+            stageKey={"open-" + openSeq}
             width={width}
             height={height}
-            bottomInset={chrome.paddingBottom}
             onToggleChrome={() => setShowChrome((c) => !c)}
             onSwipeDismiss={animateClose}
+            onControlsState={onVideoControlsState}
+            controlsRef={videoControlsRef}
           />
         );
       }
@@ -631,7 +814,7 @@ export function MediaViewerModal({
         />
       );
     },
-    [visible, index, aiPreview, width, height, chrome.paddingBottom, animateClose],
+    [visible, index, aiPreview, width, height, animateClose, openSeq, onVideoControlsState],
   );
 
   if (!visible || !items.length) return null;
@@ -691,8 +874,14 @@ export function MediaViewerModal({
             ) : null}
 
             {showChrome && !replyOpen && currentItem ? (
-              <View style={[styles.bottomBar, { paddingBottom: Math.max(12, chrome.paddingBottom) }]}>
-                <BlurView intensity={38} tint="dark" style={StyleSheet.absoluteFill} />
+              <View
+                style={[styles.bottomBar, { paddingBottom: Math.max(12, chrome.paddingBottom) }]}
+                onLayout={(event) => {
+                  const next = Math.round(event.nativeEvent.layout.height);
+                  setBottomBarHeight((current) => (current === next ? current : next));
+                }}
+              >
+                <BlurView intensity={38} tint="dark" style={StyleSheet.absoluteFill} pointerEvents="none" />
                 {currentItem.caption ? (
                   <Text style={styles.captionText} numberOfLines={3}>{currentItem.caption}</Text>
                 ) : null}
@@ -725,8 +914,20 @@ export function MediaViewerModal({
               </View>
             ) : null}
 
+            {videoState && currentItem?.kind === "video" && !replyOpen && !aiPreview ? (
+              <VideoControlsDock
+                state={videoState}
+                controlsRef={videoControlsRef}
+                bottom={videoControlsBottom({
+                  bottomBarVisible: showChrome,
+                  bottomBarHeight,
+                  bottomInset: chrome.paddingBottom,
+                })}
+              />
+            ) : null}
+
             {replyOpen && currentItem ? (
-              <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={styles.replySheetWrap}>
+              <Animated.View style={[styles.replySheetWrap, replyLiftStyle]}>
                 <View style={[styles.replySheet, { paddingBottom: Math.max(14, chrome.paddingBottom) }]}>
                   <BlurView intensity={55} tint="dark" style={StyleSheet.absoluteFill} />
                   <View style={styles.replyHeader}>
@@ -757,7 +958,7 @@ export function MediaViewerModal({
                     </Pressable>
                   </View>
                 </View>
-              </KeyboardAvoidingView>
+              </Animated.View>
             ) : null}
 
             {aiPreview ? (
@@ -869,6 +1070,8 @@ const styles = StyleSheet.create({
   retryText: { color: "#FFFFFF", fontSize: 14, fontWeight: "600" },
   videoControlsDock: {
     position: "absolute",
+    zIndex: 20,
+    elevation: 20,
     left: 16,
     right: 16,
     borderRadius: 18,

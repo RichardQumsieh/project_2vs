@@ -110,6 +110,25 @@ export function inferLiveStyle(prompt: string, refine?: string): LiveWallpaperSt
   return "aurora";
 }
 
+/**
+ * Sophia, the app's 3D character, as she appears in the Avatar Studio: long, wavy
+ * golden-blonde hair with a centre parting, light freckles, warm hazel-brown eyes,
+ * a coral-orange knit sweater. Every AI icon features her.
+ */
+export const SOPHIA_ICON_APPEARANCE =
+  "Sophia, the app's character: a young woman with long wavy golden-blonde hair parted in the middle, soft light freckles, warm hazel-brown eyes, wearing a coral-orange knit sweater";
+
+/** Prompt for the AI icon emblem. Sophia is always the subject; the user's idea sets the style and mood around her. */
+export function buildIconArtPrompt(prompt: string, refine?: string): string {
+  const idea = `${prompt}${refine ? `, ${refine}` : ""}`.trim();
+  return (
+    `Premium mobile app icon in a clean, modern app-icon style. The main subject is ${SOPHIA_ICON_APPEARANCE}. ` +
+    `Show her as a centred head-and-shoulders portrait, facing forward with a calm, friendly expression, clearly recognisable and fully inside the central safe area of the square. ` +
+    `Design the background, lighting and colour mood around her to match this idea: ${idea}. ` +
+    `Polished semi-realistic 3D illustration, soft cinematic lighting, rich smooth gradients, crisp edges, simple uncluttered background that reads well at small sizes, no text, no letters, no logo, no watermark.`
+  );
+}
+
 export function inferLauncherIcon(prompt: string, accentHex: string): LauncherIconId {
   const text = prompt.toLowerCase();
   if (/gold|amber|sunset|desert|bronze|champagne|solar|warm/.test(text)) return "gold";
@@ -271,7 +290,7 @@ export async function designThemeWithAi(
   try {
     const isIcon = input.kind === "icon";
     const artPrompt = isIcon
-      ? `Minimalist luxury mobile app icon emblem inspired by: ${input.prompt}${input.refine ? `, ${input.refine}` : ""}. Centered geometric symbol, rich smooth gradients, crisp edges, zero text, no letters, no watermark.`
+      ? buildIconArtPrompt(input.prompt, input.refine)
       : `Atmospheric mobile chat wallpaper background inspired by: ${input.prompt}${input.refine ? `, ${input.refine}` : ""}. Smooth organic lighting, rich depth, clean negative space for chat message readability, zero text, no letters, no watermark.`;
 
     const image = await provider.generateImage({

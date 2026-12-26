@@ -2,7 +2,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { Image } from "expo-image";
 import * as VideoThumbnails from "expo-video-thumbnails";
 import React, { useEffect, useState } from "react";
-import { ActivityIndicator, Linking, Platform, Pressable, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, Linking, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import {
   callLogLabel,
   parseChatPayload,
@@ -23,6 +23,7 @@ import {
 import { api } from "./api";
 import { BlurView } from "expo-blur";
 import { useChatMedia } from "./chat-media-context";
+import { GlassOrbs } from "./chat-glass";
 import { useDecryptedMedia } from "./media-decrypt-cache";
 import { MediaViewerModal } from "./media-viewer-modal";
 import { aspectRatioForMedia, computeAlbumTiles, formatVideoDuration, type MediaGalleryItem } from "./media-viewer-model";
@@ -551,23 +552,74 @@ function ReplyPhotoThumb({ conversationId, photo }: { conversationId: string; ph
   return <Image source={{ uri: file.uri }} style={styles.replyThumb} contentFit="cover" />;
 }
 
-function ReplyView({ conversationId, payload, fromMe }: { conversationId: string; payload: ReplyChatPayload; fromMe: boolean }) {
+/** Full text of a quoted message whose original is not loaded in the chat, in a glass sheet. */
+function QuotedMessageSheet({ quote, onClose }: { quote: { sender: string; text: string } | null; onClose: () => void }) {
   const colors = useColors();
   return (
-    <View style={styles.mediaBlock}>
+    <Modal visible={quote !== null} transparent animationType="fade" statusBarTranslucent onRequestClose={onClose}>
+      <Pressable style={styles.quoteSheetBackdrop} onPress={onClose} accessibilityRole="button" accessibilityLabel={t("cancel")}>
+        <Pressable style={[styles.quoteSheet, { borderColor: colors.line }]} onPress={() => undefined}>
+          <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: colors.scheme === "dark" ? "rgba(18,16,28,0.62)" : "rgba(255,255,255,0.66)" }]} />
+          <GlassOrbs />
+          {quote ? (
+            <>
+              <View style={styles.quoteSheetHeader}>
+                <View style={[styles.quoteSheetBar, { backgroundColor: colors.purple }]} />
+                <Text style={[styles.quoteSheetSender, { color: colors.purple }]} numberOfLines={1}>{quote.sender}</Text>
+                <Pressable onPress={onClose} hitSlop={8} accessibilityRole="button" accessibilityLabel={t("cancel")} style={styles.quoteSheetClose}>
+                  <Ionicons name="close" size={18} color={colors.muted} />
+                </Pressable>
+              </View>
+              <ScrollView style={styles.quoteSheetScroll} contentContainerStyle={{ paddingBottom: 4 }}>
+                <Text selectable style={[styles.quoteSheetText, { color: colors.ink }]}>{quote.text}</Text>
+              </ScrollView>
+            </>
+          ) : null}
+        </Pressable>
+      </Pressable>
+    </Modal>
+  );
+}
+
+function ReplyView({ conversationId, payload, fromMe, maxWidth }: { conversationId: string; payload: ReplyChatPayload; fromMe: boolean; maxWidth?: number }) {
+  const colors = useColors();
+  const chatMedia = useChatMedia();
+  const [sheet, setSheet] = useState<{ sender: string; text: string } | null>(null);
+  const openQuote = (ref: ReplyChatPayload["refs"][number], sender: string) => {
+    // Scroll to and highlight the original when it is loaded; otherwise show the quote in full.
+    if (chatMedia?.showQuotedMessage?.(ref.id)) return;
+    setSheet({ sender, text: ref.preview });
+  };
+  return (
+    <View style={[styles.mediaBlock, maxWidth && maxWidth > 0 ? { maxWidth } : null]}>
       <View style={[styles.replyBox, { borderStartColor: fromMe ? "#E8DFF8" : colors.purple }]}>
-        {payload.refs.map((ref) => (
-          <View key={ref.id + (ref.photo?.id ?? "")} style={styles.replyRefRow}>
-            {ref.photo ? <ReplyPhotoThumb conversationId={conversationId} photo={ref.photo} /> : null}
-            <Text style={[styles.replyRef, { color: fromMe ? "#DDD5EB" : colors.muted, flex: 1 }]} numberOfLines={2}>
-              {ref.sender?.trim() || (ref.fromMe ? t("app.you") : t("chatInfo.member"))} · {ref.preview}
-            </Text>
-          </View>
-        ))}
+        {payload.refs.map((ref) => {
+          const sender = ref.sender?.trim() || (ref.fromMe ? t("app.you") : t("chatInfo.member"));
+          return (
+            <Pressable
+              key={ref.id + (ref.photo?.id ?? "")}
+              accessibilityRole="button"
+              accessibilityLabel={sender + " · " + ref.preview}
+              onPress={() => openQuote(ref, sender)}
+              style={({ pressed }) => [styles.replyRefRow, pressed && { opacity: 0.7 }]}
+            >
+              {ref.photo ? <ReplyPhotoThumb conversationId={conversationId} photo={ref.photo} /> : null}
+              {/* No flex:1 here: flexBasis 0 made the quote contribute no width, so the bubble
+                  sized itself to the short reply and cut the quoted text off. */}
+              <View style={styles.replyRefText}>
+                <Text style={[styles.replySender, { color: fromMe ? "#E8DFF8" : colors.purple }]} numberOfLines={1}>{sender}</Text>
+                <Text style={[styles.replyRef, { color: fromMe ? "#DDD5EB" : colors.muted }]} numberOfLines={3}>
+                  {ref.preview}
+                </Text>
+              </View>
+            </Pressable>
+          );
+        })}
       </View>
       {payload.body ? <CollapsibleText text={payload.body} style={[styles.body, { color: fromMe ? "#FFFFFF" : colors.ink }]} toggleColor={fromMe ? "#FFFFFF" : colors.purple}>
         <SmartText text={payload.body} style={[styles.body, { color: fromMe ? "#FFFFFF" : colors.ink }]} linkColor={fromMe ? "#FFFFFF" : colors.purple} />
       </CollapsibleText> : null}
+      <QuotedMessageSheet quote={sheet} onClose={() => setSheet(null)} />
     </View>
   );
 }
@@ -629,7 +681,7 @@ export function NativeMessageBody({
   if (payload.type === "voice") return <EncryptedVoiceView conversationId={conversationId} payload={payload} fromMe={fromMe} mediaWidth={mediaWidth} />;
   if (payload.type === "music") return <MusicChatCard conversationId={conversationId} payload={payload} fromMe={fromMe} width={fitCardWidth(Math.max(mediaWidth + 40, 270), cardMaxWidth)} onReact={onReact} reactions={reactions} reactorName={reactorName} />;
   if (payload.type === "file") return <EncryptedFileView conversationId={conversationId} payload={payload} fromMe={fromMe} mediaWidth={mediaWidth} />;
-  if (payload.type === "reply") return <ReplyView conversationId={conversationId} payload={payload} fromMe={fromMe} />;
+  if (payload.type === "reply") return <ReplyView conversationId={conversationId} payload={payload} fromMe={fromMe} maxWidth={cardMaxWidth} />;
   if (payload.type === "call") return <CallView payload={payload} fromMe={fromMe} />;
   if (payload.type === "system") return null;
   if (payload.type === "waiting") {
@@ -715,5 +767,15 @@ const styles = StyleSheet.create({
   voiceLabel: { fontSize: 13, fontWeight: "600", flexShrink: 1 },
   replyBox: { borderStartWidth: 3, paddingStart: 8, gap: 4 },
   replyRef: { fontSize: 12, lineHeight: 16 },
+  replyRefText: { flexShrink: 1, gap: 1 },
+  replySender: { fontSize: 12, lineHeight: 16, fontWeight: "700" },
+  quoteSheetBackdrop: { flex: 1, backgroundColor: "rgba(6,5,12,0.45)", alignItems: "center", justifyContent: "center", padding: 24 },
+  quoteSheet: { width: "100%", maxWidth: 420, maxHeight: "70%", borderRadius: 22, overflow: "hidden", borderWidth: StyleSheet.hairlineWidth, padding: 16, gap: 10 },
+  quoteSheetHeader: { flexDirection: "row", alignItems: "center", gap: 8 },
+  quoteSheetBar: { width: 3, height: 18, borderRadius: 2 },
+  quoteSheetSender: { flex: 1, fontSize: 14, fontWeight: "700" },
+  quoteSheetClose: { width: 32, height: 32, alignItems: "center", justifyContent: "center" },
+  quoteSheetScroll: { flexGrow: 0 },
+  quoteSheetText: { fontSize: 16, lineHeight: 23 },
   body: { fontSize: 16, lineHeight: 22 },
 });

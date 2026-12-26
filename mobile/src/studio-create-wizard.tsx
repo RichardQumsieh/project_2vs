@@ -1,5 +1,6 @@
-import React, { useEffect, useMemo, useState } from "react";
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { ActivityIndicator, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
+import { KeyboardAwareScrollView, type KeyboardAwareScrollViewRef } from "react-native-keyboard-controller";
 import { t } from "./i18n";
 import { MUSIC_GENRES, type MusicGenre } from "./music-model";
 import { DURATION_OPTIONS, STUDIO_PRESETS, VOCAL_STYLES } from "./studio-presets";
@@ -55,6 +56,13 @@ export function StudioCreateWizard({
   const [prompt, setPrompt] = useState("");
   const [writing, setWriting] = useState(false);
   const assembled = useMemo(() => assembleCreatePrompt(draft), [draft]);
+  const scroller = useRef<KeyboardAwareScrollViewRef>(null);
+
+  // A multiline field grows with every new line. Once the sheet has settled above the keyboard,
+  // bring the caret back into view so the line being typed never slips underneath it.
+  function keepCaretVisible() {
+    setTimeout(() => scroller.current?.assureFocusedInputVisible(), 40);
+  }
 
   useEffect(() => {
     if (!visible) return;
@@ -100,11 +108,11 @@ export function StudioCreateWizard({
 
   return (
     <StudioGlassSheet visible={visible} title={`${t("studio.createTitle")} · ${step}/${STEPS}`} onClose={onClose}>
-      <ScrollView style={{ flex: 1 }} contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
+      <KeyboardAwareScrollView ref={scroller} style={{ flex: 1 }} bottomOffset={20} contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
         {step === 1 ? (
           <>
             <Text style={[styles.label, { color: colors.muted }]}>{t("studio.createIdea")}</Text>
-            <TextInput value={draft.idea} onChangeText={(idea) => { setPresetId(null); patch({ idea }); }} multiline placeholder={t("studio.createIdeaPlaceholder")} placeholderTextColor={colors.faint} style={[styles.area, { color: colors.ink, borderColor: colors.line, backgroundColor: colors.paper }]} />
+            <TextInput value={draft.idea} onChangeText={(idea) => { setPresetId(null); patch({ idea }); }} multiline onContentSizeChange={keepCaretVisible} placeholder={t("studio.createIdeaPlaceholder")} placeholderTextColor={colors.faint} style={[styles.area, { color: colors.ink, borderColor: colors.line, backgroundColor: colors.paper }]} />
             <View style={styles.wrap}>
               {IDEA_KEYS.map((key) => (
                 <Chip key={key} label={t(key)} selected={draft.idea === t(key)} onPress={() => { setPresetId(null); patch({ idea: t(key) }); }} />
@@ -167,7 +175,7 @@ export function StudioCreateWizard({
               ))}
               <Chip label={writing ? t("studio.writingLyrics") : t("studio.writeLyrics")} selected onPress={() => void writeLyrics()} />
             </View>
-            <TextInput value={draft.lyrics} onChangeText={(lyrics) => patch({ lyrics })} multiline placeholder={t("ambient.lyricsPlaceholder")} placeholderTextColor={colors.faint} style={[styles.area, { color: colors.ink, borderColor: colors.line, backgroundColor: colors.paper, minHeight: 160 }]} />
+            <TextInput value={draft.lyrics} onChangeText={(lyrics) => patch({ lyrics })} multiline onContentSizeChange={keepCaretVisible} placeholder={t("ambient.lyricsPlaceholder")} placeholderTextColor={colors.faint} style={[styles.area, { color: colors.ink, borderColor: colors.line, backgroundColor: colors.paper, minHeight: 160 }]} />
           </>
         ) : null}
         {step === 4 ? (
@@ -184,7 +192,7 @@ export function StudioCreateWizard({
         {step === 5 ? (
           <>
             <Text style={[styles.label, { color: colors.muted }]}>{t("studio.reviewPrompt")}</Text>
-            <TextInput value={prompt || assembled} onChangeText={setPrompt} multiline style={[styles.area, { color: colors.ink, borderColor: colors.line, backgroundColor: colors.paper, minHeight: 180 }]} />
+            <TextInput value={prompt || assembled} onChangeText={setPrompt} multiline onContentSizeChange={keepCaretVisible} style={[styles.area, { color: colors.ink, borderColor: colors.line, backgroundColor: colors.paper, minHeight: 180 }]} />
             {busy ? (
               <View style={styles.progress}>
                 <ActivityIndicator color={colors.purple} />
@@ -193,7 +201,7 @@ export function StudioCreateWizard({
             ) : null}
           </>
         ) : null}
-      </ScrollView>
+      </KeyboardAwareScrollView>
       <View style={styles.footer}>
         <Pressable disabled={step === 1} onPress={() => setStep((current) => Math.max(1, current - 1))} style={[styles.nav, { borderColor: colors.line, opacity: step === 1 ? 0.4 : 1 }]}>
           <Text style={{ color: colors.ink, fontWeight: "700" }}>{t("studio.back")}</Text>
@@ -215,7 +223,7 @@ export function StudioCreateWizard({
 const styles = StyleSheet.create({
   body: { padding: 16, gap: 12, paddingBottom: 24 },
   label: { fontSize: 12, fontWeight: "700" },
-  area: { borderWidth: 1, borderRadius: 14, minHeight: 110, padding: 12, textAlignVertical: "top" },
+  area: { borderWidth: 1, borderRadius: 14, minHeight: 110, maxHeight: 220, padding: 12, textAlignVertical: "top" },
   input: { borderWidth: 1, borderRadius: 12, minHeight: 44, paddingHorizontal: 12 },
   wrap: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
   chip: { borderWidth: 1, borderRadius: 14, paddingHorizontal: 12, paddingVertical: 10, minHeight: 40 },

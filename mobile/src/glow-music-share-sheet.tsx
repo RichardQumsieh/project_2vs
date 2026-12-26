@@ -2,6 +2,8 @@ import { Ionicons } from "@expo/vector-icons";
 import { Image } from "expo-image";
 import React, { useEffect, useMemo, useState } from "react";
 import { ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { BlurView } from "expo-blur";
+import { GlassOrbs } from "./chat-glass";
 import Animated, { Easing, FadeIn, SlideInDown, SlideOutDown } from "react-native-reanimated";
 import { glowsApi } from "./glows-api";
 import { CLIP_CHOICES_MS, clampClip, clipStartOptions, composerMusicChoices, ensureSharedTrackId, formatClipTime, glowMusicFromTrack } from "./glow-music";
@@ -19,8 +21,10 @@ type Placement = "full" | "sticker";
  * and where it starts, choose who can see it, then post. In "attach" mode the sheet hands the
  * music back so a photo Glow can carry it as a sticker.
  */
-export function GlowMusicShareSheet({ visible, track, placement = "full", attach = false, onAttach, onClose }: {
+export function GlowMusicShareSheet({ visible, track, placement = "full", attach = false, inline = false, onAttach, onClose }: {
   visible: boolean;
+  /** Composer: render as a compact glass panel in the bottom dock instead of a covering Modal. */
+  inline?: boolean;
   track?: PlayerTrack | null;
   placement?: Placement;
   attach?: boolean;
@@ -85,12 +89,71 @@ export function GlowMusicShareSheet({ visible, track, placement = "full", attach
     }
   }
 
+  const dockChip = (label: string, on: boolean, onPress: () => void, key: string) => (
+    <Pressable key={key} accessibilityRole="button" accessibilityState={{ selected: on }} onPress={onPress}
+      style={[styles.dockChip, on && styles.dockChipOn]}>
+      <Text style={{ color: on ? "#0B0820" : "#FFFFFF", fontWeight: "700", fontSize: 12 }}>{label}</Text>
+    </Pressable>
+  );
+
   const chip = (label: string, on: boolean, onPress: () => void, key: string) => (
     <Pressable key={key} accessibilityRole="button" accessibilityState={{ selected: on }} onPress={onPress}
       style={[styles.chip, { borderColor: on ? colors.purple : colors.line, backgroundColor: on ? colors.purple : "transparent" }]}>
       <Text style={{ color: on ? "#FFFFFF" : colors.ink, fontWeight: "700", fontSize: 13 }}>{label}</Text>
     </Pressable>
   );
+
+  if (inline) {
+    if (!visible) return null;
+    return <Animated.View entering={FadeIn.duration(220).easing(Easing.out(Easing.cubic))} style={styles.dock}>
+      <BlurView intensity={36} tint="dark" style={StyleSheet.absoluteFill} pointerEvents="none" />
+      <View pointerEvents="none" style={StyleSheet.absoluteFill}><GlassOrbs variant={1} /></View>
+      <View style={[StyleSheet.absoluteFill, { backgroundColor: "rgba(10,7,26,0.55)" }]} pointerEvents="none" />
+      <View style={styles.dockHead}>
+        <Ionicons name="musical-notes" size={15} color="#F0ABFC" />
+        <Text numberOfLines={1} style={[styles.dockTitle, { textAlign: isRTL() ? "right" : "left" }]}>{placement === "sticker" ? t("glowMusic.stickerTitle") : t("glowMusic.shareTitle")}</Text>
+        <Pressable accessibilityRole="button" accessibilityLabel={t("cancel")} onPress={onClose} hitSlop={8} style={styles.dockClose}>
+          <Ionicons name="close" size={16} color="#FFFFFF" />
+        </Pressable>
+      </View>
+      {!chosen ? <ScrollView style={{ maxHeight: 168 }} keyboardShouldPersistTaps="handled" nestedScrollEnabled>
+        {choices === null ? <ActivityIndicator color="#F0ABFC" style={{ marginVertical: 18 }} /> : choices.length === 0 ? <Text style={[styles.empty, { color: "rgba(255,255,255,0.7)" }]}>{t("glowMusic.noSongs")}</Text> : choices.map((item) => (
+          <Pressable key={item.id} accessibilityRole="button" onPress={() => setChosen(item)} style={styles.songRow}>
+            {item.artworkUrl || item.videoId ? <Image source={{ uri: item.artworkUrl || "https://i.ytimg.com/vi/" + item.videoId + "/hqdefault.jpg" }} style={styles.dockArt} contentFit="cover" /> : <View style={[styles.dockArt, { backgroundColor: "rgba(255,255,255,0.1)", alignItems: "center", justifyContent: "center" }]}><Ionicons name="musical-notes" size={16} color="#F0ABFC" /></View>}
+            <View style={{ flex: 1 }}>
+              <Text numberOfLines={1} style={styles.dockSong}>{item.title}</Text>
+              <Text numberOfLines={1} style={styles.dockSub}>{item.artist}</Text>
+            </View>
+            <Ionicons name="add-circle-outline" size={20} color="#F0ABFC" />
+          </Pressable>
+        ))}
+      </ScrollView> : <>
+        <View style={styles.dockHero}>
+          {art ? <Image source={{ uri: art }} style={styles.dockArt} contentFit="cover" transition={240} /> : <View style={[styles.dockArt, { backgroundColor: "rgba(255,255,255,0.1)", alignItems: "center", justifyContent: "center" }]}><Ionicons name="musical-notes" size={16} color="#F0ABFC" /></View>}
+          <View style={{ flex: 1 }}>
+            <Text numberOfLines={1} style={styles.dockSong}>{chosen.title}</Text>
+            <Text numberOfLines={1} style={styles.dockSub}>{chosen.artist} · {formatClipTime(startMs)} – {formatClipTime(startMs + clipMs)}</Text>
+          </View>
+          {!track ? <Pressable accessibilityRole="button" onPress={() => setChosen(null)} hitSlop={8}><Text style={styles.dockLink}>{t("glowMusic.change")}</Text></Pressable> : null}
+        </View>
+        <View style={styles.dockRow}>
+          <Text style={styles.dockLabel}>{t("glowMusic.clipLength")}</Text>
+          {CLIP_CHOICES_MS.map((ms) => dockChip(t("glowMusic.seconds", { n: ms / 1000 }), clipMs === ms, () => { setClipMs(ms); setStartMs(clampClip(startMs, ms, duration).clipStartMs); }, "c" + ms))}
+        </View>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={styles.dockRow}>
+          <Text style={styles.dockLabel}>{t("glowMusic.clipStart")}</Text>
+          {starts.map((ms) => dockChip(formatClipTime(ms), startMs === ms, () => setStartMs(ms), "s" + ms))}
+        </ScrollView>
+        {error ? <Text style={styles.error}>{error}</Text> : null}
+        <Pressable accessibilityRole="button" disabled={busy} onPress={() => void submit()} style={({ pressed }) => [styles.dockSubmit, (pressed || busy) && { opacity: 0.8 }]}>
+          {busy ? <ActivityIndicator color="#0B0820" /> : <>
+            <Ionicons name="checkmark" size={16} color="#0B0820" />
+            <Text style={styles.dockSubmitText}>{t("glowMusic.addSticker")}</Text>
+          </>}
+        </Pressable>
+      </>}
+    </Animated.View>;
+  }
 
   return <Modal visible={visible} transparent animationType="none" statusBarTranslucent onRequestClose={onClose}>
     <Animated.View entering={FadeIn.duration(180)} style={styles.scrim}>
@@ -178,4 +241,19 @@ const styles = StyleSheet.create({
   error: { color: "#F43F5E", marginTop: 8 },
   submit: { marginTop: 16, minHeight: 48, borderRadius: 24, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8 },
   submitText: { color: "#FFFFFF", fontWeight: "800", fontSize: 15 },
+  dock: { marginHorizontal: 10, borderRadius: 20, overflow: "hidden", paddingHorizontal: 12, paddingTop: 8, paddingBottom: 10, gap: 6, borderWidth: StyleSheet.hairlineWidth, borderColor: "rgba(255,255,255,0.2)" },
+  dockHead: { flexDirection: "row", alignItems: "center", gap: 6 },
+  dockTitle: { flex: 1, color: "#FFFFFF", fontSize: 14, fontWeight: "800" },
+  dockClose: { width: 26, height: 26, borderRadius: 13, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(255,255,255,0.12)" },
+  dockArt: { width: 38, height: 38, borderRadius: 10 },
+  dockSong: { color: "#FFFFFF", fontWeight: "700", fontSize: 13 },
+  dockSub: { color: "rgba(255,255,255,0.68)", fontSize: 11 },
+  dockLink: { color: "#F0ABFC", fontWeight: "700", fontSize: 12 },
+  dockHero: { flexDirection: "row", alignItems: "center", gap: 10 },
+  dockRow: { flexDirection: "row", alignItems: "center", gap: 6 },
+  dockLabel: { color: "rgba(255,255,255,0.68)", fontSize: 11, fontWeight: "700", marginRight: 2 },
+  dockChip: { paddingHorizontal: 10, height: 28, borderRadius: 14, borderWidth: 1, borderColor: "rgba(255,255,255,0.24)", alignItems: "center", justifyContent: "center" },
+  dockChipOn: { backgroundColor: "#FFFFFF", borderColor: "#FFFFFF" },
+  dockSubmit: { marginTop: 2, minHeight: 38, borderRadius: 19, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, backgroundColor: "#FFFFFF" },
+  dockSubmitText: { color: "#0B0820", fontWeight: "800", fontSize: 13 },
 });

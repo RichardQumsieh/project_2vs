@@ -99,8 +99,9 @@ export function GlowMusicPreview({ music, size, onEdit, onRemove, onMove }: {
     transform: [{ scale: dragScaleSV.value }],
   }));
 
-  if (music.placement === "sticker") {
-    return <GestureDetector gesture={pan}>
+  // Every placement (text Glow "full" or photo "sticker") is a compact draggable glass sticker,
+  // so the background and the text stay visible and editable.
+  return <GestureDetector gesture={pan}>
       <Animated.View
         entering={FadeIn.duration(260).easing(EASE)}
         exiting={FadeOut.duration(160)}
@@ -119,26 +120,6 @@ export function GlowMusicPreview({ music, size, onEdit, onRemove, onMove }: {
         </Pressable>
       </Animated.View>
     </GestureDetector>;
-  }
-
-  const cover = Math.min(size.width * 0.6, 280);
-  return <Animated.View entering={FadeIn.duration(320).easing(EASE)} exiting={FadeOut.duration(160)} pointerEvents="box-none" style={[StyleSheet.absoluteFill, styles.stage]}>
-    {art ? <Image source={{ uri: art }} style={StyleSheet.absoluteFill} contentFit="cover" blurRadius={48} /> : null}
-    <View style={[StyleSheet.absoluteFill, { backgroundColor: "rgba(5,6,15,0.5)" }]} pointerEvents="none" />
-    <Pressable accessibilityRole="button" accessibilityLabel={t("glowMusic.editMusic")} onPress={onEdit} style={styles.center}>
-      <View style={[styles.cover, { width: cover, height: cover }]}>
-        {art ? <Image source={{ uri: art }} style={StyleSheet.absoluteFill} contentFit="cover" transition={300} /> : <View style={[StyleSheet.absoluteFill, styles.artFallback]}><Ionicons name="musical-notes" size={60} color="rgba(255,255,255,0.8)" /></View>}
-        <View style={styles.removeCorner}>{remove}</View>
-      </View>
-      {badge}
-      <Text numberOfLines={2} style={styles.title}>{music.title}</Text>
-      <Text numberOfLines={1} style={styles.artist}>{music.artist}</Text>
-      <View style={styles.clipPill}>
-        <Ionicons name="cut-outline" size={12} color="#FFFFFF" />
-        <Text style={styles.clipText}>{clip} · {t("glowMusic.seconds", { n: Math.round(music.clipDurationMs / 1000) })}</Text>
-      </View>
-    </Pressable>
-  </Animated.View>;
 }
 
 const styles = StyleSheet.create({

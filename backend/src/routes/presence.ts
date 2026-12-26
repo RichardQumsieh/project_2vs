@@ -462,10 +462,12 @@ export async function presenceRoutes(app: FastifyInstance, options: PresenceRout
     if (!session) return;
     const query = typeof (request.query as { q?: string }).q === "string" ? (request.query as { q?: string }).q!.trim() : "";
     const pageToken = typeof (request.query as { pageToken?: string }).pageToken === "string" ? (request.query as { pageToken?: string }).pageToken!.trim() : "";
+    // scope=watch: Listen Together search across all YouTube categories (fresh uploads included).
+    const scope = (request.query as { scope?: string }).scope === "watch" ? "watch" as const : "music" as const;
     if (!query) return reply.code(400).send({ error: "Search for a song, artist, or film score." });
     const result = options.searchMusic
       ? await options.searchMusic(query, pageToken || null)
-      : await searchStudioMusic(query, { youtubeApiKey: env.YOUTUBE_API_KEY, pageToken: pageToken || null });
+      : await searchStudioMusic(query, { youtubeApiKey: env.YOUTUBE_API_KEY, pageToken: pageToken || null, scope });
     return { ...(result as object), tokenCost: 0 };
   });
 

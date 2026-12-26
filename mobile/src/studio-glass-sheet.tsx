@@ -1,10 +1,32 @@
-import React from "react";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import React, { useEffect } from "react";
+import { Pressable, StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { BlurView } from "expo-blur";
+import Animated, { Easing, useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
+import { useKeyboardState } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { t } from "./i18n";
 import { useColors } from "./theme";
+
+const SHEET_FRACTION = 0.7;
+const LIFT_MS = 220;
+const LIFT_EASING = Easing.bezier(0.22, 1, 0.36, 1);
+
+/**
+ * Where a bottom sheet sits while the keyboard is open: lifted by the keyboard height, and
+ * never taller than the space left above the keyboard (below the status bar).
+ */
+export function studioSheetKeyboardFrame(input: {
+  windowHeight: number;
+  keyboardHeight: number;
+  insetTop: number;
+}): { bottom: number; height: number } {
+  const keyboard = Math.max(0, input.keyboardHeight);
+  const resting = input.windowHeight * SHEET_FRACTION;
+  if (keyboard <= 0) return { bottom: 0, height: resting };
+  const room = input.windowHeight - keyboard - Math.max(input.insetTop, 12) - 8;
+  return { bottom: keyboard, height: Math.max(220, Math.min(resting, room)) };
+}
 
 export function StudioGlassSheet({
   visible,
@@ -22,12 +44,32 @@ export function StudioGlassSheet({
 }) {
   const colors = useColors();
   const insets = useSafeAreaInsets();
+  const { height: windowHeight } = useWindowDimensions();
+  const keyboardHeight = useKeyboardState((state) => (state.isVisible ? state.height : 0));
+  const frame = studioSheetKeyboardFrame({ windowHeight, keyboardHeight, insetTop: insets.top });
+  const bottom = useSharedValue(frame.bottom);
+  const height = useSharedValue(frame.height);
+
+  useEffect(() => {
+    bottom.value = withTiming(frame.bottom, { duration: LIFT_MS, easing: LIFT_EASING });
+    height.value = withTiming(frame.height, { duration: LIFT_MS, easing: LIFT_EASING });
+  }, [frame.bottom, frame.height, bottom, height]);
+
+  const lift = useAnimatedStyle(() => ({ bottom: bottom.value, height: height.value }));
+
   if (!visible) return null;
   const dark = colors.scheme === "dark";
+  const keyboardOpen = frame.bottom > 0;
   return (
     <View style={styles.overlay} pointerEvents="box-none">
       <Pressable style={styles.scrim} onPress={onClose} />
-      <View style={[styles.sheet, { paddingBottom: Math.max(insets.bottom, 12), borderColor: dark ? "rgba(255,255,255,0.16)" : "rgba(20,16,24,0.12)" }]}>
+      <Animated.View
+        style={[
+          styles.sheet,
+          { paddingBottom: keyboardOpen ? 8 : Math.max(insets.bottom, 12), borderColor: dark ? "rgba(255,255,255,0.16)" : "rgba(20,16,24,0.12)" },
+          lift,
+        ]}
+      >
         <BlurView intensity={42} tint={dark ? "dark" : "light"} style={StyleSheet.absoluteFill} />
         <View style={[styles.glass, { backgroundColor: dark ? "rgba(12,10,16,0.42)" : "rgba(255,255,255,0.46)" }]} />
         <View style={styles.header}>
@@ -50,7 +92,7 @@ export function StudioGlassSheet({
           </Pressable>
         </View>
         <View style={styles.body}>{children}</View>
-      </View>
+      </Animated.View>
     </View>
   );
 }
@@ -58,7 +100,7 @@ export function StudioGlassSheet({
 const styles = StyleSheet.create({
   overlay: { ...StyleSheet.absoluteFill, justifyContent: "flex-end", zIndex: 40, elevation: 40 },
   scrim: { ...StyleSheet.absoluteFill, backgroundColor: "rgba(6,5,8,0.18)" },
-  sheet: { maxHeight: "72%", height: "70%", borderTopLeftRadius: 24, borderTopRightRadius: 24, overflow: "hidden", borderWidth: 1 },
+  sheet: { position: "absolute", left: 0, right: 0, bottom: 0, borderTopLeftRadius: 24, borderTopRightRadius: 24, overflow: "hidden", borderWidth: 1 },
   glass: { ...StyleSheet.absoluteFill },
   header: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", paddingHorizontal: 16, paddingTop: 14, paddingBottom: 8 },
   titleRow: { flexDirection: "row", alignItems: "center", gap: 10, flexShrink: 1 },

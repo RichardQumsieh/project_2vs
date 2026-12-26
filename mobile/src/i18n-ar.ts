@@ -692,7 +692,7 @@ export const ar: Record<CopyKey, string> = {
   "groupPlanUi.dislikes": "ما لا أحبّه",
   "groupPlanUi.seafoodLoud": "مأكولات بحرية، صاخب",
   "groupPlanUi.homeArea": "منطقة السكن",
-  "groupPlanUi.abdoun": "عبدون",
+  "groupPlanUi.abdoun": "مدينة أو منطقة",
   "groupPlanUi.bestTimes": "أفضل الأوقات",
   "groupPlanUi.daysIDonT": "أيام لا أخرج فيها",
   "groupPlanUi.alsoLearnedFrom": "تعلّمت أيضًا من",
