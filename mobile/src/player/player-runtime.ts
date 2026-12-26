@@ -5,7 +5,14 @@
  */
 
 import { AppState } from "react-native";
-import { createAudioPlayer, setAudioModeAsync, type AudioPlayer } from "expo-audio";
+import {
+  createBackgroundLocalPlayer,
+  ensureBackgroundAudioMode,
+  lockScreenOptionsForQueue,
+  previousShouldRestart,
+  trackToLockScreenMetadata,
+  type BackgroundLocalPlayer,
+} from "./background-local-player";
 import { stopMusic, stopNeuralSafe } from "./stop-legacy";
 import { loadPlayerSnapshot, savePlayerSnapshot } from "./persistence";
 import {
@@ -55,7 +62,9 @@ let error: PlayerError | null = null;
 let youtubeActive = false;
 let studioVisible = false;
 let hydrated = false;
-let local: AudioPlayer | null = null;
+let local: BackgroundLocalPlayer | null = null;
+let externalAudioClaim: (() => void) | null = null;
+let externalYoutubePauseGuard: (() => boolean) | null = null;
 let youtube: YoutubeBridge | null = null;
 let ticker: ReturnType<typeof setInterval> | null = null;
 let lastSave = 0;
@@ -96,8 +105,7 @@ function rememberHistory() {
 
 function releaseLocal() {
   if (!local) return;
-  try { local.pause(); } catch { /* already stopped */ }
-  try { local.remove(); } catch { /* already released */ }
+  try { local.release(); } catch { /* already released */ }
   local = null;
 }
 
@@ -139,15 +147,13 @@ function startTicker() {
   }, 250);
 }
 
-async function ensureAudioMode() {
-  await setAudioModeAsync({ playsInSilentMode: true, allowsRecording: false }).catch(() => undefined);
-}
-
-function makeLocal(uri: string): AudioPlayer | null {
-  try { return createAudioPlayer({ uri }, { updateInterval: 250 }); }
-  catch {
-    try { return createAudioPlayer(uri); } catch { return null; }
-  }
+function applyLockScreen(track: PlayerTrack) {
+  if (!local) return;
+  local.setLockScreen(
+    true,
+    trackToLockScreenMetadata(track),
+    lockScreenOptionsForQueue(snapshot.queue, local.supportsTrackSkip),
+  );
 }
 
 async function loadLocal(track: PlayerTrack, positionMs: number, autoplay: boolean) {
@@ -158,17 +164,50 @@ async function loadLocal(track: PlayerTrack, positionMs: number, autoplay: boole
     emit();
     return;
   }
-  await ensureAudioMode();
+  externalAudioClaim?.();
+  await ensureBackgroundAudioMode();
   releaseLocal();
   pauseYoutube();
   youtubeActive = false;
-  local = makeLocal(uri);
+  local = createBackgroundLocalPlayer(
+    uri,
+    (command) => {
+      if (command === "next") {
+        void skipNext();
+      } else {
+        const posSec = local?.currentTime ?? snapshot.queue.positionMs / 1000;
+        if (previousShouldRestart(posSec, snapshot.queue.index)) {
+          void seekPlayback(0);
+        } else {
+          void skipPrevious();
+        }
+      }
+    },
+    {
+      onEnded: () => {
+        if (currentTrack(snapshot.queue)?.id === track.id) {
+          void handleEnded();
+        }
+      },
+      onPlayingChange: (nowPlaying) => {
+        const active = currentTrack(snapshot.queue);
+        if (!active || active.id !== track.id) return;
+        if (snapshot.queue.playing === nowPlaying) return;
+        snapshot = { ...snapshot, queue: setQueuePlaying(snapshot.queue, nowPlaying) };
+        publishClock(snapshot.queue.positionMs, snapshot.queue.durationMs, nowPlaying);
+        if (nowPlaying) startTicker();
+        else stopTicker();
+        emit();
+      },
+    },
+  );
   if (!local) {
     error = { message: "The audio player could not open this file.", retryable: true };
     snapshot = { ...snapshot, queue: setQueuePlaying(snapshot.queue, false) };
     emit();
     return;
   }
+  applyLockScreen(track);
   if (positionMs > 0) {
     try { await local.seekTo(positionMs / 1000); } catch { /* seek after load */ }
   }
@@ -412,6 +451,9 @@ export async function togglePlay() {
     await activateCurrent(true, snapshot.queue.positionMs);
     return;
   }
+  externalAudioClaim?.();
+  await ensureBackgroundAudioMode();
+  applyLockScreen(track);
   try { local.play(); } catch { /* native player may already be released */ }
   snapshot = { ...snapshot, queue: setQueuePlaying(snapshot.queue, true) };
   publishClock(snapshot.queue.positionMs, snapshot.queue.durationMs, true);
@@ -535,17 +577,61 @@ export function playerQueue(): QueueState {
   return snapshot.queue;
 }
 
+/** Registers hooks for the shared local audio coordinator and YouTube PiP guard. */
+export function registerExternalPlayerHooks(hooks: {
+  onClaimLocalAudio?: () => void;
+  shouldKeepYoutubeOnBackground?: () => boolean;
+}) {
+  if (hooks.onClaimLocalAudio !== undefined) externalAudioClaim = hooks.onClaimLocalAudio;
+  if (hooks.shouldKeepYoutubeOnBackground !== undefined) externalYoutubePauseGuard = hooks.shouldKeepYoutubeOnBackground;
+}
+
+/** Pauses Studio playback when another in-app source (chat card / listen-together) takes audio focus. */
+export function pauseStudioForExternalSource() {
+  const track = currentTrack(snapshot.queue);
+  if (!track) return;
+  if (track.source === "youtube") pauseYoutube();
+  if (local) {
+    try { local.pause(); } catch { /* already paused */ }
+    try { local.setLockScreen(false); } catch { /* ignore */ }
+  }
+  if (snapshot.queue.playing) {
+    snapshot = { ...snapshot, queue: setQueuePlaying(snapshot.queue, false) };
+    publishClock(snapshot.queue.positionMs, snapshot.queue.durationMs, false);
+    stopTicker();
+    emit();
+  }
+}
+
 export function bindPlayerAppState() {
   const sub = AppState.addEventListener("change", (state) => {
+    const track = currentTrack(snapshot.queue);
     if (state !== "active") {
       rememberHistory();
       persistSoon(true);
-      const track = currentTrack(snapshot.queue);
+      // Local/Studio tracks keep playing in the background with lock-screen controls.
+      // YouTube never plays audio in the background: only stay playing when Android PiP is active.
       if (track?.source === "youtube") {
+        if (externalYoutubePauseGuard?.()) return;
         pauseYoutube();
         snapshot = { ...snapshot, queue: setQueuePlaying(snapshot.queue, false) };
         emit();
       }
+      return;
+    }
+    // Returning to foreground: resync local track state in case lock-screen controls changed it.
+    if (track && track.source !== "youtube" && local) {
+      try {
+        const positionMs = Math.round((local.currentTime || 0) * 1000);
+        const durationMs = Math.max(snapshot.queue.durationMs, Math.round((local.duration || 0) * 1000));
+        const playing = Boolean(local.playing);
+        const changed = snapshot.queue.playing !== playing || Math.abs(snapshot.queue.positionMs - positionMs) > 500;
+        snapshot = { ...snapshot, queue: setQueuePosition({ ...snapshot.queue, playing }, positionMs, durationMs) };
+        publishClock(positionMs, durationMs, playing);
+        if (playing) startTicker();
+        else stopTicker();
+        if (changed) emit();
+      } catch { /* ignore */ }
     }
   });
   return () => sub.remove();
