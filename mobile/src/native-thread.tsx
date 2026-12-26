@@ -1625,6 +1625,7 @@ if (locked && !hasSession.current) return unlockView;
       clockOffsetMs={togetherClockOffset}
       reactions={togetherReactions}
       onMinimize={() => setTogetherModalOpen(false)}
+      onReopen={() => setTogetherModalOpen(true)}
       onLeave={() => { if (togetherSession) void leaveTogetherSession(togetherSession.id); }}
       onEnd={() => { if (togetherSession) void endTogetherSession(togetherSession.id); }}
     />

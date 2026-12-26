@@ -1388,4 +1388,11 @@ export const ar: Record<CopyKey, string> = {
   "pulse.sourceCredit": "تكتب صوفيا الملخصات من عنوان كل مصدر ومقتطفه. القصص الكاملة ملك لناشريها.",
   "pulse.storyCount": "{count} قصص",
   "pulse.openStory": "افتح القصة: {title}",
+  "player.miniPlayerOpen": "افتح ما يعمل الآن",
+  "player.miniPlayerPlay": "تشغيل",
+  "player.miniPlayerPause": "إيقاف مؤقت",
+  "player.miniPlayerNext": "المقطع التالي",
+  "player.miniPlayerClose": "إيقاف التشغيل",
+  "player.youtubePipHint": "يستمر تشغيل يوتيوب في نافذة عائمة عند مغادرة التطبيق.",
+  "player.youtubeHiddenPaused": "تم إيقاف يوتيوب مؤقتًا أثناء إخفاء الفيديو.",
 };

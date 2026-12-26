@@ -1,5 +1,12 @@
 import { Ionicons } from "@expo/vector-icons";
-import { createAudioPlayer, type AudioPlayer } from "expo-audio";
+import {
+  onSharedLocalAudio,
+  pauseSharedLocalAudio,
+  playSharedLocalTrack,
+  resumeSharedLocalAudio,
+  seekSharedLocalAudio,
+  sharedLocalAudioState,
+} from "./player/shared-local-audio";
 import { Image } from "expo-image";
 import React, { useEffect, useRef, useState } from "react";
 import {
@@ -52,20 +59,27 @@ export function MusicChatCard({
   const [duration, setDuration] = useState(hintDurationSec);
   const [scrub, setScrub] = useState<number | null>(null);
 
-  // Generated track player ref & resolved stream URL
-  const audioRef = useRef<AudioPlayer | null>(null);
+  // Resolved stream URL for generated tracks; actual playback lives in shared-local-audio
   const streamUrlRef = useRef<string | null>(null);
+  const sharedKey = payload.kind === "generated" ? `chat:${conversationId}:${payload.trackId}` : null;
 
   // YouTube inline embed state (mounted lazily on first Play so scrolling chats stays fast)
   const [ytActive, setYtActive] = useState(false);
   const ytRef = useRef<YoutubeEmbedHandle | null>(null);
 
+  // Mirror shared local player state when this card's generated track is active
   useEffect(() => {
-    return () => {
-      audioRef.current?.remove();
-      audioRef.current = null;
-    };
-  }, []);
+    if (!sharedKey) return;
+    return onSharedLocalAudio((snap) => {
+      if (snap.key === sharedKey) {
+        setPlaying(snap.playing);
+        setTime(snap.currentTime);
+        if (snap.duration > 0) setDuration(snap.duration);
+      } else {
+        setPlaying(false);
+      }
+    });
+  }, [sharedKey]);
 
   async function ensureGeneratedStreamUrl(): Promise<string> {
     if (payload.kind !== "generated") throw new Error("Not a generated track");
@@ -80,16 +94,18 @@ export function MusicChatCard({
   }
 
   async function toggleGenerated() {
+    if (!sharedKey) return;
     setError(null);
-    if (audioRef.current) {
-      if (audioRef.current.playing) {
-        audioRef.current.pause();
+    const active = sharedLocalAudioState();
+    if (active.key === sharedKey) {
+      if (active.playing) {
+        pauseSharedLocalAudio(sharedKey);
         setPlaying(false);
       } else {
         if (isAtEnd(time, duration)) {
-          void audioRef.current.seekTo(0);
+          await seekSharedLocalAudio(0, sharedKey);
         }
-        audioRef.current.play();
+        await resumeSharedLocalAudio(sharedKey);
         setPlaying(true);
       }
       return;
@@ -98,19 +114,17 @@ export function MusicChatCard({
     setLoading(true);
     try {
       const uri = await ensureGeneratedStreamUrl();
-      const player = createAudioPlayer(uri, { updateInterval: 200 });
-      player.addListener("playbackStatusUpdate", (status) => {
-        if (!status.isLoaded) return;
-        setPlaying(status.playing);
-        setTime(status.currentTime);
-        if (status.duration > 0) setDuration(status.duration);
-        if (status.didJustFinish) {
-          setPlaying(false);
-          setTime(status.duration || 0);
-        }
+      const ok = await playSharedLocalTrack({
+        key: sharedKey,
+        source: "chat",
+        uri,
+        title: payload.title,
+        artist: payload.artist || t("musicShare.studioBadge"),
+        artworkUrl: payload.artworkUrl,
+        durationSec: duration || hintDurationSec,
+        autoplay: true,
       });
-      audioRef.current = player;
-      player.play();
+      if (!ok) throw new Error("Failed to open audio");
       setPlaying(true);
     } catch {
       streamUrlRef.current = null;
@@ -148,8 +162,8 @@ export function MusicChatCard({
     setTime(seconds);
     if (isYoutube) {
       ytRef.current?.seek(seconds, true);
-    } else if (audioRef.current) {
-      void audioRef.current.seekTo(seconds);
+    } else if (sharedKey && sharedLocalAudioState().key === sharedKey) {
+      void seekSharedLocalAudio(seconds, sharedKey);
     }
   }
 
@@ -162,7 +176,7 @@ export function MusicChatCard({
       requestOpenMusicInStudio(trackFromMusicPayload(payload));
       return;
     }
-    audioRef.current?.pause();
+    if (sharedKey) pauseSharedLocalAudio(sharedKey);
     setPlaying(false);
     setLoading(true);
     try {
