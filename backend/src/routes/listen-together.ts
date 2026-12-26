@@ -4,6 +4,7 @@ import {
   ListenTogetherError,
   listenTogetherHub,
   validateTogetherMedia,
+  sanitizeTogetherQueue,
   type ListenTogetherHub,
 } from "../listen-together.js";
 
@@ -115,4 +116,61 @@ export async function listenTogetherRoutes(
       throw error;
     }
   });
+
+  app.post<{ Params: { sessionId: string } }>(
+    "/together/:sessionId/queue/nav",
+    async (request, reply) => {
+      const session = await requireUser(request, reply);
+      if (!session) return;
+      const body = (request.body ?? {}) as Record<string, unknown>;
+      const direction =
+        body.direction === "next" || body.direction === "prev" || body.direction === "auto"
+          ? body.direction
+          : undefined;
+      const index =
+        typeof body.index === "number" && Number.isInteger(body.index) ? body.index : undefined;
+      try {
+        const updated = await listenTogetherHub.advanceQueue({
+          sessionId: request.params.sessionId,
+          userId: session.sub,
+          direction,
+          index,
+        });
+        return { session: updated };
+      } catch (error) {
+        if (error instanceof ListenTogetherError) {
+          return reply.code(error.status).send({ error: error.message });
+        }
+        throw error;
+      }
+    },
+  );
+
+  app.patch<{ Params: { sessionId: string } }>(
+    "/together/:sessionId/queue/options",
+    async (request, reply) => {
+      const session = await requireUser(request, reply);
+      if (!session) return;
+      const body = (request.body ?? {}) as Record<string, unknown>;
+      const shuffle = typeof body.shuffle === "boolean" ? body.shuffle : undefined;
+      const repeat =
+        body.repeat === "off" || body.repeat === "all" || body.repeat === "one"
+          ? body.repeat
+          : undefined;
+      try {
+        const updated = await listenTogetherHub.updateQueueOptions({
+          sessionId: request.params.sessionId,
+          userId: session.sub,
+          shuffle,
+          repeat,
+        });
+        return { session: updated };
+      } catch (error) {
+        if (error instanceof ListenTogetherError) {
+          return reply.code(error.status).send({ error: error.message });
+        }
+        throw error;
+      }
+    },
+  );
 }

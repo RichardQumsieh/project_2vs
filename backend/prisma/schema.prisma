@@ -220,6 +220,9 @@ model User {
   chatActivityVotes      ChatActivityVote[]
   timeCapsules           TimeCapsule[]
   sharedMusicTracks      SharedMusicTrack[]
+  chatPlaylistsCreated   ChatPlaylist[]
+  chatPlaylistItemsAdded ChatPlaylistItem[]
+  chatPlaylistVotes      ChatPlaylistVote[]
   musicPlayEvents        MusicPlayEvent[]
   musicProfile           UserMusicProfile?
 
@@ -450,6 +453,7 @@ model Conversation {
   mutes ConversationMute[]
   chatActivities ChatActivity[]
   sharedMusicAccess SharedMusicAccess[]
+  chatPlaylists     ChatPlaylist[]
 }
 
 /// Opaque MLS (RFC 9420) wire bytes for a small group.
@@ -1682,6 +1686,59 @@ model SharedMusicAccess {
 
   @@id([trackId, conversationId])
   @@index([conversationId])
+}
+
+/// Collaborative playlist shared inside a direct or group chat. Stores metadata only (no media).
+model ChatPlaylist {
+  id              String   @id @default(uuid())
+  conversationId  String
+  name            String   @db.VarChar(80)
+  description     String?  @db.VarChar(240)
+  createdByUserId String
+  sortByVotes     Boolean  @default(false)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  conversation Conversation       @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  createdBy    User               @relation(fields: [createdByUserId], references: [id], onDelete: Cascade)
+  items        ChatPlaylistItem[]
+
+  @@index([conversationId, updatedAt])
+}
+
+/// One song entry inside a collaborative chat playlist (YouTube videoId or SharedMusicTrack id).
+model ChatPlaylistItem {
+  id            String   @id @default(uuid())
+  playlistId    String
+  kind          String   @db.VarChar(16)
+  videoId       String?  @db.VarChar(32)
+  trackId       String?
+  title         String   @db.VarChar(160)
+  artist        String   @default("YouTube") @db.VarChar(120)
+  artworkUrl    String?  @db.VarChar(500)
+  durationMs    Int?
+  position      Int
+  addedByUserId String
+  createdAt     DateTime @default(now())
+
+  playlist ChatPlaylist       @relation(fields: [playlistId], references: [id], onDelete: Cascade)
+  addedBy  User               @relation(fields: [addedByUserId], references: [id], onDelete: Cascade)
+  votes    ChatPlaylistVote[]
+
+  @@index([playlistId, position])
+}
+
+/// One member's upvote on a collaborative playlist item.
+model ChatPlaylistVote {
+  itemId    String
+  userId    String
+  createdAt DateTime @default(now())
+
+  item ChatPlaylistItem @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  user User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([itemId, userId])
+  @@index([userId])
 }
 
 /// Recorded listening history entry (metadata only; no audio stored).

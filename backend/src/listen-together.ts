@@ -25,6 +25,18 @@ export type TogetherMedia =
 
 export type TogetherControlMode = "host-only" | "everyone";
 
+export type TogetherRepeatMode = "off" | "all" | "one";
+
+export type TogetherQueueState = {
+  playlistId?: string;
+  playlistName?: string;
+  items: TogetherMedia[];
+  currentIndex: number;
+  shuffle: boolean;
+  repeat: TogetherRepeatMode;
+  shuffleOrder?: number[];
+};
+
 export type TogetherParticipant = {
   userId: string;
   displayName?: string;
@@ -51,6 +63,7 @@ export type TogetherSession = {
   controlMode: TogetherControlMode;
   media: TogetherMedia;
   playback: TogetherPlaybackState;
+  queue?: TogetherQueueState;
   participants: TogetherParticipant[];
   createdAt: number;
   updatedAt: number;
@@ -170,6 +183,86 @@ function clampPositionMs(pos: number, durationMs?: number): number {
   return Math.min(rounded, 24 * 60 * 60 * 1000);
 }
 
+export const MAX_QUEUE_ITEMS = 200;
+
+export function buildShuffleOrder(length: number, currentIndex: number, rng: () => number = Math.random): number[] {
+  if (length <= 0) return [];
+  const safeCurrent = Math.max(0, Math.min(length - 1, currentIndex));
+  const rest: number[] = [];
+  for (let i = 0; i < length; i++) {
+    if (i !== safeCurrent) rest.push(i);
+  }
+  for (let i = rest.length - 1; i > 0; i--) {
+    const j = Math.floor(rng() * (i + 1));
+    [rest[i], rest[j]] = [rest[j], rest[i]];
+  }
+  return [safeCurrent, ...rest];
+}
+
+export function sanitizeTogetherQueue(raw: unknown): TogetherQueueState | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const r = raw as Record<string, unknown>;
+  if (!Array.isArray(r.items) || r.items.length === 0) return undefined;
+  const items: TogetherMedia[] = [];
+  for (const entry of r.items.slice(0, MAX_QUEUE_ITEMS)) {
+    const clean = validateTogetherMedia(entry);
+    if (clean) items.push(clean);
+  }
+  if (items.length === 0) return undefined;
+  const rawIdx = typeof r.currentIndex === "number" && Number.isInteger(r.currentIndex) ? r.currentIndex : 0;
+  const currentIndex = Math.max(0, Math.min(items.length - 1, rawIdx));
+  const shuffle = r.shuffle === true;
+  const repeat: TogetherRepeatMode =
+    r.repeat === "all" || r.repeat === "one" ? r.repeat : "off";
+  const playlistId =
+    typeof r.playlistId === "string" && UUID_RE.test(r.playlistId.trim())
+      ? r.playlistId.trim()
+      : undefined;
+  const playlistName =
+    typeof r.playlistName === "string" && r.playlistName.trim()
+      ? r.playlistName.trim().slice(0, 80)
+      : undefined;
+  return {
+    ...(playlistId ? { playlistId } : {}),
+    ...(playlistName ? { playlistName } : {}),
+    items,
+    currentIndex,
+    shuffle,
+    repeat,
+    ...(shuffle ? { shuffleOrder: buildShuffleOrder(items.length, currentIndex) } : {}),
+  };
+}
+
+export function computeNextQueueIndex(
+  queue: TogetherQueueState,
+  direction: "next" | "prev" | "auto",
+): number | null {
+  const len = queue.items.length;
+  if (len === 0) return null;
+  if (direction === "auto" && queue.repeat === "one") {
+    return queue.currentIndex;
+  }
+  if (queue.shuffle) {
+    const order =
+      queue.shuffleOrder && queue.shuffleOrder.length === len
+        ? queue.shuffleOrder
+        : Array.from({ length: len }, (_, i) => i);
+    const pos = Math.max(0, order.indexOf(queue.currentIndex));
+    if (direction === "prev") {
+      if (pos > 0) return order[pos - 1];
+      return queue.repeat === "all" ? order[len - 1] : order[0];
+    }
+    if (pos + 1 < len) return order[pos + 1];
+    return queue.repeat === "all" ? order[0] : null;
+  }
+  if (direction === "prev") {
+    if (queue.currentIndex > 0) return queue.currentIndex - 1;
+    return queue.repeat === "all" ? len - 1 : 0;
+  }
+  if (queue.currentIndex + 1 < len) return queue.currentIndex + 1;
+  return queue.repeat === "all" ? 0 : null;
+}
+
 const SESSION_IDLE_TTL_MS = 3 * 60 * 60 * 1000;
 const REACTION_WINDOW_MS = 10_000;
 const MAX_REACTIONS_PER_WINDOW = 15;
@@ -205,6 +298,7 @@ export class ListenTogetherHub {
       controlMode: session.controlMode,
       media: session.media,
       playback: { ...session.playback },
+      ...(session.queue ? { queue: { ...session.queue, items: [...session.queue.items], ...(session.queue.shuffleOrder ? { shuffleOrder: [...session.queue.shuffleOrder] } : {}) } } : {}),
       participants,
       createdAt: session.createdAt,
       updatedAt: session.updatedAt,
@@ -288,6 +382,7 @@ export class ListenTogetherHub {
     controlMode?: TogetherControlMode;
     initialPositionMs?: number;
     playing?: boolean;
+    queue?: TogetherQueueState;
   }): Promise<{ session: TogetherSession; serverNow: number }> {
     this.sweepExpired();
     const isMember = await this.deps.isConversationMember(input.conversationId, input.userId);
@@ -322,7 +417,8 @@ export class ListenTogetherHub {
       conversationId: input.conversationId,
       hostUserId: input.userId,
       controlMode: input.controlMode === "everyone" ? "everyone" : "host-only",
-      media: input.media,
+      media: input.queue ? input.queue.items[input.queue.currentIndex] ?? input.media : input.media,
+      ...(input.queue ? { queue: input.queue } : {}),
       playback: {
         playing: input.playing !== false,
         positionMs: clampPositionMs(input.initialPositionMs ?? 0, input.media.durationMs),
@@ -564,6 +660,92 @@ export class ListenTogetherHub {
     await this.deps.publishToUsers(memberIds, payload);
   }
 
+  async advanceQueue(input: {
+    sessionId: string;
+    userId: string;
+    direction?: "next" | "prev" | "auto";
+    index?: number;
+  }): Promise<TogetherSession> {
+    const session = this.sessionsById.get(input.sessionId);
+    if (!session) throw new ListenTogetherError(404, "Live session not found.");
+    const isMember = await this.deps.isConversationMember(session.conversationId, input.userId);
+    if (!isMember) throw new ListenTogetherError(403, "Not a member of this conversation.");
+    if (session.controlMode === "host-only" && session.hostUserId !== input.userId) {
+      throw new ListenTogetherError(403, "Only the host can change tracks in host-only mode.");
+    }
+    if (!session.queue || session.queue.items.length === 0) {
+      throw new ListenTogetherError(400, "This session does not have a playlist queue.");
+    }
+    const now = this.deps.now();
+    let targetIndex: number | null;
+    if (typeof input.index === "number" && Number.isInteger(input.index)) {
+      if (input.index < 0 || input.index >= session.queue.items.length) {
+        throw new ListenTogetherError(400, "Queue index out of range.");
+      }
+      targetIndex = input.index;
+    } else {
+      targetIndex = computeNextQueueIndex(session.queue, input.direction ?? "next");
+    }
+
+    if (targetIndex === null) {
+      // End of queue with repeat=off: pause at the end cleanly
+      session.playback = {
+        ...session.playback,
+        playing: false,
+        anchorServerMs: now,
+        seq: session.playback.seq + 1,
+        updatedBy: input.userId,
+      };
+      session.updatedAt = now;
+      await this.broadcastState(session, "queue_ended");
+      return this.toPublic(session);
+    }
+
+    session.queue.currentIndex = targetIndex;
+    session.media = session.queue.items[targetIndex];
+    session.playback = {
+      playing: true,
+      positionMs: 0,
+      anchorServerMs: now,
+      playbackRate: 1,
+      seq: session.playback.seq + 1,
+      updatedBy: input.userId,
+    };
+    session.updatedAt = now;
+    await this.broadcastState(session, "queue_advance");
+    return this.toPublic(session);
+  }
+
+  async updateQueueOptions(input: {
+    sessionId: string;
+    userId: string;
+    shuffle?: boolean;
+    repeat?: TogetherRepeatMode;
+  }): Promise<TogetherSession> {
+    const session = this.sessionsById.get(input.sessionId);
+    if (!session) throw new ListenTogetherError(404, "Live session not found.");
+    const isMember = await this.deps.isConversationMember(session.conversationId, input.userId);
+    if (!isMember) throw new ListenTogetherError(403, "Not a member of this conversation.");
+    if (session.controlMode === "host-only" && session.hostUserId !== input.userId) {
+      throw new ListenTogetherError(403, "Only the host can change queue playback options.");
+    }
+    if (!session.queue) {
+      throw new ListenTogetherError(400, "This session does not have a playlist queue.");
+    }
+    if (typeof input.shuffle === "boolean") {
+      session.queue.shuffle = input.shuffle;
+      session.queue.shuffleOrder = input.shuffle
+        ? buildShuffleOrder(session.queue.items.length, session.queue.currentIndex)
+        : undefined;
+    }
+    if (input.repeat === "off" || input.repeat === "all" || input.repeat === "one") {
+      session.queue.repeat = input.repeat;
+    }
+    session.updatedAt = this.deps.now();
+    await this.broadcastState(session, "queue_options");
+    return this.toPublic(session);
+  }
+
   private trackSocket(socket: WebSocket, userId: string, sessionId: string) {
     let entry = this.socketSubscriptions.get(socket);
     if (!entry) {
@@ -706,6 +888,29 @@ export class ListenTogetherHub {
       if (type === "together:react") {
         const emoji = typeof payload.emoji === "string" ? payload.emoji : "";
         await this.sendReaction(sessionId, userId, emoji);
+        return;
+      }
+
+      if (type === "together:queue_nav") {
+        const direction =
+          payload.direction === "next" || payload.direction === "prev" || payload.direction === "auto"
+            ? payload.direction
+            : undefined;
+        const index =
+          typeof payload.index === "number" && Number.isInteger(payload.index)
+            ? payload.index
+            : undefined;
+        await this.advanceQueue({ sessionId, userId, direction, index });
+        return;
+      }
+
+      if (type === "together:queue_options") {
+        const shuffle = typeof payload.shuffle === "boolean" ? payload.shuffle : undefined;
+        const repeat =
+          payload.repeat === "off" || payload.repeat === "all" || payload.repeat === "one"
+            ? payload.repeat
+            : undefined;
+        await this.updateQueueOptions({ sessionId, userId, shuffle, repeat });
         return;
       }
 

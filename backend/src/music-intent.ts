@@ -11,7 +11,7 @@ export const ENSEMBLE_INSTRUMENTS = [
 export const ENSEMBLE_ROLES = ["lead", "countermelody", "harmony", "ostinato", "bass", "pad"] as const;
 export const MUSIC_MOODS = ["sleep", "focus", "uplift", "cinematic", "energetic", "ambient", "default"] as const;
 export const MUSIC_ACTIONS = [
-  "play", "pause", "mute", "stop", "ambience", "create", "twist", "hum", "save_pref", "recall", "reference",
+  "play", "pause", "mute", "stop", "ambience", "create", "twist", "save_pref", "recall", "reference",
 ] as const;
 
 export type EnsembleInstrument = (typeof ENSEMBLE_INSTRUMENTS)[number];
@@ -264,7 +264,6 @@ export function parseMusicAction(prompt: string): MusicAction | null {
   const text = prompt.trim();
   if (!text) return null;
   const lower = text.toLowerCase();
-  if (/\b(hum|listen to me hum|hear me hum)\b/u.test(lower) || /دندن|همهم/.test(text)) return { action: "hum", prompt: text };
   if (/\b(stop|silence)\b.{0,12}\b(music|song|track)\b/u.test(lower) || /\bstop the music\b/u.test(lower)) return { action: "stop" };
   if (/\b(pause|mute)\b.{0,12}\b(music|song)\b/u.test(lower) || /\bpause the music\b/u.test(lower)) return { action: lower.includes("mute") ? "mute" : "pause" };
   if (/\b(fireplace|rain|cafe|lounge|observatory|room ambience|turn off (the )?(room|ambience|fireplace))\b/u.test(lower)) {

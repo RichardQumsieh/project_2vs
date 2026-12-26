@@ -255,9 +255,9 @@ export const TOOL_SPECS = {
   },
   control_music: {
     where: "client",
-    description: "Control Sophia's music studio on the phone: play, pause, mute, stop, change or turn off room ambience, create music from a prompt (including custom ensembles like 3 flutes and 2 violins), twist the current track (slower, softer, warmer, add/remove instruments), start hum-to-music, or save a music preference. Use whenever they ask to play, change, create, or remember music.",
+    description: "Control Sophia's music studio on the phone: play, pause, mute, stop, change or turn off room ambience, create music from a prompt (including custom ensembles like 3 flutes and 2 violins), twist the current track (slower, softer, warmer, add/remove instruments), or save a music preference. Use whenever they ask to play, change, create, or remember music.",
     schema: z.object({
-      action: z.enum(["play", "pause", "mute", "stop", "ambience", "create", "twist", "hum", "save_pref", "recall"]),
+      action: z.enum(["play", "pause", "mute", "stop", "ambience", "create", "twist", "save_pref", "recall"]),
       prompt: z.string().trim().max(400).optional(),
       ambience: z.enum(["rain", "cafe", "fireplace", "wind", "off"]).optional(),
       twist: z.enum(["slower", "softer", "warmer", "add", "remove", "key", "mood"]).optional(),

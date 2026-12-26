@@ -121,3 +121,16 @@ export async function deleteMediaObject(objectKey: string) {
   const config = requireB2();
   await s3().send(new DeleteObjectCommand({ Bucket: config.bucket, Key: objectKey }));
 }
+
+/** Server-side read of a stored object (used to stream shared music through access-checked routes). */
+export async function getMediaObject(objectKey: string): Promise<Uint8Array | null> {
+  const config = requireB2();
+  try {
+    const result = await s3().send(new GetObjectCommand({ Bucket: config.bucket, Key: objectKey }));
+    if (!result.Body) return null;
+    return await result.Body.transformToByteArray();
+  } catch (error) {
+    if ((error as { name?: string }).name === "NoSuchKey") return null;
+    throw error;
+  }
+}

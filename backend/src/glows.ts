@@ -92,6 +92,49 @@ export const glowStrokeSchema = z.object({
 
 export const glowMentionSchema = z.object({ userId: uuid, username: z.string().min(1).max(40) }).strip();
 
+const glowMusicUrl = z.string().url().max(600).refine((value) => value.startsWith("https://") || value.startsWith("http://"), "Artwork URL must use http or https.");
+
+export const GLOW_MUSIC_CLIP_MIN_MS = 15_000;
+export const GLOW_MUSIC_CLIP_MAX_MS = 30_000;
+
+/**
+ * A song attached to a Glow. Only references travel here: a shared generated track id, or a
+ * YouTube video id that plays through the official embed. clipStartMs/clipDurationMs pick the
+ * 15-30 s window that plays while the Glow is viewed. "sticker" places it on a photo Glow.
+ */
+export const glowMusicSchema = z.object({
+  source: z.enum(["generated", "youtube"]),
+  trackId: uuid.optional(),
+  videoId: z.string().regex(/^[A-Za-z0-9_-]{11}$/).optional(),
+  title: z.string().trim().min(1).max(160),
+  artist: z.string().trim().min(1).max(120),
+  artworkUrl: glowMusicUrl.optional(),
+  durationMs: z.number().int().min(0).max(86_400_000).optional(),
+  clipStartMs: z.number().int().min(0).max(86_400_000).default(0),
+  clipDurationMs: z.number().int().min(GLOW_MUSIC_CLIP_MIN_MS).max(GLOW_MUSIC_CLIP_MAX_MS).default(GLOW_MUSIC_CLIP_MIN_MS),
+  placement: z.enum(["full", "sticker"]).default("full"),
+}).strip().superRefine((value, ctx) => {
+  if (value.source === "generated" && !value.trackId) ctx.addIssue({ code: "custom", message: "This song is missing its track" });
+  if (value.source === "youtube" && !value.videoId) ctx.addIssue({ code: "custom", message: "This song is missing its YouTube video" });
+  if (value.durationMs && value.durationMs >= GLOW_MUSIC_CLIP_MIN_MS && value.clipStartMs + GLOW_MUSIC_CLIP_MIN_MS > value.durationMs + 1000) {
+    ctx.addIssue({ code: "custom", message: "The clip starts too late in the song" });
+  }
+});
+
+export type GlowMusic = z.infer<typeof glowMusicSchema>;
+
+/** Signed music links for a Glow: bound to the Glow, the viewer and an expiry no later than the Glow's. */
+export function signGlowMusic(glowId: string, viewerId: string, expiresAtSec: number, secret: string) {
+  return createHmac("sha256", secret).update("glow-music:" + glowId + ":" + viewerId + ":" + expiresAtSec).digest("base64url").slice(0, 40);
+}
+
+export function verifyGlowMusic(glowId: string, viewerId: string, expiresAtSec: number, signature: string, secret: string, nowMs = Date.now()) {
+  if (!Number.isFinite(expiresAtSec) || expiresAtSec * 1000 <= nowMs) return false;
+  const expected = Buffer.from(signGlowMusic(glowId, viewerId, expiresAtSec, secret));
+  const given = Buffer.from(signature);
+  return expected.length === given.length && timingSafeEqual(expected, given);
+}
+
 export const glowDesignSchema = z.object({
   text: z.string().max(700).default(""),
   font: z.enum(GLOW_FONTS).default("neon"),
@@ -113,6 +156,8 @@ export const glowDesignSchema = z.object({
   strokes: z.array(glowStrokeSchema).max(MAX_GLOW_STROKES).default([]),
   mentions: z.array(glowMentionSchema).max(MAX_GLOW_MENTIONS).default([]),
   textLayers: z.array(glowTextItemSchema).max(MAX_GLOW_TEXT_LAYERS).default([]),
+  /** Song attached to this Glow (music Glow or music sticker on a photo). */
+  music: glowMusicSchema.nullable().default(null),
   // Unknown fields from newer or older app builds are dropped instead of failing the whole Glow.
 }).strip().superRefine((value, ctx) => {
   const total = value.strokes.reduce((sum, stroke) => sum + stroke.points.length, 0);
@@ -147,13 +192,16 @@ export function glowCreateProblem(value: {
   kind: GlowKind;
   audience: GlowAudience;
   customUserIds: string[];
-  design: { text: string; caption: string; link: string | null; textLayers?: { text: string }[] };
+  design: { text: string; caption: string; link: string | null; textLayers?: { text: string }[]; music?: { placement: string } | null };
   media?: { mime: string; byteSize: number; durationSec?: number };
 }): string | null {
+  if (value.design.music?.placement === "sticker" && value.kind !== "photo" && value.kind !== "sketch") return "A music sticker goes on a photo Glow";
   if (value.kind === "text") {
     if (value.media) return "Text Glows have no media";
+
     const hasLayerText = value.design.textLayers?.some((layer) => layer.text.trim().length > 0) ?? false;
-    if (!value.design.text.trim() && !value.design.caption.trim() && !hasLayerText) return "Write something for a text Glow";
+    const musicGlow = value.design.music?.placement === "full";
+    if (!musicGlow && !value.design.text.trim() && !value.design.caption.trim() && !hasLayerText) return "Write something for a text Glow";
   } else {
     if (!value.media) return "This Glow needs its photo or video";
     const isVideo = value.media.mime.startsWith("video/");
