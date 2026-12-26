@@ -1,8 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { inferMusicIntent, parseEnsemble, parseMusicAction } from "./music-intent";
 import { localArrangement, localCoproduce } from "./music-model";
-import { HUM_HOLD_MS, HUM_HOLD_SLOP, createHumHold, humHoldMove, humHoldPressIn, humHoldRelease, humHoldTick } from "./hum-hold";
-import { shouldAcceptHumTake } from "./audio-guard";
 import { knobFromAngle, knobFromVerticalDrag, clampKnob, knobArcPath } from "./rotary-knob-math";
 import { clampVocalKnobs, retuneGlideSeconds, vocalKnobsForPrompt } from "./pitch-engine";
 import { DEFAULT_MUSIC_PREFS, parseMusicPreferences, rememberMusicPreference, startupAudioState } from "./music-prefs";
@@ -22,23 +20,6 @@ describe("prompt-to-composition differentiation", () => {
     expect(ensemble.ensemble?.find((voice) => voice.instrument === "violin")?.count).toBe(2);
     expect(inferMusicIntent("softer music for sleep").mood).toBe("sleep");
     expect(parseEnsemble("3 flutes and 2 violins")[0]?.count).toBe(3);
-  });
-});
-
-describe("hold-to-hum gesture", () => {
-  it("treats a short press as no-op and a 220ms hold as hum", () => {
-    let state = humHoldPressIn(createHumHold(), 1000);
-    expect(humHoldTick(state, 1000 + HUM_HOLD_MS - 1).startHum).toBe(false);
-    expect(humHoldRelease(state, 1100).action).toBe("short");
-    state = humHoldPressIn(createHumHold(), 2000);
-    const held = humHoldTick(state, 2000 + HUM_HOLD_MS);
-    expect(held.startHum).toBe(true);
-    expect(held.state.phase).toBe("humming");
-    expect(humHoldRelease(held.state, 2600).action).toBe("hum-release");
-    const jitter = humHoldMove(humHoldPressIn(createHumHold(), 3000, 40, 80), 40 + HUM_HOLD_SLOP - 2, 80);
-    expect(jitter.phase).toBe("pressing");
-    expect(shouldAcceptHumTake({ durationMs: 180, sampleCount: 4000 })).toBe(false);
-    expect(shouldAcceptHumTake({ durationMs: 800, sampleCount: 4000, peakRms: 0.001 })).toBe(false);
   });
 });
 
@@ -88,11 +69,11 @@ describe("gentle ambience and saved preferences", () => {
 });
 
 describe("top-bar and Sophia music dispatch", () => {
-  it("parses play, create, twist, hum, and preference directives", () => {
+  it("parses play, create, twist, and preference directives", () => {
     expect(parseMusicAction("play my saved music")?.action).toBe("play");
     expect(parseMusicAction("add 3 flutes and 2 violins and create a music with them")?.action).toBe("create");
     expect(parseMusicAction("make the music warmer")?.action).toBe("twist");
-    expect(parseMusicAction("listen to me hum")?.action).toBe("hum");
+    expect(parseMusicAction("listen to me hum")?.action).not.toBe("hum");
     expect(parseMusicAction("I prefer sleep music")?.action).toBe("save_pref");
     expect(parseMusicAction("play softer music for sleep")?.action).toBe("create");
     expect(parseMusicAction("pause the music")?.action).toBe("pause");

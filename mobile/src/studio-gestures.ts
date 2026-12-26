@@ -19,6 +19,9 @@ export function sceneTapGestureConfig() {
   };
 }
 
-export function humButtonOwnsTouch(target: "hum" | "scene" | "chrome"): boolean {
-  return target === "hum";
+/** Scene tap toggles play/pause. Horizontal travel belongs to room swipe, not tap. */
+export function sceneTapShouldToggle(input: { dx: number; dy: number; durationMs: number; sheetOpen: boolean }): boolean {
+  if (input.sheetOpen) return false;
+  if (input.durationMs > SCENE_TAP_MAX_DURATION_MS) return false;
+  return Math.hypot(input.dx, input.dy) <= SCENE_TAP_MAX_DISTANCE;
 }
