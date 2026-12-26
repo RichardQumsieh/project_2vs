@@ -1,5 +1,5 @@
 import { Ionicons } from "@expo/vector-icons";
-import { BlurView } from "expo-blur";
+import { ChatGlassBackdrop, chatGlassTokens } from "./chat-glass";
 import * as Haptics from "expo-haptics";
 import { Image } from "expo-image";
 import React, { useEffect, useMemo, useRef, useState } from "react";
@@ -234,7 +234,8 @@ export function GlobalMiniPlayer({
     }
   }
 
-  const glassBg = isDark ? "rgba(22, 22, 34, 0.84)" : "rgba(255, 255, 255, 0.88)";
+  // Glass: the backdrop draws blur, tint and hairline, so the surface itself stays clear.
+  const glassBorder = chatGlassTokens(isDark ? "dark" : "light").border;
 
   return (
     <View pointerEvents="box-none" style={StyleSheet.absoluteFill}>
@@ -254,18 +255,16 @@ export function GlobalMiniPlayer({
             style={[
               styles.fab,
               {
-                backgroundColor: glassBg,
-                borderColor: colors.line,
+                backgroundColor: "transparent",
+                borderColor: "transparent",
                 shadowOpacity: isDark ? 0.38 : 0.18,
               },
             ]}
           >
-            <BlurView
-              pointerEvents="none"
-              intensity={isDark ? 38 : 48}
-              tint={isDark ? "dark" : "light"}
-              style={StyleSheet.absoluteFill}
-            />
+            {/* Clipped round glass layer behind the art; the badge stays outside the clip. */}
+            <View pointerEvents="none" style={[StyleSheet.absoluteFill, { borderRadius: FLOATING_BUTTON_SIZE / 2, overflow: "hidden", borderWidth: StyleSheet.hairlineWidth, borderColor: glassBorder }]}>
+              <ChatGlassBackdrop edge="none" variant={0} />
+            </View>
             {model.artworkUrl ? (
               <Image source={{ uri: model.artworkUrl }} style={styles.fabArt} contentFit="cover" />
             ) : (
@@ -310,18 +309,13 @@ export function GlobalMiniPlayer({
             style={[
               styles.panel,
               {
-                backgroundColor: glassBg,
-                borderColor: colors.line,
+                backgroundColor: "transparent",
+                borderColor: glassBorder,
                 shadowOpacity: isDark ? 0.42 : 0.18,
               },
             ]}
           >
-            <BlurView
-              pointerEvents="none"
-              intensity={isDark ? 44 : 56}
-              tint={isDark ? "dark" : "light"}
-              style={StyleSheet.absoluteFill}
-            />
+            <ChatGlassBackdrop edge="none" variant={1} />
             <View
               style={[
                 styles.progressTrack,
