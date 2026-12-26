@@ -18,17 +18,26 @@ import com.facebook.react.bridge.ReactApplicationContext
 import java.lang.ref.WeakReference
 
 /**
- * Picture-in-picture for calls. MainActivity forwards its PiP callbacks here (wired by the
- * sophia-call-notifications config plugin) and JS is told through the SophiaCallEvent emitter.
+ * Shared Picture-in-picture controller for calls and YouTube media.
+ * MainActivity forwards its single PiP callback pair here (wired by the
+ * sophia-call-notifications config plugin). Calls always take priority over
+ * media PiP whenever a call is active.
  */
 object SophiaCallPip {
   private var context: WeakReference<ReactApplicationContext>? = null
-  @Volatile private var autoEnter = false
-  @Volatile private var aspectW = 9
-  @Volatile private var aspectH = 16
+  @Volatile private var callAutoEnter = false
+  @Volatile private var callAspectW = 9
+  @Volatile private var callAspectH = 16
   @Volatile private var callId = ""
   @Volatile private var conversationId = ""
   @Volatile private var muted = false
+
+  @Volatile private var mediaAutoEnter = false
+  @Volatile private var mediaAspectW = 1
+  @Volatile private var mediaAspectH = 1
+
+  private fun isCallPriority(): Boolean = callAutoEnter || callId.isNotEmpty()
+  private fun effectiveAutoEnter(): Boolean = callAutoEnter || mediaAutoEnter
 
   fun attach(reactContext: ReactApplicationContext) {
     context = WeakReference(reactContext)
@@ -39,6 +48,7 @@ object SophiaCallPip {
     try {
       val map = Arguments.createMap()
       map.putString("type", type)
+      map.putString("mode", if (isCallPriority()) "call" else "media")
       if (active != null) map.putBoolean("active", active)
       if (action != null) map.putString("action", action)
       map.putBoolean("dismissed", dismissed)
@@ -71,28 +81,42 @@ object SophiaCallPip {
     )
   }
 
-  fun params(activity: Activity): PictureInPictureParams {
+  private fun params(activity: Activity): PictureInPictureParams {
+    val callMode = isCallPriority()
+    val w = if (callMode) callAspectW else mediaAspectW
+    val h = if (callMode) callAspectH else mediaAspectH
     val builder = PictureInPictureParams.Builder()
-      .setAspectRatio(Rational(aspectW, aspectH))
-      .setActions(actions(activity))
+      .setAspectRatio(Rational(w.coerceAtLeast(1), h.coerceAtLeast(1)))
+      .setActions(if (callMode) actions(activity) else emptyList())
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-      builder.setAutoEnterEnabled(autoEnter)
+      builder.setAutoEnterEnabled(effectiveAutoEnter())
       builder.setSeamlessResizeEnabled(true)
     }
     return builder.build()
   }
 
-  fun configure(activity: Activity?, enabled: Boolean, width: Int, height: Int, call: String, conversation: String, isMuted: Boolean) {
-    autoEnter = enabled
-    if (width > 0 && height > 0) { aspectW = width; aspectH = height }
-    callId = call
-    conversationId = conversation
-    muted = isMuted
+  private fun applyParams(activity: Activity?) {
     val target = activity ?: return
     if (!supported(target)) return
     target.runOnUiThread {
       try { target.setPictureInPictureParams(params(target)) } catch (_: Throwable) { }
     }
+  }
+
+  fun configure(activity: Activity?, enabled: Boolean, width: Int, height: Int, call: String, conversation: String, isMuted: Boolean) {
+    callAutoEnter = enabled
+    if (width > 0 && height > 0) { callAspectW = width; callAspectH = height }
+    callId = call
+    conversationId = conversation
+    muted = isMuted
+    applyParams(activity)
+  }
+
+  /** Configures square (1:1) PiP for YouTube video playback. Yields automatically when a call is active. */
+  fun configureMedia(activity: Activity?, enabled: Boolean, width: Int = 1, height: Int = 1) {
+    mediaAutoEnter = enabled
+    if (width > 0 && height > 0) { mediaAspectW = width; mediaAspectH = height }
+    applyParams(activity)
   }
 
   fun enter(activity: Activity?): Boolean {
@@ -124,11 +148,11 @@ object SophiaCallPip {
   @JvmStatic
   fun onUserLeaveHint(activity: Activity) {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) return
-    if (autoEnter) enter(activity)
+    if (effectiveAutoEnter()) enter(activity)
   }
 
   fun clear(activity: Activity?) {
-    configure(activity, false, aspectW, aspectH, "", "", false)
+    configure(activity, false, callAspectW, callAspectH, "", "", false)
   }
 
   @Suppress("unused")

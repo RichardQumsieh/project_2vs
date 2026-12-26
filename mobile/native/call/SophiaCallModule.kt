@@ -141,6 +141,11 @@ class SophiaCallModule(private val reactContext: ReactApplicationContext) : Reac
   }
 
   @ReactMethod
+  fun configureMediaPictureInPicture(enabled: Boolean, width: Double, height: Double) {
+    SophiaCallPip.configureMedia(reactContext.currentActivity, enabled, width.toInt(), height.toInt())
+  }
+
+  @ReactMethod
   fun isPictureInPictureSupported(promise: Promise) {
     val activity = reactContext.currentActivity
     promise.resolve(activity != null && SophiaCallPip.supported(activity))

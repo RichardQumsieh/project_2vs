@@ -19,10 +19,11 @@ type SophiaCallNative = {
   enterPictureInPicture: () => void;
   enterPictureInPictureAsync?: () => Promise<boolean>;
   configurePictureInPicture?: (enabled: boolean, width: number, height: number, callId: string, conversationId: string, muted: boolean) => void;
+  configureMediaPictureInPicture?: (enabled: boolean, width: number, height: number) => void;
 };
 
 export type SophiaCallEvent =
-  | { type: "pip"; active: boolean; dismissed: boolean; callId?: string }
+  | { type: "pip"; active: boolean; dismissed: boolean; callId?: string; mode?: "call" | "media" }
   | { type: "action"; action: string; callId?: string };
 
 /** Native call events: PiP entered/left, PiP or notification buttons pressed, app swiped away mid-call. */
@@ -33,6 +34,15 @@ export function subscribeCallEvents(listener: (event: SophiaCallEvent) => void) 
 }
 
 /** Lets Android pull the call into picture-in-picture by itself when the user leaves the app. */
+/** Lets Android pull YouTube playback into a square (1:1) PiP window on leave; yields to calls. */
+export function configureMediaPictureInPicture(enabled: boolean, width = 1, height = 1) {
+  try {
+    sophiaCall()?.configureMediaPictureInPicture?.(enabled, width, height);
+  } catch {
+    // PiP is optional.
+  }
+}
+
 export function configureCallPictureInPicture(input: { enabled: boolean; video: boolean; callId: string; conversationId: string; muted: boolean }) {
   try {
     sophiaCall()?.configurePictureInPicture?.(input.enabled, input.video ? 9 : 1, input.video ? 16 : 1, input.callId, input.conversationId, input.muted);

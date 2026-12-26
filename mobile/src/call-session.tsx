@@ -984,6 +984,7 @@ export function CallProvider({ cookie, userId, children }: { cookie: string; use
   liveRef.current = { end, toggleMute };
   useEffect(() => subscribeCallEvents((event) => {
     if (event.type === "pip") {
+      if (event.mode === "media") return;
       setPip(event.active);
       if (event.active) setMinimized(false);
       // The PiP window was swiped away: keep the call but leave the in-app return pill, never a hidden call.
