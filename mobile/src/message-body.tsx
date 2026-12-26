@@ -33,6 +33,8 @@ import { StudioShareCard } from "./studio-card";
 import { MusicChatCard } from "./music-chat-card";
 import { parseTogetherPayload } from "../../frontend/lib/together-payload";
 import { TogetherChatCard } from "./listen-together-card";
+import { parsePlaylistPayload } from "../../frontend/lib/playlist-payload";
+import { PlaylistChatCard } from "./playlist-chat-card";
 import { fitCardWidth } from "./bubble-fit";
 import { parseNegotiationPayload } from "../../frontend/lib/agents/negotiation";
 import { parsePromisePayload } from "../../frontend/lib/agents/promises";
@@ -337,6 +339,8 @@ export function NativeMessageBody({
   if (promise) return <PromiseBubble payload={promise} fromMe={fromMe} maxWidth={cardMaxWidth} />;
   const together = parseTogetherPayload(plaintext);
   if (together) return <TogetherChatCard payload={together} fromMe={fromMe} width={fitCardWidth(Math.max(mediaWidth + 40, 270), cardMaxWidth)} />;
+  const playlist = parsePlaylistPayload(plaintext);
+  if (playlist) return <PlaylistChatCard payload={playlist} fromMe={fromMe} />;
   const negotiation = parseNegotiationPayload(plaintext);
   if (negotiation) return <NegotiationBubble conversationId={conversationId} message={negotiation} fromMe={fromMe} maxWidth={cardMaxWidth} />;
   const payload = parseChatPayload(plaintext);
