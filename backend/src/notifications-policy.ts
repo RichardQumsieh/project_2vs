@@ -1,6 +1,8 @@
 /** E2EE-safe push planning. Payloads carry ids only. Visible text is a fixed template. */
 
 export const MESSAGE_TITLE = "New message";
+export const MUSIC_TITLE = "Sent you a song";
+export const GROUP_MUSIC_TITLE = "Shared a song in a group";
 export const CALL_TITLE = "Incoming call";
 
 export type PushPlatform = "ios" | "android" | "web";
@@ -149,6 +151,7 @@ export function planNotifications(input: {
   conversationId: string;
   now: Date;
   kind: PushKind;
+  pushHint?: "message" | "music" | "group-music";
   call?: { callId: string; mode: "audio" | "video"; scope: "direct" | "group" };
 }): NotificationPlan {
   const deliveries: PlannedDelivery[] = [];
@@ -195,8 +198,8 @@ export function planNotifications(input: {
         p256dh: device.p256dh,
         auth: device.auth,
         payload,
-        title: input.kind === "call" ? null : MESSAGE_TITLE,
-        body: input.kind === "call" ? null : MESSAGE_TITLE,
+        title: input.kind === "call" ? null : (input.pushHint === "music" ? MUSIC_TITLE : input.pushHint === "group-music" ? GROUP_MUSIC_TITLE : MESSAGE_TITLE),
+        body: input.kind === "call" ? null : (input.pushHint === "music" ? MUSIC_TITLE : input.pushHint === "group-music" ? GROUP_MUSIC_TITLE : MESSAGE_TITLE),
         badge,
         channelId: input.kind === "call" ? "calls" : "messages",
         collapseKey: input.conversationId,

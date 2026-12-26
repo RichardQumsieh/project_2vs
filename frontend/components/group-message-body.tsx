@@ -74,6 +74,15 @@ export function GroupMessageBody({
       </div>
     );
   }
+  if (payload.type === "music") {
+    return (
+      <div className="space-y-1 rounded-xl border border-white/15 bg-white/5 px-3 py-2 text-sm">
+        <p className="font-semibold">🎵 {payload.title}</p>
+        <p className="text-xs text-white/70">{payload.artist}</p>
+        {payload.note ? <p className="text-xs text-white/85">{payload.note}</p> : null}
+      </div>
+    );
+  }
   if (payload.type === "location") {
     return (
       <p className="whitespace-pre-wrap break-words text-sm text-white/70">

@@ -15,6 +15,7 @@ export const replyPayloadPrefix = "PM1RPL:";
 export const callPayloadPrefix = "PM1CALL:";
 export const systemPayloadPrefix = "PM1SYS:";
 export const waitingPayloadPrefix = "PM1WAIT:";
+export const musicPayloadPrefix = "PM1MUS:";
 export const maxAlbumPhotos = 10;
 export const maxReplyRefs = 8;
 export const maxFileAttachmentBytes = 450_000_000;
@@ -161,6 +162,35 @@ const systemPayloadSchema = z.object({
   title: z.string().min(1).max(80).optional(),
 });
 
+const youtubeVideoIdPattern = /^[A-Za-z0-9_-]{11}$/;
+const safeHttpUrlSchema = z.string().url().max(600).refine(
+  (value) => value.startsWith("https://") || value.startsWith("http://"),
+  "Artwork URL must use http or https.",
+);
+
+const musicPayloadBaseSchema = z.object({
+  title: z.string().trim().min(1).max(160),
+  artist: z.string().trim().min(1).max(120),
+  durationMs: z.number().int().min(0).max(86_400_000).optional(),
+  artworkUrl: safeHttpUrlSchema.optional(),
+  note: z.string().trim().max(1000).optional(),
+});
+
+const musicPayloadSchema = z.discriminatedUnion("kind", [
+  musicPayloadBaseSchema.extend({
+    kind: z.literal("generated"),
+    trackId: z.string().uuid(),
+    genre: z.string().trim().max(40).optional(),
+    bpm: z.number().int().min(30).max(260).optional(),
+    key: z.string().trim().max(24).optional(),
+  }),
+  musicPayloadBaseSchema.extend({
+    kind: z.literal("youtube"),
+    videoId: z.string().regex(youtubeVideoIdPattern, "Invalid YouTube video ID"),
+    channel: z.string().trim().max(120).optional(),
+  }),
+]);
+
 const waitingPayloadSchema = z.object({
   id: z.string().min(1).max(80),
 });
@@ -213,6 +243,10 @@ export type WaitingChatPayload = z.infer<typeof waitingPayloadSchema> & {
   type: "waiting";
 };
 
+export type MusicChatPayload = z.infer<typeof musicPayloadSchema> & {
+  type: "music";
+};
+
 export type ChatPayload =
   | { type: "text"; text: string; preview?: LinkPreview }
   | ImageChatPayload
@@ -224,7 +258,8 @@ export type ChatPayload =
   | ReplyChatPayload
   | CallChatPayload
   | SystemChatPayload
-  | WaitingChatPayload;
+  | WaitingChatPayload
+  | MusicChatPayload;
 
 export function callLogLabel(payload: Omit<CallChatPayload, "type" | "callId" | "at">) {
   const kind = payload.mode === "video" ? "video call" : "voice call";
@@ -292,6 +327,15 @@ export function encodeSystemPayload(
   return `${systemPayloadPrefix}${JSON.stringify(payload)}`;
 }
 
+export type MusicChatPayloadInput = z.infer<typeof musicPayloadSchema>;
+
+export function encodeMusicPayload(
+  payload: MusicChatPayloadInput,
+) {
+  const validated = musicPayloadSchema.parse(payload);
+  return `${musicPayloadPrefix}${JSON.stringify(validated)}`;
+}
+
 export function encodeWaitingPayload(
   payload: Omit<WaitingChatPayload, "type">,
 ) {
@@ -333,7 +377,8 @@ export function parseChatPayload(plaintext: string): ChatPayload {
     !plaintext.startsWith(replyPayloadPrefix) &&
     !plaintext.startsWith(callPayloadPrefix) &&
     !plaintext.startsWith(systemPayloadPrefix) &&
-    !plaintext.startsWith(waitingPayloadPrefix)
+    !plaintext.startsWith(waitingPayloadPrefix) &&
+    !plaintext.startsWith(musicPayloadPrefix)
   ) {
     return { type: "text", text: plaintext };
   }
@@ -400,6 +445,13 @@ export function parseChatPayload(plaintext: string): ChatPayload {
         JSON.parse(plaintext.slice(waitingPayloadPrefix.length)),
       );
       return { type: "waiting", ...parsed };
+    }
+
+    if (plaintext.startsWith(musicPayloadPrefix)) {
+      const parsed = musicPayloadSchema.parse(
+        JSON.parse(plaintext.slice(musicPayloadPrefix.length)),
+      );
+      return { type: "music", ...parsed };
     }
 
     const parsed = filePayloadSchema.parse(
@@ -505,6 +557,8 @@ export function messagePreviewText(plaintext: string) {
       return systemMessageText(payload);
     case "waiting":
       return "Waiting for this message";
+    case "music":
+      return `🎵 ${payload.title} — ${payload.artist}`.slice(0, 280);
   }
 }
 
@@ -523,6 +577,7 @@ export function assistantVisibleText(plaintext: string) {
   if (payload.type === "system") {
     return systemMessageText(payload);
   }
+  if (payload.type === "music") return `🎵 ${payload.title} — ${payload.artist}`;
   if (payload.type === "waiting") {
     return "";
   }

@@ -1001,10 +1001,12 @@ export async function deliverDirectMessage(senderUserId: string, id: string, inp
       }
     }
 
+    const pushHint = "pushHint" in parsed.data ? parsed.data.pushHint : undefined;
     void queueMessagePush({
       conversationId: id,
       senderUserId: session.sub,
       recipientUserIds: [...recipientIds],
+      pushHint,
     });
 
     return ok({

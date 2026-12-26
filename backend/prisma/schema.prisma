@@ -219,6 +219,7 @@ model User {
   chatActivitiesCreated  ChatActivity[]
   chatActivityVotes      ChatActivityVote[]
   timeCapsules           TimeCapsule[]
+  sharedMusicTracks      SharedMusicTrack[]
 
   @@index([interests], type: Gin)
 }
@@ -446,6 +447,7 @@ model Conversation {
   groupCommits    GroupMlsCommit[]
   mutes ConversationMute[]
   chatActivities ChatActivity[]
+  sharedMusicAccess SharedMusicAccess[]
 }
 
 /// Opaque MLS (RFC 9420) wire bytes for a small group.
@@ -1642,4 +1644,40 @@ model TimeCapsule {
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId, unlockAt])
+}
+
+/// Generated audio track stored for authorized sharing in Sophia chats.
+model SharedMusicTrack {
+  id          String   @id @default(uuid())
+  ownerUserId String
+  title       String   @db.VarChar(160)
+  artist      String   @default("Sophia Studio") @db.VarChar(120)
+  durationMs  Int?
+  genre       String?  @db.VarChar(40)
+  bpm         Int?
+  musicalKey  String?  @db.VarChar(24)
+  mimeType    String   @default("audio/mpeg") @db.VarChar(64)
+  byteSize    Int
+  objectKey   String?
+  audioData   Bytes?
+  createdAt   DateTime @default(now())
+
+  owner  User                @relation(fields: [ownerUserId], references: [id], onDelete: Cascade)
+  shares SharedMusicAccess[]
+
+  @@index([ownerUserId, createdAt])
+}
+
+/// Grants members of a conversation authorized streaming access to a shared generated track.
+model SharedMusicAccess {
+  trackId        String
+  conversationId String
+  sharedByUserId String
+  createdAt      DateTime @default(now())
+
+  track        SharedMusicTrack @relation(fields: [trackId], references: [id], onDelete: Cascade)
+  conversation Conversation     @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+
+  @@id([trackId, conversationId])
+  @@index([conversationId])
 }

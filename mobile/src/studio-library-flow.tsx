@@ -30,6 +30,8 @@ export function StudioLibraryFlow({
   onPlayNext,
   onAddToQueue,
   onRenderDraft,
+  onShare,
+  onShareGlow,
 }: {
   visible: boolean;
   mode: "generations" | "library";
@@ -46,6 +48,8 @@ export function StudioLibraryFlow({
   onPlayNext: (track: PlayerTrack) => void;
   onAddToQueue: (track: PlayerTrack) => void;
   onRenderDraft: (song: SavedSong) => void;
+  onShare?: (track: PlayerTrack) => void;
+  onShareGlow?: (track: PlayerTrack) => void;
 }) {
   const colors = useColors();
   const [songs, setSongs] = useState<SavedSong[]>([]);
@@ -181,6 +185,12 @@ export function StudioLibraryFlow({
                       }
                     }} hitSlop={6}><Text style={{ color: colors.muted, fontSize: 12 }}>{t("ambient.renameSong")}</Text></Pressable>
                     <Pressable onPress={() => void saveSong({ ...song, favorite: !song.favorite }).then(reload)} hitSlop={6}><Text style={{ color: colors.muted, fontSize: 12 }}>{song.favorite ? t("studio.unfavorite") : t("studio.favorite")}</Text></Pressable>
+                    {song.neuralUri && mapped && onShare ? (
+                      <Pressable onPress={() => onShare(mapped)} hitSlop={6}><Text style={{ color: colors.purple, fontSize: 12, fontWeight: "700" }}>{t("musicShare.shareToChat")}</Text></Pressable>
+                    ) : null}
+                    {song.neuralUri && mapped && onShareGlow ? (
+                      <Pressable onPress={() => onShareGlow(mapped)} hitSlop={6}><Text style={{ color: colors.purple, fontSize: 12, fontWeight: "700" }}>{t("glowMusic.shareToGlow")}</Text></Pressable>
+                    ) : null}
                     {song.neuralUri ? (
                       <Pressable onPress={() => void Sharing.shareAsync(song.neuralUri!, { mimeType: "audio/mpeg", dialogTitle: song.title })} hitSlop={6}><Text style={{ color: colors.muted, fontSize: 12 }}>{t("studio.share")}</Text></Pressable>
                     ) : null}
@@ -214,6 +224,16 @@ export function StudioLibraryFlow({
                     <Pressable onPress={() => onAddToQueue(track)} hitSlop={6}>
                       <Text style={{ color: colors.ink, fontSize: 12, fontWeight: "700" }}>{t("studio.addToQueue")}</Text>
                     </Pressable>
+                    {onShare && (track.source === "youtube" || (track.source === "neural" && Boolean(track.uri))) ? (
+                      <Pressable onPress={() => onShare(track)} hitSlop={6}>
+                        <Text style={{ color: colors.purple, fontSize: 12, fontWeight: "700" }}>{t("musicShare.shareToChat")}</Text>
+                      </Pressable>
+                    ) : null}
+                    {onShareGlow && (track.source === "youtube" || (track.source === "neural" && Boolean(track.uri))) ? (
+                      <Pressable onPress={() => onShareGlow(track)} hitSlop={6}>
+                        <Text style={{ color: colors.purple, fontSize: 12, fontWeight: "700" }}>{t("glowMusic.shareToGlow")}</Text>
+                      </Pressable>
+                    ) : null}
                   </View>
                 </View>
               );

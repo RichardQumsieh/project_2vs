@@ -285,6 +285,8 @@ export const sendMessageSchema = z.union([
     logicalMessageId: z.string().uuid().optional(),
     /** Reactions, edits and votes: stored like any message but not counted as unread. */
     quiet: z.boolean().optional(),
+    /** E2EE-safe push template hint (server never sees plaintext). */
+    pushHint: z.enum(["message", "music"]).optional(),
     archiveEnvelopes: z.array(archiveEnvelopeSchema).min(2).max(200).refine(
       (envelopes) =>
         new Set(envelopes.map((envelope) => envelope.ownerUserId)).size === envelopes.length,

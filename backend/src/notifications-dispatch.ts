@@ -29,6 +29,7 @@ export async function dispatchPush(input: {
   senderUserId: string;
   recipientUserIds: string[];
   kind: "message" | "call";
+  pushHint?: "message" | "music" | "group-music";
   call?: { callId: string; mode: "audio" | "video"; scope: "direct" | "group" };
   fetchImpl?: typeof fetch;
 }): Promise<{ deliveries: number }> {
@@ -79,6 +80,7 @@ export async function dispatchPush(input: {
     conversationId: input.conversationId,
     now,
     kind: input.kind,
+    pushHint: input.pushHint,
     call: input.call,
   });
   await Promise.all(plan.badgeUpdates.map((update) => prisma.notificationState.upsert({
@@ -114,6 +116,7 @@ export async function queueMessagePush(input: {
   conversationId: string;
   senderUserId: string;
   recipientUserIds: string[];
+  pushHint?: "message" | "music" | "group-music";
 }): Promise<void> {
   await dispatchPush({ ...input, kind: "message" }).catch(() => undefined);
 }

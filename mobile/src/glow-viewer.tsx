@@ -6,6 +6,7 @@ import { Gesture, GestureDetector, GestureHandlerRootView } from "react-native-g
 import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 import Animated, { Easing, FadeIn, FadeOut, SlideInDown, SlideOutDown, cancelAnimation, runOnJS, useAnimatedStyle, useSharedValue, withTiming, type SharedValue } from "react-native-reanimated";
 import { GlowCanvas } from "./glow-canvas";
+import { GlowMusicActions, GlowMusicStage } from "./glow-music-stage";
 import { EmojiPickerSheet } from "./emoji-picker";
 import { glowsApi } from "./glows-api";
 import { afterGlowRemoved, allDesignTexts, linkLabel, linksIn } from "./glow-layout";
@@ -88,6 +89,7 @@ function GlowPage({ row, glowIndex, active, paused, muted, size, calm, onVideoTi
   return <GlowCanvas design={glow.design} kind={glow.kind} mediaUri={failed ? null : url} size={size} playing={active && !paused} calm={calm || !active} muted={muted}
     onVideoTime={active ? onVideoTime : undefined} onVideoEnd={active ? onVideoEnd : undefined} onMediaReady={ready} onMediaError={mediaError}>
     {glow.media && !failed && (!url || !loaded) ? <View pointerEvents="none" style={styles.loading}><ActivityIndicator color="#FFFFFF" /></View> : null}
+    {glow.design.music ? <GlowMusicStage glowId={glow.id} music={glow.design.music} active={active} paused={paused} muted={muted} size={size} /> : null}
     {failed ? <View pointerEvents="box-none" style={styles.loading}>
       <Text style={styles.failed}>{t("glows.mediaFailed")}</Text>
       <Pressable accessibilityRole="button" onPress={() => { retried.current = false; setLoaded(false); retry(); }} style={styles.retry}>
@@ -347,6 +349,7 @@ export function GlowViewer({ rows: initialRows, startPerson, cookie, myUserId, o
 
         <KeyboardAvoidingView behavior="padding" style={styles.footerWrap} pointerEvents="box-none">
           <Animated.View style={[styles.footer, { paddingBottom: chrome.paddingBottom + 12 }, chromeStyle]}>
+            {glow.design.music ? <GlowMusicActions glowId={glow.id} music={glow.design.music} onBusy={setTyping} /> : null}
             {links.length ? <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.links}>
               {links.map((link) => <Pressable key={link.href} accessibilityRole="link" accessibilityLabel={t("glows.openLink") + " " + linkLabel(link.href)} onPress={() => openLink(link.href)} style={styles.linkButton}>
                 <Ionicons name="link" size={15} color="#0B0820" /><Text style={styles.linkText} numberOfLines={1}>{linkLabel(link.href)}</Text>
