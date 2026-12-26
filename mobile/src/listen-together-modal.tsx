@@ -184,6 +184,18 @@ export function ListenTogetherModal({
           setLocalTimeSec(cur);
           if (dur > 0) setDurationSec(dur);
           setLocalPlaying(Boolean(status.playing));
+          const sNow = sessionRef.current;
+          if (
+            sNow?.queue &&
+            sNow.hostUserId === selfUserId &&
+            ((status as { didJustFinish?: boolean }).didJustFinish || (dur > 1 && cur >= dur - 0.35 && !status.playing))
+          ) {
+            sendTogetherFrame(socketRef.current, {
+              type: "together:queue_nav",
+              sessionId: sNow.id,
+              direction: "auto",
+            });
+          }
         });
       })
       .catch(() => {
@@ -198,7 +210,7 @@ export function ListenTogetherModal({
       audioRef.current?.remove();
       audioRef.current = null;
     };
-  }, [visible, session?.id, session?.media.kind]);
+  }, [visible, session?.id, session?.media.kind, session?.media.kind === "generated" ? session?.media.trackId : ""]);
 
   // Apply follower sync correction against the host-authoritative clock
   const runFollowerSync = useCallback(() => {
@@ -455,6 +467,16 @@ export function ListenTogetherModal({
                       setLocalPlaying(isNowPlaying);
                     }
                   }}
+                  onEnded={() => {
+                    const sNow = sessionRef.current;
+                    if (sNow?.queue && sNow.hostUserId === selfUserId) {
+                      sendTogetherFrame(socketRef.current, {
+                        type: "together:queue_nav",
+                        sessionId: sNow.id,
+                        direction: "auto",
+                      });
+                    }
+                  }}
                   onError={() => setMediaError(t("together.youtubeError"))}
                 />
               ) : (
@@ -507,6 +529,90 @@ export function ListenTogetherModal({
               <Text style={[styles.timeText, { color: colors.muted }]}>{formatClock(shownSec)}</Text>
               <Text style={[styles.timeText, { color: colors.muted }]}>{formatClock(durationSec)}</Text>
             </View>
+
+            {session.queue ? (
+              <View style={[styles.queueStrip, { borderColor: colors.line, backgroundColor: isDark ? "rgba(255,255,255,0.06)" : "rgba(15,23,42,0.04)" }]}>
+                <View style={styles.queueInfo}>
+                  <Ionicons name="list" size={13} color={colors.purple} />
+                  <Text style={[styles.queueName, { color: colors.ink }]} numberOfLines={1}>
+                    {session.queue.playlistName || t("playlist.sharedPlaylist")}
+                  </Text>
+                  <Text style={[styles.queueCount, { color: colors.muted }]}>
+                    {t("playlist.queueTrack")
+                      .replace("{current}", String(session.queue.currentIndex + 1))
+                      .replace("{total}", String(session.queue.items.length))}
+                  </Text>
+                </View>
+                <View style={[styles.queueControls, !canControl ? { opacity: 0.45 } : null]}>
+                  <Pressable
+                    disabled={!canControl}
+                    onPress={() =>
+                      sendTogetherFrame(socketRef.current, {
+                        type: "together:queue_options",
+                        sessionId: session.id,
+                        shuffle: !session.queue?.shuffle,
+                      })
+                    }
+                    hitSlop={6}
+                  >
+                    <Ionicons
+                      name="shuffle"
+                      size={17}
+                      color={session.queue.shuffle ? colors.purple : colors.muted}
+                    />
+                  </Pressable>
+                  <Pressable
+                    disabled={!canControl}
+                    onPress={() =>
+                      sendTogetherFrame(socketRef.current, {
+                        type: "together:queue_nav",
+                        sessionId: session.id,
+                        direction: "prev",
+                      })
+                    }
+                    hitSlop={6}
+                  >
+                    <Ionicons name="play-skip-back" size={17} color={colors.ink} />
+                  </Pressable>
+                  <Pressable
+                    disabled={!canControl}
+                    onPress={() =>
+                      sendTogetherFrame(socketRef.current, {
+                        type: "together:queue_nav",
+                        sessionId: session.id,
+                        direction: "next",
+                      })
+                    }
+                    hitSlop={6}
+                  >
+                    <Ionicons name="play-skip-forward" size={17} color={colors.ink} />
+                  </Pressable>
+                  <Pressable
+                    disabled={!canControl}
+                    onPress={() => {
+                      const cur = session.queue?.repeat ?? "off";
+                      const next = cur === "off" ? "all" : cur === "all" ? "one" : "off";
+                      sendTogetherFrame(socketRef.current, {
+                        type: "together:queue_options",
+                        sessionId: session.id,
+                        repeat: next,
+                      });
+                    }}
+                    hitSlop={6}
+                    style={{ position: "relative", alignItems: "center", justifyContent: "center" }}
+                  >
+                    <Ionicons
+                      name="repeat"
+                      size={17}
+                      color={session.queue.repeat !== "off" ? colors.purple : colors.muted}
+                    />
+                    {session.queue.repeat === "one" ? (
+                      <Text style={{ position: "absolute", fontSize: 8, fontWeight: "800", color: colors.purple }}>1</Text>
+                    ) : null}
+                  </Pressable>
+                </View>
+              </View>
+            ) : null}
 
             <View style={[styles.transportRow, !canControl ? { opacity: 0.45 } : null]}>
               <Pressable
@@ -641,6 +747,37 @@ const styles = StyleSheet.create({
   controlsCard: { paddingHorizontal: 6, paddingVertical: 8, gap: 6 },
   timeRow: { flexDirection: "row", justifyContent: "space-between" },
   timeText: { fontSize: 11, fontWeight: "600" },
+  queueStrip: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 13,
+    borderWidth: StyleSheet.hairlineWidth,
+    marginBottom: 8,
+  },
+  queueInfo: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+  },
+  queueName: {
+    fontSize: 12,
+    fontWeight: "700",
+    flexShrink: 1,
+  },
+  queueCount: {
+    fontSize: 11,
+    fontWeight: "500",
+  },
+  queueControls: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+  },
   transportRow: {
     flexDirection: "row",
     alignItems: "center",
