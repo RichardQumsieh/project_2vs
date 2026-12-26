@@ -36,6 +36,7 @@ import { SeekBar } from "./media-players";
 import { formatClock } from "./media-time";
 import { resolveMusicStreamUrl } from "./music-share";
 import { useColors } from "./theme";
+import { reportMusicPlayback } from "./music-history-tracker";
 import { YoutubeEmbedPlayer, type YoutubeEmbedHandle } from "./youtube-embed-player";
 
 const REACTIONS = ["❤️", "🔥", "🎵", "😂", "✨", "👏"] as const;
@@ -91,6 +92,28 @@ export function ListenTogetherModal({
 }) {
   const colors = useColors();
   const isDark = colors.scheme === "dark";
+
+  useEffect(() => {
+    if (!session || !session.playback.playing) {
+      reportMusicPlayback(null, false);
+      return;
+    }
+    const m = session.media;
+    reportMusicPlayback(
+      {
+        source: m.kind === "youtube" ? "youtube" : "sophia",
+        surface: "listen_together",
+        videoId: m.kind === "youtube" ? m.videoId : null,
+        sharedTrackId: m.kind === "generated" ? m.trackId : null,
+        title: m.title,
+        artist: m.artist || "Sophia Studio",
+        artworkUrl: m.artworkUrl ?? null,
+        durationMs: m.durationMs ?? null,
+      },
+      true,
+      m.durationMs ?? null,
+    );
+  }, [session?.id, session?.media, session?.playback.playing]);
   const { width } = useWindowDimensions();
 
   const [localTimeSec, setLocalTimeSec] = useState(0);
