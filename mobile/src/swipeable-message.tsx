@@ -25,6 +25,8 @@ import { bubbleContentWidth, estimatedRowWidth } from "./bubble-fit";
 import { useBubbleStyle } from "./theme-provider";
 import { swipeIntent } from "./message-actions";
 import { useColors } from "./theme";
+import { useStarred } from "./chat-star-store";
+import { messageKey } from "../../frontend/lib/chat-extras";
 
 const ACTION = 84;
 const THRESHOLD = 72;
@@ -162,6 +164,13 @@ function SwipeableMessageRow({
   const time = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" }).format(new Date(message.createdAt));
   const tail = cluster === "single" || cluster === "last";
   const mine = Boolean(message.fromMe);
+  // Stars live on this device (chat-star-store); subscribing here keeps the badge live and
+  // re-renders this memoized row when a star is toggled anywhere.
+  const starredIds = useStarred(conversation.id);
+  const isStarred = starredIds.includes(messageKey(message));
+  const starBadge = (color: string) => isStarred ? (
+    <Ionicons name="star" size={11} color={color === "#FFFFFF" ? "#FFFFFF" : "#F5C451"} accessibilityLabel={t("chatExtras.starred")} />
+  ) : null;
   const name = senderName(message, conversation);
   const mediaWidth = Math.max(
     96,
@@ -265,6 +274,7 @@ function SwipeableMessageRow({
               {forwarded ? <View style={styles.forwarded}><Ionicons name="arrow-redo-outline" size={11} color={bubble?.color ?? (mine ? colors.mineInk : colors.faint)} /><Text style={[styles.forwardedText, { color: bubble?.color ?? (mine ? colors.mineInk : colors.faint) }]}>{t("forward.label")}</Text></View> : null}
               {inlineText ? (
                 <InlineMetaText text={inlineText.text} textStyle={inlineText.style} maxContentWidth={cardMaxWidth} meta={<View style={styles.metaInline}>
+                {starBadge(bubble?.color ?? (mine ? colors.mineInk : colors.faint))}
                 {edited ? <Text style={[styles.time, { color: bubble?.color ?? (mine ? colors.mineInk : colors.faint), fontStyle: "italic" }]}>{t("chatExtras.edited")}</Text> : null}
                 <Text style={[styles.time, { color: bubble?.color ?? (mine ? colors.mineInk : colors.faint) }]}>{pending ? "…" : time}</Text>
                 {mine && !pending && !group ? <Ionicons
@@ -306,6 +316,7 @@ function SwipeableMessageRow({
                 </>
               )}
               {inlineText ? null : <View style={mediaOnly ? styles.metaOverlay : styles.meta}>
+                {starBadge(mediaOnly ? "#FFFFFF" : (bubble?.color ?? (mine ? colors.mineInk : colors.faint)))}
                 {edited ? <Text style={[styles.time, { color: mediaOnly ? "#FFFFFF" : (bubble?.color ?? (mine ? colors.mineInk : colors.faint)), fontStyle: "italic" }]}>{t("chatExtras.edited")}</Text> : null}
                 <Text style={[styles.time, { color: mediaOnly ? "#FFFFFF" : (bubble?.color ?? (mine ? colors.mineInk : colors.faint)) }]}>{pending ? "…" : time}</Text>
                 {mine && !pending && !group ? <Ionicons
