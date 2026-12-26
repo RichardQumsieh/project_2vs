@@ -16,34 +16,23 @@ import {
   useWindowDimensions,
   View,
 } from "react-native";
-import { EncodingType, readAsStringAsync } from "expo-file-system/legacy";
-import { Directory, File, Paths } from "expo-file-system";
-import * as Sharing from "expo-sharing";
 import Animated, { Easing, useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { appLocale, t, type CopyKey } from "./i18n";
 import {
   clearStudioVocal,
   loadStudioVocal,
-  loadImportStem,
-  setImportStem,
-  setMasterFx,
   onAmbientEngine,
   setStudioBpm,
   setStudioPitch,
-  setStudioVowel,
-  setTrackMix,
   stopAmbient,
 } from "./ambient-audio";
-import { clearHumRequest, onMusicRuntime, setStudioOpen } from "./music-controller";
+import { setStudioOpen } from "./music-controller";
 import { currentMusicPrefs, loadMusicPrefs, saveMusicPrefs } from "./music-prefs-store";
-import { createImportStem } from "./import-stem";
-import { renderArrangementWav } from "./studio-export";
 import { persistNeuralSongFields } from "./neural-audio-model";
 import {
   loadNeuralMaster,
   neuralFileExists,
-  neuralMasterUri,
   stopNeuralPlayback,
 } from "./neural-audio-player";
 import { clampVocalKnobs, vocalKnobsForPrompt, type VocalKnobs } from "./pitch-engine";
@@ -59,16 +48,13 @@ import {
   type SavedSong,
   type TrackId,
   type TrackMix,
-  type VocalVowel,
 } from "./music-model";
 import { presenceApi } from "./presence-api";
 import { listSavedSongs, saveSong, syncSongsToBackend } from "./studio-library";
 import { vocalFileBase64 } from "./studio-mic";
 import { StudioCreateWizard } from "./studio-create-wizard";
-import { StudioImportFlow } from "./studio-import-flow";
 import { StudioLibraryFlow } from "./studio-library-flow";
 import { StudioSearchFlow, type SearchTrack } from "./studio-search-flow";
-import { StudioMixerFlow } from "./studio-mixer-flow";
 import { StudioNowPlaying } from "./studio-now-playing";
 import { StudioMiniPlayer } from "./studio-mini-player";
 import { StudioNowPlayingPanel } from "./studio-now-playing-panel";
@@ -128,17 +114,15 @@ const GENRE_LABEL: Record<MusicGenre, CopyKey> = {
   synth: "ambient.genre.synth",
 };
 
-type Flow = "none" | "create" | "import" | "generations" | "library" | "search" | "mixer" | "now" | "queue";
+type Flow = "none" | "create" | "generations" | "library" | "search" | "now" | "queue";
 type RailAction = { id: Exclude<Flow, "none" | "now" | "queue">; icon: keyof typeof Ionicons.glyphMap; label: CopyKey };
 
 const LEFT_RAIL: RailAction[] = [
   { id: "create", icon: "sparkles-outline", label: "studio.create" },
-  { id: "import", icon: "cloud-upload-outline", label: "studio.import" },
-  { id: "mixer", icon: "options-outline", label: "studio.mixer" },
+  { id: "generations", icon: "layers-outline", label: "studio.generations" },
 ];
 
 const RIGHT_RAIL: RailAction[] = [
-  { id: "generations", icon: "layers-outline", label: "studio.generations" },
   { id: "library", icon: "library-outline", label: "studio.library" },
   { id: "search", icon: "logo-youtube", label: "studio.youtube" },
 ];
@@ -196,8 +180,6 @@ export function CozyStudio({
   const [notice, setNotice] = useState("");
   const [energy, setEnergy] = useState(0);
   const [vocalUri, setVocalUri] = useState<string | null>(null);
-  const [importStem, setImportStemState] = useState<ReturnType<typeof createImportStem> | null>(null);
-  const [masterFx, setMasterFxState] = useState({ warmth: 0.28, low: 0, mid: 0, high: 0, space: 0.28, limiter: 0.86 });
   const [engineNote, setEngineNote] = useState("");
   const [neuralUri, setNeuralUri] = useState<string | null>(null);
   const [shareTrack, setShareTrack] = useState<PlayerTrack | null>(null);
@@ -214,7 +196,6 @@ export function CozyStudio({
   }, []);
   const [neuralModelId, setNeuralModelId] = useState<string | null>(null);
   const [durationMs, setDurationMs] = useState<15000 | 30000 | 60000 | 120000>(30000);
-  const [loop, setLoop] = useState(false);
   const [glyph, setGlyph] = useState<"play" | "pause" | null>(null);
   const [player, setPlayer] = useState<PlayerRuntimeState>(() => runtimeState());
   const [miniVideoHidden, setMiniVideoHidden] = useState(false);
@@ -361,10 +342,6 @@ export function CozyStudio({
     void saveMusicPrefs({ room, roomAmbienceEnabled: false, ambienceVolume: 0 });
   }, [room, visible]);
 
-  useEffect(() => onMusicRuntime((runtime) => {
-    if (runtime.humRequested && visible) clearHumRequest();
-  }), [visible]);
-
   useEffect(() => onAmbientEngine((payload) => {
     if (payload.type === "energy" && typeof payload.value === "number") {
       energyRef.current = payload.value;
@@ -392,24 +369,6 @@ export function CozyStudio({
     setGenre(next.genre);
     setStudioBpm(next.bpm);
     setDetected(`${next.key} · ${next.bpm} BPM · ${t(GENRE_LABEL[next.genre])}`);
-  }
-
-  function patchKnobs(patch: Partial<VocalKnobs>) {
-    setKnobs((currentKnobs) => {
-      const next = clampVocalKnobs({ ...currentKnobs, ...patch });
-      setStudioPitch(next);
-      if (patch.formant !== undefined) setStudioVowel(next.vowel);
-      void saveMusicPrefs({ vocal: next, aiPitchAuto: next.aiAuto });
-      return next;
-    });
-  }
-
-  function patchTrack(id: TrackId, patch: Partial<TrackMix>) {
-    setMixer((currentMixer) => {
-      const next = { ...currentMixer, [id]: { ...currentMixer[id], ...patch } };
-      setTrackMix(id, patch);
-      return next;
-    });
   }
 
   function flashGlyph(nextPlaying: boolean) {
@@ -588,11 +547,6 @@ export function CozyStudio({
     if (outcome === "skipped") showNotice(t("studio.youtubeSkip"));
   }
 
-  async function playImportResult(uri: string, title: string) {
-    await playTrackNow({ id: `import-${Date.now().toString(36)}`, source: "import", title, artist: "Studio take", uri });
-    setEngineNote(t("studio.enhanceDone"));
-  }
-
   async function openInspired(track: { title: string; artist: string }) {
     const local = inferInspiredDraft(track.title, track.artist);
     try {
@@ -610,27 +564,6 @@ export function CozyStudio({
       setPrefill({ ...local, lyrics: "" });
     }
     setFlow("create");
-  }
-
-  async function exportMix() {
-    const wav = renderArrangementWav({ ...arrangement, mixer });
-    const directory = new Directory(Paths.cache, "sophia-exports");
-    if (!directory.exists) directory.create({ intermediates: true, idempotent: true });
-    const file = new File(directory, `${arrangement.title.replace(/[^\w.-]+/g, "_").slice(0, 40) || "mix"}.wav`);
-    if (!file.exists) file.create({ overwrite: true, intermediates: true });
-    await file.write(wav);
-    if (await Sharing.isAvailableAsync()) await Sharing.shareAsync(file.uri, { mimeType: "audio/wav", dialogTitle: arrangement.title });
-    showNotice(t("ambient.exported"));
-  }
-
-  async function exportMasterMp3() {
-    const uri = current?.uri ?? neuralUri ?? neuralMasterUri();
-    if (uri && await neuralFileExists(uri) && await Sharing.isAvailableAsync()) {
-      await Sharing.shareAsync(uri, { mimeType: "audio/mpeg", dialogTitle: current?.title || arrangement.title });
-      showNotice(t("ambient.exported"));
-      return;
-    }
-    await exportMix();
   }
 
   function close() {
@@ -699,7 +632,7 @@ export function CozyStudio({
                 videoId={youtubeTrack.videoId}
                 playing={playing}
                 fullscreen={ytFullscreen}
-                onTick={(time, duration, isPlaying) => reportYoutubeTick(time, duration, isPlaying)}
+                onTick={(time, duration, isPlaying, state) => reportYoutubeTick(time, duration, isPlaying, state)}
                 onError={(code) => { void onYoutubeError(code); }}
                 onEnded={() => { void reportYoutubeEnded(); }}
                 onMeta={setYtMeta}
@@ -947,36 +880,6 @@ export function CozyStudio({
             ) : null}
 
             <StudioCreateWizard visible={flow === "create"} busy={busy} lang={lang} prefill={prefill} onClose={() => { setPrefill(null); setFlow("none"); }} onGenerate={generateFromDraft} />
-            <StudioImportFlow
-              visible={flow === "import"}
-              onClose={() => setFlow("none")}
-              onPlayResult={(uri, title) => { void playImportResult(uri, title); }}
-              onUseStem={(uri, name) => {
-                const stem = createImportStem(uri, name);
-                setImportStemState(stem);
-                void readAsStringAsync(uri, { encoding: EncodingType.Base64 }).then((base64) => {
-                  loadImportStem(base64, { loop: stem.loop, speed: stem.speed, pitch: stem.pitch });
-                  setImportStem({ loop: stem.loop, speed: stem.speed, pitch: stem.pitch });
-                }).catch(() => showNotice(t("studio.importReadFailed")));
-                setFlow("none");
-              }}
-              onMakeSong={async ({ notes, key, bpm, melody }) => {
-                const contour = melody.slice(0, 24).map((note) => `${note.midi}@${note.startBeat.toFixed(2)}`).join(" ");
-                const prompt = `Original commercial song following my recorded melody. Key ${key}, ${bpm} BPM. Melody MIDI: ${contour || "follow the take contour"}. ${notes}`.trim();
-                await generateFromDraft({
-                  idea: prompt,
-                  genre,
-                  mood: "Intimate",
-                  era: "Modern polished",
-                  instrumental: false,
-                  vocalStyle: "Warm Female",
-                  lyrics: "",
-                  durationMs,
-                  bpm: String(bpm),
-                  key,
-                }, prompt);
-              }}
-            />
             <StudioLibraryFlow
               visible={flow === "generations"}
               mode="generations"
@@ -1072,33 +975,6 @@ export function CozyStudio({
               onClear={() => { void clearPlayerQueue(); }}
               onAddFromLibrary={() => setFlow("library")}
               onAddFromYoutube={() => setFlow("search")}
-            />
-            <StudioMixerFlow
-              visible={flow === "mixer"}
-              onClose={() => setFlow("none")}
-              playing={playing}
-              positionMs={player.queue.positionMs}
-              durationMs={player.queue.durationMs || durationMs}
-              loop={loop || player.queue.repeat === "one"}
-              seed={current?.title || arrangement.title}
-              engineLabel={engineNote || t("ambient.engineNeural")}
-              knobs={knobs}
-              mixer={mixer}
-              energy={energy}
-              vowel={arrangement.vowel ?? "ooh"}
-              masterFx={masterFx}
-              onToggle={() => void toggleCurrent()}
-              onSeek={(ms) => { void seekPlayback(ms); }}
-              onLoop={() => { const next = !loop; setLoop(next); repeatQueue(); }}
-              onExportMp3={() => void exportMasterMp3()}
-              onExportWav={() => void exportMix()}
-              onPatchKnobs={patchKnobs}
-              onPatchTrack={patchTrack}
-              onVowel={(vowel: VocalVowel) => {
-                setArrangement((currentArrangement) => ({ ...currentArrangement, vowel }));
-                setStudioVowel(vowel);
-              }}
-              onMasterFx={(next) => { setMasterFxState(next); setMasterFx(next); }}
             />
           </>
         ) : null}
