@@ -16,7 +16,7 @@ export const callPayloadPrefix = "PM1CALL:";
 export const systemPayloadPrefix = "PM1SYS:";
 export const waitingPayloadPrefix = "PM1WAIT:";
 export const musicPayloadPrefix = "PM1MUS:";
-export const maxAlbumPhotos = 10;
+export const maxAlbumPhotos = 20;
 export const maxReplyRefs = 8;
 export const maxFileAttachmentBytes = 450_000_000;
 export const maxEncryptedFileAttachmentBytes = maxFileAttachmentBytes + 16;
@@ -146,6 +146,7 @@ const replyRefSchema = z.object({
   preview: z.string().min(1).max(280),
   fromMe: z.boolean(),
   sender: z.string().min(1).max(80).optional(),
+  photo: albumItemSchema.optional(),
 });
 
 const replyPayloadSchema = z.object({

@@ -390,6 +390,15 @@ export const api = {
     }
     return result;
   },
+  generateSimilarImage: (body: {
+    image: string;
+    aspectRatio?: "1:1" | "16:9" | "9:16" | "4:3" | "3:4";
+    hint?: string;
+  }) =>
+    request<{ image: string; mime: string; bytes: number; model: string }>("/media/similar", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
   checkUrlSafety: (urls: string[]) =>
     request<{
       results: {
