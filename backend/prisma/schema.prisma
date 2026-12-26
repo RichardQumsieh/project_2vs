@@ -180,6 +180,7 @@ model User {
   archiveMessages      AccountArchiveMessage[] @relation("ArchiveOwner")
   archivedSentMessages AccountArchiveMessage[] @relation("ArchiveSender")
   messageDeletions     MessageDeletion[]        @relation("MessageDeletionActor")
+  messagePins          MessagePin[]             @relation("MessagePinActor")
   projects             Project[]
   tasks                Task[]
   reminders            Reminder[]
@@ -456,6 +457,7 @@ model Conversation {
   sharedMusicAccess SharedMusicAccess[]
   chatPlaylists          ChatPlaylist[]
   listenTogetherMessages ListenTogetherMessage[]
+  messagePins          MessagePin[]
 }
 
 /// Opaque MLS (RFC 9420) wire bytes for a small group.
@@ -1831,4 +1833,23 @@ model ListenTogetherMessage {
 
   @@index([sessionId, createdAt])
   @@index([conversationId, sessionId, createdAt])
+}
+
+/// A message pinned in a chat, shared by everyone in it (like WhatsApp).
+/// Only the logical message id is stored, never message contents (messages are end-to-end encrypted).
+model MessagePin {
+  id             String    @id @default(uuid())
+  conversationId String
+  /// The logical message id that reactions, edits and reply refs use.
+  messageKey     String    @db.VarChar(64)
+  pinnedByUserId String
+  createdAt      DateTime  @default(now())
+  /// Null means pinned forever.
+  expiresAt      DateTime?
+
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  pinnedBy     User         @relation("MessagePinActor", fields: [pinnedByUserId], references: [id], onDelete: Cascade)
+
+  @@unique([conversationId, messageKey])
+  @@index([conversationId, createdAt])
 }
