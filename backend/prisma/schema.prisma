@@ -1140,6 +1140,8 @@ model PushDevice {
   createdAt  DateTime  @default(now())
   lastSeenAt DateTime  @default(now())
   revokedAt  DateTime?
+  /// Android notification channel ids this install created (e.g. messages_v2, ai_v2 with the Sophia chime).
+  channels   String[]  @default([])
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 

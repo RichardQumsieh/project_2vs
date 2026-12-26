@@ -17,6 +17,7 @@ import { useColors } from "./theme";
 import { threadHandle } from "./thread-bridge";
 import { cardFitStyle } from "./bubble-fit";
 import { t } from "./i18n";
+import { CHIME_SOUND, reminderTrigger } from "./push-registration";
 
 const NEON = "#67E8F9";
 const GREEN = "#34D399";
@@ -67,8 +68,8 @@ async function scheduleDueReminder(view: ReceiptView) {
   if (!Number.isFinite(due) || due < Date.now() + 60_000 || view.receipt.remindedAt || view.state === "kept") return;
   try {
     await Notifications.scheduleNotificationAsync({
-      content: { title: t("promiseUi.promiseDue"), body: view.check.agreedTerms?.title ?? t("promiseUi.aPromiseIsDue"), data: { kind: "promise", receipt: view.receipt.id, conversationId: view.receipt.conversationId } },
-      trigger: { type: Notifications.SchedulableTriggerInputTypes.DATE, date: new Date(due) },
+      content: { title: t("promiseUi.promiseDue"), sound: CHIME_SOUND, body: view.check.agreedTerms?.title ?? t("promiseUi.aPromiseIsDue"), data: { kind: "promise", receipt: view.receipt.id, conversationId: view.receipt.conversationId } },
+      trigger: { type: Notifications.SchedulableTriggerInputTypes.DATE, date: new Date(due), channelId: (await reminderTrigger())?.channelId },
     });
     await markNudged(nativeLivingKv, view.receipt.id, "remindedAt");
   } catch { /* notifications are best effort */ }

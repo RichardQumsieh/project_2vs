@@ -253,8 +253,13 @@ async function activateCurrent(autoplay: boolean, positionMs?: number, forceSeek
   }
   const resume = positionMs ?? snapshot.queue.positionMs ?? historyPosition(snapshot.history, track.id);
   snapshot = { ...snapshot, queue: setQueuePosition(snapshot.queue, resume, track.durationMs ?? snapshot.queue.durationMs) };
+  const sameTrack = track.id === lastTrackId;
   lastTrackId = track.id;
-  resetClock(resume, track.durationMs ?? snapshot.queue.durationMs, autoplay);
+  // Repeat-one restarts the same track through here; keep the known duration when the
+  // track itself carries none (or 0) so the beat-sync time and length stay readable.
+  const trackDurationMs = track.durationMs && track.durationMs > 0 ? track.durationMs : 0;
+  const knownDurationMs = trackDurationMs || (sameTrack ? snapshot.queue.durationMs : 0) || track.durationMs || snapshot.queue.durationMs;
+  resetClock(resume, knownDurationMs, autoplay);
   rememberHistory();
   persistSoon(true);
   if (track.source === "youtube") loadYoutube(track, resume, autoplay, forceSeek);

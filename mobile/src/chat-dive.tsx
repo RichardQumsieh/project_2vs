@@ -1,10 +1,11 @@
 import { Ionicons } from "@expo/vector-icons";
-import React, { useEffect, useRef } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Pressable, StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import Animated, { Easing, interpolate, useAnimatedStyle, useSharedValue, withTiming, type SharedValue } from "react-native-reanimated";
 import { scheduleOnRN } from "react-native-worklets";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { MOTION } from "./motion";
+import { ChatGlassBackdrop, ChatHeaderInsetContext } from "./chat-glass";
 import { t } from "./i18n";
 
 export type DiveOrigin = { x: number; y: number; width: number; height: number };
@@ -71,6 +72,7 @@ type Props = {
 export function ChatDive({ open, origin, background, dive, header, children, onClosed, reduceMotion = false }: Props) {
   const { width, height } = useWindowDimensions();
   const insets = useSafeAreaInsets();
+  const [headerHeight, setHeaderHeight] = useState(insets.top + 58);
   const fallback = { x: width * 0.08, y: height * 0.42, width: width * 0.84, height: 76 };
   const originRef = useRef<DiveOrigin>(origin ?? fallback);
   if (origin) originRef.current = origin;
@@ -128,9 +130,21 @@ export function ChatDive({ open, origin, background, dive, header, children, onC
       <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.dim, dimStyle]} />
       <Animated.View pointerEvents="none" style={[styles.ghost, { width, height, backgroundColor: background }, ghostStyle]} />
       <Animated.View style={[StyleSheet.absoluteFill, { backgroundColor: background, paddingBottom: insets.bottom }, contentStyle]}>
-        <View style={{ paddingTop: insets.top, backgroundColor: background }}>{header}</View>
         <View style={styles.fill}>
-          <ChatErrorBoundary onClose={closed}>{children}</ChatErrorBoundary>
+          <ChatHeaderInsetContext.Provider value={headerHeight}>
+            <ChatErrorBoundary onClose={closed}>{children}</ChatErrorBoundary>
+          </ChatHeaderInsetContext.Provider>
+        </View>
+        {/* Glass header floats over the conversation so messages scroll underneath it. */}
+        <View
+          onLayout={(event) => {
+            const next = Math.round(event.nativeEvent.layout.height);
+            if (next > 0) setHeaderHeight((current) => (current === next ? current : next));
+          }}
+          style={[styles.glassHeader, { paddingTop: insets.top }]}
+        >
+          <ChatGlassBackdrop edge="bottom" variant={0} />
+          {header}
         </View>
       </Animated.View>
     </View>
@@ -139,6 +153,7 @@ export function ChatDive({ open, origin, background, dive, header, children, onC
 
 const styles = StyleSheet.create({
   fill: { flex: 1 },
+  glassHeader: { position: "absolute", top: 0, left: 0, right: 0, overflow: "hidden" },
   dim: { backgroundColor: "#000000" },
   ghost: { position: "absolute", left: 0, top: 0, borderRadius: 24 },
   failed: { flex: 1, alignItems: "center", justifyContent: "center", gap: 10, padding: 28 },

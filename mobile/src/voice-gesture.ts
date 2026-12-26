@@ -46,3 +46,46 @@ export function nextVoicePhase(phase: VoicePhase, event: VoiceEvent): VoicePhase
   if (event === "release") return phase === "locked" ? "locked" : "idle";
   return "idle";
 }
+
+export const VOICE_CANCEL_DISTANCE = 96;
+export const VOICE_LOCK_DISTANCE = 64;
+/** A press shorter than this that never slid anywhere counts as a tap, which starts a locked recording. */
+export const VOICE_TAP_MS = 280;
+
+/** How far the finger has moved toward cancelling (0 or more), mirrored for right-to-left layouts. */
+export function voiceCancelTravel(translationX: number, rtl: boolean) {
+  const travel = rtl ? translationX : -translationX;
+  return Math.max(0, travel);
+}
+
+/** 0 → 1 progress toward the slide-to-cancel threshold, for the hint that follows the finger. */
+export function voiceCancelProgress(translationX: number, rtl: boolean, threshold = VOICE_CANCEL_DISTANCE) {
+  return Math.min(1, voiceCancelTravel(translationX, rtl) / threshold);
+}
+
+/** 0 → 1 progress toward locking (sliding up). */
+export function voiceLockProgress(translationY: number, threshold = VOICE_LOCK_DISTANCE) {
+  return Math.min(1, Math.max(0, -translationY) / threshold);
+}
+
+export type VoiceRelease = "send" | "cancel" | "lock";
+
+/**
+ * What happens when the finger lifts after holding the mic:
+ * locked recordings stay (the buttons decide), a slide to cancel discards,
+ * a quick tap locks so the note keeps recording hands-free, anything else sends.
+ */
+export function voiceReleaseOutcome(input: {
+  locked: boolean;
+  cancelArmed: boolean;
+  heldMs: number;
+  moved: boolean;
+  interrupted?: boolean;
+}): VoiceRelease {
+  if (input.locked) return "lock";
+  if (input.cancelArmed) return "cancel";
+  // The system took the touch away (a call, a notification shade): keep the note instead of losing it.
+  if (input.interrupted) return "lock";
+  if (!input.moved && input.heldMs < VOICE_TAP_MS) return "lock";
+  return "send";
+}

@@ -31,6 +31,8 @@ type NotificationInput =
 export type PushDeviceSnapshot = {
   platform: PushPlatform;
   token: string;
+  /** Notification channel ids the install reported when registering (messages_v2 / ai_v2 play the Sophia chime). */
+  channels?: readonly string[] | null;
   endpoint?: string;
   p256dh?: string;
   auth?: string;
@@ -49,6 +51,28 @@ export type RecipientSnapshot = {
 };
 
 export type PushKind = "message" | "call";
+
+export type PushChannelId = "messages" | "calls" | "messages_v2" | "ai_v2";
+
+export const CHIME_SOUND = "sophia_chime.wav";
+
+/**
+ * Channel for one device. Calls keep the calls channel. Messages go to messages_v2 (or ai_v2 for
+ * Sophia replies) only when that Android install said it created the channel; everyone else,
+ * including older app builds, keeps the original channel.
+ */
+export function channelForDevice(
+  device: Pick<PushDeviceSnapshot, "platform" | "channels">,
+  kind: PushKind,
+  pushHint?: "message" | "music" | "group-music" | "ai",
+): PushChannelId {
+  if (kind === "call") return "calls";
+  if (device.platform !== "android") return "messages";
+  const channels = device.channels ?? [];
+  if (pushHint === "ai" && channels.includes("ai_v2")) return "ai_v2";
+  if (channels.includes("messages_v2")) return "messages_v2";
+  return "messages";
+}
 
 export type PushPayload = {
   kind: PushKind;
@@ -70,7 +94,9 @@ export type PlannedDelivery = {
   title: string | null;
   body: string | null;
   badge: number | null;
-  channelId: "messages" | "calls";
+  channelId: PushChannelId;
+  /** Custom sound for iOS, which has no channels; Android plays the channel's own sound. */
+  sound?: string;
   collapseKey: string;
   ttlSeconds: number;
   priority: "high";
@@ -151,7 +177,7 @@ export function planNotifications(input: {
   conversationId: string;
   now: Date;
   kind: PushKind;
-  pushHint?: "message" | "music" | "group-music";
+  pushHint?: "message" | "music" | "group-music" | "ai";
   call?: { callId: string; mode: "audio" | "video"; scope: "direct" | "group" };
 }): NotificationPlan {
   const deliveries: PlannedDelivery[] = [];
@@ -201,7 +227,8 @@ export function planNotifications(input: {
         title: input.kind === "call" ? null : (input.pushHint === "music" ? MUSIC_TITLE : input.pushHint === "group-music" ? GROUP_MUSIC_TITLE : MESSAGE_TITLE),
         body: input.kind === "call" ? null : (input.pushHint === "music" ? MUSIC_TITLE : input.pushHint === "group-music" ? GROUP_MUSIC_TITLE : MESSAGE_TITLE),
         badge,
-        channelId: input.kind === "call" ? "calls" : "messages",
+        channelId: channelForDevice(device, input.kind, input.pushHint),
+        ...(device.platform === "ios" && input.kind !== "call" && (device.channels ?? []).includes("messages_v2") ? { sound: CHIME_SOUND } : {}),
         collapseKey: input.conversationId,
         ttlSeconds: input.kind === "call" ? 30 : 86_400,
         priority: "high",

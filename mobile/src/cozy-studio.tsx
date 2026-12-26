@@ -16,7 +16,7 @@ import {
   useWindowDimensions,
   View,
 } from "react-native";
-import Animated, { Easing, useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
+import Animated, { Easing, FadeInDown, useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useCallControls } from "./call-session";
 import { appLocale, t, type CopyKey } from "./i18n";
@@ -72,6 +72,7 @@ import { routeCenterTap } from "./player/center-tap";
 import { currentTrack } from "./player/queue-store";
 import { bindYoutubePip, subscribeYoutubePip, syncYoutubePipConfig } from "./player/youtube-pip";
 import { songIsDraft, trackFromDevice, trackFromSearch, trackFromSong } from "./player/track-map";
+import { ensureBackgroundAudioMode } from "./player/background-local-player";
 import {
   bindPlayerAppState,
   clearPlayerQueue,
@@ -174,6 +175,10 @@ export function CozyStudio({
   const [detected, setDetected] = useState("");
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
+  const [noticeQueueAction, setNoticeQueueAction] = useState(false);
+  // Set when Library / YouTube search was opened from the queue, so Back returns there.
+  const [returnToQueue, setReturnToQueue] = useState(false);
+  const railPressAt = useRef(0);
   const [energy, setEnergy] = useState(0);
   const [vocalUri, setVocalUri] = useState<string | null>(null);
   const [engineNote, setEngineNote] = useState("");
@@ -217,10 +222,27 @@ export function CozyStudio({
   const playing = player.queue.playing;
   const youtubeTrack = current?.source === "youtube" ? current : null;
 
-  function showNotice(text: string) {
+  function showNotice(text: string, queueAction = false) {
     setNotice(text);
+    setNoticeQueueAction(queueAction);
     if (noticeTimer.current) clearTimeout(noticeTimer.current);
-    noticeTimer.current = setTimeout(() => setNotice(""), 2800);
+    noticeTimer.current = setTimeout(() => setNotice(""), queueAction ? 4200 : 2800);
+  }
+
+  function openQueueFromNotice() {
+    setNotice("");
+    setNoticeQueueAction(false);
+    setReturnToQueue(false);
+    setFlow("queue");
+  }
+
+  function closePickerSheet() {
+    if (returnToQueue) {
+      setReturnToQueue(false);
+      setFlow("queue");
+      return;
+    }
+    setFlow("none");
   }
 
   // Routine clock ticks no longer reach this store; ignore position-only updates so the
@@ -324,6 +346,11 @@ export function CozyStudio({
         setYtMenu("none");
         return true;
       }
+      if ((flow === "library" || flow === "search" || flow === "generations") && returnToQueue) {
+        setReturnToQueue(false);
+        setFlow("queue");
+        return true;
+      }
       if (flow !== "none") {
         setFlow("none");
         return true;
@@ -332,7 +359,7 @@ export function CozyStudio({
       return true;
     });
     return () => sub.remove();
-  }, [visible, flow, ytFullscreen]);
+  }, [visible, flow, ytFullscreen, returnToQueue]);
 
   useEffect(() => {
     if (!visible || !prefsReady.current) return;
@@ -529,12 +556,12 @@ export function CozyStudio({
 
   function handleQueueNext(track: PlayerTrack) {
     enqueueNext(track);
-    showNotice(t("studio.playingNext", { title: track.title }));
+    showNotice(t("studio.playingNext", { title: track.title }), true);
   }
 
   function handleQueueAdd(track: PlayerTrack) {
     enqueueLast(track);
-    showNotice(t("studio.addedToQueue", { title: track.title }));
+    showNotice(t("studio.addedToQueue", { title: track.title }), true);
   }
 
   async function onYoutubeError(code: number) {
@@ -571,7 +598,14 @@ export function CozyStudio({
     onClose();
   }
 
+  useEffect(() => {
+    if (!visible || flow === "none") return;
+    void ensureBackgroundAudioMode();
+  }, [visible, flow]);
+
   function onSceneTap() {
+    // A rail press can also reach the room's tap gesture; never let it toggle playback.
+    if (Date.now() - railPressAt.current < 600) return;
     if (focus) {
       setFocus(false);
       return;
@@ -599,6 +633,7 @@ export function CozyStudio({
               active={visible}
               onRoomChange={setRoom}
               onSceneTap={onSceneTap}
+              tapBlocked={flow !== "none" || focus}
             />
             <View pointerEvents="none" style={styles.vignette} />
           </>
@@ -770,7 +805,13 @@ export function CozyStudio({
                 <>
                   <View style={[styles.rail, styles.railLeft, { top: insets.top + 92, bottom: insets.bottom + 88 }]}>
                     {LEFT_RAIL.map((action) => (
-                      <Pressable key={action.id} onPress={() => setFlow(action.id)} style={styles.railBtn} accessibilityLabel={t(action.label)}>
+                      <Pressable
+                        key={action.id}
+                        onPressIn={() => { railPressAt.current = Date.now(); }}
+                        onPress={() => { railPressAt.current = Date.now(); setReturnToQueue(false); setFlow(action.id); }}
+                        style={styles.railBtn}
+                        accessibilityLabel={t(action.label)}
+                      >
                         <View style={styles.railIcon}><Ionicons name={action.icon} size={18} color="#F7F1E6" /></View>
                         <Text style={styles.railLabel}>{t(action.label)}</Text>
                       </Pressable>
@@ -778,7 +819,13 @@ export function CozyStudio({
                   </View>
                   <View style={[styles.rail, styles.railRight, { top: insets.top + 92, bottom: insets.bottom + 88 }]}>
                     {RIGHT_RAIL.map((action) => (
-                      <Pressable key={action.id} onPress={() => setFlow(action.id)} style={styles.railBtn} accessibilityLabel={t(action.label)}>
+                      <Pressable
+                        key={action.id}
+                        onPressIn={() => { railPressAt.current = Date.now(); }}
+                        onPress={() => { railPressAt.current = Date.now(); setReturnToQueue(false); setFlow(action.id); }}
+                        style={styles.railBtn}
+                        accessibilityLabel={t(action.label)}
+                      >
                         <View style={styles.railIcon}><Ionicons name={action.icon} size={18} color={action.id === "search" ? "#FF0033" : "#F7F1E6"} /></View>
                         <Text style={styles.railLabel}>{t(action.label)}</Text>
                       </Pressable>
@@ -807,7 +854,7 @@ export function CozyStudio({
                     </Pressable>
                   ) : null}
                 </View>
-              ) : notice ? <Text style={[styles.notice, { bottom: insets.bottom + 92 }]}>{notice}</Text> : null}
+              ) : null}
 
               <StudioMiniPlayer
                 track={current}
@@ -831,7 +878,8 @@ export function CozyStudio({
               history={player.history}
               currentTrackId={current?.id ?? null}
               playing={playing}
-              onClose={() => setFlow("none")}
+              onClose={closePickerSheet}
+              onBack={returnToQueue ? closePickerSheet : undefined}
               onTogglePlay={() => void toggleCurrent()}
               onPlaySong={(song) => void playSaved(song)}
               onPlayDevice={playDevice}
@@ -850,7 +898,8 @@ export function CozyStudio({
               history={player.history}
               currentTrackId={current?.id ?? null}
               playing={playing}
-              onClose={() => setFlow("none")}
+              onClose={closePickerSheet}
+              onBack={returnToQueue ? closePickerSheet : undefined}
               onTogglePlay={() => void toggleCurrent()}
               onPlaySong={(song) => void playSaved(song)}
               onPlayDevice={playDevice}
@@ -867,7 +916,8 @@ export function CozyStudio({
               initialQuery={searchSeed}
               currentTrackId={current?.id ?? null}
               playing={playing}
-              onClose={() => setFlow("none")}
+              onClose={closePickerSheet}
+              onBack={returnToQueue ? closePickerSheet : undefined}
               onTogglePlay={() => void toggleCurrent()}
               onPlay={playSearch}
               onPlayNext={(track) => handleQueueNext(trackFromSearch(track))}
@@ -894,7 +944,7 @@ export function CozyStudio({
               onShuffle={shuffleQueue}
               onRepeat={repeatQueue}
               onQueue={() => setFlow("queue")}
-              onOpenLibrary={() => setFlow("library")}
+              onOpenLibrary={() => { setReturnToQueue(false); setFlow("library"); }}
               onOpenYoutube={() => { setSearchSeed(undefined); setFlow("search"); }}
               onSelectStyle={(query) => { setSearchSeed(query); setFlow("search"); }}
               onLike={likeCurrent}
@@ -915,9 +965,27 @@ export function CozyStudio({
               onMove={moveQueueItem}
               onRemove={(index) => { void dropQueueItem(index); }}
               onClear={() => { void clearPlayerQueue(); }}
-              onAddFromLibrary={() => setFlow("library")}
-              onAddFromYoutube={() => setFlow("search")}
+              onAddFromLibrary={() => { setReturnToQueue(true); setFlow("library"); }}
+              onAddFromYoutube={() => { setReturnToQueue(true); setFlow("search"); }}
             />
+            {notice && !error ? (
+              <Animated.View
+                entering={FadeInDown.duration(220).easing(EASE)}
+                pointerEvents="box-none"
+                style={[styles.noticeWrap, { top: insets.top + 60 }]}
+              >
+                <View style={styles.noticeToast}>
+                  <Ionicons name={noticeQueueAction ? "checkmark-circle" : "information-circle-outline"} size={16} color="#C4B0F0" />
+                  <Text style={styles.noticeText} numberOfLines={2}>{notice}</Text>
+                  {noticeQueueAction ? (
+                    <Pressable onPress={openQueueFromNotice} hitSlop={8} style={styles.noticeAction} accessibilityRole="button">
+                      <Text style={styles.noticeActionText}>{t("studio.viewQueue")}</Text>
+                    </Pressable>
+                  ) : null}
+                </View>
+              </Animated.View>
+            ) : null}
+
           </>
         ) : null}
     </View>
@@ -940,7 +1008,11 @@ const styles = StyleSheet.create({
   pillText: { color: "#F7F1E6", fontSize: 12, fontWeight: "700", flexShrink: 1 },
   glyph: { position: "absolute", alignSelf: "center", top: "46%", width: 72, height: 72, borderRadius: 36, backgroundColor: "rgba(10,8,12,0.46)", alignItems: "center", justifyContent: "center" },
   busy: { position: "absolute", alignSelf: "center", top: "46%" },
-  notice: { position: "absolute", left: 72, right: 72, textAlign: "center", color: "rgba(247,241,230,0.92)", fontSize: 12, fontWeight: "700" },
+  noticeWrap: { position: "absolute", left: 16, right: 16, alignItems: "center", zIndex: 120, elevation: 120 },
+  noticeToast: { flexDirection: "row", alignItems: "center", gap: 8, maxWidth: 420, paddingVertical: 9, paddingHorizontal: 14, borderRadius: 18, backgroundColor: "rgba(14,11,20,0.92)", borderWidth: 1, borderColor: "rgba(196,176,240,0.32)", shadowColor: "#000", shadowOpacity: 0.3, shadowRadius: 14, shadowOffset: { width: 0, height: 6 } },
+  noticeText: { flexShrink: 1, color: "rgba(247,241,230,0.96)", fontSize: 12.5, fontWeight: "700" },
+  noticeAction: { paddingHorizontal: 10, paddingVertical: 5, borderRadius: 999, backgroundColor: "rgba(196,176,240,0.2)" },
+  noticeActionText: { color: "#D9CCFA", fontSize: 12, fontWeight: "800" },
   errorCard: { position: "absolute", left: 72, right: 72, padding: 12, borderRadius: 16, backgroundColor: "rgba(10,8,12,0.72)", borderWidth: 1, borderColor: "rgba(255,255,255,0.12)", gap: 8 },
   errorText: { color: "rgba(247,241,230,0.92)", fontSize: 12, textAlign: "center" },
   retryText: { color: "#F0C27A", fontWeight: "800", textAlign: "center" },

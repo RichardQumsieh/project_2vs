@@ -109,7 +109,7 @@ import { parseContactLink } from "./src/contact-qr";
 import { ConnectedAppsScreen } from "./src/connected-apps-screen";
 import { LoadingExperience } from "./src/loading-experience";
 import { LivingStudio } from "./src/living-studio";
-import { AmbientHost } from "./src/ambient-host";
+import { bindIdleAudioRelease } from "./src/idle-audio";
 import { MusicQuickBar } from "./src/music-quick-bar";
 import { CozyStudio } from "./src/cozy-studio";
 import { GlobalMiniPlayer } from "./src/global-mini-player";
@@ -169,6 +169,7 @@ function conversationName(item: Conversation) {
 
 export default function App() {
   useEffect(() => { prepareSounds(); }, []);
+  useEffect(() => bindIdleAudioRelease(), []);
   useEffect(() => {
     // Arabic lays the whole app out right to left. The native direction only changes on a reload,
     // so a mismatch (first Arabic start, or a language picked "for next time") reloads once.
@@ -592,7 +593,6 @@ const token = currentPushToken();
   return <MobileThemeProvider cookie={cookie}><CallProvider cookie={cookie} userId={profile.id}>
     <View style={[styles.fill, { backgroundColor: colors.bg }]}>
       <StatusBar barStyle={colors.statusBar} />
-      <AmbientHost />
       <PageDeck
         side={deck}
         onSideChange={setDeck}
@@ -645,7 +645,7 @@ function ChatHeader({ conversation, onBack }: { conversation: Conversation; onBa
     else if (item === "members") openInfo("members");
     else if (item === "delete") confirmDeleteChat(conversation, onBack);
   };
-  return <View style={[styles.chatHeader, { borderBottomColor: colors.line }]}>
+  return <View style={styles.chatHeader}>
     <PressableScale accessibilityRole="button" accessibilityLabel={t("app.goBack")} haptic pressedScale={0.88} hitSlop={4} onPress={onBack} style={styles.chatBack}>
       <Ionicons name={dirIcon("chevron-back")} size={22} color={colors.ink} />
     </PressableScale>
@@ -1144,7 +1144,7 @@ const styles = StyleSheet.create({
   profileCard: { flexDirection: "row", alignItems: "center", gap: 14, marginBottom: 26 }, profileName: { color: C.ink, fontSize: 15, fontWeight: "700" }, profileHandle: { color: C.muted, fontSize: 11, marginTop: 4 }, verifiedMark: { width: 31, height: 31, borderRadius: 12, backgroundColor: C.greenWash, alignItems: "center", justifyContent: "center" }, settingsGroup: { borderRadius: 22, borderWidth: 1, overflow: "hidden", shadowOffset: { width: 0, height: 6 }, shadowRadius: 18, elevation: 1 },
   settingsGroupInner: { paddingHorizontal: 16 },
   settingRow: { minHeight: 72, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: C.line, flexDirection: "row", alignItems: "center", gap: 12 }, settingIcon: { width: 39, height: 39, borderRadius: 13, alignItems: "center", justifyContent: "center" }, settingTitle: { color: C.ink, fontSize: 13, fontWeight: "700" }, settingMeta: { color: C.muted, fontSize: 10, marginTop: 4 }, deviceInfo: { marginTop: 18, flexDirection: "row", alignItems: "flex-start", gap: 10, backgroundColor: "#F0EFF1" }, deviceInfoText: { color: C.muted, fontSize: 11, lineHeight: 16, flex: 1 }, versionText: { textAlign: "center", color: C.faint, fontSize: 10, paddingVertical: 15 }, consentCheck: { width: 22, height: 22, borderRadius: 7, borderWidth: 1.5, borderColor: C.lilac2, alignItems: "center", justifyContent: "center" }, consentCheckOn: { backgroundColor: C.purple, borderColor: C.purple },
-  chatHeader: { minHeight: 58, flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: 8, borderBottomWidth: StyleSheet.hairlineWidth },
+  chatHeader: { minHeight: 58, flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: 8 },
   chatBack: { width: 44, height: 44, borderRadius: 22, alignItems: "center", justifyContent: "center" },
   chatIdentity: { flex: 1, minWidth: 0, minHeight: 44, flexDirection: "row", alignItems: "center", gap: 8 },
   chatIdentityText: { flex: 1, minWidth: 0 },
