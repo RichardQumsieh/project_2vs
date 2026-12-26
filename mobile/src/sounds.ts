@@ -1,6 +1,7 @@
 import { createAudioPlayer, type AudioPlayer } from "expo-audio";
 import * as SecureStore from "expo-secure-store";
 import { AppState, NativeModules, Platform, Vibration } from "react-native";
+import { ringAppStateAction, ringRetryDelay } from "./call-ring-policy";
 
 /** Sophia's own synthesised sounds (scripts/synth-sounds.mjs). */
 const SOURCES = {
@@ -42,6 +43,70 @@ function player(name: keyof typeof SOURCES) {
   return existing;
 }
 
+/**
+ * The call loop the current call wants, kept even while playback is paused for the background,
+ * so it can be restarted when the app comes back.
+ */
+let wanted: CallLoop | null = null;
+let retryTimer: ReturnType<typeof setTimeout> | null = null;
+let retryCount = 0;
+
+function clearRetry() {
+  if (retryTimer) clearTimeout(retryTimer);
+  retryTimer = null;
+  retryCount = 0;
+}
+
+function isPlaying(sound: AudioPlayer) {
+  try {
+    return Boolean((sound as unknown as { playing?: boolean }).playing);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The first ring of a fresh install can arrive before the sound has finished loading, and play()
+ * is then ignored. Keep asking until the player reports it is playing (bounded retries).
+ */
+function scheduleRetry(kind: CallLoop, sound: AudioPlayer) {
+  const delay = ringRetryDelay(retryCount);
+  if (retryTimer || delay === null) return;
+  retryCount += 1;
+  retryTimer = setTimeout(() => {
+    retryTimer = null;
+    if (!loop || loop.kind !== kind || loop.player !== sound) return;
+    if (isPlaying(sound)) return;
+    try { sound.play(); } catch { /* output unavailable */ }
+    scheduleRetry(kind, sound);
+  }, delay);
+}
+
+function pauseLoopPlayback() {
+  clearRetry();
+  if (vibrating) {
+    Vibration.cancel();
+    vibrating = false;
+  }
+  const current = loop;
+  loop = null;
+  if (!current) return;
+  try {
+    current.player.pause();
+    void current.player.seekTo(0).catch(() => undefined);
+  } catch {
+    // Already released.
+  }
+}
+
+function onAppState(state: string) {
+  if (state === "active") refreshRinger();
+  const playing = Boolean(loop && wanted && loop.kind === wanted && isPlaying(loop.player));
+  const action = ringAppStateAction(state, wanted, playing);
+  if (action === "stop-playback") pauseLoopPlayback();
+  else if (action === "restart" && wanted) startCallLoop(wanted, true);
+}
+
 let ready = false;
 /** Preload every sound and read the saved preference; safe to call more than once. */
 export function prepareSounds() {
@@ -51,13 +116,10 @@ export function prepareSounds() {
     if (value === "off") setEnabled(false, false);
   }, () => undefined);
   refreshRinger();
-  AppState.addEventListener("change", (state) => {
-    if (state === "active") refreshRinger();
-    // App left the foreground: the in-app ringtone/ringback never keeps playing by itself.
-    else stopCallLoop();
-  });
+  AppState.addEventListener("change", onAppState);
   try {
-    (["tap", "send", "open", "page", "end"] as const).forEach((name) => player(name));
+    // Ring tones are preloaded too, so the very first call rings straight away.
+    (["tap", "send", "open", "page", "end", "ringback", "ringtone"] as const).forEach((name) => player(name));
   } catch {
     // Sounds are decoration; never block the app on them.
   }
@@ -118,9 +180,11 @@ export function playCallEnd() {
  * Loop the outgoing ringback or the in-app incoming ringtone until stopCallLoop().
  * The ringtone follows the ringer switch (silent: nothing, vibrate: buzz only) and vibrates.
  */
-export function startCallLoop(kind: CallLoop) {
-  if (loop?.kind === kind) return;
-  stopCallLoop();
+export function startCallLoop(kind: CallLoop, restart = false) {
+  wanted = kind;
+  if (loop?.kind === kind && !restart && isPlaying(loop.player)) return;
+  if (loop?.kind === kind && !restart && retryTimer) return;
+  pauseLoopPlayback();
   refreshRinger();
   if (kind === "ringtone") {
     if (ringer === "silent") return;
@@ -137,23 +201,18 @@ export function startCallLoop(kind: CallLoop) {
     void sound.seekTo(0).catch(() => undefined);
     sound.play();
     loop = { kind, player: sound };
+    scheduleRetry(kind, sound);
   } catch {
     loop = null;
   }
 }
 
 export function stopCallLoop() {
-  if (vibrating) {
-    Vibration.cancel();
-    vibrating = false;
-  }
-  const current = loop;
-  loop = null;
-  if (!current) return;
-  try {
-    current.player.pause();
-    void current.player.seekTo(0).catch(() => undefined);
-  } catch {
-    // Already released.
-  }
+  wanted = null;
+  pauseLoopPlayback();
+}
+
+/** Test helper: current wanted loop. */
+export function wantedCallLoop() {
+  return wanted;
 }

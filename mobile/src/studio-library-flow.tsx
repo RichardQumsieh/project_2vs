@@ -22,6 +22,7 @@ export function StudioLibraryFlow({
   currentTrackId,
   playing,
   onClose,
+  onBack,
   onTogglePlay,
   onPlaySong,
   onPlayDevice,
@@ -40,6 +41,7 @@ export function StudioLibraryFlow({
   currentTrackId?: string | null;
   playing?: boolean;
   onClose: () => void;
+  onBack?: () => void;
   onTogglePlay?: () => void;
   onPlaySong: (song: SavedSong) => void;
   onPlayDevice: (track: DeviceAudioTrack) => void;
@@ -115,7 +117,7 @@ export function StudioLibraryFlow({
   }
 
   return (
-    <StudioGlassSheet visible={visible} title={mode === "generations" ? t("studio.generationsTitle") : t("studio.libraryTitle")} onClose={onClose}>
+    <StudioGlassSheet visible={visible} title={mode === "generations" ? t("studio.generationsTitle") : t("studio.libraryTitle")} onClose={onClose} onBack={onBack}>
       <TextInput value={query} onChangeText={setQuery} placeholder={t("studio.searchLibrary")} placeholderTextColor={colors.faint} style={[styles.input, { color: colors.ink, borderColor: colors.line, backgroundColor: colors.paper }]} />
       {mode === "library" ? (
         <ScrollView horizontal style={styles.tabsScroll} contentContainerStyle={styles.tabs} showsHorizontalScrollIndicator={false}>

@@ -74,6 +74,24 @@ export function monotonicNow(): number {
   return Date.now();
 }
 
+/** How close to the end (ms) the previous report must be to count as a loop wrap. */
+export const LOOP_WRAP_END_WINDOW_MS = 2500;
+/** How close to the start (ms) the new report must be to count as a loop wrap. */
+export const LOOP_WRAP_START_WINDOW_MS = 2000;
+
+/**
+ * A single-track repeat (or a native loop) jumps from near the end straight back
+ * to near 0 while still playing. That is a real restart, not jitter, so the
+ * follower should snap to the start immediately instead of waiting for confirmation.
+ */
+export function isLoopWrap(previousMs: number | null, reportedMs: number, durationMs: number): boolean {
+  if (previousMs === null || !(durationMs > 0)) return false;
+  if (durationMs <= LOOP_WRAP_START_WINDOW_MS) return false;
+  const nearEnd = previousMs >= durationMs - LOOP_WRAP_END_WINDOW_MS;
+  const nearStart = reportedMs <= LOOP_WRAP_START_WINDOW_MS;
+  return nearEnd && nearStart && previousMs - reportedMs > LOOP_WRAP_START_WINDOW_MS;
+}
+
 export class BeatClock {
   private readonly opts: Required<BeatClockOptions>;
   private positionMs = 0;
@@ -166,7 +184,11 @@ export class BeatClock {
       if (status === "paused") {
         // While paused the master can be scrubbed with YouTube's own controls.
         // Follow it only when it clearly moved and the report is stable.
-        if (Math.abs(reported - frozen) > this.opts.backwardJumpMs && this.lastReportMs !== null && Math.abs(reported - this.lastReportMs) < this.opts.jitterMs) {
+        if (isLoopWrap(this.lastReportMs, reported, this.durationMs)) {
+          this.seekSeq += 1;
+          this.lastOutputMs = reported;
+          this.anchor(reported, now, false);
+        } else if (Math.abs(reported - frozen) > this.opts.backwardJumpMs && this.lastReportMs !== null && Math.abs(reported - this.lastReportMs) < this.opts.jitterMs) {
           this.seekSeq += 1;
           this.lastOutputMs = reported;
           this.anchor(reported, now, false);
@@ -187,6 +209,19 @@ export class BeatClock {
     // Master reports playing.
     const resumed = previousStatus !== "playing" || !this.wantsPlay;
     this.wantsPlay = true;
+
+    // Loop wrap: the master restarted from the end back to the beginning.
+    if (isLoopWrap(this.lastReportMs, reported, this.durationMs)) {
+      this.seekSeq += 1;
+      this.lastOutputMs = reported;
+      this.stalled = false;
+      this.resetBackCandidate();
+      this.lastReportMs = reported;
+      this.lastReportAt = now;
+      this.lastAdvanceReportAt = now;
+      this.anchor(reported, now, true);
+      return;
+    }
 
     const advanced = this.lastReportMs === null || reported > this.lastReportMs + 20;
     if (advanced) this.lastAdvanceReportAt = now;
