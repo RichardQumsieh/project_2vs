@@ -27,7 +27,7 @@ import {
   setStudioPitch,
   stopAmbient,
 } from "./ambient-audio";
-import { clearHumRequest, onMusicRuntime, setStudioOpen } from "./music-controller";
+import { setStudioOpen } from "./music-controller";
 import { currentMusicPrefs, loadMusicPrefs, saveMusicPrefs } from "./music-prefs-store";
 import { persistNeuralSongFields } from "./neural-audio-model";
 import {
@@ -53,7 +53,6 @@ import { presenceApi } from "./presence-api";
 import { listSavedSongs, saveSong, syncSongsToBackend } from "./studio-library";
 import { vocalFileBase64 } from "./studio-mic";
 import { StudioCreateWizard } from "./studio-create-wizard";
-import { StudioVoiceToSongFlow } from "./studio-voice-to-song";
 import { StudioLibraryFlow } from "./studio-library-flow";
 import { StudioSearchFlow, type SearchTrack } from "./studio-search-flow";
 import { StudioNowPlaying } from "./studio-now-playing";
@@ -111,16 +110,15 @@ const GENRE_LABEL: Record<MusicGenre, CopyKey> = {
   synth: "ambient.genre.synth",
 };
 
-type Flow = "none" | "create" | "voice" | "generations" | "library" | "search" | "now" | "queue";
+type Flow = "none" | "create" | "generations" | "library" | "search" | "now" | "queue";
 type RailAction = { id: Exclude<Flow, "none" | "now" | "queue">; icon: keyof typeof Ionicons.glyphMap; label: CopyKey };
 
 const LEFT_RAIL: RailAction[] = [
   { id: "create", icon: "sparkles-outline", label: "studio.create" },
-  { id: "voice", icon: "mic-outline", label: "studio.voice" },
+  { id: "generations", icon: "layers-outline", label: "studio.generations" },
 ];
 
 const RIGHT_RAIL: RailAction[] = [
-  { id: "generations", icon: "layers-outline", label: "studio.generations" },
   { id: "library", icon: "library-outline", label: "studio.library" },
   { id: "search", icon: "logo-youtube", label: "studio.youtube" },
 ];
@@ -328,10 +326,6 @@ export function CozyStudio({
     void saveMusicPrefs({ room, roomAmbienceEnabled: false, ambienceVolume: 0 });
   }, [room, visible]);
 
-  useEffect(() => onMusicRuntime((runtime) => {
-    if (runtime.humRequested && visible) clearHumRequest();
-  }), [visible]);
-
   useEffect(() => onAmbientEngine((payload) => {
     if (payload.type === "energy" && typeof payload.value === "number") {
       energyRef.current = payload.value;
@@ -535,11 +529,6 @@ export function CozyStudio({
       transient: t("studio.youtubeTransientError"),
     });
     if (outcome === "skipped") showNotice(t("studio.youtubeSkip"));
-  }
-
-  async function playImportResult(uri: string, title: string) {
-    await playTrackNow({ id: `import-${Date.now().toString(36)}`, source: "import", title, artist: "Studio take", uri });
-    setEngineNote(t("studio.enhanceDone"));
   }
 
   async function openInspired(track: { title: string; artist: string }) {
@@ -875,37 +864,6 @@ export function CozyStudio({
             ) : null}
 
             <StudioCreateWizard visible={flow === "create"} busy={busy} lang={lang} prefill={prefill} onClose={() => { setPrefill(null); setFlow("none"); }} onGenerate={generateFromDraft} />
-            <StudioVoiceToSongFlow
-              visible={flow === "voice"}
-              onClose={() => setFlow("none")}
-              onSaveSong={async ({ title, style, audioBase64, bpm, key, durationMs: songDurationMs }) => {
-                const songId = `voice-${Date.now()}`;
-                const uri = await loadNeuralMaster({ trackId: songId, audioBase64, durationMs: songDurationMs });
-                setNeuralUri(uri);
-                setNeuralModelId("music_v2_5");
-                const mappedGenre: MusicGenre =
-                  style === "cinematic" ? "cinematic" : style === "acoustic" ? "acoustic" : style === "electronic" ? "synth" : "modern";
-                const songArrangement: MusicArrangement = {
-                  ...arrangement,
-                  title,
-                  genre: mappedGenre,
-                  bpm,
-                  key,
-                };
-                const saved = await saveSong({
-                  title,
-                  arrangement: songArrangement,
-                  vocalUri: null,
-                  ...persistNeuralSongFields({ neuralUri: uri, engine: "neural", modelId: "music_v2_5" }),
-                });
-                const rows = await listSavedSongs();
-                void syncSongsToBackend((songs) => presenceApi.saveMusicSongs(songs), rows).catch(() => undefined);
-                const track = trackFromSong(saved);
-                if (track) await playTrackNow(track);
-                setFlow("none");
-                showNotice(t("studio.voiceSaved"));
-              }}
-            />
             <StudioLibraryFlow
               visible={flow === "generations"}
               mode="generations"

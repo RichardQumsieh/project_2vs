@@ -50,21 +50,10 @@ import {
   type MusicGenre,
 } from "../music-coproduce.js";
 import { parseMusicAction, serializeMusicPreferences, type MusicPreferenceHint } from "../music-intent.js";
-import {
-  HUM_DAILY_LIMIT,
-  generateHumToMusic,
-  isHarmonyGenre,
-  isHarmonyScale,
-  localHumToMusic,
-  sanitizeMelody,
-  type HumToMusicResult,
-} from "../music-hum.js";
 import { renderNeuralMusic, resolveMusicStudioConfig, type MusicRenderMode } from "../music-neural.js";
 import { searchItunesReference } from "../music-reference.js";
 import { searchStudioMusic } from "../music-youtube.js";
 import { inspireFromReference } from "../music-inspire.js";
-import { generateSongFromVoice, VOICE_TO_SONG_VOICES, type VoiceToSongResult } from "../music-voice-to-song.js";
-import { multipartField, parseMultipartAudio, STUDIO_AUDIO_MAX_BYTES } from "../multipart-audio.js";
 import { writeStudioLyrics } from "../music-lyrics.js";
 import { resolveMusicApiKey, resolveElevenLabsModelId } from "../music-neural.js";
 
@@ -81,19 +70,6 @@ export type PresenceRouteOptions = {
   searchReference?: (query: string) => Promise<unknown>;
   searchMusic?: (query: string, pageToken?: string | null) => Promise<unknown>;
   inspireMusic?: (input: { title: string; channel?: string; lang?: "en" | "ar" }) => Promise<unknown>;
-  voiceToSong?: (input: {
-    bytes: Buffer;
-    filename?: string;
-    mimeType?: string;
-    style?: string | null;
-    mood?: string | null;
-    vocalVoiceId?: string | null;
-    autotuneStrength?: number | null;
-    keyOverride?: string | null;
-    durationMs?: number | null;
-    notes?: string | null;
-    title?: string | null;
-  }) => Promise<VoiceToSongResult>;
   writeLyrics?: (input: { idea: string; genre?: string | null; vocalStyle?: string | null; lang: "en" | "ar" }) => Promise<unknown>;
   renderNeural?: (input: string | {
     prompt: string;
@@ -110,11 +86,6 @@ export type PresenceRouteOptions = {
   now?: () => Date;
   encryptionKey?: string;
 };
-
-function multipartText(body: Buffer, contentType: string, field: string): string | null {
-  const value = multipartField(body, contentType, field);
-  return value && value.trim() ? value.trim() : null;
-}
 
 function defaultModel(): CompanionModelFn | null {
   const music = resolveMusicStudioConfig(env);
@@ -355,22 +326,6 @@ const musicPrefsBody = z.object({
   aiPitchAuto: z.boolean().optional(),
 }).strict();
 
-const humBody = z.object({
-  melody: z.array(z.object({
-    midi: z.number(),
-    startBeat: z.number(),
-    durationBeats: z.number(),
-    velocity: z.number().optional(),
-  })).max(64),
-  key: z.string().trim().min(1).max(24),
-  scale: z.enum(["major", "minor", "harmonic", "dorian", "phrygian", "cinematic", "pentatonic"]),
-  bpm: z.number(),
-  genre: z.enum(["classical", "cinematic", "modern", "acoustic", "synth"]).optional(),
-  style: z.enum(["classical", "cinematic", "modern", "acoustic", "synth"]).optional(),
-  room: z.enum(["fireplace", "loft", "lounge", "observatory"]).optional(),
-  lang: langSchema,
-}).strict();
-
 export async function presenceRoutes(app: FastifyInstance, options: PresenceRouteOptions = {}) {
   const auth = options.authenticate ?? requireUser;
   const store = options.store ?? prismaPresenceStore();
@@ -390,12 +345,10 @@ export async function presenceRoutes(app: FastifyInstance, options: PresenceRout
   const activityQuota = new DailyQuota(ACTIVITY_CREATE_DAILY_LIMIT);
   const musicQuota = new DailyQuota(MUSIC_DAILY_LIMIT);
   const coproduceQuota = new DailyQuota(COPRODUCE_DAILY_LIMIT);
-  const humQuota = new DailyQuota(HUM_DAILY_LIMIT);
   const checkInCache = new TtlCache<ReturnType<typeof buildCheckIn>>(400);
   const reliefCache = new TtlCache<ReturnType<typeof buildReliefKit>>(300);
   const musicCache = new TtlCache<MusicComposition>(300);
   const coproduceCache = new TtlCache<CoproduceResult & { neural?: unknown; engine?: string }>(200);
-  const humCache = new TtlCache<HumToMusicResult>(200);
 
   app.get("/companion/ambient", async (request, reply) => {
     const session = await auth(request, reply);
@@ -536,80 +489,6 @@ export async function presenceRoutes(app: FastifyInstance, options: PresenceRout
     return { ...(result as object), tokenCost: 0 };
   });
 
-  app.get("/companion/music/voice-to-song/voices", { config: { rateLimit: { max: 30, timeWindow: "1 minute" } } }, async (request, reply) => {
-    const session = await auth(request, reply);
-    if (!session) return;
-    return { voices: VOICE_TO_SONG_VOICES };
-  });
-
-  app.post("/companion/music/voice-to-song", { bodyLimit: STUDIO_AUDIO_MAX_BYTES + 1024 * 1024, config: { rateLimit: { max: 6, timeWindow: "1 minute" } } }, async (request, reply) => {
-    const session = await auth(request, reply);
-    if (!session) return;
-    const contentType = String(request.headers["content-type"] ?? "");
-    if (!contentType.includes("multipart/form-data") || !Buffer.isBuffer(request.body)) {
-      return reply.code(400).send({ error: "Upload your vocal recording as multipart audio." });
-    }
-    const parsed = parseMultipartAudio(request.body, contentType);
-    if (!parsed || parsed.bytes.byteLength < 64) {
-      return reply.code(400).send({ error: "Record at least 2 seconds of humming or singing first." });
-    }
-    if (parsed.bytes.byteLength > STUDIO_AUDIO_MAX_BYTES) {
-      return reply.code(413).send({ error: "The recording is larger than 25 MB." });
-    }
-    const style = multipartText(request.body, contentType, "style") || "pop";
-    const mood = multipartText(request.body, contentType, "mood") || "Warm";
-    const vocalVoiceId = multipartText(request.body, contentType, "vocalVoiceId") || "keep";
-    const keyOverride = multipartText(request.body, contentType, "keyOverride") || null;
-    const notes = multipartText(request.body, contentType, "notes") || null;
-    const title = multipartText(request.body, contentType, "title") || null;
-    const autotuneRaw = multipartText(request.body, contentType, "autotuneStrength");
-    const durationRaw = multipartText(request.body, contentType, "durationMs");
-    const autotuneStrength = autotuneRaw !== "" && Number.isFinite(Number(autotuneRaw)) ? Number(autotuneRaw) : 0.8;
-    const durationMs = durationRaw !== "" && Number.isFinite(Number(durationRaw)) ? Number(durationRaw) : 30000;
-
-    const studio = resolveMusicStudioConfig(env);
-    const result = options.voiceToSong
-      ? await options.voiceToSong({
-        bytes: parsed.bytes,
-        filename: parsed.filename,
-        mimeType: parsed.mimeType,
-        style,
-        mood,
-        vocalVoiceId,
-        autotuneStrength,
-        keyOverride,
-        durationMs,
-        notes,
-        title,
-      })
-      : await generateSongFromVoice({
-        bytes: parsed.bytes,
-        filename: parsed.filename,
-        mimeType: parsed.mimeType,
-        style,
-        mood,
-        vocalVoiceId,
-        autotuneStrength,
-        keyOverride,
-        durationMs,
-        notes,
-        title,
-        apiKey: resolveMusicApiKey(env),
-        modelId: resolveElevenLabsModelId(env) || studio.modelId,
-      });
-
-    if (!result.ok) {
-      const statusCode =
-        result.code === "TOO_SHORT" || result.code === "TOO_LONG" || result.code === "SILENT" || result.code === "UNPROCESSABLE"
-          ? 400
-          : result.code === "QUOTA"
-            ? 429
-            : 502;
-      return reply.code(statusCode).send({ error: result.detail, ...result, tokenCost: 0 });
-    }
-    return { ...result, tokenCost: 0 };
-  });
-
   app.post("/companion/music/lyrics", { bodyLimit: 8 * 1024, config: { rateLimit: { max: 12, timeWindow: "1 minute" } } }, async (request, reply) => {
     const session = await auth(request, reply);
     if (!session) return;
@@ -647,40 +526,6 @@ export async function presenceRoutes(app: FastifyInstance, options: PresenceRout
     const songs = (await loadMusicSongs(session.sub)).filter((row) => !(row && typeof row === "object" && (row as { id?: string }).id === id));
     await saveMusicSongs(session.sub, songs);
     return { ok: true, songs, tokenCost: 0 };
-  });
-
-  app.post("/companion/music/hum-to-music", { bodyLimit: 24 * 1024, config: { rateLimit: { max: 20, timeWindow: "1 minute" } } }, async (request, reply) => {
-    const session = await auth(request, reply);
-    if (!session) return;
-    const parsed = humBody.safeParse(request.body ?? {});
-    if (!parsed.success) return reply.code(400).send({ error: "Hum a short melody so Sophia can harmonize it." });
-    const melody = sanitizeMelody(parsed.data.melody);
-    if (melody.length < 1) return reply.code(400).send({ error: "Hum a short melody so Sophia can harmonize it." });
-    const genreRaw = parsed.data.genre ?? parsed.data.style ?? "modern";
-    const genre = isHarmonyGenre(genreRaw) ? genreRaw : "modern";
-    const scale = isHarmonyScale(parsed.data.scale) ? parsed.data.scale : "minor";
-    const bpm = Math.max(64, Math.min(136, Math.round(parsed.data.bpm)));
-    const key = parsed.data.key.replace(/\s+(major|minor|harmonic|dorian|phrygian|cinematic|pentatonic).*$/i, "").trim() || "A";
-    const input = { melody, key, scale, bpm, genre, room: parsed.data.room, lang: parsed.data.lang };
-    const cacheKey = `${session.sub}:${parsed.data.lang}:${genre}:${scale}:${key}:${bpm}:${melody.map((note) => `${note.midi}:${note.startBeat}:${note.durationBeats}`).join(",")}`;
-    const cached = humCache.get(cacheKey, now().getTime());
-    if (cached) {
-      return { ...cached, cached: true, remainingToday: humQuota.remaining(session.sub, now()), dailyLimit: HUM_DAILY_LIMIT, tokenCost: cached.arrangement.source === "model" ? 1 : 0 };
-    }
-    const quota = humQuota.consume(session.sub, now());
-    const model = quota.allowed ? getModel() : null;
-    const result = quota.allowed ? await generateHumToMusic(input, model) : localHumToMusic(input);
-    humCache.set(cacheKey, result, 30 * 60 * 1000, now().getTime());
-    return {
-      reply: result.reply,
-      arrangement: result.arrangement,
-      detected: result.detected,
-      cached: false,
-      remainingToday: quota.allowed ? quota.remaining : 0,
-      dailyLimit: quota.limit,
-      capped: !quota.allowed,
-      tokenCost: result.arrangement.source === "model" ? 1 : 0,
-    };
   });
 
   app.post("/companion/voice-turn", { bodyLimit: 8 * 1024, config: { rateLimit: { max: 30, timeWindow: "1 minute" } } }, async (request, reply) => {

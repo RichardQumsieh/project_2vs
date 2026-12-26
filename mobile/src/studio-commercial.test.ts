@@ -1,27 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { HUM_HOLD_MS, createHumHold, humHoldPressIn, humHoldRelease, humHoldTick, humOverlayPointerEvents, sceneTapShouldToggle } from "./hum-hold";
-import { humButtonOwnsTouch, roomPanGestureConfig, sceneTapGestureConfig } from "./studio-gestures";
+import { roomPanGestureConfig, sceneTapGestureConfig, sceneTapShouldToggle } from "./studio-gestures";
 import { assembleCreatePrompt, shouldUseWizardCompositionPlan } from "./studio-create-prompt";
 import { parseMusicPreferences, startupAudioState } from "./music-prefs";
 import { coldStartAmbienceCommands } from "./cold-start-audio";
 import { presenceAr, presenceEn } from "./i18n-presence";
 
-describe("hum-only button state machine", () => {
-  it("never treats a short hum-button press as play, and keeps overlays from stealing the hold", () => {
-    expect(humOverlayPointerEvents()).toBe("none");
-    const pressing = humHoldPressIn(createHumHold(), 1000, 20, 700);
-    expect(humHoldRelease(pressing, 1100).action).toBe("short");
-    const held = humHoldTick(pressing, 1000 + HUM_HOLD_MS);
-    expect(held.startHum).toBe(true);
-    expect(humHoldRelease(held.state, 1800).action).toBe("hum-release");
-    expect(humButtonOwnsTouch("hum")).toBe(true);
-    expect(humButtonOwnsTouch("scene")).toBe(false);
-  });
-
+describe("studio scene tap", () => {
   it("lets a center tap toggle play only when the finger stayed still", () => {
-    expect(sceneTapShouldToggle({ dx: 2, dy: 3, durationMs: 120, humming: false, sheetOpen: false })).toBe(true);
-    expect(sceneTapShouldToggle({ dx: 40, dy: 2, durationMs: 120, humming: false, sheetOpen: false })).toBe(false);
-    expect(sceneTapShouldToggle({ dx: 1, dy: 1, durationMs: 120, humming: true, sheetOpen: false })).toBe(false);
+    expect(sceneTapShouldToggle({ dx: 2, dy: 3, durationMs: 120, sheetOpen: false })).toBe(true);
+    expect(sceneTapShouldToggle({ dx: 40, dy: 2, durationMs: 120, sheetOpen: false })).toBe(false);
+    expect(sceneTapShouldToggle({ dx: 1, dy: 1, durationMs: 120, sheetOpen: true })).toBe(false);
   });
 });
 
@@ -54,16 +42,20 @@ describe("create wizard prompt", () => {
   });
 });
 
-describe("retired room ambience and removed mixer/import strings", () => {
-  it("ignores old ambience preference keys and exposes voice-to-song copy in EN and AR", () => {
+describe("retired room ambience and removed mixer/import/voice strings", () => {
+  it("ignores old ambience preference keys and keeps removed studio features out of EN and AR copy", () => {
     const parsed = parseMusicPreferences({ roomAmbienceEnabled: true, ambienceVolume: 0.18, autoRecallOnOpen: true });
     expect(parsed.roomAmbienceEnabled).toBe(false);
     expect(startupAudioState(parsed).shouldPlayAmbience).toBe(false);
     expect(coldStartAmbienceCommands({ hydrated: true, prefs: parsed })).toEqual([]);
     expect(presenceEn["studio.createTitle"]).toBe("Create song");
-    expect(presenceEn["studio.voiceTitle"]).toBe("Create from your voice");
-    expect(presenceAr["studio.voiceTitle"]).toBe("أنشئ من صوتك");
+    for (const key of ["studio.voice", "studio.voiceTitle", "studio.recordTake", "ambient.humHold", "music.humQuick"]) {
+      expect(key in presenceEn).toBe(false);
+      expect(key in presenceAr).toBe(false);
+    }
     expect("studio.mixer" in presenceEn).toBe(false);
     expect("studio.import" in presenceEn).toBe(false);
+    expect("studio.mixer" in presenceAr).toBe(false);
+    expect("studio.import" in presenceAr).toBe(false);
   });
 });

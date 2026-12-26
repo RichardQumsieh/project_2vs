@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest";
-import { HUM_HOLD_MS, HUM_LATCH_MS, createHumHold, humHoldLatch, humHoldPressIn, humHoldRelease, humHoldTick, humOverlayPointerEvents } from "./hum-hold";
 import { localCoproduce, localArrangement } from "./music-model";
 import { twinkleLeadNotes, matchPublicDomainMelody } from "./public-domain-melodies";
 import { coldStartAmbienceCommands, unhydratedAudioState } from "./cold-start-audio";
@@ -8,19 +7,6 @@ import { copyrightBadge, copyrightNotice } from "./reference-music";
 import { parseMusicPreferences } from "./music-prefs";
 import { renderArrangementWav } from "./studio-export";
 import { AMBIENT_ENGINE_HTML } from "./ambient-engine";
-
-describe("hold-to-hum gesture and overlay", () => {
-  it("keeps the listening overlay from stealing the hold and latches hands-free", () => {
-    expect(humOverlayPointerEvents()).toBe("none");
-    const state = humHoldPressIn(createHumHold(), 1000, 20, 400);
-    const held = humHoldTick(state, 1000 + HUM_HOLD_MS);
-    expect(held.startHum).toBe(true);
-    const latch = humHoldLatch(held.state, 1000 + HUM_LATCH_MS, 400 - 50);
-    expect(latch.latched).toBe(true);
-    expect(humHoldRelease(latch.state, 1800).action).toBe("latched");
-    expect(humHoldRelease(held.state, 1600).action).toBe("hum-release");
-  });
-});
 
 describe("faithful public-domain composition", () => {
   it("writes Twinkle Twinkle Little Star MIDI notes instead of Warm Midnight", () => {

@@ -76,11 +76,11 @@ test("a lazy model arrangement is still rewritten for sleep intent", async () =>
   assert.equal(generated.arrangement.mixer.drums.mute, true);
 });
 
-test("music action directives cover play, create, twist, hum, and preferences", () => {
+test("music action directives cover play, create, twist, and preferences", () => {
   assert.equal(parseMusicAction("play my music")?.action, "play");
   assert.equal(parseMusicAction("play softer music for sleep")?.action, "create");
   assert.equal(parseMusicAction("make the music slower")?.action, "twist");
-  assert.equal(parseMusicAction("hear me hum a melody")?.action, "hum");
+  assert.notEqual(parseMusicAction("hear me hum a melody")?.action, "hum");
   assert.equal(parseMusicAction("I love sleep music with flutes")?.action, "save_pref");
   assert.equal(parseMusicAction("turn off the fireplace")?.ambience, "off");
 });
