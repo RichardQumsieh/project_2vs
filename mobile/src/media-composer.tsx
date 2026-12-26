@@ -6,6 +6,7 @@ import { ScheduleSheet, ScheduledTray } from "./schedule-ui";
 import { Ionicons } from "@expo/vector-icons";
 import { requestRecordingPermissionsAsync } from "expo-audio";
 import { BlurView } from "expo-blur";
+import { ChatGlassBackdrop } from "./chat-glass";
 import * as Contacts from "expo-contacts";
 import * as DocumentPicker from "expo-document-picker";
 import * as Haptics from "expo-haptics";
@@ -524,6 +525,7 @@ export function NativeMediaComposer({
     }
   }
 
+  // The composer bar is always glass now; the input pill keeps its floating-theme glass look.
   const chrome = useChromeTheme();
   const glass = chrome === "floating" && !readGeneratedTheme();
 
@@ -604,8 +606,8 @@ export function NativeMediaComposer({
   }
 
   return (
-    <View style={[styles.wrap, glass && styles.glassWrap]}>
-      {glass ? <BlurView pointerEvents="none" intensity={36} tint="dark" style={StyleSheet.absoluteFill} /> : null}
+    <View style={[styles.wrap, styles.glassWrap]}>
+      <ChatGlassBackdrop edge="top" variant={1} />
       {selectingReplies ? (
         <View style={styles.replyBanner}>
           <Text style={styles.replyBannerText}>{t("mediaComposer.longPressMessagesTo")}{" "}{maxReplyRefs}{t("mediaComposer.swipeLeftToAdd")}</Text>
@@ -917,8 +919,9 @@ function makeStyles(C: Palette) {
   },
   glassWrap: {
     overflow: "hidden",
-    backgroundColor: "rgba(8, 12, 24, 0.72)",
-    borderTopColor: "rgba(186, 230, 253, 0.28)",
+    // The glass backdrop draws the blur, tint and hairline.
+    backgroundColor: "transparent",
+    borderTopWidth: 0,
   },
   toolbar: { flexDirection: "row", alignItems: "center", gap: 10 },
   chip: {

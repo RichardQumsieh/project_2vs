@@ -5,6 +5,7 @@
  * Motion is withTiming only (no springs), and every surface follows light and dark mode.
  */
 import { BlurView } from "expo-blur";
+import { GlassOrbs } from "./chat-glass";
 import { Ionicons } from "@expo/vector-icons";
 import React, { useEffect, useState } from "react";
 import { Modal, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from "react-native";
@@ -50,6 +51,7 @@ function Glass({ children, radius, style }: { children: React.ReactNode; radius:
   const glass = useGlass();
   return (
     <View style={[{ borderRadius: radius, borderWidth: StyleSheet.hairlineWidth * 2, borderColor: glass.border, overflow: "hidden", backgroundColor: glass.fill }, style]}>
+      <GlassOrbs variant={0} />
       <BlurView pointerEvents="none" intensity={glass.dark ? 48 : 60} tint={glass.dark ? "dark" : "light"} style={StyleSheet.absoluteFill} />
       <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: glass.fill }]} />
       {children}

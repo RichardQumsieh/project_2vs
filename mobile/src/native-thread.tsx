@@ -1,4 +1,5 @@
 import { BlurView } from "expo-blur";
+import { GlassOrbs, useChatHeaderInset } from "./chat-glass";
 import { Ionicons } from "@expo/vector-icons";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { KeyboardStickyView, useKeyboardState } from "react-native-keyboard-controller";
@@ -1362,6 +1363,10 @@ export function NativeThread({ conversation, cookie, embedded = false }: Props) 
   }), [conversation.id, locked]);
 
   const keyboardPad = useKeyboardState((state) => state.height);
+  // Glass chrome floats over the thread: the header above, the composer below.
+  const headerInset = useChatHeaderInset();
+  const [topChromeHeight, setTopChromeHeight] = useState(0);
+  const [composerHeight, setComposerHeight] = useState(0);
   useEffect(() => {
     if (keyboardPad > 0 && !awayRef.current) listRef.current?.scrollToOffset({ offset: 0, animated: true });
   }, [keyboardPad]);
@@ -1539,6 +1544,14 @@ if (locked && !hasSession.current) return unlockView;
   }
   return <View style={[styles.root, { backgroundColor: screen?.backgroundColor ?? colors.bg }]}>
     {liveBg ? <ChatWallpaperView choice={liveBg} dark={colors.scheme === "dark"} active={!infoOpen} /> : wallpaper ? <ThemeWallpaper wallpaper={wallpaper} scrim={screen?.backgroundColor ?? colors.bg} /> : null}
+    <View
+      pointerEvents="box-none"
+      onLayout={(event) => {
+        const next = Math.round(event.nativeEvent.layout.height);
+        setTopChromeHeight((current) => (current === next ? current : next));
+      }}
+      style={[styles.topChrome, { top: headerInset }]}
+    >
     {!!recoveryCode && <View style={styles.recoveryCard}>
       <View style={styles.recoveryTitleRow}><Ionicons name="key-outline" size={17} color={colors.amber} /><Text style={styles.recoveryTitle}>{t("nativeThread.saveYourHistoryRecovery")}</Text></View>
       <Text style={styles.recoveryCopy}>{t("nativeThread.keepThisCodeSomewhere")}</Text>
@@ -1625,6 +1638,7 @@ if (locked && !hasSession.current) return unlockView;
       />
     ) : null}
     {!!sendError && <View style={styles.inlineNotice}><Notice text={sendQueued ? `Message safely queued. Sophia will retry when the connection returns. ${sendError}` : sendError} tone="info" /></View>}
+    </View>
     <ChatPlaylistsContext.Provider value={{
       playlists: chatPlaylists,
       onOpenPlaylist: (playlistId) => {
@@ -1663,7 +1677,12 @@ if (locked && !hasSession.current) return unlockView;
         ref={listRef}
         inverted
         style={styles.list}
-        contentContainerStyle={[styles.listContent, keyboardPad && !embedded ? { paddingTop: keyboardPad } : null]}
+        contentContainerStyle={[
+          styles.listContent,
+          // Inverted list: paddingTop is the visual bottom (composer + keyboard), paddingBottom the visual top.
+          { paddingTop: 8 + composerHeight + (keyboardPad && !embedded ? keyboardPad : 0) },
+          { paddingBottom: 12 + headerInset + topChromeHeight },
+        ]}
         data={rows}
         extraData={highlightId}
         keyExtractor={(item) => item.id}
@@ -1744,8 +1763,9 @@ if (locked && !hasSession.current) return unlockView;
           setAwayFromLatest(false);
           awayRef.current = false;
           listRef.current?.scrollToOffset({ offset: 0, animated: true });
-        }} hitSlop={8} style={({ pressed }) => [styles.jump, pressed && styles.jumpPressed]}>
+        }} hitSlop={8} style={({ pressed }) => [styles.jump, { bottom: composerHeight + 14 }, pressed && styles.jumpPressed]}>
           <View style={styles.jumpGlass}>
+            <GlassOrbs variant={1} />
             <BlurView pointerEvents="none" intensity={36} tint={colors.scheme === "dark" ? "dark" : "light"} style={StyleSheet.absoluteFill} />
             <Ionicons name="chevron-down" size={18} color={colors.ink} />
           </View>
@@ -1757,7 +1777,7 @@ if (locked && !hasSession.current) return unlockView;
     </TogetherSessionContext.Provider>
     </ChatPlaylistsContext.Provider>
     {undo ? (
-      <View style={styles.undoBar}>
+      <View style={[styles.undoBar, styles.undoFloating, { bottom: composerHeight + (keyboardPad && !embedded ? keyboardPad : 0) + 8 }]}>
         <Text style={styles.undoText}>{undo.scope === "everyone" ? t("deletingForEveryone") : t("deletedForYou")}</Text>
         <Pressable accessibilityRole="button" accessibilityLabel={t("undo")} onPress={undoDelete} style={styles.undoButton}>
           <Text style={styles.undoAction}>{t("undo")}</Text>
@@ -1765,7 +1785,11 @@ if (locked && !hasSession.current) return unlockView;
       </View>
     ) : null}
     {conversation.type === "GROUP" && groupStatus && !groupStatus.joined ? null : (
-      <KeyboardStickyView enabled={!embedded} offset={{ closed: 0, opened: 8 }}>
+      <KeyboardStickyView enabled={!embedded} offset={{ closed: 0, opened: 8 }} style={styles.composerDock}>
+      <View onLayout={(event) => {
+        const next = Math.round(event.nativeEvent.layout.height);
+        setComposerHeight((current) => (current === next ? current : next));
+      }}>
       <NativeMediaComposer
         key={conversation.id}
         conversationId={conversation.id}
@@ -1784,6 +1808,7 @@ if (locked && !hasSession.current) return unlockView;
         selfUserId={myUserId ?? ""}
         conversationType={conversation.type}
       />
+      </View>
       </KeyboardStickyView>
     )}
     <EmojiPickerSheet
@@ -1915,7 +1940,10 @@ function makeStyles(C: Palette) {
   undoBar: { marginHorizontal: 12, marginTop: 8, minHeight: 40, borderRadius: 14, backgroundColor: C.scheme === "dark" ? C.lilac2 : "#241C33", paddingHorizontal: 12, flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
   undoText: { color: "#FFFFFF", fontSize: 12 },
   undoAction: { color: C.scheme === "dark" ? C.purple : "#E4D7FF", fontSize: 12, fontWeight: "800" },
-  listWrap: { flex: 1 },
+  listWrap: { ...StyleSheet.absoluteFill },
+  topChrome: { position: "absolute", left: 0, right: 0, zIndex: 2 },
+  composerDock: { position: "absolute", left: 0, right: 0, bottom: 0 },
+  undoFloating: { position: "absolute", left: 0, right: 0, zIndex: 3 },
   list: { flex: 1 },
   listContent: { flexGrow: 1, paddingHorizontal: 12, paddingTop: 8, paddingBottom: 12 },
   groupHeader: { flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 14, paddingVertical: 8 },
