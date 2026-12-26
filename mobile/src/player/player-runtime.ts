@@ -56,12 +56,15 @@ export type PlayerRuntimeState = PlayerSnapshot & {
   error: PlayerError | null;
   youtubeActive: boolean;
   studioVisible: boolean;
+  barDismissed: boolean;
 };
 
 let snapshot: PlayerSnapshot = emptySnapshot();
 let error: PlayerError | null = null;
 let youtubeActive = false;
 let studioVisible = false;
+/** The floating bar was closed with X: playback stopped, queue kept, bar hidden until playback starts again. */
+let barDismissed = false;
 let hydrated = false;
 let local: BackgroundLocalPlayer | null = null;
 let externalAudioClaim: (() => void) | null = null;
@@ -79,7 +82,7 @@ function emit() {
 }
 
 export function runtimeState(): PlayerRuntimeState {
-  return { ...snapshot, error, youtubeActive, studioVisible };
+  return { ...snapshot, error, youtubeActive, studioVisible, barDismissed };
 }
 
 export function onPlayerRuntime(listener: Listener) {
@@ -242,6 +245,7 @@ function loadYoutube(track: PlayerTrack, positionMs: number, autoplay: boolean, 
 }
 
 async function activateCurrent(autoplay: boolean, positionMs?: number, forceSeek = false) {
+  if (autoplay) revealPlayerBar();
   const track = currentTrack(snapshot.queue);
   if (!track) {
     releaseLocal();
@@ -398,6 +402,7 @@ export async function handleYoutubeError(
 export async function retryCurrentPlayback() {
   const track = currentTrack(snapshot.queue);
   if (!track) return;
+  revealPlayerBar();
   error = null;
   if (track.videoId) skippedYoutubeIds.delete(track.videoId);
   if (track.source === "youtube") {
@@ -451,6 +456,7 @@ export async function togglePlay() {
     return;
   }
   error = null;
+  revealPlayerBar();
   if (track.source === "youtube") {
     loadYoutube(track, snapshot.queue.positionMs, true, false, false);
     publishYoutubeClock(snapshot.queue.positionMs, snapshot.queue.durationMs, "playing");
@@ -544,7 +550,49 @@ export async function dropQueueItem(at: number) {
   else emit();
 }
 
+/**
+ * X on the global music bar: stop playback and hide the bar, but keep the queue,
+ * the current index and the position, so the studio queue is still there later.
+ */
+export async function dismissPlayerBar() {
+  const track = currentTrack(snapshot.queue);
+  if (!track) return;
+  rememberHistory();
+  if (track.source === "youtube") {
+    pauseYoutube();
+    publishYoutubeClock(snapshot.queue.positionMs, snapshot.queue.durationMs, "paused");
+  } else {
+    publishClock(snapshot.queue.positionMs, snapshot.queue.durationMs, false);
+  }
+  releaseLocal();
+  stopTicker();
+  snapshot = { ...snapshot, queue: setQueuePlaying(snapshot.queue, false) };
+  barDismissed = true;
+  persistSoon(true);
+  emit();
+}
+
+function revealPlayerBar() {
+  barDismissed = false;
+}
+
+export function removeHistoryTrack(trackId: string) {
+  const next = snapshot.history.filter((row) => row.track.id !== trackId);
+  if (next.length === snapshot.history.length) return;
+  snapshot = { ...snapshot, history: next };
+  persistSoon(true);
+  emit();
+}
+
+export function clearPlayerHistory() {
+  if (!snapshot.history.length) return;
+  snapshot = { ...snapshot, history: [] };
+  persistSoon(true);
+  emit();
+}
+
 export async function clearPlayerQueue() {
+  revealPlayerBar();
   skippedYoutubeIds.clear();
   error = null;
   snapshot = { ...snapshot, queue: clearQueue(snapshot.queue) };

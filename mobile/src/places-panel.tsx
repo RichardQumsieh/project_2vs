@@ -65,14 +65,6 @@ const CAT_ICONS: Record<PlaceCategory, keyof typeof Ionicons.glyphMap> = {
   shopping: "bag-outline",
 };
 
-const QUICK_AREAS = [
-  "Abdoun, Amman",
-  "Jabal Al-Weibdeh, Amman",
-  "Brooklyn, NY",
-  "Lisbon, Portugal",
-  "London, UK",
-  "Paris, France",
-];
 
 const SORT_OPTIONS: Array<{ id: PlacesSortMode; labelKey: CopyKey }> = [
   { id: "relevance", labelKey: "places.sortRelevance" },
@@ -391,17 +383,6 @@ export function PlacesPanel({
         ) : null}
       </View>
 
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipsRow}>
-        {QUICK_AREAS.map((a) => (
-          <Pressable
-            key={a}
-            onPress={() => { setAreaText(a); void runSearch({ area: a }); }}
-            style={[styles.quickChip, { borderColor: colors.line, backgroundColor: colors.paper }]}
-          >
-            <Text style={[styles.quickChipText, { color: colors.muted }]}>{a.split(",")[0]}</Text>
-          </Pressable>
-        ))}
-      </ScrollView>
 
       {/* Category chips */}
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipsRow}>

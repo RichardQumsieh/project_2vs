@@ -1,5 +1,5 @@
 import { Ionicons } from "@expo/vector-icons";
-import { createAudioPlayer, type AudioPlayer } from "expo-audio";
+import { createAudioPlayer, setIsAudioActiveAsync, type AudioPlayer } from "expo-audio";
 import { BlurView } from "expo-blur";
 import { Image } from "expo-image";
 import React, { useEffect, useRef, useState } from "react";
@@ -11,7 +11,6 @@ import { t } from "./i18n";
 import { requestOpenMusicInStudio } from "./music-share-nav";
 import { YoutubeEmbedPlayer, type YoutubeEmbedHandle } from "./youtube-embed-player";
 
-const EASE = Easing.out(Easing.cubic);
 
 function useClipPlayback(glowId: string, music: GlowMusic, active: boolean, paused: boolean, muted: boolean) {
   const audio = useRef<AudioPlayer | null>(null);
@@ -21,6 +20,11 @@ function useClipPlayback(glowId: string, music: GlowMusic, active: boolean, paus
   const [ytReady, setYtReady] = useState(false);
   const start = music.clipStartMs / 1000;
   const end = (music.clipStartMs + music.clipDurationMs) / 1000;
+  // The stream URL resolves after the play effect has run, so the player reads the latest intent from refs.
+  const shouldPlayRef = useRef(active && !paused);
+  const mutedRef = useRef(muted);
+  shouldPlayRef.current = active && !paused;
+  mutedRef.current = muted;
 
   useEffect(() => {
     setYtReady(false);
@@ -33,7 +37,16 @@ function useClipPlayback(glowId: string, music: GlowMusic, active: boolean, paus
       if (cancelled) return;
       const player = createAudioPlayer(uri, { updateInterval: 250 });
       audio.current = player;
+      player.muted = mutedRef.current;
       void player.seekTo(start).catch(() => undefined);
+      // Another Glow or the idle release may have deactivated the audio session; bring it back.
+      const startIfWanted = () => {
+        if (cancelled || audio.current !== player || !shouldPlayRef.current) return;
+        try { player.play(); } catch { /* released */ }
+      };
+      startIfWanted();
+      // Another Glow or the idle release may have deactivated the audio session; bring it back, then make sure it plays.
+      void setIsAudioActiveAsync(true).catch(() => undefined).then(startIfWanted);
       timer = setInterval(() => {
         const now = player.currentTime || 0;
         setPosition(Math.max(0, now - start));
@@ -90,19 +103,15 @@ function SourceBadge({ music }: { music: GlowMusic }) {
   </View>;
 }
 
-/** Music on a Glow: cinematic full-bleed stage, or a glass sticker on a photo. */
+/** Music on a Glow: a compact glass sticker over the Glow, so its background and text stay visible. */
 export function GlowMusicStage({ glowId, music, active, paused, muted, size }: {
   glowId: string; music: GlowMusic; active: boolean; paused: boolean; muted: boolean; size: { width: number; height: number };
 }) {
   const { yt, position, error, onYtTick } = useClipPlayback(glowId, music, active, paused, muted);
-  const enter = useSharedValue(0);
-  useEffect(() => { enter.value = withTiming(active ? 1 : 0.96, { duration: 520, easing: EASE }); }, [active, enter]);
-  const coverStyle = useAnimatedStyle(() => ({ opacity: 0.35 + enter.value * 0.65, transform: [{ scale: 0.94 + enter.value * 0.06 }] }));
   const art = music.artworkUrl;
   const youtube = music.source === "youtube";
-  const playerWidth = Math.min(size.width - 56, 360);
 
-  if (music.placement === "sticker") {
+  // Music is always a compact glass sticker over the Glow, so the background and text stay visible.
     const stickerWidth = Math.min(Math.max(220, size.width - 32), 360);
     const stickerPos = musicStickerLayout(music, size, stickerWidth, 68);
     return <View pointerEvents="none" style={[styles.stickerWrap, { left: stickerPos.left, top: stickerPos.top, width: stickerWidth }]}>
@@ -117,33 +126,8 @@ export function GlowMusicStage({ glowId, music, active, paused, muted, size }: {
         <SourceBadge music={music} />
       </View>
       {youtube && active ? <View style={styles.stickerYt}><YoutubeEmbedPlayer ref={yt} videoId={music.videoId!} playing={active && !paused} onTick={onYtTick} /></View> : null}
-    </View>;
-  }
-
-  return <View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.stage]}>
-    {art ? <Image source={{ uri: art }} style={StyleSheet.absoluteFill} contentFit="cover" blurRadius={48} /> : null}
-    <BlurView intensity={60} tint="dark" style={StyleSheet.absoluteFill} />
-    <View style={[StyleSheet.absoluteFill, { backgroundColor: "rgba(5,6,15,0.42)" }]} />
-    <View style={styles.center}>
-      <Animated.View style={[styles.cover, { width: Math.min(size.width * 0.66, 300), height: Math.min(size.width * 0.66, 300) }, coverStyle]}>
-        {art ? <Image source={{ uri: art }} style={StyleSheet.absoluteFill} contentFit="cover" transition={300} /> : <View style={[StyleSheet.absoluteFill, styles.artFallback]}><Ionicons name="musical-notes" size={64} color="rgba(255,255,255,0.8)" /></View>}
-      </Animated.View>
-      <SourceBadge music={music} />
-      <Text numberOfLines={2} style={styles.title}>{music.title}</Text>
-      <Text numberOfLines={1} style={styles.artist}>{music.artist}</Text>
-      <View style={{ width: playerWidth }}>
-        <ClipBar position={position} clipMs={music.clipDurationMs} />
-        <View style={styles.times}>
-          <Text style={styles.time}>{formatClipTime(position * 1000)}</Text>
-          <Text style={styles.time}>{formatClipTime(music.clipDurationMs)}</Text>
-        </View>
-      </View>
-      {youtube && active ? <View style={[styles.ytFrame, { width: playerWidth, height: Math.round(playerWidth * 9 / 16) }]}>
-        <YoutubeEmbedPlayer ref={yt} videoId={music.videoId!} playing={active && !paused} onTick={onYtTick} />
-      </View> : null}
       {error ? <Text style={styles.error}>{t("glowMusic.unavailable")}</Text> : null}
-    </View>
-  </View>;
+    </View>;
 }
 
 /** Viewer actions for a music Glow. Listen together is not on this branch, so only Studio + library. */

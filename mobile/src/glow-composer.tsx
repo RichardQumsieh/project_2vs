@@ -949,7 +949,7 @@ function GlowComposerBody({ visible, cookie: _cookie, prefill, onClose }: { visi
 
     {/* Placed layers: Canva-style multiple text layers and stickers, driven by one full-screen canvas GestureDetector. */}
     {!editingLayer ? <GestureDetector gesture={canvasGesture}><Animated.View collapsable={false} pointerEvents={drawing ? "none" : "auto"} style={[StyleSheet.absoluteFill, styles.ltr]}>
-      {kind === "text" && design.textLayers.length === 0 && music?.placement !== "full" ? <View pointerEvents="none" style={[styles.placeholder, { top: defaultTextTransform(design.background).y * size.height - 30 }]}>
+      {kind === "text" && design.textLayers.length === 0 ? <View pointerEvents="none" style={[styles.placeholder, { top: defaultTextTransform(design.background).y * size.height - 30 }]}>
         <Text style={[fontStyle(design.font, "rgba(255,255,255,0.7)", 30), { textAlign: "center" }]}>{t("glows.tapToType")}</Text>
       </View> : null}
       {design.textLayers.map((layer, index) => {
@@ -1178,6 +1178,8 @@ function GlowComposerBody({ visible, cookie: _cookie, prefill, onClose }: { visi
           </ScrollView> : null}
         </Animated.View> : null}
 
+        {tools && musicSheetOpen ? <GlowMusicShareSheet inline visible attach placement={kind === "text" ? "full" : "sticker"} onAttach={(next) => { patch({ music: next }); setMusicSheetOpen(false); }} onClose={() => setMusicSheetOpen(false)} /> : null}
+
         {tools ? <View style={styles.toolRow}>
           <Pressable accessibilityRole="button" accessibilityLabel={t("glows.addTextLayer")} onPress={addTextLayer} style={styles.addTextPill}>
             <Ionicons name="text" size={16} color="#FFFFFF" />
@@ -1211,7 +1213,6 @@ function GlowComposerBody({ visible, cookie: _cookie, prefill, onClose }: { visi
       }}
       onClose={() => setSheet(null)}
     />
-    <GlowMusicShareSheet visible={musicSheetOpen} attach placement={kind === "text" ? "full" : "sticker"} onAttach={(next) => patch({ music: next })} onClose={() => setMusicSheetOpen(false)} />
     <EmojiPickerSheet open={emojiSheetOpen} onClose={() => setEmojiSheetOpen(false)} onPick={(emoji) => { setEmojiSheetOpen(false); addSticker(emoji); }} />
   </>;
 }
