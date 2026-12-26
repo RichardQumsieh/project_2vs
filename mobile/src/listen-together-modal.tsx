@@ -221,7 +221,7 @@ export function ListenTogetherModal({
       audioRef.current?.remove();
       audioRef.current = null;
     };
-  }, [visible, session?.id, session?.media.kind]);
+  }, [visible, session?.id, session?.media.kind, session?.media.kind === "generated" ? session.media.trackId : null]);
 
   // Apply follower sync correction against the host-authoritative clock
   const runFollowerSync = useCallback(() => {
