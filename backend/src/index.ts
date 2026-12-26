@@ -78,6 +78,7 @@ import { musicShareRoutes } from "./routes/music-share.js";
 import { listenTogetherRoutes } from "./routes/listen-together.js";
 import { chatPlaylistRoutes } from "./routes/chat-playlists.js";
 import { musicProfileRoutes, startWeeklyRecapScheduler } from "./routes/music-profile.js";
+import { tasteMatchRoutes } from "./routes/taste-match.js";
 import { horizonRoutes, startHorizonScheduler } from "./routes/horizon.js";
 
 const app = Fastify({
@@ -322,6 +323,7 @@ await app.register(presenceRoutes);
   await app.register(listenTogetherRoutes);
   await app.register(chatPlaylistRoutes);
   await app.register(musicProfileRoutes);
+  await app.register(tasteMatchRoutes);
   startWeeklyRecapScheduler((fields) => {
     app.log.info(fields, "weekly music recap scheduler");
   });

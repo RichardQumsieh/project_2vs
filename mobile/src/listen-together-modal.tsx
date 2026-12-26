@@ -79,6 +79,7 @@ export function ListenTogetherModal({
   onMinimize,
   onLeave,
   onEnd,
+  accessory,
 }: {
   visible: boolean;
   session: TogetherSession | null;
@@ -89,6 +90,8 @@ export function ListenTogetherModal({
   onMinimize: () => void;
   onLeave: () => void;
   onEnd: () => void;
+  /** Optional extra controls rendered above the transport controls (e.g. Blend queue navigation). */
+  accessory?: React.ReactNode;
 }) {
   const colors = useColors();
   const isDark = colors.scheme === "dark";
@@ -530,6 +533,8 @@ export function ListenTogetherModal({
             </View>
             {mediaError ? <Text style={styles.errorText}>{mediaError}</Text> : null}
           </View>
+
+          {accessory ?? null}
 
           {/* Transport Controls */}
           <View style={styles.controlsCard}>

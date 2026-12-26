@@ -194,7 +194,7 @@ function AppContent() {
   const [musicInitialFlow, setMusicInitialFlow] = useState<"none" | "now">("none");
   useEffect(() => { void bootMusicRuntime().catch(() => undefined); }, []);
   useEffect(() => onMusicRuntime((runtime) => {
-    if (runtime.studioOpen || runtime.humRequested) setMusicStudioOpen(true);
+    if (runtime.studioOpen) setMusicStudioOpen(true);
   }), []);
   // Chat cards, the attach menu and You → Living Studio open the Studio page from anywhere.
   const openStudioRef = useRef<() => void>(() => undefined);

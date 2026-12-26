@@ -36,6 +36,7 @@ import {
   type MusicSource,
   type TopSongSummary,
 } from "./music-profile-api";
+import { TasteMatchCard } from "./taste-match-card";
 import { MusicRecapStoryModal, type RecapMode } from "./music-recap-story";
 import { useColors, type Palette } from "./theme";
 
@@ -77,9 +78,11 @@ const VISIBILITY_OPTIONS: readonly {
 export function MusicProfileSection({
   userId,
   editable,
+  personName,
 }: {
   userId: string;
   editable: boolean;
+  personName?: string;
 }) {
   const colors = useColors();
   const [range, setRange] = useState<MusicProfileRange>("4w");
@@ -553,6 +556,9 @@ export function MusicProfileSection({
           </View>
         </View>
       ) : null}
+
+      {/* Taste Match + weekly Blend (other people only) */}
+      {!editable && data.visible ? <TasteMatchCard userId={userId} name={personName} /> : null}
 
       {/* Taste Summary / Sound DNA */}
       {data.taste.genres.length > 0 ? (

@@ -201,7 +201,7 @@ export function ProfileSheet({ self, person, onClose }: { self?: ProfileView; pe
             {editable ? <ReadReceiptsRow /> : null}
             {editable ? <BirthdayRow mine={birthday} onPress={() => setBirthdayOpen(true)} /> : null}
             {!editable && profile ? <BlockUserAction userId={profile.id} label={name} /> : null}
-            {profile ? <MusicProfileSection userId={profile.id} editable={editable} /> : null}
+            {profile ? <MusicProfileSection userId={profile.id} editable={editable} personName={name} /> : null}
             {live.error ? <Text style={[styles.error, { color: colors.red }]}>{live.error}</Text> : null}
           </Animated.View> : <ProfileSkeleton colors={colors} />}
         </View>

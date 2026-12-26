@@ -1794,3 +1794,19 @@ model UserMusicProfile {
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 }
+
+/// Weekly cached Taste Match "Blend" playlist (pair or group). Stores track metadata only, never audio.
+model TasteBlend {
+  id          String   @id @default(uuid())
+  /// "pair" or "group"
+  kind        String   @db.VarChar(8)
+  /// pair:<smallerUserId>:<largerUserId> or group:<conversationId>
+  scopeKey    String   @db.VarChar(120)
+  weekKey     String   @db.VarChar(16)
+  /// Fingerprint of included members and their history sizes; changes force a refresh.
+  stamp       String   @db.VarChar(512)
+  payload     Json
+  generatedAt DateTime @default(now())
+
+  @@unique([kind, scopeKey])
+}

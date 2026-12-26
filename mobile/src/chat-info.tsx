@@ -27,6 +27,7 @@ import type { DeleteScope } from "./message-actions";
 import { PressableScale } from "./motion";
 import { PersonBadge } from "./person-badge";
 import { PersonProfileSheet } from "./profile-screen";
+import { GroupBlendCard } from "./taste-match-card";
 import { StatusLine, StatusPill } from "./status-line";
 import { useColors } from "./theme";
 import { ChatFindPanel } from "./chat-find";
@@ -254,6 +255,7 @@ export function ChatInfoScreen({
                 <Text style={[styles.statLabel, { color: colors.muted }]}>{stat.label}</Text>
               </PressableScale>)}
             </View>
+            <GroupBlendCard conversationId={conversation.id} />
             <Text style={[styles.section, { color: colors.muted }]}>Chat wallpaper</Text>
             <View style={[styles.box, card]}>
               <Text style={{ color: colors.muted, fontSize: 12, lineHeight: 17 }}>Tap any live or static wallpaper to preview with sample bubbles, then apply to this chat or all chats.</Text>

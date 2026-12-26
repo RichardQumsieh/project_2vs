@@ -249,3 +249,21 @@ export function isHostBuffering(session: Pick<TogetherSession, "hostUserId" | "p
   if (!session) return false;
   return Boolean(session.participants.find((p) => p.userId === session.hostUserId)?.buffering);
 }
+
+/** Only the host may swap the session track (e.g. moving through a Blend queue). */
+export function canChangeTogetherMedia(
+  session: Pick<TogetherSession, "hostUserId"> | null | undefined,
+  userId: string | null | undefined,
+): boolean {
+  return Boolean(session && userId && session.hostUserId === userId);
+}
+
+/** Stable identity of the current media, so players reload when the host changes the track. */
+export function togetherMediaKey(media: TogetherMedia | null | undefined): string {
+  if (!media) return "";
+  return media.kind === "youtube" ? "yt:" + media.videoId : "gen:" + media.trackId;
+}
+
+export function buildTogetherMediaFrame(sessionId: string, media: TogetherMedia): Record<string, unknown> {
+  return { type: "together:media", sessionId, media };
+}

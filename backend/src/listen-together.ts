@@ -584,6 +584,38 @@ export class ListenTogetherHub {
     return this.toPublic(session);
   }
 
+  /**
+   * Host-only: swaps the session media (e.g. moving through a Blend queue). Resets to the start and plays.
+   */
+  async changeMedia(sessionId: string, userId: string, media: TogetherMedia): Promise<TogetherSession> {
+    const session = this.sessionsById.get(sessionId);
+    if (!session) throw new ListenTogetherError(404, "Live session not found.");
+    const isMember = await this.deps.isConversationMember(session.conversationId, userId);
+    if (!isMember) throw new ListenTogetherError(403, "Not a member of this conversation.");
+    if (session.hostUserId !== userId) {
+      throw new ListenTogetherError(403, "Only the host can change the track.");
+    }
+    if (
+      !this.checkRate(this.controlRate, userId + ":" + sessionId, CONTROL_WINDOW_MS, MAX_CONTROLS_PER_WINDOW)
+    ) {
+      throw new ListenTogetherError(429, "Too many playback updates. Slow down a moment.");
+    }
+    const now = this.deps.now();
+    session.media = media;
+    session.playback = {
+      playing: true,
+      positionMs: 0,
+      anchorServerMs: now,
+      playbackRate: 1,
+      seq: session.playback.seq + 1,
+      updatedBy: userId,
+    };
+    for (const p of session.participants.values()) p.buffering = false;
+    session.updatedAt = now;
+    await this.broadcastState(session, "media");
+    return this.toPublic(session);
+  }
+
   async setControlMode(
     sessionId: string,
     userId: string,
@@ -867,6 +899,16 @@ export class ListenTogetherHub {
           positionMs,
           playing: typeof payload.playing === "boolean" ? payload.playing : undefined,
         });
+        return;
+      }
+
+      if (type === "together:media") {
+        const media = validateTogetherMedia(payload.media);
+        if (!media) {
+          sendError("Valid YouTube or Studio media is required.", 400);
+          return;
+        }
+        await this.changeMedia(sessionId, userId, media);
         return;
       }
 
