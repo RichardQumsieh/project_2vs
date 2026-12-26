@@ -174,7 +174,7 @@ export const YoutubeEmbedPlayer = forwardRef<YoutubeEmbedHandle, {
   playing: boolean;
   seekTo?: number | null;
   fullscreen?: boolean;
-  onTick?: (time: number, duration: number, playing: boolean | null) => void;
+  onTick?: (time: number, duration: number, playing: boolean | null, state?: number) => void;
   onEnded?: () => void;
   onError?: (code: number) => void;
   onMeta?: (meta: YoutubeMeta) => void;
@@ -417,7 +417,7 @@ ${call}; true;`);
             lastReportedPlaying.current = mapped;
           }
         }
-        onTick?.(time, duration, reportedPlaying);
+        onTick?.(time, duration, reportedPlaying, typeof payload.state === "number" ? payload.state : undefined);
         if (payload.type === "state" && payload.state === 0 && !endedFired.current && shouldAcceptYoutubeEnded(time, duration)) {
           endedFired.current = true;
           onEnded?.();

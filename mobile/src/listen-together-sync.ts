@@ -18,6 +18,18 @@ export type TogetherMedia =
 
 export type TogetherControlMode = "host-only" | "everyone";
 
+export type TogetherRepeatMode = "off" | "all" | "one";
+
+export type TogetherQueueState = {
+  playlistId?: string;
+  playlistName?: string;
+  items: TogetherMedia[];
+  currentIndex: number;
+  shuffle: boolean;
+  repeat: TogetherRepeatMode;
+  shuffleOrder?: number[];
+};
+
 export type TogetherParticipant = {
   userId: string;
   displayName?: string;
@@ -44,6 +56,7 @@ export type TogetherSession = {
   controlMode: TogetherControlMode;
   media: TogetherMedia;
   playback: TogetherPlaybackState;
+  queue?: TogetherQueueState;
   participants: TogetherParticipant[];
   createdAt: number;
   updatedAt: number;

@@ -8,7 +8,6 @@ import { allowedFrontendOrigins, isAllowedFrontendOrigin } from "./cors-allowlis
 import { env, trustProxy } from "./env.js";
 import { createLoggerOptions } from "./log-redaction.js";
 import { apiSecurityHeaders } from "./security-config.js";
-import { STUDIO_AUDIO_MAX_BYTES } from "./multipart-audio.js";
 import { sanitizeYoutubeVideoId, youtubePlayerHeaders, youtubePlayerHtml, youtubePlayerOrigin } from "./youtube-player.js";
 import { prisma } from "./db.js";
 import { redis, redisSub } from "./redis.js";
@@ -77,6 +76,7 @@ import { companionRoutes } from "./routes/companion.js";
 import { presenceRoutes } from "./routes/presence.js";
 import { musicShareRoutes } from "./routes/music-share.js";
 import { listenTogetherRoutes } from "./routes/listen-together.js";
+import { chatPlaylistRoutes } from "./routes/chat-playlists.js";
 import { musicProfileRoutes, startWeeklyRecapScheduler } from "./routes/music-profile.js";
 import { tasteMatchRoutes } from "./routes/taste-match.js";
 import { horizonRoutes, startHorizonScheduler } from "./routes/horizon.js";
@@ -106,10 +106,6 @@ await app.register(websocket, {
 await app.register(rateLimit, {
   max: 120,
   timeWindow: "1 minute",
-});
-
-app.addContentTypeParser("multipart/form-data", { parseAs: "buffer", bodyLimit: STUDIO_AUDIO_MAX_BYTES + 1024 * 1024 }, (_request, body, done) => {
-  done(null, body);
 });
 
 app.addHook("onRequest", async (request, reply) => {
@@ -325,6 +321,7 @@ await app.register(companionRoutes);
 await app.register(presenceRoutes);
   await app.register(musicShareRoutes);
   await app.register(listenTogetherRoutes);
+  await app.register(chatPlaylistRoutes);
   await app.register(musicProfileRoutes);
   await app.register(tasteMatchRoutes);
   startWeeklyRecapScheduler((fields) => {

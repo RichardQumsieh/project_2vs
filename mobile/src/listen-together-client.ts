@@ -2,6 +2,8 @@ import { request } from "./api";
 import type {
   TogetherControlMode,
   TogetherMedia,
+  TogetherQueueState,
+  TogetherRepeatMode,
   TogetherSession,
 } from "./listen-together-sync";
 
@@ -18,6 +20,7 @@ export const togetherApi = {
       controlMode?: TogetherControlMode;
       initialPositionMs?: number;
       playing?: boolean;
+      queue?: TogetherQueueState;
     },
   ) =>
     request<{ session: TogetherSession; serverNow: number }>(
@@ -41,6 +44,24 @@ export const togetherApi = {
     request<{ ended: true }>(
       `/together/${encodeURIComponent(sessionId)}/end`,
       { method: "POST", body: JSON.stringify({}) },
+    ),
+
+  queueNav: (
+    sessionId: string,
+    body: { direction?: "next" | "prev" | "auto"; index?: number },
+  ) =>
+    request<{ session: TogetherSession }>(
+      `/together/${encodeURIComponent(sessionId)}/queue/nav`,
+      { method: "POST", body: JSON.stringify(body) },
+    ),
+
+  queueOptions: (
+    sessionId: string,
+    body: { shuffle?: boolean; repeat?: TogetherRepeatMode },
+  ) =>
+    request<{ session: TogetherSession }>(
+      `/together/${encodeURIComponent(sessionId)}/queue/options`,
+      { method: "PATCH", body: JSON.stringify(body) },
     ),
 };
 

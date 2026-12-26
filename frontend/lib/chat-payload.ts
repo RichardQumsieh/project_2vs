@@ -464,6 +464,16 @@ export function parseChatPayload(plaintext: string): ChatPayload {
 }
 
 function livingPreview(plaintext: string): string | null {
+  if (plaintext.startsWith("PM1PL:")) {
+    try {
+      const value = JSON.parse(plaintext.slice(6)) as { name?: unknown; trackCount?: unknown };
+      const name = typeof value.name === "string" && value.name.trim() ? value.name.trim().slice(0, 80) : "Shared playlist";
+      const count = typeof value.trackCount === "number" && value.trackCount >= 0 ? ` (${value.trackCount})` : "";
+      return `🎶 ${name}${count}`;
+    } catch {
+      return "🎶 Shared playlist";
+    }
+  }
   if (plaintext.startsWith("PM1TOG:")) {
     try {
       const value = JSON.parse(plaintext.slice(7)) as { kind?: unknown; title?: unknown; hostName?: unknown };

@@ -5,6 +5,8 @@ import { getBlockedUserIds } from "../blocks-store.js";
 import { prisma } from "../db.js";
 import { env } from "../env.js";
 import { bucketGlowStorage, type GlowStorage } from "../glow-storage.js";
+import { b2Configured } from "../env.js";
+import { getMediaObject } from "../media-storage.js";
 import {
   GLOW_LIFETIME_MS,
   GLOW_PART_BYTES,
@@ -23,6 +25,8 @@ import {
   glowReactionSchema,
   glowStreamPath,
   glowUploadSizeOk,
+  signGlowMusic,
+  verifyGlowMusic,
   isGlowExpired,
   parseByteRange,
   verifyGlowStream,
@@ -204,6 +208,10 @@ export type GlowRouteOptions = {
   now?: () => Date;
   /** HMAC secret for signed video stream links (defaults to JWT_SECRET). */
   streamSecret?: string;
+  /** Music Glows: may this user use this generated track (owner or shared with them)? */
+  musicTrackAccess?: (trackId: string, userId: string) => Promise<boolean>;
+  /** Music Glows: the generated track's audio bytes. */
+  musicTrackAudio?: (trackId: string) => Promise<{ bytes: Uint8Array; mimeType: string } | null>;
 };
 
 function mediaSummary(glow: GlowRecord) {
@@ -268,6 +276,32 @@ export async function glowRoutes(app: FastifyInstance, options: GlowRouteOptions
   const authenticate = options.authenticate ?? requireUser;
   const now = options.now ?? (() => new Date());
   const streamSecret = () => options.streamSecret ?? env.JWT_SECRET;
+
+  const musicTrackAccess = options.musicTrackAccess ?? (async (trackId: string, userId: string) => {
+    const track = await prisma.sharedMusicTrack.findUnique({ where: { id: trackId }, select: { ownerUserId: true } });
+    if (!track) return false;
+    if (track.ownerUserId === userId) return true;
+    const access = await prisma.sharedMusicAccess.findFirst({
+      where: { trackId, conversation: { members: { some: { userId } } } },
+      select: { trackId: true },
+    });
+    return Boolean(access);
+  });
+  const musicTrackAudio = options.musicTrackAudio ?? (async (trackId: string) => {
+    const track = await prisma.sharedMusicTrack.findUnique({ where: { id: trackId }, select: { audioData: true, objectKey: true, mimeType: true } });
+    if (!track) return null;
+    if (track.audioData) return { bytes: new Uint8Array(track.audioData), mimeType: track.mimeType };
+    if (track.objectKey && b2Configured) {
+      const bytes = await getMediaObject(track.objectKey);
+      return bytes ? { bytes, mimeType: track.mimeType } : null;
+    }
+    return null;
+  });
+
+  function glowMusic(glow: GlowRecord) {
+    const design = glow.design as { music?: { source?: string; trackId?: string } | null } | null;
+    return design && typeof design === "object" ? design.music ?? null : null;
+  }
 
   /** Loads a Glow the session may see, or replies 404 (never revealing that it exists). */
   async function visibleGlow(id: string, viewerId: string, reply: FastifyReply) {
@@ -392,6 +426,11 @@ export async function glowRoutes(app: FastifyInstance, options: GlowRouteOptions
     const contacts = new Set(await store.contactIds(session.sub));
     const customUserIds = input.audience === "custom" ? [...new Set(input.customUserIds)].filter((id) => contacts.has(id)) : [];
     if (input.audience === "custom" && !customUserIds.length) return reply.code(400).send({ error: "Pick at least one of your contacts" });
+    if (input.design.music?.source === "generated" && input.design.music.trackId) {
+      if (!(await musicTrackAccess(input.design.music.trackId, session.sub))) {
+        return reply.code(404).send({ error: "This song isn't available to share." });
+      }
+    }
     const design = {
       ...input.design,
       mentionUserId: input.design.mentionUserId && contacts.has(input.design.mentionUserId) ? input.design.mentionUserId : null,
@@ -603,6 +642,69 @@ export async function glowRoutes(app: FastifyInstance, options: GlowRouteOptions
         return person ? [{ person, viewedAt: view.viewedAt.toISOString(), reaction: view.reaction }] : [];
       }),
     };
+  });
+
+  /**
+   * Music Glow audio: a signed link for a generated track, issued only to people who may see the
+   * Glow, and never valid past the Glow's own expiry.
+   */
+  app.post("/glows/:id/music", { config: { rateLimit: { max: 180, timeWindow: "1 minute" } } }, async (request, reply) => {
+    const session = await authenticate(request, reply);
+    if (!session) return;
+    const id = parseId(request, reply);
+    if (!id) return;
+    const glow = await visibleGlow(id, session.sub, reply);
+    if (!glow) return;
+    const music = glowMusic(glow);
+    if (!music || music.source !== "generated" || !music.trackId || glow.status !== "live") {
+      return reply.code(404).send({ error: "This Glow has no song" });
+    }
+    const expiresAtSec = Math.floor(Math.min(now().getTime() + 10 * 60 * 1000, glow.expiresAt.getTime()) / 1000);
+    const sig = signGlowMusic(glow.id, session.sub, expiresAtSec, streamSecret());
+    const query = new URLSearchParams({ u: session.sub, e: String(expiresAtSec), s: sig });
+    return { url: "/glows/" + glow.id + "/music/stream?" + query.toString(), expiresAt: new Date(expiresAtSec * 1000).toISOString() };
+  });
+
+  app.get("/glows/:id/music/stream", { config: { rateLimit: { max: 600, timeWindow: "1 minute" } } }, async (request, reply) => {
+    const id = parseId(request, reply);
+    if (!id) return;
+    const query = request.query as { u?: string; e?: string; s?: string };
+    const expiresAtSec = Number(query.e);
+    if (typeof query.u !== "string" || typeof query.s !== "string" || !verifyGlowMusic(id, query.u, expiresAtSec, query.s, streamSecret(), now().getTime())) {
+      return reply.code(403).send({ error: "This link has expired" });
+    }
+    // Re-check on every request: the Glow may have expired or been deleted, or the viewer may
+    // no longer be allowed to see it (unfriended, blocked, removed from close friends).
+    const glow = await store.find(id);
+    if (!glow || glow.status !== "live" || isGlowExpired(glow.expiresAt, now())) return reply.code(404).send({ error: "Glow not found" });
+    if (glow.authorUserId !== query.u) {
+      const contacts = await store.contactIds(query.u);
+      const allowed = canViewGlow({
+        viewerId: query.u,
+        authorId: glow.authorUserId,
+        audience: glow.audience,
+        isContact: contacts.includes(glow.authorUserId),
+        isCloseFriend: glow.audience === "close" ? (await store.closeFriendOf(query.u, [glow.authorUserId])).has(glow.authorUserId) : false,
+        isCustomPick: glow.audience === "custom" ? (await store.customPicksFor(query.u, [glow.id])).has(glow.id) : false,
+      });
+      if (!allowed) return reply.code(404).send({ error: "Glow not found" });
+    }
+    const music = glowMusic(glow);
+    if (!music || music.source !== "generated" || !music.trackId) return reply.code(404).send({ error: "This Glow has no song" });
+    const audio = await musicTrackAudio(music.trackId);
+    if (!audio) return reply.code(404).send({ error: "This song isn't available" });
+    const total = audio.bytes.byteLength;
+    const range = parseByteRange(request.headers.range, total);
+    reply.header("Content-Type", audio.mimeType);
+    reply.header("Accept-Ranges", "bytes");
+    reply.header("Cache-Control", "private, no-store");
+    reply.header("X-Content-Type-Options", "nosniff");
+    if (range === "invalid") return reply.code(416).header("Content-Range", "bytes */" + total).send();
+    if (range) {
+      const chunk = Buffer.from(audio.bytes.subarray(range.start, range.end + 1));
+      return reply.code(206).header("Content-Range", "bytes " + range.start + "-" + range.end + "/" + total).header("Content-Length", String(chunk.byteLength)).send(chunk);
+    }
+    return reply.code(200).header("Content-Length", String(total)).send(Buffer.from(audio.bytes));
   });
 
   app.delete("/glows/:id", { config: { rateLimit: { max: 30, timeWindow: "1 minute" } } }, async (request, reply) => {
