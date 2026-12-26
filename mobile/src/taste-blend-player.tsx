@@ -480,30 +480,30 @@ export function ListenTogetherLauncher({
         }}
         onLeave={() => void leave()}
         onEnd={() => void end()}
+        accessory={
+          session && isHost && queue.length > 1 ? (
+            <View style={[styles.queueBarInner, { backgroundColor: colors.paper, borderColor: colors.line, alignSelf: "center" }]}>
+              <Pressable disabled={queueIndex === 0} onPress={() => goTo(queueIndex - 1)} hitSlop={8} style={{ opacity: queueIndex === 0 ? 0.35 : 1 }}>
+                <Ionicons name="play-skip-back" size={18} color={colors.ink} />
+              </Pressable>
+              <Text style={[styles.queueBarText, { color: colors.ink }]}>
+                {t("tasteMatch.nextInBlend")} · {queueIndex + 1}/{queue.length}
+              </Text>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={t("tasteMatch.nextInBlend")}
+                disabled={queueIndex + 1 >= queue.length}
+                onPress={() => goTo(queueIndex + 1)}
+                hitSlop={8}
+                style={{ opacity: queueIndex + 1 >= queue.length ? 0.35 : 1 }}
+              >
+                <Ionicons name="play-skip-forward" size={18} color={colors.purple} />
+              </Pressable>
+            </View>
+          ) : null
+        }
       />
 
-      {modalOpen && session && isHost && queue.length > 1 ? (
-        <View pointerEvents="box-none" style={[styles.queueBar, { bottom: insets.bottom + 96 }]}>
-          <View style={[styles.queueBarInner, { backgroundColor: colors.paper, borderColor: colors.line }]}>
-            <Pressable disabled={queueIndex === 0} onPress={() => goTo(queueIndex - 1)} hitSlop={8} style={{ opacity: queueIndex === 0 ? 0.35 : 1 }}>
-              <Ionicons name="play-skip-back" size={18} color={colors.ink} />
-            </Pressable>
-            <Text style={[styles.queueBarText, { color: colors.ink }]}>
-              {t("tasteMatch.nextInBlend")} · {queueIndex + 1}/{queue.length}
-            </Text>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={t("tasteMatch.nextInBlend")}
-              disabled={queueIndex + 1 >= queue.length}
-              onPress={() => goTo(queueIndex + 1)}
-              hitSlop={8}
-              style={{ opacity: queueIndex + 1 >= queue.length ? 0.35 : 1 }}
-            >
-              <Ionicons name="play-skip-forward" size={18} color={colors.purple} />
-            </Pressable>
-          </View>
-        </View>
-      ) : null}
     </>
   );
 }
