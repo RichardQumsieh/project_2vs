@@ -165,6 +165,7 @@ export const glowsEn = {
   "glowMusic.addMusicSticker": "Music sticker",
   "glowMusic.removeMusic": "Remove music",
   "glowMusic.editMusic": "Change song or clip",
+  "glowMusic.dragToMove": "Drag to move",
 } as const;
 
 export const glowsAr: Record<keyof typeof glowsEn, string> = {
@@ -330,4 +331,5 @@ export const glowsAr: Record<keyof typeof glowsEn, string> = {
   "glowMusic.addMusicSticker": "ملصق موسيقي",
   "glowMusic.removeMusic": "إزالة الموسيقى",
   "glowMusic.editMusic": "تغيير الأغنية أو المقطع",
+  "glowMusic.dragToMove": "اسحب للتحريك",
 };

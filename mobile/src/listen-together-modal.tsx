@@ -88,6 +88,7 @@ export function ListenTogetherModal({
   onReopen,
   onLeave,
   onEnd,
+  onHostTrackEnded,
   accessory,
 }: {
   visible: boolean;
@@ -100,6 +101,8 @@ export function ListenTogetherModal({
   onReopen?: () => void;
   onLeave: () => void;
   onEnd: () => void;
+  /** Called on the host when the current track ends and there is no server-managed queue (e.g. Blend). */
+  onHostTrackEnded?: () => void;
   /** Optional extra controls rendered above the transport controls (e.g. Blend queue navigation). */
   accessory?: React.ReactNode;
 }) {
@@ -142,6 +145,30 @@ export function ListenTogetherModal({
   const sharedKeyRef = useRef<string | null>(null);
   const onReopenRef = useRef(onReopen);
   onReopenRef.current = onReopen;
+  const onHostTrackEndedRef = useRef(onHostTrackEnded);
+  onHostTrackEndedRef.current = onHostTrackEnded;
+  const endedTrackKeyRef = useRef<string | null>(null);
+
+  const triggerHostTrackEnded = useCallback(
+    (sNow: TogetherSession | null) => {
+      if (!sNow || sNow.hostUserId !== selfUserId) return;
+      const trackKey =
+        sNow.media.kind === "youtube" ? `yt:${sNow.media.videoId}` : `gen:${sNow.media.trackId}`;
+      const guardKey = `${sNow.id}:${trackKey}:${sNow.queue?.currentIndex ?? 0}`;
+      if (endedTrackKeyRef.current === guardKey) return;
+      endedTrackKeyRef.current = guardKey;
+      if (sNow.queue) {
+        sendTogetherFrame(socketRef.current, {
+          type: "together:queue_nav",
+          sessionId: sNow.id,
+          direction: "auto",
+        });
+      } else {
+        onHostTrackEndedRef.current?.();
+      }
+    },
+    [selfUserId, socketRef],
+  );
   const lastSeekAtRef = useRef(0);
   const localPosRef = useRef(0);
   const localPlayingRef = useRef(false);
@@ -163,8 +190,9 @@ export function ListenTogetherModal({
     if (session.media.durationMs && session.media.durationMs > 0) {
       setDurationSec(session.media.durationMs / 1000);
     }
+    endedTrackKeyRef.current = null;
     setMediaError(null);
-  }, [session?.id, session?.media.durationMs]);
+  }, [session?.id, session?.media.kind, session?.media.kind === "youtube" ? session?.media.videoId : session?.media.trackId, session?.media.durationMs, session?.queue?.currentIndex]);
 
   // Keep global mini player aware of whether the Listen Together modal is currently visible
   useEffect(() => {
@@ -238,17 +266,11 @@ export function ListenTogetherModal({
             setLocalTimeSec(cur);
             if (dur > 0) setDurationSec(dur);
             setLocalPlaying(status.playing);
-            const sNow = sessionRef.current;
             if (
-              sNow?.queue &&
-              sNow.hostUserId === selfUserId &&
-              ((status as { didJustFinish?: boolean }).didJustFinish || (dur > 1 && cur >= dur - 0.35 && !status.playing))
+              (status as { didJustFinish?: boolean }).didJustFinish ||
+              (dur > 1 && cur >= dur - 0.35 && !status.playing)
             ) {
-              sendTogetherFrame(socketRef.current, {
-                type: "together:queue_nav",
-                sessionId: sNow.id,
-                direction: "auto",
-              });
+              triggerHostTrackEnded(sessionRef.current);
             }
           },
         });
@@ -540,14 +562,7 @@ export function ListenTogetherModal({
                     }
                   }}
                   onEnded={() => {
-                    const sNow = sessionRef.current;
-                    if (sNow?.queue && sNow.hostUserId === selfUserId) {
-                      sendTogetherFrame(socketRef.current, {
-                        type: "together:queue_nav",
-                        sessionId: sNow.id,
-                        direction: "auto",
-                      });
-                    }
+                    triggerHostTrackEnded(sessionRef.current);
                   }}
                   onError={() => setMediaError(t("together.youtubeError"))}
                 />

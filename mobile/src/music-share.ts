@@ -97,28 +97,38 @@ export function trackFromMusicPayload(
  * when it is mounted, pairwise encryption for a one-to-one chat, or an MLS application message
  * for a group.
  */
-async function sendMusicPlaintext(chat: Conversation, plaintext: string) {
-  if (chat.type === "GROUP") {
-    const handle = threadHandle(chat.id);
-    if (handle && !handle.isLocked()) {
-      await handle.send(plaintext);
+export async function sendPlaintextToConversation(
+  chat: Conversation,
+  plaintext: string,
+  opts?: { pushHint?: "music"; notifyGroupMusic?: boolean },
+) {
+  const handle = threadHandle(chat.id);
+  if (handle && !handle.isLocked()) {
+    await handle.send(plaintext);
+    if (chat.type === "GROUP" && opts?.notifyGroupMusic) {
       await api.notifyGroupMusicShare(chat.id).catch(() => undefined);
-      return;
     }
+    return;
   }
   if (chat.type === "GROUP") {
     await sendGroupHeadless(chat, plaintext);
-    await api.notifyGroupMusicShare(chat.id).catch(() => undefined);
+    if (opts?.notifyGroupMusic) {
+      await api.notifyGroupMusicShare(chat.id).catch(() => undefined);
+    }
     return;
   }
   const payload = await encryptOutgoing(chat.id, plaintext);
-  const result = await api.sendMessage(chat.id, payload, { pushHint: "music" });
+  const result = await api.sendMessage(chat.id, payload, opts?.pushHint ? { pushHint: opts.pushHint } : undefined);
   await storeSentMessage({
     id: result.logicalMessageId,
     conversationId: chat.id,
     plaintext,
     createdAt: result.createdAt,
   });
+}
+
+async function sendMusicPlaintext(chat: Conversation, plaintext: string) {
+  await sendPlaintextToConversation(chat, plaintext, { pushHint: "music", notifyGroupMusic: true });
 }
 
 export async function shareTrackToChats(input: {
