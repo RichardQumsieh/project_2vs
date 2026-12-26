@@ -73,6 +73,20 @@ import { ChatInfoScreen, type InfoTab } from "./chat-info";
 import { onChatInfoRequest } from "./chat-info-bridge";
 import { HIGHLIGHT_MS, planJump } from "./chat-info-model";
 import { MessageHighlight } from "./message-highlight";
+import { encodeTogetherPayload, type TogetherChatPayload } from "../../frontend/lib/together-payload";
+import { TogetherLiveBanner, TogetherSessionContext } from "./listen-together-card";
+import { sendTogetherFrame, togetherApi } from "./listen-together-client";
+import { ListenTogetherModal } from "./listen-together-modal";
+import { ListenTogetherPicker } from "./listen-together-picker";
+import {
+  computeClockSample,
+  estimateServerClockOffsetMs,
+  type ClockSample,
+  type TogetherControlMode,
+  type TogetherMedia,
+  type TogetherReactionEvent,
+  type TogetherSession,
+} from "./listen-together-sync";
 import { takeLivingShares } from "./living-store";
 import { NativeMediaComposer } from "./media-composer";
 import { screenColors } from "./theme-surface";
@@ -427,6 +441,134 @@ export function NativeThread({ conversation, cookie, embedded = false }: Props) 
   // Live updates over the WebSocket the server already pushes to (it used to be opened for group
   // typing only, so direct chats waited for the 5 s poll). A pushed envelope for this device is
   // decrypted and shown at once; polling drops to a slow safety net while the socket is up.
+  const wsSocketRef = useRef<WebSocket | null>(null);
+  const [togetherSession, setTogetherSession] = useState<TogetherSession | null>(null);
+  const [togetherPickerOpen, setTogetherPickerOpen] = useState(false);
+  const [togetherModalOpen, setTogetherModalOpen] = useState(false);
+  const [togetherReactions, setTogetherReactions] = useState<TogetherReactionEvent[]>([]);
+  const [togetherClockOffset, setTogetherClockOffset] = useState(0);
+  const togetherClockSamplesRef = useRef<ClockSample[]>([]);
+
+  const calibrateTogetherClock = useCallback(() => {
+    const ws = wsSocketRef.current;
+    if (!ws || ws.readyState !== WebSocket.OPEN) return;
+    sendTogetherFrame(ws, { type: "together:ping", clientSentAt: Date.now() });
+  }, []);
+
+  const refreshTogetherSession = useCallback(async () => {
+    try {
+      const res = await togetherApi.getActive(conversation.id);
+      setTogetherSession(res.session);
+    } catch {
+      // Ignore transient load errors
+    }
+  }, [conversation.id]);
+
+  useEffect(() => {
+    if (locked) return;
+    void refreshTogetherSession();
+  }, [conversation.id, locked, refreshTogetherSession]);
+
+  const startTogetherSession = useCallback(
+    async (media: TogetherMedia, controlMode: TogetherControlMode) => {
+      const res = await togetherApi.start(conversation.id, {
+        media,
+        controlMode,
+        playing: true,
+      });
+      setTogetherSession(res.session);
+      setTogetherModalOpen(true);
+      sendTogetherFrame(wsSocketRef.current, { type: "together:join", sessionId: res.session.id });
+      calibrateTogetherClock();
+      const me = conversation.members?.find((m) => m.userId === currentUserId());
+      const hostName = me ? memberLabel(me) : undefined;
+      const card = encodeTogetherPayload({
+        sessionId: res.session.id,
+        kind: media.kind,
+        videoId: media.kind === "youtube" ? media.videoId : undefined,
+        trackId: media.kind === "generated" ? media.trackId : undefined,
+        title: media.title,
+        artist: media.artist,
+        artworkUrl: media.artworkUrl,
+        durationMs: media.durationMs,
+        hostName,
+      });
+      void sendRef.current(card).catch(() => undefined);
+    },
+    [calibrateTogetherClock, conversation.id, conversation.members],
+  );
+
+  const joinTogetherSession = useCallback(
+    async (sessionId: string) => {
+      try {
+        const res = await togetherApi.join(sessionId);
+        setTogetherSession(res.session);
+        setTogetherModalOpen(true);
+        sendTogetherFrame(wsSocketRef.current, { type: "together:join", sessionId });
+        calibrateTogetherClock();
+      } catch {
+        Alert.alert(t("together.title"), t("together.joinFailed"));
+        void refreshTogetherSession();
+      }
+    },
+    [calibrateTogetherClock, refreshTogetherSession],
+  );
+
+  const leaveTogetherSession = useCallback(async (sessionId: string) => {
+    setTogetherModalOpen(false);
+    sendTogetherFrame(wsSocketRef.current, { type: "together:leave", sessionId });
+    try {
+      const res = await togetherApi.leave(sessionId);
+      setTogetherSession(res.ended ? null : res.session);
+    } catch {
+      setTogetherSession(null);
+    }
+  }, []);
+
+  const endTogetherSession = useCallback(async (sessionId: string) => {
+    setTogetherModalOpen(false);
+    sendTogetherFrame(wsSocketRef.current, { type: "together:end", sessionId });
+    try {
+      await togetherApi.end(sessionId);
+    } catch {
+      // Ignore if already ended
+    }
+    setTogetherSession(null);
+  }, []);
+
+  const restartTogetherFromCard = useCallback(
+    (card: TogetherChatPayload) => {
+      const media: TogetherMedia | null =
+        card.kind === "youtube" && card.videoId
+          ? {
+              kind: "youtube",
+              videoId: card.videoId,
+              title: card.title,
+              artist: card.artist,
+              artworkUrl: card.artworkUrl,
+              durationMs: card.durationMs,
+            }
+          : card.kind === "generated" && card.trackId
+            ? {
+                kind: "generated",
+                trackId: card.trackId,
+                title: card.title,
+                artist: card.artist,
+                artworkUrl: card.artworkUrl,
+                durationMs: card.durationMs,
+              }
+            : null;
+      if (!media) {
+        setTogetherPickerOpen(true);
+        return;
+      }
+      void startTogetherSession(media, "host-only").catch(() => {
+        Alert.alert(t("together.title"), t("together.startFailed"));
+      });
+    },
+    [startTogetherSession],
+  );
+
   const onFrameRef = useRef<(raw: string) => void>(() => undefined);
   onFrameRef.current = (raw) => {
     let payload: {
@@ -440,6 +582,32 @@ export function NativeThread({ conversation, cookie, embedded = false }: Props) 
     try {
       payload = JSON.parse(raw);
     } catch {
+      return;
+    }
+    if (payload.type === "together:pong") {
+      const rawPong = payload as unknown as { clientSentAt?: number; serverNow?: number };
+      if (typeof rawPong.clientSentAt === "number" && typeof rawPong.serverNow === "number") {
+        const sample = computeClockSample(rawPong.clientSentAt, Date.now(), rawPong.serverNow);
+        togetherClockSamplesRef.current = [...togetherClockSamplesRef.current.slice(-7), sample];
+        setTogetherClockOffset(estimateServerClockOffsetMs(togetherClockSamplesRef.current));
+      }
+      return;
+    }
+    if (payload.type === "together:state" && payload.conversationId === conversation.id) {
+      const rawState = payload as unknown as { session?: TogetherSession };
+      if (rawState.session) setTogetherSession(rawState.session);
+      return;
+    }
+    if (payload.type === "together:ended" && payload.conversationId === conversation.id) {
+      setTogetherSession(null);
+      setTogetherModalOpen(false);
+      return;
+    }
+    if (payload.type === "together:reaction" && payload.conversationId === conversation.id) {
+      const rawReact = payload as unknown as TogetherReactionEvent;
+      if (rawReact.id && rawReact.emoji) {
+        setTogetherReactions((prev) => [...prev.slice(-14), rawReact]);
+      }
       return;
     }
     if (payload.type === "group_typing") {
@@ -481,10 +649,12 @@ export function NativeThread({ conversation, cookie, embedded = false }: Props) 
       if (stopped || !isUnlocked()) return;
       const ws = openSignalingSocket(cookie);
       socket = ws;
+      wsSocketRef.current = ws;
       if (group) attachTypingSocket(ws);
       ws.onopen = () => {
         attempt = 0;
         socketOpen.current = true;
+        calibrateTogetherClock();
         // Catch up on anything sent while the socket was down.
         if (connectedBefore) void refreshConversation();
         connectedBefore = true;
@@ -505,6 +675,7 @@ export function NativeThread({ conversation, cookie, embedded = false }: Props) 
       if (group) attachTypingSocket(null);
       const open = socket;
       socket = null;
+      if (wsSocketRef.current === open) wsSocketRef.current = null;
       open?.close();
     };
   }, [conversation.id, conversation.type, cookie, locked, refreshConversation]);
@@ -1208,17 +1379,57 @@ if (locked && !hasSession.current) return unlockView;
     {conversation.type === "GROUP" && groupStatus?.error && <View style={styles.inlineNotice}><Notice text={groupStatus.error} tone="info" /></View>}
     {!!leftNotice && <View style={styles.inlineNotice}><Notice text={leftNotice} tone="info" /></View>}
     {conversation.type === "GROUP" ? (
-      <Pressable accessibilityRole="button" accessibilityLabel={t("groupInfo")} onPress={() => { setInfoTab("board"); setInfoOpen(true); }} style={styles.groupHeader}>
-        <View style={[styles.groupAvatar, { backgroundColor: memberColor(conversation.id) }]}>
-          <Text style={styles.groupAvatarText}>{memberInitials(conversation.title?.trim() || "Group")}</Text>
-        </View>
-        <View style={styles.groupHeaderText}>
-          <Text numberOfLines={1} style={[styles.groupTitle, { color: colors.ink }]}>{conversation.title?.trim() || t("nativeThread.group")}</Text>
-          <Text numberOfLines={1} style={{ color: colors.muted, fontSize: 12 }}>{typingLabel(typingNames) ?? `${conversation.members?.length ?? 0} members`}</Text>
-        </View>
-      </Pressable>
+      <View style={{ flexDirection: "row", alignItems: "center", paddingRight: 12 }}>
+        <Pressable accessibilityRole="button" accessibilityLabel={t("groupInfo")} onPress={() => { setInfoTab("board"); setInfoOpen(true); }} style={[styles.groupHeader, { flex: 1 }]}>
+          <View style={[styles.groupAvatar, { backgroundColor: memberColor(conversation.id) }]}>
+            <Text style={styles.groupAvatarText}>{memberInitials(conversation.title?.trim() || "Group")}</Text>
+          </View>
+          <View style={styles.groupHeaderText}>
+            <Text numberOfLines={1} style={[styles.groupTitle, { color: colors.ink }]}>{conversation.title?.trim() || t("nativeThread.group")}</Text>
+            <Text numberOfLines={1} style={{ color: colors.muted, fontSize: 12 }}>{typingLabel(typingNames) ?? `${conversation.members?.length ?? 0} members`}</Text>
+          </View>
+        </Pressable>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={t("together.title")}
+          onPress={() => (togetherSession ? void joinTogetherSession(togetherSession.id) : setTogetherPickerOpen(true))}
+          style={[styles.callButton, { borderColor: colors.line, backgroundColor: colors.paper }]}
+        >
+          <Ionicons name="headset-outline" size={14} color={colors.purple} />
+          <Text style={[styles.callText, { color: colors.ink }]}>{t("together.short")}</Text>
+        </Pressable>
+      </View>
+    ) : (
+      <View style={styles.callBar}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={t("together.title")}
+          onPress={() => (togetherSession ? void joinTogetherSession(togetherSession.id) : setTogetherPickerOpen(true))}
+          style={[styles.callButton, { borderColor: colors.line, backgroundColor: colors.paper }]}
+        >
+          <Ionicons name="headset-outline" size={14} color={colors.purple} />
+          <Text style={[styles.callText, { color: colors.ink }]}>{t("together.short")}</Text>
+        </Pressable>
+      </View>
+    )}
+    {togetherSession ? (
+      <TogetherLiveBanner
+        session={togetherSession}
+        selfUserId={myUserId ?? ""}
+        onJoin={() => void joinTogetherSession(togetherSession.id)}
+        onLeave={() => void leaveTogetherSession(togetherSession.id)}
+        onEnd={() => void endTogetherSession(togetherSession.id)}
+      />
     ) : null}
     {!!sendError && <View style={styles.inlineNotice}><Notice text={sendQueued ? `Message safely queued. Sophia will retry when the connection returns. ${sendError}` : sendError} tone="info" /></View>}
+    <TogetherSessionContext.Provider value={{
+      activeSession: togetherSession,
+      selfUserId: myUserId ?? "",
+      onJoinSession: (id) => { void joinTogetherSession(id); },
+      onLeaveSession: (id) => { void leaveTogetherSession(id); },
+      onEndSession: (id) => { void endTogetherSession(id); },
+      onRestartFromCard: restartTogetherFromCard,
+    }}>
     <SmartTextMembers.Provider value={memberUsernames}>
     <View style={styles.listWrap}>
       <FlatList
@@ -1316,6 +1527,7 @@ if (locked && !hasSession.current) return unlockView;
       ) : null}
     </View>
     </SmartTextMembers.Provider>
+    </TogetherSessionContext.Provider>
     {undo ? (
       <View style={styles.undoBar}>
         <Text style={styles.undoText}>{undo.scope === "everyone" ? t("deletingForEveryone") : t("deletedForYou")}</Text>
@@ -1341,7 +1553,7 @@ if (locked && !hasSession.current) return unlockView;
         onSendPlaintext={sendFromComposer}
         seed={replySeed}
         members={conversation.members}
-        selfUserId={myUserId}
+        selfUserId={myUserId ?? ""}
         conversationType={conversation.type}
       />
       </KeyboardStickyView>
@@ -1367,7 +1579,7 @@ if (locked && !hasSession.current) return unlockView;
     <ChatInfoScreen
       conversation={conversation}
       messages={displayMessages}
-      selfUserId={myUserId}
+      selfUserId={myUserId ?? ""}
       visible={infoOpen}
       initialTab={infoTab}
       onClose={() => setInfoOpen(false)}
@@ -1399,6 +1611,23 @@ if (locked && !hasSession.current) return unlockView;
       </View>
     </Modal>
     <ForwardSheet visible={Boolean(forwardSource)} cookie={cookie} source={forwardSource} onClose={() => setForwardSource(null)} />
+    <ListenTogetherPicker
+      visible={togetherPickerOpen}
+      conversationId={conversation.id}
+      onClose={() => setTogetherPickerOpen(false)}
+      onStart={startTogetherSession}
+    />
+    <ListenTogetherModal
+      visible={togetherModalOpen}
+      session={togetherSession}
+      selfUserId={myUserId ?? ""}
+      socketRef={wsSocketRef}
+      clockOffsetMs={togetherClockOffset}
+      reactions={togetherReactions}
+      onMinimize={() => setTogetherModalOpen(false)}
+      onLeave={() => { if (togetherSession) void leaveTogetherSession(togetherSession.id); }}
+      onEnd={() => { if (togetherSession) void endTogetherSession(togetherSession.id); }}
+    />
     <Modal visible={Boolean(menuMessage)} transparent animationType="slide" onRequestClose={() => setMenuMessage(null)}>
       <Pressable style={[styles.scrim, { backgroundColor: colors.scrim }]} onPress={() => setMenuMessage(null)} />
       <View style={[styles.sheet, { backgroundColor: colors.paper }]}>

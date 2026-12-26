@@ -464,6 +464,17 @@ export function parseChatPayload(plaintext: string): ChatPayload {
 }
 
 function livingPreview(plaintext: string): string | null {
+  if (plaintext.startsWith("PM1TOG:")) {
+    try {
+      const value = JSON.parse(plaintext.slice(7)) as { kind?: unknown; title?: unknown; hostName?: unknown };
+      const prefix = value.kind === "youtube" ? "🎬" : "🎧";
+      const title = typeof value.title === "string" && value.title.trim() ? value.title.trim().slice(0, 120) : "Watch & listen together";
+      const who = typeof value.hostName === "string" && value.hostName.trim() ? value.hostName.trim().slice(0, 40) + ": " : "";
+      return prefix + " " + who + title;
+    } catch {
+      return "🎧 Watch & listen together";
+    }
+  }
   if (plaintext.startsWith("PM1APP:") || plaintext.startsWith("PM1APPF:")) {
     try {
       const value = JSON.parse(plaintext.slice(plaintext.indexOf(":") + 1)) as { name?: unknown; emoji?: unknown };

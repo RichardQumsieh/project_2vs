@@ -91,6 +91,7 @@ function handle(raw){
     if (msg.type === "play") player.playVideo();
     if (msg.type === "pause") player.pauseVideo();
     if (msg.type === "seek") player.seekTo(msg.seconds || 0, true);
+    if (msg.type === "rate" && typeof msg.rate === "number" && player.setPlaybackRate) player.setPlaybackRate(msg.rate);
   } catch (e) {}
 }
 document.addEventListener("message", function(e){ handle(e.data); });

@@ -1,0 +1,683 @@
+import { Ionicons } from "@expo/vector-icons";
+import { BlurView } from "expo-blur";
+import { createAudioPlayer, type AudioPlayer } from "expo-audio";
+import { Image } from "expo-image";
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import {
+  ActivityIndicator,
+  Modal,
+  Pressable,
+  SafeAreaView,
+  StyleSheet,
+  Text,
+  useWindowDimensions,
+  View,
+} from "react-native";
+import Animated, {
+  Easing,
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming,
+} from "react-native-reanimated";
+import { api } from "./api";
+import { t } from "./i18n";
+import { LivePulseDot, ParticipantAvatarStack } from "./listen-together-card";
+import { sendTogetherFrame } from "./listen-together-client";
+import {
+  canControlTogetherSession,
+  computeExpectedPositionMs,
+  isHostBuffering,
+  planSyncCorrection,
+  type TogetherControlMode,
+  type TogetherReactionEvent,
+  type TogetherSession,
+} from "./listen-together-sync";
+import { SeekBar } from "./media-players";
+import { formatClock } from "./media-time";
+import { resolveMusicStreamUrl } from "./music-share";
+import { useColors } from "./theme";
+import { YoutubeEmbedPlayer, type YoutubeEmbedHandle } from "./youtube-embed-player";
+
+const REACTIONS = ["❤️", "🔥", "🎵", "😂", "✨", "👏"] as const;
+
+function FloatingReaction({
+  item,
+  index,
+}: {
+  item: TogetherReactionEvent;
+  index: number;
+}) {
+  const translateY = useSharedValue(0);
+  const opacity = useSharedValue(1);
+
+  useEffect(() => {
+    translateY.value = withTiming(-135, { duration: 1900, easing: Easing.out(Easing.cubic) });
+    opacity.value = withTiming(0, { duration: 1900, easing: Easing.in(Easing.quad) });
+  }, [opacity, translateY]);
+
+  const animStyle = useAnimatedStyle(() => ({
+    transform: [{ translateY: translateY.value }],
+    opacity: opacity.value,
+  }));
+
+  const rightOffset = 14 + (index % 4) * 28;
+  return (
+    <Animated.View style={[styles.floatingReaction, { right: rightOffset }, animStyle]} pointerEvents="none">
+      <Text style={styles.floatingEmoji}>{item.emoji}</Text>
+    </Animated.View>
+  );
+}
+
+export function ListenTogetherModal({
+  visible,
+  session,
+  selfUserId,
+  socketRef,
+  clockOffsetMs,
+  reactions,
+  onMinimize,
+  onLeave,
+  onEnd,
+}: {
+  visible: boolean;
+  session: TogetherSession | null;
+  selfUserId: string;
+  socketRef: React.MutableRefObject<WebSocket | null>;
+  clockOffsetMs: number;
+  reactions: TogetherReactionEvent[];
+  onMinimize: () => void;
+  onLeave: () => void;
+  onEnd: () => void;
+}) {
+  const colors = useColors();
+  const isDark = colors.scheme === "dark";
+  const { width } = useWindowDimensions();
+
+  const [localTimeSec, setLocalTimeSec] = useState(0);
+  const [durationSec, setDurationSec] = useState(0);
+  const [localPlaying, setLocalPlaying] = useState(false);
+  const [localBuffering, setLocalBuffering] = useState(false);
+  const [scrubSec, setScrubSec] = useState<number | null>(null);
+  const [syncBadge, setSyncBadge] = useState<"synced" | "syncing" | "buffering">("synced");
+  const [mediaError, setMediaError] = useState<string | null>(null);
+  const [loadingAudio, setLoadingAudio] = useState(false);
+
+  const ytRef = useRef<YoutubeEmbedHandle | null>(null);
+  const audioRef = useRef<AudioPlayer | null>(null);
+  const lastSeekAtRef = useRef(0);
+  const localPosRef = useRef(0);
+  const localPlayingRef = useRef(false);
+  const localBufferingRef = useRef(false);
+  const lastSeqRef = useRef(0);
+  const sessionRef = useRef(session);
+  sessionRef.current = session;
+  const clockOffsetRef = useRef(clockOffsetMs);
+  clockOffsetRef.current = clockOffsetMs;
+
+  const isHost = Boolean(session && session.hostUserId === selfUserId);
+  const canControl = canControlTogetherSession(session, selfUserId);
+  const hostBuf = isHostBuffering(session);
+  const isYoutube = session?.media.kind === "youtube";
+
+  // Initialize duration hint from session media
+  useEffect(() => {
+    if (!session) return;
+    if (session.media.durationMs && session.media.durationMs > 0) {
+      setDurationSec(session.media.durationMs / 1000);
+    }
+    setMediaError(null);
+  }, [session?.id, session?.media.durationMs]);
+
+  // Generated Studio track audio loader (plays via signed HMAC stream from PR #166)
+  useEffect(() => {
+    if (!visible || !session || session.media.kind !== "generated") {
+      if (audioRef.current) {
+        audioRef.current.remove();
+        audioRef.current = null;
+      }
+      return;
+    }
+
+    let cancelled = false;
+    setLoadingAudio(true);
+    setMediaError(null);
+    const trackId = session.media.trackId;
+    const convId = session.conversationId;
+
+    void api
+      .musicTrackStreamUrl(trackId, convId)
+      .then((res) => {
+        if (cancelled) return;
+        const url = resolveMusicStreamUrl(res.url);
+        if (res.durationMs && res.durationMs > 0) setDurationSec(res.durationMs / 1000);
+        const player = createAudioPlayer({ uri: url }, { updateInterval: 350 });
+        audioRef.current = player;
+
+        const expectedMs = computeExpectedPositionMs(
+          session.playback,
+          Date.now() + clockOffsetRef.current,
+          res.durationMs ?? session.media.durationMs,
+        );
+        if (expectedMs > 1000) {
+          void player.seekTo(expectedMs / 1000);
+          lastSeekAtRef.current = Date.now();
+        }
+        if (session.playback.playing) player.play();
+
+        player.addListener("playbackStatusUpdate", (status) => {
+          const cur = typeof status.currentTime === "number" ? status.currentTime : 0;
+          const dur = typeof status.duration === "number" ? status.duration : 0;
+          const isBuf = Boolean(status.isBuffering);
+          localPosRef.current = cur * 1000;
+          localPlayingRef.current = Boolean(status.playing);
+          if (localBufferingRef.current !== isBuf) {
+            localBufferingRef.current = isBuf;
+            setLocalBuffering(isBuf);
+            if (sessionRef.current) {
+              sendTogetherFrame(socketRef.current, {
+                type: "together:buffer",
+                sessionId: sessionRef.current.id,
+                buffering: isBuf,
+              });
+            }
+          }
+          setLocalTimeSec(cur);
+          if (dur > 0) setDurationSec(dur);
+          setLocalPlaying(Boolean(status.playing));
+        });
+      })
+      .catch(() => {
+        if (!cancelled) setMediaError(t("together.trackError"));
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingAudio(false);
+      });
+
+    return () => {
+      cancelled = true;
+      audioRef.current?.remove();
+      audioRef.current = null;
+    };
+  }, [visible, session?.id, session?.media.kind]);
+
+  // Apply follower sync correction against the host-authoritative clock
+  const runFollowerSync = useCallback(() => {
+    const s = sessionRef.current;
+    if (!s || !visible) return;
+    // Host is authoritative unless another user just updated playback in "everyone" mode
+    const isSelfAuthoritative = s.hostUserId === selfUserId && s.playback.updatedBy === selfUserId;
+    if (isSelfAuthoritative) {
+      setSyncBadge(localBufferingRef.current ? "buffering" : "synced");
+      return;
+    }
+
+    const estServerNow = Date.now() + clockOffsetRef.current;
+    const expectedMs = computeExpectedPositionMs(s.playback, estServerNow, s.media.durationMs);
+    const plan = planSyncCorrection({
+      localPositionMs: localPosRef.current,
+      localPlaying: localPlayingRef.current,
+      localBuffering: localBufferingRef.current,
+      expectedPositionMs: expectedMs,
+      targetPlaying: s.playback.playing && !isHostBuffering(s),
+      lastSeekAtMs: lastSeekAtRef.current,
+      nowMs: Date.now(),
+      supportsRateNudge: s.media.kind === "youtube",
+    });
+
+    if (plan.action === "hold") {
+      setSyncBadge("buffering");
+      return;
+    }
+    if (plan.action === "none") {
+      setSyncBadge("synced");
+      if (s.media.kind === "youtube") ytRef.current?.setRate(1);
+      return;
+    }
+
+    setSyncBadge("syncing");
+    if (s.media.kind === "youtube") {
+      if (plan.seekToMs !== undefined) {
+        ytRef.current?.seek(plan.seekToMs / 1000, true);
+        lastSeekAtRef.current = Date.now();
+      }
+      if (plan.action === "play") ytRef.current?.play();
+      else if (plan.action === "pause") ytRef.current?.pause();
+      else if (plan.action === "nudge") ytRef.current?.setRate(plan.playbackRate);
+      else if (plan.action === "seek") ytRef.current?.setRate(1);
+    } else if (audioRef.current) {
+      if (plan.seekToMs !== undefined) {
+        void audioRef.current.seekTo(plan.seekToMs / 1000);
+        lastSeekAtRef.current = Date.now();
+      }
+      if (plan.action === "play") audioRef.current.play();
+      else if (plan.action === "pause") audioRef.current.pause();
+    }
+  }, [selfUserId, visible]);
+
+  // Run sync whenever server pushes a new playback sequence
+  useEffect(() => {
+    if (!session || !visible) return;
+    if (session.playback.seq !== lastSeqRef.current) {
+      lastSeqRef.current = session.playback.seq;
+      runFollowerSync();
+    }
+  }, [session?.playback.seq, visible, runFollowerSync]);
+
+  // Periodic drift check (every 1s) for followers & heartbeat (every 2.5s) for host
+  useEffect(() => {
+    if (!visible || !session) return;
+    const syncTimer = setInterval(() => {
+      runFollowerSync();
+    }, 1000);
+
+    const heartbeatTimer = setInterval(() => {
+      const s = sessionRef.current;
+      if (!s || s.hostUserId !== selfUserId) return;
+      if (!localPlayingRef.current) return;
+      sendTogetherFrame(socketRef.current, {
+        type: "together:control",
+        sessionId: s.id,
+        action: "heartbeat",
+        positionMs: Math.round(localPosRef.current),
+        playing: true,
+      });
+    }, 2500);
+
+    return () => {
+      clearInterval(syncTimer);
+      clearInterval(heartbeatTimer);
+    };
+  }, [visible, session?.id, selfUserId, runFollowerSync, socketRef]);
+
+  function sendControl(action: "play" | "pause" | "seek", positionSec: number, playing?: boolean) {
+    if (!session || !canControl) return;
+    const posMs = Math.max(0, Math.round(positionSec * 1000));
+    if (isYoutube) {
+      if (action === "seek") ytRef.current?.seek(positionSec, true);
+      if (action === "play") ytRef.current?.play();
+      if (action === "pause") ytRef.current?.pause();
+    } else if (audioRef.current) {
+      if (action === "seek") void audioRef.current.seekTo(positionSec);
+      if (action === "play") audioRef.current.play();
+      if (action === "pause") audioRef.current.pause();
+    }
+    localPosRef.current = posMs;
+    if (action === "play") {
+      localPlayingRef.current = true;
+      setLocalPlaying(true);
+    } else if (action === "pause") {
+      localPlayingRef.current = false;
+      setLocalPlaying(false);
+    }
+    sendTogetherFrame(socketRef.current, {
+      type: "together:control",
+      sessionId: session.id,
+      action,
+      positionMs: posMs,
+      ...(typeof playing === "boolean" ? { playing } : {}),
+    });
+  }
+
+  function toggleMode() {
+    if (!session || !isHost) return;
+    const next: TogetherControlMode = session.controlMode === "host-only" ? "everyone" : "host-only";
+    sendTogetherFrame(socketRef.current, {
+      type: "together:mode",
+      sessionId: session.id,
+      controlMode: next,
+    });
+  }
+
+  function sendReaction(emoji: string) {
+    if (!session) return;
+    sendTogetherFrame(socketRef.current, {
+      type: "together:react",
+      sessionId: session.id,
+      emoji,
+    });
+  }
+
+  if (!session) return null;
+
+  const shownSec = scrubSec ?? localTimeSec;
+  const stageWidth = Math.min(width - 28, 520);
+  const stageHeight = Math.round((stageWidth * 9) / 16);
+
+  const statusText = hostBuf
+    ? t("together.hostBuffering")
+    : localBuffering || syncBadge === "buffering"
+      ? t("together.buffering")
+      : syncBadge === "syncing"
+        ? t("together.syncing")
+        : t("together.inSync");
+
+  return (
+    <Modal visible={visible} animationType="fade" transparent onRequestClose={onMinimize}>
+      <BlurView
+        intensity={isDark ? 65 : 75}
+        tint={isDark ? "dark" : "light"}
+        style={[
+          styles.backdrop,
+          { backgroundColor: isDark ? "rgba(10,10,18,0.92)" : "rgba(248,250,252,0.94)" },
+        ]}
+      >
+        <SafeAreaView style={styles.safe}>
+          {/* Top Bar */}
+          <View style={styles.topBar}>
+            <Pressable onPress={onMinimize} style={[styles.iconBtn, { borderColor: colors.line }]} accessibilityLabel={t("together.minimize")}>
+              <Ionicons name="chevron-down" size={20} color={colors.ink} />
+            </Pressable>
+
+            <View style={styles.topCenter}>
+              <View style={styles.liveRow}>
+                <LivePulseDot size={7} />
+                <Text style={styles.liveText}>{t("together.live")}</Text>
+                <Text style={[styles.syncText, { color: colors.muted }]}>· {statusText}</Text>
+              </View>
+              <Text numberOfLines={1} style={[styles.headerTitle, { color: colors.ink }]}>
+                {session.media.title}
+              </Text>
+            </View>
+
+            <Pressable
+              onPress={isHost ? onEnd : onLeave}
+              style={[styles.endBtn, { borderColor: colors.line }]}
+            >
+              <Text style={styles.endBtnText}>
+                {isHost ? t("together.endForAll") : t("together.leave")}
+              </Text>
+            </Pressable>
+          </View>
+
+          {/* Participants & Control Mode */}
+          <View style={styles.metaStrip}>
+            <View style={styles.participantsRow}>
+              <ParticipantAvatarStack
+                participants={session.participants}
+                max={6}
+                size={28}
+                borderColor={isDark ? "#12121E" : "#FFFFFF"}
+              />
+              <Text style={[styles.participantCount, { color: colors.muted }]}>
+                {session.participants.length === 1
+                  ? t("together.participantsOne")
+                  : t("together.participantsMany", { count: String(session.participants.length) })}
+              </Text>
+            </View>
+
+            <Pressable
+              onPress={toggleMode}
+              disabled={!isHost}
+              style={[
+                styles.modePill,
+                {
+                  borderColor: colors.line,
+                  backgroundColor: isDark ? "rgba(255,255,255,0.08)" : "rgba(15,23,42,0.05)",
+                },
+              ]}
+            >
+              <Ionicons
+                name={session.controlMode === "host-only" ? "lock-closed-outline" : "people-outline"}
+                size={13}
+                color={colors.purple}
+              />
+              <Text style={[styles.modePillText, { color: colors.ink }]}>
+                {session.controlMode === "host-only"
+                  ? t("together.hostOnly")
+                  : t("together.everyone")}
+              </Text>
+            </Pressable>
+          </View>
+
+          {/* Media Stage + Floating Reactions Overlay */}
+          <View style={styles.stageWrap}>
+            <View
+              style={[
+                styles.stage,
+                {
+                  width: stageWidth,
+                  height: isYoutube ? stageHeight : Math.min(stageWidth - 20, 280),
+                  borderColor: colors.line,
+                },
+              ]}
+            >
+              {isYoutube && session.media.kind === "youtube" ? (
+                <YoutubeEmbedPlayer
+                  ref={ytRef}
+                  videoId={session.media.videoId}
+                  playing={session.playback.playing}
+                  onTick={(sec, dur, isNowPlaying) => {
+                    localPosRef.current = sec * 1000;
+                    setLocalTimeSec(sec);
+                    if (dur > 0) setDurationSec(dur);
+                    if (isNowPlaying !== null) {
+                      localPlayingRef.current = isNowPlaying;
+                      setLocalPlaying(isNowPlaying);
+                    }
+                  }}
+                  onError={() => setMediaError(t("together.youtubeError"))}
+                />
+              ) : (
+                <View style={[styles.audioStage, { backgroundColor: isDark ? "rgba(139,92,246,0.14)" : "rgba(139,92,246,0.08)" }]}>
+                  {session.media.artworkUrl ? (
+                    <Image source={{ uri: session.media.artworkUrl }} style={styles.audioArt} contentFit="cover" />
+                  ) : (
+                    <View style={[styles.audioArt, styles.audioArtFallback, { backgroundColor: colors.purple }]}>
+                      <Ionicons name="musical-notes" size={54} color="#FFFFFF" />
+                    </View>
+                  )}
+                  <Text numberOfLines={1} style={[styles.audioTitle, { color: colors.ink }]}>
+                    {session.media.title}
+                  </Text>
+                  <Text numberOfLines={1} style={[styles.audioArtist, { color: colors.muted }]}>
+                    {session.media.artist}
+                  </Text>
+                  {loadingAudio ? <ActivityIndicator color={colors.purple} style={{ marginTop: 10 }} /> : null}
+                </View>
+              )}
+
+              {/* Floating Reactions Overlay */}
+              <View style={styles.reactionsLayer} pointerEvents="none">
+                {reactions.slice(-10).map((r, i) => (
+                  <FloatingReaction key={r.id} item={r} index={i} />
+                ))}
+              </View>
+            </View>
+            {mediaError ? <Text style={styles.errorText}>{mediaError}</Text> : null}
+          </View>
+
+          {/* Transport Controls */}
+          <View style={styles.controlsCard}>
+            <SeekBar
+              time={shownSec}
+              duration={durationSec}
+              tint={colors.purple}
+              track={isDark ? "rgba(255,255,255,0.16)" : "rgba(139,92,246,0.2)"}
+              onScrubbing={(sec: number | null) => {
+                if (!canControl) return;
+                setScrubSec(sec);
+              }}
+              onSeek={(sec: number) => {
+                setScrubSec(null);
+                if (!canControl) return;
+                sendControl("seek", sec, localPlaying);
+              }}
+            />
+            <View style={styles.timeRow}>
+              <Text style={[styles.timeText, { color: colors.muted }]}>{formatClock(shownSec)}</Text>
+              <Text style={[styles.timeText, { color: colors.muted }]}>{formatClock(durationSec)}</Text>
+            </View>
+
+            <View style={[styles.transportRow, !canControl ? { opacity: 0.45 } : null]}>
+              <Pressable
+                disabled={!canControl}
+                onPress={() => sendControl("seek", Math.max(0, shownSec - 10), localPlaying)}
+                style={[styles.seekBtn, { borderColor: colors.line }]}
+              >
+                <Ionicons name="play-back" size={20} color={colors.ink} />
+              </Pressable>
+
+              <Pressable
+                disabled={!canControl}
+                onPress={() => sendControl(localPlaying ? "pause" : "play", shownSec)}
+                style={[styles.playBtn, { backgroundColor: colors.purple }]}
+              >
+                <Ionicons name={localPlaying ? "pause" : "play"} size={28} color="#FFFFFF" />
+              </Pressable>
+
+              <Pressable
+                disabled={!canControl}
+                onPress={() => sendControl("seek", Math.min(durationSec || shownSec + 10, shownSec + 10), localPlaying)}
+                style={[styles.seekBtn, { borderColor: colors.line }]}
+              >
+                <Ionicons name="play-forward" size={20} color={colors.ink} />
+              </Pressable>
+            </View>
+
+            {!canControl ? (
+              <Text style={[styles.hintText, { color: colors.muted }]}>
+                {t("together.hostControlsHint")}
+              </Text>
+            ) : null}
+          </View>
+
+          {/* Reactions Bar */}
+          <View style={styles.reactionTray}>
+            {REACTIONS.map((emoji) => (
+              <Pressable
+                key={emoji}
+                onPress={() => sendReaction(emoji)}
+                style={[
+                  styles.reactionBtn,
+                  {
+                    borderColor: colors.line,
+                    backgroundColor: isDark ? "rgba(255,255,255,0.07)" : "rgba(255,255,255,0.8)",
+                  },
+                ]}
+              >
+                <Text style={styles.reactionEmoji}>{emoji}</Text>
+              </Pressable>
+            ))}
+          </View>
+        </SafeAreaView>
+      </BlurView>
+    </Modal>
+  );
+}
+
+const styles = StyleSheet.create({
+  backdrop: { flex: 1 },
+  safe: { flex: 1, justifyContent: "space-between", paddingHorizontal: 14, paddingBottom: 14 },
+  topBar: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    paddingTop: 8,
+  },
+  iconBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    borderWidth: StyleSheet.hairlineWidth,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  topCenter: { flex: 1, alignItems: "center" },
+  liveRow: { flexDirection: "row", alignItems: "center", gap: 5 },
+  liveText: { color: "#EF4444", fontSize: 11, fontWeight: "800", letterSpacing: 0.5 },
+  syncText: { fontSize: 11, fontWeight: "600" },
+  headerTitle: { fontSize: 15, fontWeight: "700", marginTop: 2 },
+  endBtn: {
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 999,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  endBtnText: { color: "#EF4444", fontSize: 12, fontWeight: "700" },
+
+  metaStrip: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingVertical: 8,
+  },
+  participantsRow: { flexDirection: "row", alignItems: "center", gap: 8 },
+  participantCount: { fontSize: 12, fontWeight: "600" },
+  modePill: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 999,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  modePillText: { fontSize: 11, fontWeight: "700" },
+
+  stageWrap: { alignItems: "center", justifyContent: "center", flex: 1 },
+  stage: {
+    borderRadius: 20,
+    overflow: "hidden",
+    borderWidth: StyleSheet.hairlineWidth,
+    backgroundColor: "#000",
+    position: "relative",
+  },
+  audioStage: {
+    flex: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    padding: 20,
+    gap: 8,
+  },
+  audioArt: { width: 132, height: 132, borderRadius: 24, marginBottom: 4 },
+  audioArtFallback: { alignItems: "center", justifyContent: "center" },
+  audioTitle: { fontSize: 17, fontWeight: "700" },
+  audioArtist: { fontSize: 13, fontWeight: "500" },
+  reactionsLayer: { ...StyleSheet.absoluteFill, justifyContent: "flex-end" },
+  floatingReaction: { position: "absolute", bottom: 14 },
+  floatingEmoji: { fontSize: 28 },
+  errorText: { color: "#EF4444", fontSize: 12, marginTop: 8, textAlign: "center" },
+
+  controlsCard: { paddingHorizontal: 6, paddingVertical: 8, gap: 6 },
+  timeRow: { flexDirection: "row", justifyContent: "space-between" },
+  timeText: { fontSize: 11, fontWeight: "600" },
+  transportRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 24,
+    marginTop: 6,
+  },
+  seekBtn: {
+    width: 46,
+    height: 46,
+    borderRadius: 23,
+    borderWidth: StyleSheet.hairlineWidth,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  playBtn: {
+    width: 64,
+    height: 64,
+    borderRadius: 32,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  hintText: { textAlign: "center", fontSize: 12, marginTop: 4 },
+
+  reactionTray: {
+    flexDirection: "row",
+    justifyContent: "center",
+    gap: 10,
+    paddingTop: 4,
+  },
+  reactionBtn: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    borderWidth: StyleSheet.hairlineWidth,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  reactionEmoji: { fontSize: 20 },
+});
