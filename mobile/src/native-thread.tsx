@@ -70,6 +70,11 @@ import { DeleteMessageDialog, MessageFocusOverlay, type FocusAction, type Messag
 import { EmojiPickerSheet } from "./emoji-picker";
 import { SmartTextMembers } from "./smart-text-view";
 import { toggleStarred, useStarred } from "./chat-star-store";
+import { AlbumGridSheet } from "./album-grid-sheet";
+import { ChatMediaContext } from "./chat-media-context";
+import { MediaViewerModal } from "./media-viewer-modal";
+import { dataUrlToBytes, extractChatMediaItems, findGalleryIndex, type MediaGalleryItem } from "./media-viewer-model";
+import { prepareNativeChatMediaPlaintext } from "./prepare-chat-media";
 import { sweepDecryptedCache, wipeDecryptedCache } from "./media-cache";
 import { ChatInfoScreen, type InfoTab } from "./chat-info";
 import { onChatInfoRequest } from "./chat-info-bridge";
@@ -109,7 +114,7 @@ import { ChatWallpaperView } from "./chat-live-bg";
 import type { ChatWallpaperChoice } from "./chat-live-bg-model";
 import { getResolvedChatWallpaper, loadResolvedChatWallpaper, subscribeResolvedChatWallpaper } from "./chat-live-bg-store";
 import { deleteScopes, type DeleteScope } from "./message-actions";
-import { encodeSystemPayload, encodeWaitingPayload, isSystemPlaintext, isWaitingPlaintext, messagePreviewText, parseChatPayload } from "../../frontend/lib/chat-payload";
+import { encodeImagePayload, encodeReplyPayload, encodeSystemPayload, encodeVideoPayload, encodeWaitingPayload, isSystemPlaintext, isWaitingPlaintext, messagePreviewText, parseChatPayload, type AlbumChatPayload } from "../../frontend/lib/chat-payload";
 import { isStaleRoutingError } from "../../frontend/lib/conversation-routing";
 import type { WireMessage } from "../../frontend/lib/crypto/types";
 import {
@@ -225,6 +230,8 @@ export function NativeThread({ conversation, cookie, embedded = false }: Props) 
   const [awayFromLatest, setAwayFromLatest] = useState(false);
   const [unreadBelow, setUnreadBelow] = useState(0);
   const [forwardSource, setForwardSource] = useState<{ conversationId: string; plaintext: string } | null>(null);
+  const [viewerTarget, setViewerTarget] = useState<{ messageId: string; mediaId: string } | null>(null);
+  const [albumSheetTarget, setAlbumSheetTarget] = useState<{ messageId: string; payload: AlbumChatPayload; fromMe: boolean } | null>(null);
   // One-to-one receipts (ticks), the read cursor this phone last reported, and the "New messages" divider.
   const [receipts, setReceipts] = useState(conversation.receipts ?? null);
   const lastReadSent = useRef<string | null>(conversation.receipts?.myReadAt ?? null);
@@ -1639,6 +1646,70 @@ if (locked && !hasSession.current) return unlockView;
     ) : null}
     {!!sendError && <View style={styles.inlineNotice}><Notice text={sendQueued ? `Message safely queued. Sophia will retry when the connection returns. ${sendError}` : sendError} tone="info" /></View>}
     </View>
+    <ChatMediaContext.Provider value={{
+      openViewer: (messageId, mediaId) => setViewerTarget({ messageId, mediaId }),
+      openAlbum: (messageId, payload, fromMe) => setAlbumSheetTarget({ messageId, payload, fromMe }),
+      replyToMedia: async (item, text) => {
+        const preview = item.albumTotal
+          ? t("mediaViewer.photoOf", { index: (item.albumIndex ?? 0) + 1, total: item.albumTotal })
+          : item.kind === "video"
+            ? t("video")
+            : t("photo");
+        const encoded = encodeReplyPayload({
+          refs: [{
+            id: item.logicalMessageId ?? item.messageId,
+            preview,
+            fromMe: item.fromMe,
+            sender: item.senderName,
+            ...(item.kind === "image" ? {
+              photo: {
+                id: item.payload.id,
+                k: item.payload.k,
+                n: item.payload.n,
+                mime: item.payload.mime,
+                w: item.payload.w,
+                h: item.payload.h,
+                bytes: item.payload.bytes,
+              },
+            } : {}),
+          }],
+          body: text,
+        });
+        await sendFromComposer(encoded);
+      },
+      forwardMedia: (item) => {
+        const singlePlaintext = item.kind === "image"
+          ? encodeImagePayload(item.payload)
+          : encodeVideoPayload(item.payload);
+        setTimeout(() => setForwardSource({ conversationId: conversation.id, plaintext: singlePlaintext }), Platform.OS === "ios" ? 320 : 60);
+      },
+      isStarred: (messageId) => {
+        const target = displayMessages.find((m) => m.id === messageId);
+        return target ? starred.includes(messageKey(target)) : false;
+      },
+      toggleStar: (messageId) => {
+        const target = displayMessages.find((m) => m.id === messageId);
+        if (target) void toggleStarred(conversation.id, messageKey(target));
+      },
+      deleteMessage: (messageId) => {
+        const target = displayMessages.find((m) => m.id === messageId);
+        if (target) setDeleteTarget(target);
+      },
+      sendGeneratedPhoto: async (dataUrl, caption) => {
+        const decoded = dataUrlToBytes(dataUrl);
+        if (!decoded) throw new Error("Invalid generated image");
+        const plaintext = await prepareNativeChatMediaPlaintext(conversation.id, {
+          kind: "photo",
+          caption: caption ?? "",
+          asset: {
+            uri: dataUrl,
+            bytes: decoded.bytes,
+            mime: decoded.mime,
+          },
+        });
+        await sendFromComposer(plaintext);
+      },
+    }}>
     <ChatPlaylistsContext.Provider value={{
       playlists: chatPlaylists,
       onOpenPlaylist: (playlistId) => {
@@ -1763,7 +1834,7 @@ if (locked && !hasSession.current) return unlockView;
           setAwayFromLatest(false);
           awayRef.current = false;
           listRef.current?.scrollToOffset({ offset: 0, animated: true });
-        }} hitSlop={8} style={({ pressed }) => [styles.jump, { bottom: composerHeight + 14 }, pressed && styles.jumpPressed]}>
+        }} hitSlop={8} style={({ pressed }) => [styles.jump, { bottom: composerHeight + (keyboardPad && !embedded ? keyboardPad : 0) + 14 }, pressed && styles.jumpPressed]}>
           <View style={styles.jumpGlass}>
             <GlassOrbs variant={1} />
             <BlurView pointerEvents="none" intensity={36} tint={colors.scheme === "dark" ? "dark" : "light"} style={StyleSheet.absoluteFill} />
@@ -1776,6 +1847,7 @@ if (locked && !hasSession.current) return unlockView;
     </SmartTextMembers.Provider>
     </TogetherSessionContext.Provider>
     </ChatPlaylistsContext.Provider>
+    </ChatMediaContext.Provider>
     {undo ? (
       <View style={[styles.undoBar, styles.undoFloating, { bottom: composerHeight + (keyboardPad && !embedded ? keyboardPad : 0) + 8 }]}>
         <Text style={styles.undoText}>{undo.scope === "everyone" ? t("deletingForEveryone") : t("deletedForYou")}</Text>
@@ -1853,6 +1925,107 @@ if (locked && !hasSession.current) return unlockView;
       onClose={() => setDeleteTarget(null)}
     />
     <ForwardSheet visible={Boolean(forwardSource)} cookie={cookie} source={forwardSource} onClose={() => setForwardSource(null)} />
+    {(() => {
+      if (!viewerTarget && !albumSheetTarget) return null;
+      const senderFor = (msg: Pick<LocalMessage, "fromMe" | "senderUserId">) => {
+        if (msg.fromMe) return t("app.you");
+        if (conversation.type === "DIRECT") return conversation.peer?.displayName?.trim() || conversation.peer?.username || t("chatInfo.member");
+        const member = conversation.members?.find((m) => m.userId === msg.senderUserId);
+        return member?.displayName?.trim() || member?.username || t("chatInfo.member");
+      };
+      const galleryItems = extractChatMediaItems(displayMessages, conversation.id, senderFor);
+      const initialIndex = viewerTarget ? findGalleryIndex(galleryItems, viewerTarget.messageId, viewerTarget.mediaId) : 0;
+      const albumMsg = albumSheetTarget ? displayMessages.find((m) => m.id === albumSheetTarget.messageId) : null;
+      return (
+        <>
+          <MediaViewerModal
+            visible={Boolean(viewerTarget)}
+            items={galleryItems}
+            initialIndex={initialIndex}
+            onClose={() => setViewerTarget(null)}
+            onReply={async (item, text) => {
+              const preview = item.albumTotal
+                ? t("mediaViewer.photoOf", { index: (item.albumIndex ?? 0) + 1, total: item.albumTotal })
+                : item.kind === "video"
+                  ? t("video")
+                  : t("photo");
+              const encoded = encodeReplyPayload({
+                refs: [{
+                  id: item.logicalMessageId ?? item.messageId,
+                  preview,
+                  fromMe: item.fromMe,
+                  sender: item.senderName,
+                  ...(item.kind === "image" ? {
+                    photo: {
+                      id: item.payload.id,
+                      k: item.payload.k,
+                      n: item.payload.n,
+                      mime: item.payload.mime,
+                      w: item.payload.w,
+                      h: item.payload.h,
+                      bytes: item.payload.bytes,
+                    },
+                  } : {}),
+                }],
+                body: text,
+              });
+              await sendFromComposer(encoded);
+            }}
+            onForward={(item) => {
+              const singlePlaintext = item.kind === "image"
+                ? encodeImagePayload(item.payload)
+                : encodeVideoPayload(item.payload);
+              setTimeout(() => setForwardSource({ conversationId: conversation.id, plaintext: singlePlaintext }), Platform.OS === "ios" ? 320 : 60);
+            }}
+            isStarred={(messageId) => {
+              const target = displayMessages.find((m) => m.id === messageId);
+              return target ? starred.includes(messageKey(target)) : false;
+            }}
+            onToggleStar={(messageId) => {
+              const target = displayMessages.find((m) => m.id === messageId);
+              if (target) void toggleStarred(conversation.id, messageKey(target));
+            }}
+            onDelete={(messageId) => {
+              const target = displayMessages.find((m) => m.id === messageId);
+              if (target) setDeleteTarget(target);
+            }}
+            onSendGeneratedPhoto={async (dataUrl, caption) => {
+              const decoded = dataUrlToBytes(dataUrl);
+              if (!decoded) throw new Error("Invalid generated image");
+              const plaintext = await prepareNativeChatMediaPlaintext(conversation.id, {
+                kind: "photo",
+                caption: caption ?? "",
+                asset: {
+                  uri: dataUrl,
+                  bytes: decoded.bytes,
+                  mime: decoded.mime,
+                      },
+              });
+              await sendFromComposer(plaintext);
+            }}
+          />
+          <AlbumGridSheet
+            visible={Boolean(albumSheetTarget)}
+            conversationId={conversation.id}
+            messageId={albumSheetTarget?.messageId ?? ""}
+            payload={albumSheetTarget?.payload ?? null}
+            fromMe={Boolean(albumSheetTarget?.fromMe)}
+            senderName={albumMsg ? senderFor(albumMsg) : t("chatInfo.member")}
+            starred={albumMsg ? starred.includes(messageKey(albumMsg)) : false}
+            onClose={() => setAlbumSheetTarget(null)}
+            onSelectPhoto={(mediaId) => {
+              if (albumSheetTarget) setViewerTarget({ messageId: albumSheetTarget.messageId, mediaId });
+            }}
+            onToggleStar={() => {
+              if (albumMsg) void toggleStarred(conversation.id, messageKey(albumMsg));
+            }}
+            onDelete={() => {
+              if (albumMsg) setDeleteTarget(albumMsg);
+            }}
+          />
+        </>
+      );
+    })()}
     <ListenTogetherPicker
       visible={togetherPickerOpen}
       conversationId={conversation.id}

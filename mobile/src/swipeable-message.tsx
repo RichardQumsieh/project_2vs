@@ -11,6 +11,7 @@ import type { Conversation } from "./api";
 import { t } from "./i18n";
 import { clusterSpacing, type MessageCluster } from "./thread-rows";
 import { NativeMessageBody } from "./message-body";
+import { isMediaOnlyMessage } from "./media-viewer-model";
 import { InlineMetaText } from "./inline-meta-text";
 import { mightCollapse } from "./collapsible-text-model";
 import { parseChatPayload } from "../../frontend/lib/chat-payload";
@@ -183,6 +184,7 @@ function SwipeableMessageRow({
     return null;
   }, [message.plaintext, translation]);
   const cardMaxWidth = bubbleContentWidth({ rowWidth: rowWidth || estimatedRowWidth(screenWidth), fromMe: mine, hasPeerAvatar, selecting, bubbleBorder: selecting ? 2 : 1 });
+  const mediaOnly = isMediaOnlyMessage(message.plaintext) && !forwarded && !(showSender && group) && !translation;
 
   return (
     <View
@@ -251,6 +253,7 @@ function SwipeableMessageRow({
               collapsable={false}
               style={[
                 styles.bubble,
+                mediaOnly && styles.bubbleMediaOnly,
                 mine ? { backgroundColor: bubble?.backgroundColor ?? colors.mine } : { backgroundColor: bubble?.backgroundColor ?? colors.paper, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.line },
                 bubble ? { borderRadius: bubble.borderRadius } : null,
                 tail && mine && styles.tailMine,
@@ -277,7 +280,7 @@ function SwipeableMessageRow({
                 ? <PollCard plaintext={message.plaintext} tally={poll} fromMe={mine} ink={bubble?.color} onVote={(choices) => onVote?.(message, choices)} />
                 : isActivityPlaintext(message.plaintext)
                   ? <ChatActivityCard conversationId={conversation.id} plaintext={message.plaintext} />
-                  : <NativeMessageBody conversationId={conversation.id} plaintext={message.plaintext} fromMe={mine} onRetry={onRetry} color={bubble?.color} mediaWidth={mediaWidth} cardMaxWidth={cardMaxWidth} messageId={message.id} onReact={onReact ? (emoji) => onReact(message, emoji) : undefined} reactions={group ? reactions : undefined} reactorName={group ? (actor) => {
+                  : <NativeMessageBody conversationId={conversation.id} plaintext={message.plaintext} fromMe={mine} onRetry={onRetry} color={bubble?.color} mediaWidth={mediaOnly ? Math.min(cardMaxWidth + 24, mediaWidth + 24) : mediaWidth} cardMaxWidth={cardMaxWidth} messageId={message.id} edgeToEdge={mediaOnly} onReact={onReact ? (emoji) => onReact(message, emoji) : undefined} reactions={group ? reactions : undefined} reactorName={group ? (actor) => {
                 if (actor === "me") return t("musicShare.you");
                 if (actor.startsWith("u:")) {
                   const member = conversation.members?.find((item) => item.userId === actor.slice(2));
@@ -292,7 +295,7 @@ function SwipeableMessageRow({
                 ? <PollCard plaintext={message.plaintext} tally={poll} fromMe={mine} ink={bubble?.color} onVote={(choices) => onVote?.(message, choices)} />
                 : isActivityPlaintext(message.plaintext)
                   ? <ChatActivityCard conversationId={conversation.id} plaintext={message.plaintext} />
-                  : <NativeMessageBody conversationId={conversation.id} plaintext={message.plaintext} fromMe={mine} onRetry={onRetry} color={bubble?.color} mediaWidth={mediaWidth} cardMaxWidth={cardMaxWidth} messageId={message.id} onReact={onReact ? (emoji) => onReact(message, emoji) : undefined} reactions={group ? reactions : undefined} reactorName={group ? (actor) => {
+                  : <NativeMessageBody conversationId={conversation.id} plaintext={message.plaintext} fromMe={mine} onRetry={onRetry} color={bubble?.color} mediaWidth={mediaOnly ? Math.min(cardMaxWidth + 24, mediaWidth + 24) : mediaWidth} cardMaxWidth={cardMaxWidth} messageId={message.id} edgeToEdge={mediaOnly} onReact={onReact ? (emoji) => onReact(message, emoji) : undefined} reactions={group ? reactions : undefined} reactorName={group ? (actor) => {
                 if (actor === "me") return t("musicShare.you");
                 if (actor.startsWith("u:")) {
                   const member = conversation.members?.find((item) => item.userId === actor.slice(2));
@@ -302,17 +305,17 @@ function SwipeableMessageRow({
               } : undefined} />}
                 </>
               )}
-              {inlineText ? null : <View style={styles.meta}>
-                {edited ? <Text style={[styles.time, { color: bubble?.color ?? (mine ? colors.mineInk : colors.faint), fontStyle: "italic" }]}>{t("chatExtras.edited")}</Text> : null}
-                <Text style={[styles.time, { color: bubble?.color ?? (mine ? colors.mineInk : colors.faint) }]}>{pending ? "…" : time}</Text>
+              {inlineText ? null : <View style={mediaOnly ? styles.metaOverlay : styles.meta}>
+                {edited ? <Text style={[styles.time, { color: mediaOnly ? "#FFFFFF" : (bubble?.color ?? (mine ? colors.mineInk : colors.faint)), fontStyle: "italic" }]}>{t("chatExtras.edited")}</Text> : null}
+                <Text style={[styles.time, { color: mediaOnly ? "#FFFFFF" : (bubble?.color ?? (mine ? colors.mineInk : colors.faint)) }]}>{pending ? "…" : time}</Text>
                 {mine && !pending && !group ? <Ionicons
                   name={receipt === "sent" ? "checkmark" : "checkmark-done"}
                   size={receipt === "read" ? 14 : 13}
-                  color={receipt === "read" ? READ_TICK : bubble?.color ?? colors.mineInk}
+                  color={receipt === "read" ? READ_TICK : (mediaOnly ? "#FFFFFF" : (bubble?.color ?? colors.mineInk))}
                   accessibilityLabel={t(receipt === "read" ? "receipts.read" : receipt === "sent" ? "receipts.sent" : "receipts.delivered")}
                 /> : null}
-                {mine && !pending && group ? <Ionicons name="checkmark" size={13} color={bubble?.color ?? colors.mineInk} accessibilityLabel={t("sent")} /> : null}
-                {readLabel ? <Text style={[styles.time, { color: bubble?.color ?? (mine ? colors.mineInk : colors.faint) }]}>{readLabel}</Text> : null}
+                {mine && !pending && group ? <Ionicons name="checkmark" size={13} color={mediaOnly ? "#FFFFFF" : (bubble?.color ?? colors.mineInk)} accessibilityLabel={t("sent")} /> : null}
+                {readLabel ? <Text style={[styles.time, { color: mediaOnly ? "#FFFFFF" : (bubble?.color ?? (mine ? colors.mineInk : colors.faint)) }]}>{readLabel}</Text> : null}
               </View>}
               {translation ? <TranslationBlock state={translation} ink={bubble?.color ?? (mine ? colors.mineInk : colors.ink)} onToggle={() => onToggleTranslation?.(message)} onRetry={() => onRetryTranslation?.(message)} /> : null}
             </View>
@@ -339,6 +342,7 @@ const styles = StyleSheet.create({
   linePeer: { justifyContent: "flex-start" },
   checkbox: { width: 22, height: 22, borderRadius: 11, borderWidth: 1.5, marginBottom: 8 },
   bubble: { maxWidth: "78%", minWidth: 72, borderRadius: 18, paddingHorizontal: 12, paddingTop: 8, paddingBottom: 6 },
+  bubbleMediaOnly: { paddingHorizontal: 0, paddingTop: 0, paddingBottom: 0, overflow: "hidden" },
   tailMine: { borderBottomEndRadius: 6 },
   tailPeer: { borderBottomStartRadius: 6 },
   sender: { fontSize: 12, fontWeight: "700", marginBottom: 2 },
@@ -346,6 +350,7 @@ const styles = StyleSheet.create({
   avatarSpacer: { width: 28 },
   avatarText: { color: "#FFFFFF", fontSize: 11, fontWeight: "700" },
   meta: { flexDirection: "row", justifyContent: "flex-end", alignItems: "center", gap: 4, marginTop: 3 },
+  metaOverlay: { position: "absolute", right: 8, bottom: 8, flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: 7, paddingVertical: 3, borderRadius: 10, backgroundColor: "rgba(10,10,16,0.58)" },
   metaInline: { flexDirection: "row", alignItems: "center", gap: 3 },
   bodyText: { fontSize: 16, lineHeight: 22 },
   time: { fontSize: 11 },

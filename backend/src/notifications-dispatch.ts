@@ -29,7 +29,7 @@ export async function dispatchPush(input: {
   senderUserId: string;
   recipientUserIds: string[];
   kind: "message" | "call";
-  pushHint?: "message" | "music" | "group-music";
+  pushHint?: "message" | "music" | "group-music" | "ai";
   call?: { callId: string; mode: "audio" | "video"; scope: "direct" | "group" };
   fetchImpl?: typeof fetch;
 }): Promise<{ deliveries: number }> {
@@ -70,6 +70,7 @@ export async function dispatchPush(input: {
           endpoint: keys.endpoint,
           p256dh: keys.p256dh,
           auth: keys.auth,
+          channels: device.channels ?? [],
         }];
       }),
     };

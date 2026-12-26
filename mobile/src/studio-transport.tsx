@@ -96,7 +96,12 @@ export const StudioTransport = React.memo(function StudioTransport({
       const remaining = Math.max(0, duration - now) / rate;
       progress.value = withTiming(1, { duration: Math.max(1, remaining), easing: Easing.linear });
     }
-    setLabelMs((prev) => (smooth && sample.playing ? Math.max(prev, Math.round(now)) : Math.round(now)));
+    setLabelMs((prev) => {
+      const next = Math.round(now);
+      // A loop wrap (repeat) snaps back to the start even when the jump is under 3 s.
+      if (duration > 0 && prev >= duration - 2500 && next <= 2000) return next;
+      return smooth && sample.playing ? Math.max(prev, next) : next;
+    });
   }), [durationMs, progress]);
 
   // The bar and the clock ticks both feed the label; never let the label step backwards
@@ -104,7 +109,11 @@ export const StudioTransport = React.memo(function StudioTransport({
   function updateLabelFromBar(ms: number) {
     if (dragging.current) return;
     const seq = playerClockSample().seekSeq;
-    setLabelMs((prev) => (seq === lastSeekSeq.current && ms < prev && prev - ms < 3000 ? prev : ms));
+    setLabelMs((prev) => {
+      const duration = durationSV.value;
+      if (duration > 0 && prev >= duration - 2500 && ms <= 2000) return ms;
+      return seq === lastSeekSeq.current && ms < prev && prev - ms < 3000 ? prev : ms;
+    });
   }
 
   // Keep the label in sync about once a second while playing, from the UI-thread value.

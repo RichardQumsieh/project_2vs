@@ -73,6 +73,7 @@ import { useMobileTheme } from "./theme-provider";
 import { threadHandle, waitForThread } from "./thread-bridge";
 import { appLocale, t } from "./i18n";
 import { CHARACTER_LIST, characterCopy, useAvatarCharacter, type CharacterId } from "./avatar-characters";
+import { createGreetingDebouncer, pickGreeting } from "./character-greetings";
 
 type Line = { id: string; role: "user" | "sophia" | "event"; text: string; performanceId?: number; ok?: boolean };
 type MiniChat = { conversation: Conversation; state: MiniWindowState };
@@ -917,8 +918,23 @@ export function AvatarRoom({
     autoHintTimer.current = setTimeout(() => setAutoHint(""), 2200);
   }
 
+  // Switching between Sophia and Oscar: the newly chosen character says a short greeting.
+  const lastGreeting = useRef<Partial<Record<CharacterId, string>>>({});
+  const greetRef = useRef<(id: CharacterId) => void>(() => undefined);
+  greetRef.current = (id) => {
+    // Muted voice: stay silent. Mid-reply or mid-turn: don't talk over the conversation.
+    if (mutedRef.current || busy || conductor.isSpeaking(performance.now())) return;
+    const line = pickGreeting(id, lastGreeting.current[id]);
+    lastGreeting.current[id] = line;
+    perform(line, "happy", { gestures: [], camera: [] });
+  };
+  const greetingDebouncer = useRef<ReturnType<typeof createGreetingDebouncer> | null>(null);
+  if (!greetingDebouncer.current) greetingDebouncer.current = createGreetingDebouncer({ onSettled: (id) => greetRef.current(id) });
+  useEffect(() => () => greetingDebouncer.current?.cancel(), []);
+
   function selectCharacter(nextId: CharacterId) {
     tap();
+    if (nextId !== characterId) greetingDebouncer.current?.select(characterId, nextId);
     setCharacterId(nextId);
     setCharacterPickerOpen(false);
   }
