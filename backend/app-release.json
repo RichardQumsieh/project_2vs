@@ -1,18 +1,15 @@
 {
   "android": {
     "version": "1.0.0",
-    "build": 78,
+    "build": 79,
     "notes": [
-      "Taste Match & weekly Blends for friends and group chats",
-      "Collaborative playlists in chats and draggable music stickers on Glows",
-      "Music profiles with weekly and yearly listening recaps",
-      "Real-time Listen Together with synced playback and auto-advancing Blends",
-      "Background audio playback, mini player, and floating YouTube PiP",
-      "Improved light and dark colors on Settings and the chat list"
+      "Glassmorphic chat header, composer, floating music player & menus with drifting orbs",
+      "Studio fixes, full Listen Together seek & saved chat, and swipeable photo/video viewer with AI Similar",
+      "First-call ringing fix, custom Sophia notification chime, Sophia/Oscar switch greetings & idle audio fix"
     ],
-    "downloadUrl": "https://github.com/RichardQumsieh/project_2vs/releases/download/build-73/Sophia-build-73.apk",
+    "downloadUrl": "https://github.com/RichardQumsieh/project_2vs/releases/download/build-74/Sophia-build-74.apk",
     "minSupportedBuild": 0,
-    "publishedAt": "2026-12-26T05:32:46.028Z"
+    "publishedAt": "2026-12-26T12:46:29.823Z"
   },
   "ios": {
     "version": "1.0.0",
