@@ -164,7 +164,21 @@ export function StudioNowPlayingPanel({
               <Pressable onPress={onRepeat}><Text style={{ color: colors.ink, fontWeight: "800" }}>{repeatLabel}</Text></Pressable>
             </View>
             <PlayerClockLabel fallbackPositionMs={positionMs} fallbackDurationMs={durationMs} color={colors.muted} />
-            <Pressable onPress={onGenerateSimilar}><Text style={{ color: colors.purple, fontWeight: "800", textAlign: "center" }}>{t("studio.generateSimilar")}</Text></Pressable>
+            <Pressable
+              onPress={onGenerateSimilar}
+              accessibilityRole="button"
+              style={({ pressed }) => [
+                styles.similarChip,
+                {
+                  borderColor: colors.scheme === "dark" ? "rgba(196,176,240,0.38)" : "rgba(109,85,165,0.32)",
+                  backgroundColor: colors.scheme === "dark" ? "rgba(196,176,240,0.16)" : "rgba(109,85,165,0.12)",
+                  opacity: pressed ? 0.82 : 1,
+                },
+              ]}
+            >
+              <Ionicons name="sparkles-outline" size={14} color={colors.scheme === "dark" ? "#E4DAFF" : colors.purpleDark} />
+              <Text style={{ color: colors.scheme === "dark" ? "#E4DAFF" : colors.purpleDark, fontWeight: "800", textAlign: "center" }}>{t("studio.generateSimilar")}</Text>
+            </Pressable>
           </>
         )}
       </ScrollView>
@@ -184,6 +198,7 @@ const styles = StyleSheet.create({
   art: { width: "100%", height: 180, borderRadius: 18 },
   artFallback: { alignItems: "center", justifyContent: "center", backgroundColor: "rgba(127,127,127,0.16)" },
   title: { fontSize: 20, fontWeight: "800" },
+  similarChip: { alignSelf: "center", flexDirection: "row", alignItems: "center", gap: 6, borderWidth: 1, borderRadius: 999, paddingHorizontal: 16, paddingVertical: 9, marginTop: 2 },
   row: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", paddingHorizontal: 8 },
   play: { width: 52, height: 52, borderRadius: 26, alignItems: "center", justifyContent: "center" },
 });

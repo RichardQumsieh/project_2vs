@@ -25,6 +25,7 @@ export function StudioSearchFlow({
   currentTrackId,
   playing,
   onClose,
+  onBack,
   onTogglePlay,
   onInspired,
   onPlay,
@@ -38,6 +39,7 @@ export function StudioSearchFlow({
   currentTrackId?: string | null;
   playing?: boolean;
   onClose: () => void;
+  onBack?: () => void;
   onTogglePlay?: () => void;
   onInspired: (track: SearchTrack) => void;
   onPlay: (track: SearchTrack, queue: SearchTrack[], index: number) => void;
@@ -100,7 +102,7 @@ export function StudioSearchFlow({
   }, [visible, initialQuery]);
 
   return (
-    <StudioGlassSheet visible={visible} title={t("studio.searchTitle")} onClose={onClose}>
+    <StudioGlassSheet visible={visible} title={t("studio.searchTitle")} onClose={onClose} onBack={onBack}>
       <View style={styles.searchRow}>
         <TextInput value={query} onChangeText={setQuery} placeholder={t("studio.youtubeSearchPlaceholder")} placeholderTextColor={colors.faint} style={[styles.input, { color: colors.ink, borderColor: colors.line, backgroundColor: colors.paper }]} onSubmitEditing={() => void search()} />
         <Pressable onPress={() => void search()} style={[styles.searchBtn, { backgroundColor: colors.purple }]}>
