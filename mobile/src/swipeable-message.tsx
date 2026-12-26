@@ -12,6 +12,10 @@ import { t } from "./i18n";
 import { clusterSpacing, type MessageCluster } from "./thread-rows";
 import { NativeMessageBody } from "./message-body";
 import { isMediaOnlyMessage } from "./media-viewer-model";
+import { InlineMetaText } from "./inline-meta-text";
+import { mightCollapse } from "./collapsible-text-model";
+import { parseChatPayload } from "../../frontend/lib/chat-payload";
+import type { MessageAnchor } from "./message-focus-overlay";
 import { isForwardedPlaintext } from "../../frontend/lib/forwarding";
 import { isPollPlaintext, type PollTally, type ReactionSummary } from "../../frontend/lib/chat-extras";
 import { isActivityPlaintext } from "../../frontend/lib/chat-activity";
@@ -43,7 +47,7 @@ type Props = {
   showSender: boolean;
   onReply: (message: LocalMessage) => void;
   onToggleSelect: (message: LocalMessage) => void;
-  onOpenMenu: (message: LocalMessage) => void;
+  onOpenMenu: (message: LocalMessage, anchor?: MessageAnchor | null) => void;
   onDelete: (message: LocalMessage) => void;
   readLabel?: string | null;
   /** One-to-one chats: sent / delivered / read ticks on my messages. */
@@ -169,6 +173,16 @@ function SwipeableMessageRow({
   const color = memberColor(message.senderUserId || message.senderDeviceId || message.id);
   const group = conversation.type === "GROUP";
   const hasPeerAvatar = !mine && (group || conversation.type === "DIRECT");
+  const bubbleRef = useRef<React.ComponentRef<typeof View>>(null);
+  // Plain text (and text replies) carry the timestamp inline, WhatsApp style. Media bubbles keep
+  // their own meta row.
+  const inlineText = useMemo(() => {
+    if (translation || isPollPlaintext(message.plaintext) || isActivityPlaintext(message.plaintext)) return null;
+    const payload = parseChatPayload(message.plaintext);
+    if (payload.type === "text" && !payload.preview && payload.text.trim() && !mightCollapse(payload.text)) return { text: payload.text, style: styles.bodyText };
+    if (payload.type === "reply" && payload.body.trim() && !mightCollapse(payload.body)) return { text: payload.body, style: styles.bodyText };
+    return null;
+  }, [message.plaintext, translation]);
   const cardMaxWidth = bubbleContentWidth({ rowWidth: rowWidth || estimatedRowWidth(screenWidth), fromMe: mine, hasPeerAvatar, selecting, bubbleBorder: selecting ? 2 : 1 });
   const mediaOnly = isMediaOnlyMessage(message.plaintext) && !forwarded && !(showSender && group) && !translation;
 
@@ -208,7 +222,14 @@ function SwipeableMessageRow({
             delayLongPress={320}
             onLongPress={() => {
               void Haptics.selectionAsync().catch(() => undefined);
-              handlers.current.onOpenMenu(message);
+              const node = bubbleRef.current;
+              if (!node) {
+                handlers.current.onOpenMenu(message, null);
+                return;
+              }
+              node.measureInWindow((x, y, width, height) => {
+                handlers.current.onOpenMenu(message, width > 0 && height > 0 ? { x, y, width, height } : null);
+              });
             }}
             onPress={() => {
               if (selecting) handlers.current.onToggleSelect(message);
@@ -228,6 +249,8 @@ function SwipeableMessageRow({
               ) : <View style={styles.avatarSpacer} />
             ) : null}
             <View
+              ref={bubbleRef}
+              collapsable={false}
               style={[
                 styles.bubble,
                 mediaOnly && styles.bubbleMediaOnly,
@@ -240,7 +263,20 @@ function SwipeableMessageRow({
             >
               {showSender && group ? <Text style={[styles.sender, { color }]}>{name}</Text> : null}
               {forwarded ? <View style={styles.forwarded}><Ionicons name="arrow-redo-outline" size={11} color={bubble?.color ?? (mine ? colors.mineInk : colors.faint)} /><Text style={[styles.forwardedText, { color: bubble?.color ?? (mine ? colors.mineInk : colors.faint) }]}>{t("forward.label")}</Text></View> : null}
-              {isPollPlaintext(message.plaintext)
+              {inlineText ? (
+                <InlineMetaText text={inlineText.text} textStyle={inlineText.style} maxContentWidth={cardMaxWidth} meta={<View style={styles.metaInline}>
+                {edited ? <Text style={[styles.time, { color: bubble?.color ?? (mine ? colors.mineInk : colors.faint), fontStyle: "italic" }]}>{t("chatExtras.edited")}</Text> : null}
+                <Text style={[styles.time, { color: bubble?.color ?? (mine ? colors.mineInk : colors.faint) }]}>{pending ? "…" : time}</Text>
+                {mine && !pending && !group ? <Ionicons
+                  name={receipt === "sent" ? "checkmark" : "checkmark-done"}
+                  size={receipt === "read" ? 14 : 13}
+                  color={receipt === "read" ? READ_TICK : bubble?.color ?? colors.mineInk}
+                  accessibilityLabel={t(receipt === "read" ? "receipts.read" : receipt === "sent" ? "receipts.sent" : "receipts.delivered")}
+                /> : null}
+                {mine && !pending && group ? <Ionicons name="checkmark" size={13} color={bubble?.color ?? colors.mineInk} accessibilityLabel={t("sent")} /> : null}
+                {readLabel ? <Text style={[styles.time, { color: bubble?.color ?? (mine ? colors.mineInk : colors.faint) }]}>{readLabel}</Text> : null}
+</View>}>
+                  {isPollPlaintext(message.plaintext)
                 ? <PollCard plaintext={message.plaintext} tally={poll} fromMe={mine} ink={bubble?.color} onVote={(choices) => onVote?.(message, choices)} />
                 : isActivityPlaintext(message.plaintext)
                   ? <ChatActivityCard conversationId={conversation.id} plaintext={message.plaintext} />
@@ -252,19 +288,36 @@ function SwipeableMessageRow({
                 }
                 return t("musicShare.member");
               } : undefined} />}
-              {translation ? <TranslationBlock state={translation} ink={bubble?.color ?? (mine ? colors.mineInk : colors.ink)} onToggle={() => onToggleTranslation?.(message)} onRetry={() => onRetryTranslation?.(message)} /> : null}
-              <View style={mediaOnly ? styles.metaOverlay : styles.meta}>
-                {edited ? <Text style={[styles.time, { color: bubble?.color ?? (mine ? colors.mineInk : colors.faint), fontStyle: "italic" }]}>{t("chatExtras.edited")}</Text> : null}
+                </InlineMetaText>
+              ) : (
+                <>
+                  {isPollPlaintext(message.plaintext)
+                ? <PollCard plaintext={message.plaintext} tally={poll} fromMe={mine} ink={bubble?.color} onVote={(choices) => onVote?.(message, choices)} />
+                : isActivityPlaintext(message.plaintext)
+                  ? <ChatActivityCard conversationId={conversation.id} plaintext={message.plaintext} />
+                  : <NativeMessageBody conversationId={conversation.id} plaintext={message.plaintext} fromMe={mine} onRetry={onRetry} color={bubble?.color} mediaWidth={mediaOnly ? Math.min(cardMaxWidth + 24, mediaWidth + 24) : mediaWidth} cardMaxWidth={cardMaxWidth} messageId={message.id} edgeToEdge={mediaOnly} onReact={onReact ? (emoji) => onReact(message, emoji) : undefined} reactions={group ? reactions : undefined} reactorName={group ? (actor) => {
+                if (actor === "me") return t("musicShare.you");
+                if (actor.startsWith("u:")) {
+                  const member = conversation.members?.find((item) => item.userId === actor.slice(2));
+                  return member?.displayName?.trim() || member?.username || t("musicShare.member");
+                }
+                return t("musicShare.member");
+              } : undefined} />}
+                </>
+              )}
+              {inlineText ? null : <View style={mediaOnly ? styles.metaOverlay : styles.meta}>
+                {edited ? <Text style={[styles.time, { color: mediaOnly ? "#FFFFFF" : (bubble?.color ?? (mine ? colors.mineInk : colors.faint)), fontStyle: "italic" }]}>{t("chatExtras.edited")}</Text> : null}
                 <Text style={[styles.time, { color: mediaOnly ? "#FFFFFF" : (bubble?.color ?? (mine ? colors.mineInk : colors.faint)) }]}>{pending ? "…" : time}</Text>
                 {mine && !pending && !group ? <Ionicons
                   name={receipt === "sent" ? "checkmark" : "checkmark-done"}
                   size={receipt === "read" ? 14 : 13}
-                  color={receipt === "read" ? READ_TICK : bubble?.color ?? colors.mineInk}
+                  color={receipt === "read" ? READ_TICK : (mediaOnly ? "#FFFFFF" : (bubble?.color ?? colors.mineInk))}
                   accessibilityLabel={t(receipt === "read" ? "receipts.read" : receipt === "sent" ? "receipts.sent" : "receipts.delivered")}
                 /> : null}
-                {mine && !pending && group ? <Ionicons name="checkmark" size={13} color={bubble?.color ?? colors.mineInk} accessibilityLabel={t("sent")} /> : null}
-                {readLabel ? <Text style={[styles.time, { color: bubble?.color ?? (mine ? colors.mineInk : colors.faint) }]}>{readLabel}</Text> : null}
-              </View>
+                {mine && !pending && group ? <Ionicons name="checkmark" size={13} color={mediaOnly ? "#FFFFFF" : (bubble?.color ?? colors.mineInk)} accessibilityLabel={t("sent")} /> : null}
+                {readLabel ? <Text style={[styles.time, { color: mediaOnly ? "#FFFFFF" : (bubble?.color ?? (mine ? colors.mineInk : colors.faint)) }]}>{readLabel}</Text> : null}
+              </View>}
+              {translation ? <TranslationBlock state={translation} ink={bubble?.color ?? (mine ? colors.mineInk : colors.ink)} onToggle={() => onToggleTranslation?.(message)} onRetry={() => onRetryTranslation?.(message)} /> : null}
             </View>
           </Pressable>
         </Animated.View>
@@ -298,6 +351,8 @@ const styles = StyleSheet.create({
   avatarText: { color: "#FFFFFF", fontSize: 11, fontWeight: "700" },
   meta: { flexDirection: "row", justifyContent: "flex-end", alignItems: "center", gap: 4, marginTop: 3 },
   metaOverlay: { position: "absolute", right: 8, bottom: 8, flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: 7, paddingVertical: 3, borderRadius: 10, backgroundColor: "rgba(10,10,16,0.58)" },
+  metaInline: { flexDirection: "row", alignItems: "center", gap: 3 },
+  bodyText: { fontSize: 16, lineHeight: 22 },
   time: { fontSize: 11 },
   forwarded: { flexDirection: "row", alignItems: "center", gap: 4, marginBottom: 3, opacity: 0.8 },
   forwardedText: { fontSize: 11, fontStyle: "italic" },

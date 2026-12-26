@@ -1,4 +1,5 @@
 import { BlurView } from "expo-blur";
+import { GlassOrbs, useChatHeaderInset } from "./chat-glass";
 import { Ionicons } from "@expo/vector-icons";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { KeyboardStickyView, useKeyboardState } from "react-native-keyboard-controller";
@@ -64,7 +65,8 @@ import { assistantVisibleText } from "../../frontend/lib/chat-payload";
 import { catchUpLines, catchUpMessages, catchUpMinimum } from "./chat-extras-model";
 import { chatAssistApi, hasCloudConsent, isConsentRequired, noteCloudConsentGranted, translateCached } from "./chat-assist-api";
 import { AssistConsentSheet, CatchUpPill, CatchUpSheet, EditMessageSheet, type CatchUpState } from "./chat-extras-sheets";
-import { QuickReactionBar, type TranslationState } from "./chat-extras-ui";
+import { type TranslationState } from "./chat-extras-ui";
+import { DeleteMessageDialog, MessageFocusOverlay, type FocusAction, type MessageAnchor } from "./message-focus-overlay";
 import { EmojiPickerSheet } from "./emoji-picker";
 import { SmartTextMembers } from "./smart-text-view";
 import { toggleStarred, useStarred } from "./chat-star-store";
@@ -106,7 +108,7 @@ import {
 import { takeLivingShares } from "./living-store";
 import { NativeMediaComposer } from "./media-composer";
 import { screenColors } from "./theme-surface";
-import { useMobileTheme } from "./theme-provider";
+import { useBubbleStyle, useMobileTheme } from "./theme-provider";
 import { ThemeWallpaper } from "./theme-wallpaper";
 import { ChatWallpaperView } from "./chat-live-bg";
 import type { ChatWallpaperChoice } from "./chat-live-bg-model";
@@ -224,6 +226,7 @@ export function NativeThread({ conversation, cookie, embedded = false }: Props) 
   const [selectingReplies, setSelectingReplies] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<LocalMessage | null>(null);
   const [menuMessage, setMenuMessage] = useState<LocalMessage | null>(null);
+  const [menuAnchor, setMenuAnchor] = useState<MessageAnchor | null>(null);
   const [awayFromLatest, setAwayFromLatest] = useState(false);
   const [unreadBelow, setUnreadBelow] = useState(0);
   const [forwardSource, setForwardSource] = useState<{ conversationId: string; plaintext: string } | null>(null);
@@ -1367,6 +1370,10 @@ export function NativeThread({ conversation, cookie, embedded = false }: Props) 
   }), [conversation.id, locked]);
 
   const keyboardPad = useKeyboardState((state) => state.height);
+  // Glass chrome floats over the thread: the header above, the composer below.
+  const headerInset = useChatHeaderInset();
+  const [topChromeHeight, setTopChromeHeight] = useState(0);
+  const [composerHeight, setComposerHeight] = useState(0);
   useEffect(() => {
     if (keyboardPad > 0 && !awayRef.current) listRef.current?.scrollToOffset({ offset: 0, animated: true });
   }, [keyboardPad]);
@@ -1437,8 +1444,121 @@ if (locked && !hasSession.current) return unlockView;
     ? deleteScopes({ fromMe: Boolean(deleteTarget.fromMe), pending: pendingSends.some((send) => send.id === deleteTarget.id) }).includes("everyone")
     : false;
 
+  function focusActions(message: LocalMessage): FocusAction[] {
+    const later = Platform.OS === "ios" ? 360 : 180;
+    const actions: FocusAction[] = [
+      {
+        key: "reply",
+        label: t("reply"),
+        icon: "arrow-undo-outline",
+        onPress: () => {
+          setReplyIds((current) => addReplyTarget(current, message.id));
+          setMenuMessage(null);
+        },
+      },
+      {
+        key: "copy",
+        label: t("copy"),
+        icon: "copy-outline",
+        onPress: () => {
+          setMenuMessage(null);
+          void copyMessage(message);
+        },
+      },
+    ];
+    const parsed = parseChatPayload(message.plaintext);
+    if (parsed.type === "music") {
+      const itemInput: ChatPlaylistItemInput =
+        parsed.kind === "youtube"
+          ? { kind: "youtube", videoId: parsed.videoId, title: parsed.title, artist: parsed.artist, artworkUrl: parsed.artworkUrl, durationMs: parsed.durationMs }
+          : { kind: "generated", trackId: parsed.trackId, title: parsed.title, artist: parsed.artist, artworkUrl: parsed.artworkUrl, durationMs: parsed.durationMs };
+      actions.push({
+        key: "playlist",
+        label: t("playlist.addToPlaylist"),
+        icon: "musical-notes-outline",
+        accent: true,
+        onPress: () => {
+          setMenuMessage(null);
+          setTimeout(() => setAddToPlaylistTrack(itemInput), later);
+        },
+      });
+    }
+    if (forwardKind(message.plaintext) && !pendingIds.has(message.id)) {
+      actions.push({
+        key: "forward",
+        label: t("forward.action"),
+        icon: "arrow-redo-outline",
+        onPress: () => {
+          setMenuMessage(null);
+          setTimeout(() => setForwardSource({ conversationId: conversation.id, plaintext: message.plaintext }), later);
+        },
+      });
+    }
+    if (canEdit(message, new Date(), pendingIds.has(message.id)) && !isPollPlaintext(message.plaintext)) {
+      actions.push({
+        key: "edit",
+        label: t("chatExtras.edit"),
+        icon: "create-outline",
+        onPress: () => {
+          setMenuMessage(null);
+          setEditTarget(message);
+        },
+      });
+    }
+    if (!message.fromMe && assistantVisibleText(message.plaintext).trim() && !isPollPlaintext(message.plaintext)) {
+      actions.push({
+        key: "translate",
+        label: t("chatExtras.translate"),
+        icon: "language-outline",
+        onPress: () => {
+          setMenuMessage(null);
+          void runTranslate(message);
+        },
+      });
+    }
+    const isStarred = starred.includes(messageKey(message));
+    actions.push({
+      key: "star",
+      label: isStarred ? t("chatExtras.unstar") : t("chatExtras.star"),
+      icon: isStarred ? "star" : "star-outline",
+      onPress: () => {
+        setMenuMessage(null);
+        void toggleStarred(conversation.id, messageKey(message));
+        void Haptics.selectionAsync().catch(() => undefined);
+      },
+    });
+    actions.push({
+      key: "select",
+      label: t("select"),
+      icon: "checkmark-circle-outline",
+      onPress: () => {
+        setSelectingReplies(true);
+        setReplyIds((current) => addReplyTarget(current, message.id));
+        setMenuMessage(null);
+      },
+    });
+    actions.push({
+      key: "delete",
+      label: t("delete"),
+      icon: "trash-outline",
+      danger: true,
+      onPress: () => {
+        setMenuMessage(null);
+        setTimeout(() => setDeleteTarget(message), later);
+      },
+    });
+    return actions;
+  }
   return <View style={[styles.root, { backgroundColor: screen?.backgroundColor ?? colors.bg }]}>
     {liveBg ? <ChatWallpaperView choice={liveBg} dark={colors.scheme === "dark"} active={!infoOpen} /> : wallpaper ? <ThemeWallpaper wallpaper={wallpaper} scrim={screen?.backgroundColor ?? colors.bg} /> : null}
+    <View
+      pointerEvents="box-none"
+      onLayout={(event) => {
+        const next = Math.round(event.nativeEvent.layout.height);
+        setTopChromeHeight((current) => (current === next ? current : next));
+      }}
+      style={[styles.topChrome, { top: headerInset }]}
+    >
     {!!recoveryCode && <View style={styles.recoveryCard}>
       <View style={styles.recoveryTitleRow}><Ionicons name="key-outline" size={17} color={colors.amber} /><Text style={styles.recoveryTitle}>{t("nativeThread.saveYourHistoryRecovery")}</Text></View>
       <Text style={styles.recoveryCopy}>{t("nativeThread.keepThisCodeSomewhere")}</Text>
@@ -1525,6 +1645,7 @@ if (locked && !hasSession.current) return unlockView;
       />
     ) : null}
     {!!sendError && <View style={styles.inlineNotice}><Notice text={sendQueued ? `Message safely queued. Sophia will retry when the connection returns. ${sendError}` : sendError} tone="info" /></View>}
+    </View>
     <ChatMediaContext.Provider value={{
       openViewer: (messageId, mediaId) => setViewerTarget({ messageId, mediaId }),
       openAlbum: (messageId, payload, fromMe) => setAlbumSheetTarget({ messageId, payload, fromMe }),
@@ -1627,7 +1748,12 @@ if (locked && !hasSession.current) return unlockView;
         ref={listRef}
         inverted
         style={styles.list}
-        contentContainerStyle={[styles.listContent, keyboardPad && !embedded ? { paddingTop: keyboardPad } : null]}
+        contentContainerStyle={[
+          styles.listContent,
+          // Inverted list: paddingTop is the visual bottom (composer + keyboard), paddingBottom the visual top.
+          { paddingTop: 8 + composerHeight + (keyboardPad && !embedded ? keyboardPad : 0) },
+          { paddingBottom: 12 + headerInset + topChromeHeight },
+        ]}
         data={rows}
         extraData={highlightId}
         keyExtractor={(item) => item.id}
@@ -1684,7 +1810,7 @@ if (locked && !hasSession.current) return unlockView;
             receipt={conversation.type === "DIRECT" ? tickFor(item.message, receipts, pendingIds.has(item.message.id)) : null}
             onReply={onReplyTo}
             onToggleSelect={onToggleReply}
-            onOpenMenu={setMenuMessage}
+            onOpenMenu={(message, anchor) => { setMenuAnchor(anchor ?? null); setMenuMessage(message); }}
             onDelete={setDeleteTarget}
             onRetry={isWaitingPlaintext(item.message.plaintext) ? retrySync : undefined}
             reactions={folded.reactions[messageKey(item.message)]}
@@ -1708,8 +1834,9 @@ if (locked && !hasSession.current) return unlockView;
           setAwayFromLatest(false);
           awayRef.current = false;
           listRef.current?.scrollToOffset({ offset: 0, animated: true });
-        }} hitSlop={8} style={({ pressed }) => [styles.jump, pressed && styles.jumpPressed]}>
+        }} hitSlop={8} style={({ pressed }) => [styles.jump, { bottom: composerHeight + (keyboardPad && !embedded ? keyboardPad : 0) + 14 }, pressed && styles.jumpPressed]}>
           <View style={styles.jumpGlass}>
+            <GlassOrbs variant={1} />
             <BlurView pointerEvents="none" intensity={36} tint={colors.scheme === "dark" ? "dark" : "light"} style={StyleSheet.absoluteFill} />
             <Ionicons name="chevron-down" size={18} color={colors.ink} />
           </View>
@@ -1722,7 +1849,7 @@ if (locked && !hasSession.current) return unlockView;
     </ChatPlaylistsContext.Provider>
     </ChatMediaContext.Provider>
     {undo ? (
-      <View style={styles.undoBar}>
+      <View style={[styles.undoBar, styles.undoFloating, { bottom: composerHeight + (keyboardPad && !embedded ? keyboardPad : 0) + 8 }]}>
         <Text style={styles.undoText}>{undo.scope === "everyone" ? t("deletingForEveryone") : t("deletedForYou")}</Text>
         <Pressable accessibilityRole="button" accessibilityLabel={t("undo")} onPress={undoDelete} style={styles.undoButton}>
           <Text style={styles.undoAction}>{t("undo")}</Text>
@@ -1730,7 +1857,11 @@ if (locked && !hasSession.current) return unlockView;
       </View>
     ) : null}
     {conversation.type === "GROUP" && groupStatus && !groupStatus.joined ? null : (
-      <KeyboardStickyView enabled={!embedded} offset={{ closed: 0, opened: 8 }}>
+      <KeyboardStickyView enabled={!embedded} offset={{ closed: 0, opened: 8 }} style={styles.composerDock}>
+      <View onLayout={(event) => {
+        const next = Math.round(event.nativeEvent.layout.height);
+        setComposerHeight((current) => (current === next ? current : next));
+      }}>
       <NativeMediaComposer
         key={conversation.id}
         conversationId={conversation.id}
@@ -1749,6 +1880,7 @@ if (locked && !hasSession.current) return unlockView;
         selfUserId={myUserId ?? ""}
         conversationType={conversation.type}
       />
+      </View>
       </KeyboardStickyView>
     )}
     <EmojiPickerSheet
@@ -1785,24 +1917,13 @@ if (locked && !hasSession.current) return unlockView;
       deleteScopesFor={(message) => deleteScopes({ fromMe: Boolean(message.fromMe), pending: pendingSends.some((send) => send.id === message.id) })}
     />
     {locked ? <View style={[styles.lockOverlay, { backgroundColor: colors.bg }]}>{unlockView}</View> : null}
-    <Modal visible={Boolean(deleteTarget)} transparent animationType="slide" onRequestClose={() => setDeleteTarget(null)}>
-      <Pressable style={[styles.scrim, { backgroundColor: colors.scrim }]} onPress={() => setDeleteTarget(null)} />
-      <View style={[styles.sheet, { backgroundColor: colors.paper }]}>
-        <View style={[styles.sheetHandle, { backgroundColor: colors.line }]} />
-        <Text style={[styles.sheetTitle, { color: colors.ink }]}>{t("deleteTitle")}</Text>
-        <Pressable accessibilityRole="button" accessibilityLabel={t("deleteForMe")} onPress={() => confirmDelete("me")} style={styles.sheetButton}>
-          <Text style={styles.sheetDanger}>{t("deleteForMe")}</Text>
-        </Pressable>
-        {deleteEveryone ? (
-          <Pressable accessibilityRole="button" accessibilityLabel={t("deleteForEveryone")} onPress={() => confirmDelete("everyone")} style={styles.sheetButton}>
-            <Text style={styles.sheetDanger}>{t("deleteForEveryone")}</Text>
-          </Pressable>
-        ) : null}
-        <Pressable accessibilityRole="button" accessibilityLabel={t("cancel")} onPress={() => setDeleteTarget(null)} style={styles.sheetButton}>
-          <Text style={[styles.sheetCancel, { color: colors.muted }]}>{t("cancel")}</Text>
-        </Pressable>
-      </View>
-    </Modal>
+    <DeleteMessageDialog
+      visible={Boolean(deleteTarget)}
+      canDeleteEveryone={Boolean(deleteEveryone)}
+      onDeleteMe={() => confirmDelete("me")}
+      onDeleteEveryone={() => confirmDelete("everyone")}
+      onClose={() => setDeleteTarget(null)}
+    />
     <ForwardSheet visible={Boolean(forwardSource)} cookie={cookie} source={forwardSource} onClose={() => setForwardSource(null)} />
     {(() => {
       if (!viewerTarget && !albumSheetTarget) return null;
@@ -1944,107 +2065,22 @@ if (locked && !hasSession.current) return unlockView;
       onPlaylistUpdated={upsertPlaylist}
       onShareNewPlaylistCard={sharePlaylistCardToChat}
     />
-    <Modal visible={Boolean(menuMessage)} transparent animationType="slide" onRequestClose={() => setMenuMessage(null)}>
-      <Pressable style={[styles.scrim, { backgroundColor: colors.scrim }]} onPress={() => setMenuMessage(null)} />
-      <View style={[styles.sheet, { backgroundColor: colors.paper }]}>
-        <View style={[styles.sheetHandle, { backgroundColor: colors.line }]} />
-        {menuMessage ? <QuickReactionBar current={folded.myReaction[messageKey(menuMessage)]} onPick={(emoji) => { const target = menuMessage; setMenuMessage(null); reactTo(target, emoji); }} onMore={() => {
-          const target = menuMessage;
-          setMenuMessage(null);
-          // iOS cannot present a second modal while the first is still sliding away.
-          setTimeout(() => setReactPickerFor(target), Platform.OS === "ios" ? 360 : 60);
-        }} /> : null}
-        <Pressable accessibilityRole="button" accessibilityLabel={t("reply")} onPress={() => {
-          if (!menuMessage) return;
-          setReplyIds((current) => addReplyTarget(current, menuMessage.id));
-          setMenuMessage(null);
-        }} style={styles.sheetButton}><Text style={[styles.sheetLabel, { color: colors.ink }]}>{t("reply")}</Text></Pressable>
-        <Pressable accessibilityRole="button" accessibilityLabel={t("copy")} onPress={() => {
-          if (!menuMessage) return;
-          const target = menuMessage;
-          setMenuMessage(null);
-          void copyMessage(target);
-        }} style={styles.sheetButton}><Text style={[styles.sheetLabel, { color: colors.ink }]}>{t("copy")}</Text></Pressable>
-        {(() => {
-          if (!menuMessage) return null;
-          const parsed = parseChatPayload(menuMessage.plaintext);
-          if (parsed.type !== "music") return null;
-          const itemInput: ChatPlaylistItemInput =
-            parsed.kind === "youtube"
-              ? {
-                  kind: "youtube",
-                  videoId: parsed.videoId,
-                  title: parsed.title,
-                  artist: parsed.artist,
-                  artworkUrl: parsed.artworkUrl,
-                  durationMs: parsed.durationMs,
-                }
-              : {
-                  kind: "generated",
-                  trackId: parsed.trackId,
-                  title: parsed.title,
-                  artist: parsed.artist,
-                  artworkUrl: parsed.artworkUrl,
-                  durationMs: parsed.durationMs,
-                };
-          return (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={t("playlist.addToPlaylist")}
-              onPress={() => {
-                setMenuMessage(null);
-                setTimeout(() => setAddToPlaylistTrack(itemInput), Platform.OS === "ios" ? 360 : 60);
-              }}
-              style={styles.sheetButton}
-            >
-              <Text style={[styles.sheetLabel, { color: colors.purple }]}>{t("playlist.addToPlaylist")}</Text>
-            </Pressable>
-          );
-        })()}
-        {menuMessage && forwardKind(menuMessage.plaintext) && !pendingIds.has(menuMessage.id) ? <Pressable accessibilityRole="button" accessibilityLabel={t("forward.action")} onPress={() => {
-          const target = menuMessage;
-          setMenuMessage(null);
-          // iOS cannot present a second modal while the first is still sliding away.
-          setTimeout(() => setForwardSource({ conversationId: conversation.id, plaintext: target.plaintext }), Platform.OS === "ios" ? 360 : 60);
-        }} style={styles.sheetButton}><Text style={[styles.sheetLabel, { color: colors.ink }]}>{t("forward.action")}</Text></Pressable> : null}
-        {menuMessage && canEdit(menuMessage, new Date(), pendingIds.has(menuMessage.id)) && !isPollPlaintext(menuMessage.plaintext) ? (
-          <Pressable accessibilityRole="button" accessibilityLabel={t("chatExtras.edit")} onPress={() => {
-            const target = menuMessage;
-            setMenuMessage(null);
-            setEditTarget(target);
-          }} style={styles.sheetButton}><Text style={[styles.sheetLabel, { color: colors.ink }]}>{t("chatExtras.edit")}</Text></Pressable>
-        ) : null}
-        {menuMessage && !menuMessage.fromMe && assistantVisibleText(menuMessage.plaintext).trim() && !isPollPlaintext(menuMessage.plaintext) ? (
-          <Pressable accessibilityRole="button" accessibilityLabel={t("chatExtras.translate")} onPress={() => {
-            const target = menuMessage;
-            setMenuMessage(null);
-            void runTranslate(target);
-          }} style={styles.sheetButton}><Text style={[styles.sheetLabel, { color: colors.ink }]}>{t("chatExtras.translate")}</Text></Pressable>
-        ) : null}
-        {menuMessage ? (
-          <Pressable accessibilityRole="button" accessibilityLabel={starred.includes(messageKey(menuMessage)) ? t("chatExtras.unstar") : t("chatExtras.star")} onPress={() => {
-            const key = messageKey(menuMessage);
-            setMenuMessage(null);
-            void toggleStarred(conversation.id, key);
-            void Haptics.selectionAsync().catch(() => undefined);
-          }} style={styles.sheetButton}><Text style={[styles.sheetLabel, { color: colors.ink }]}>{starred.includes(messageKey(menuMessage)) ? t("chatExtras.unstar") : t("chatExtras.star")}</Text></Pressable>
-        ) : null}
-        <Pressable accessibilityRole="button" accessibilityLabel={t("select")} onPress={() => {
-          if (!menuMessage) return;
-          setSelectingReplies(true);
-          setReplyIds((current) => addReplyTarget(current, menuMessage.id));
-          setMenuMessage(null);
-        }} style={styles.sheetButton}><Text style={[styles.sheetLabel, { color: colors.ink }]}>{t("select")}</Text></Pressable>
-        <Pressable accessibilityRole="button" accessibilityLabel={t("delete")} onPress={() => {
-          if (!menuMessage) return;
-          setDeleteTarget(menuMessage);
-          setMenuMessage(null);
-        }} style={styles.sheetButton}><Text style={styles.sheetDanger}>{t("delete")}</Text></Pressable>
-        <Pressable accessibilityRole="button" accessibilityLabel={t("cancel")} onPress={() => setMenuMessage(null)} style={styles.sheetButton}>
-          <Text style={[styles.sheetCancel, { color: colors.muted }]}>{t("cancel")}</Text>
-        </Pressable>
-      </View>
-    </Modal>
+    <MessageFocusOverlay
+      visible={Boolean(menuMessage)}
+      anchor={menuAnchor}
+      mine={Boolean(menuMessage?.fromMe)}
+      currentReaction={menuMessage ? folded.myReaction[messageKey(menuMessage)] : undefined}
+      preview={menuMessage ? <FocusPreview message={menuMessage} conversation={conversation} /> : null}
+      onClose={() => setMenuMessage(null)}
+      onReact={(emoji) => { const target = menuMessage; setMenuMessage(null); if (target) reactTo(target, emoji); }}
+      onMoreReactions={() => {
+        const target = menuMessage;
+        setMenuMessage(null);
+        // iOS cannot present a second modal while the first is still closing.
+        setTimeout(() => setReactPickerFor(target), Platform.OS === "ios" ? 360 : 180);
+      }}
+      actions={menuMessage ? focusActions(menuMessage) : []}
+    />
   </View>;
 }
 
@@ -2077,7 +2113,10 @@ function makeStyles(C: Palette) {
   undoBar: { marginHorizontal: 12, marginTop: 8, minHeight: 40, borderRadius: 14, backgroundColor: C.scheme === "dark" ? C.lilac2 : "#241C33", paddingHorizontal: 12, flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
   undoText: { color: "#FFFFFF", fontSize: 12 },
   undoAction: { color: C.scheme === "dark" ? C.purple : "#E4D7FF", fontSize: 12, fontWeight: "800" },
-  listWrap: { flex: 1 },
+  listWrap: { ...StyleSheet.absoluteFill },
+  topChrome: { position: "absolute", left: 0, right: 0, zIndex: 2 },
+  composerDock: { position: "absolute", left: 0, right: 0, bottom: 0 },
+  undoFloating: { position: "absolute", left: 0, right: 0, zIndex: 3 },
   list: { flex: 1 },
   listContent: { flexGrow: 1, paddingHorizontal: 12, paddingTop: 8, paddingBottom: 12 },
   groupHeader: { flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 14, paddingVertical: 8 },
@@ -2105,11 +2144,8 @@ function makeStyles(C: Palette) {
     width: 40,
     height: 40,
     borderRadius: 20,
-    shadowColor: "#000000",
-    shadowOpacity: 0.16,
-    shadowRadius: 10,
-    shadowOffset: { width: 0, height: 4 },
-    elevation: 3,
+    // No elevation or shadow: on Android a shadow under a see-through view shows up as a
+    // dark polygon (the "octagon") inside the circle.
   },
   jumpPressed: { transform: [{ scale: 0.94 }], opacity: 0.85 },
   jumpGlass: {
@@ -2118,9 +2154,10 @@ function makeStyles(C: Palette) {
     overflow: "hidden",
     alignItems: "center",
     justifyContent: "center",
-    backgroundColor: withAlpha(C.scheme === "dark" ? "#FFFFFF" : C.paper, C.scheme === "dark" ? 0.12 : 0.6),
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: withAlpha(C.scheme === "dark" ? "#FFFFFF" : C.ink, C.scheme === "dark" ? 0.2 : 0.1),
+    // Pure glass: blur plus a thin rim, no solid fill.
+    backgroundColor: withAlpha(C.scheme === "dark" ? "#FFFFFF" : "#FFFFFF", C.scheme === "dark" ? 0.06 : 0.18),
+    borderWidth: 1,
+    borderColor: withAlpha(C.scheme === "dark" ? "#FFFFFF" : C.ink, C.scheme === "dark" ? 0.22 : 0.14),
   },
   jumpBadge: { position: "absolute", top: -6, end: -4, minWidth: 18, height: 18, borderRadius: 9, alignItems: "center", justifyContent: "center", paddingHorizontal: 4, backgroundColor: C.mine },
   jumpBadgeText: { color: C.mineInk, fontSize: 10, fontWeight: "700" },
@@ -2154,3 +2191,39 @@ function makeStyles(C: Palette) {
   messageTimeMine: { color: withAlpha(C.mineInk, 0.78) },
 });
 }
+
+function FocusPreview({ message, conversation }: { message: LocalMessage; conversation: Conversation }) {
+  const colors = useColors();
+  const bubble = useBubbleStyle(Boolean(message.fromMe));
+  const mine = Boolean(message.fromMe);
+  const time = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" }).format(new Date(message.createdAt));
+  const sender = !mine && conversation.type === "GROUP"
+    ? conversation.members?.find((member) => member.userId === message.senderUserId)?.displayName
+      || conversation.members?.find((member) => member.userId === message.senderUserId)?.username
+      || null
+    : null;
+  return (
+    <View
+      style={[
+        focusStyles.previewBubble,
+        mine
+          ? { backgroundColor: bubble?.backgroundColor ?? colors.mine }
+          : { backgroundColor: bubble?.backgroundColor ?? colors.paper, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.line },
+        bubble ? { borderRadius: bubble.borderRadius } : null,
+      ]}
+    >
+      {sender ? <Text style={[focusStyles.previewSender, { color: colors.purple }]} numberOfLines={1}>{sender}</Text> : null}
+      <Text style={[focusStyles.previewText, { color: bubble?.color ?? (mine ? colors.mineInk : colors.ink) }]} numberOfLines={7}>
+        {messagePreviewText(message.plaintext)}
+      </Text>
+      <Text style={[focusStyles.previewTime, { color: withAlpha(bubble?.color ?? (mine ? colors.mineInk : colors.ink), 0.7) }]}>{time}</Text>
+    </View>
+  );
+}
+
+const focusStyles = StyleSheet.create({
+  previewBubble: { borderRadius: 18, paddingHorizontal: 12, paddingTop: 8, paddingBottom: 6, minWidth: 72 },
+  previewSender: { fontSize: 12, fontWeight: "700", marginBottom: 2 },
+  previewText: { fontSize: 16, lineHeight: 22 },
+  previewTime: { fontSize: 11, alignSelf: "flex-end", marginTop: 2 },
+});

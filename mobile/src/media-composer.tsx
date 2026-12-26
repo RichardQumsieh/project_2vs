@@ -6,6 +6,7 @@ import { ScheduleSheet, ScheduledTray } from "./schedule-ui";
 import { Ionicons } from "@expo/vector-icons";
 import { requestRecordingPermissionsAsync } from "expo-audio";
 import { BlurView } from "expo-blur";
+import { ChatGlassBackdrop } from "./chat-glass";
 import * as Contacts from "expo-contacts";
 import * as DocumentPicker from "expo-document-picker";
 import * as Haptics from "expo-haptics";
@@ -68,7 +69,8 @@ import { encodeMultiQuote } from "./reply-selection";
 import { readGeneratedTheme } from "./generated-theme-store";
 import { isDarkColor, withAlpha } from "./color";
 import { useChromeTheme, useColors, useThemedStyles, type Palette } from "./theme";
-import { NativeVoiceRecorder, VoiceRecordingBar, type RecordedVoiceNote } from "./voice-recorder";
+import { NativeVoiceRecorder, VoiceRecordingBar, type RecordedVoiceNote, type VoicePreview, type VoiceRecorderHandle } from "./voice-recorder";
+import { MESSAGE_CHAR_LIMIT, overLimitBy } from "./message-ui-layout";
 
 type Props = {
   conversationId: string;
@@ -176,7 +178,9 @@ export function NativeMediaComposer({
   const [video, setVideo] = useState<NativeMediaAsset | null>(null);
   const [voice, setVoice] = useState<{ asset: NativeMediaAsset; duration: number; wave: number[] } | null>(null);
   const [videoPoster, setVideoPoster] = useState<string | null>(null);
-  const [recordingPreview, setRecordingPreview] = useState<{ duration: number; levels: number[]; cancelArmed: boolean; locked?: boolean } | null>(null);
+  const [recordingPreview, setRecordingPreview] = useState<VoicePreview | null>(null);
+  const [recordingLocked, setRecordingLocked] = useState(false);
+  const voiceRef = useRef<VoiceRecorderHandle>(null);
   const [file, setFile] = useState<EncryptedFileAttachment | null>(null);
   // Plaintext of the staged document, kept in memory only so the sender can preview it before sending.
   const [filePlain, setFilePlain] = useState<{ name: string; mime: string; bytes: Uint8Array } | null>(null);
@@ -189,6 +193,9 @@ export function NativeMediaComposer({
   const busy = disabled || sending || recording || preparingFile || !joined;
   const hasAttachment = photos.length > 0 || Boolean(video || voice || file);
   const canSend = hasAttachment || draft.trim().length > 0 || selectedReplyIds.length > 0;
+  const overLimit = overLimitBy(draft.length);
+  // While there is text, the attach and emoji buttons shrink so the text field gets most of the width.
+  const compact = draft.length > 0;
 
   const replyPreview = useMemo(
     () =>
@@ -218,7 +225,6 @@ export function NativeMediaComposer({
   }
 
   function insertEmoji(emoji: string) {
-    if (draftRef.current.length + emoji.length > 8000) return;
     applyEdit(insertAtSelection(draftRef.current, selectionRef.current, emoji));
   }
 
@@ -427,7 +433,7 @@ export function NativeMediaComposer({
   }
 
   async function submit() {
-    if (busy || !canSend) return;
+    if (busy || !canSend || overLimitBy(draftRef.current.length) > 0) return;
     setSending(true);
     setError("");
     try {
@@ -519,6 +525,7 @@ export function NativeMediaComposer({
     }
   }
 
+  // The composer bar is always glass now; the input pill keeps its floating-theme glass look.
   const chrome = useChromeTheme();
   const glass = chrome === "floating" && !readGeneratedTheme();
 
@@ -599,8 +606,8 @@ export function NativeMediaComposer({
   }
 
   return (
-    <View style={[styles.wrap, glass && styles.glassWrap]}>
-      {glass ? <BlurView pointerEvents="none" intensity={36} tint="dark" style={StyleSheet.absoluteFill} /> : null}
+    <View style={[styles.wrap, styles.glassWrap]}>
+      <ChatGlassBackdrop edge="top" variant={1} />
       {selectingReplies ? (
         <View style={styles.replyBanner}>
           <Text style={styles.replyBannerText}>{t("mediaComposer.longPressMessagesTo")}{" "}{maxReplyRefs}{t("mediaComposer.swipeLeftToAdd")}</Text>
@@ -706,7 +713,6 @@ export function NativeMediaComposer({
       <MentionSuggestions members={mentionMatches} onPick={(member) => {
         if (mention) applyEdit(insertMention(draftRef.current, mention, selectionRef.current.start, member.username));
       }} />
-      {recordingPreview ? <VoiceRecordingBar preview={recordingPreview} /> : null}
       {conversationType !== "GROUP" ? <ScheduledTray conversationId={conversationId} refreshKey={scheduledRefresh} onEdit={(row) => { setScheduleEditing(row); setScheduleText(row.plaintext ?? ""); setScheduleOpen(true); }} /> : null}
       <ScheduleSheet open={scheduleOpen} conversationId={conversationId} initialText={scheduleText} editing={scheduleEditing} onClose={() => setScheduleOpen(false)} onDone={() => {
         setScheduleOpen(false);
@@ -715,93 +721,112 @@ export function NativeMediaComposer({
         setScheduledRefresh((n) => n + 1);
       }} />
       {!hasAttachment && !selectedReplyIds.length ? <ComposerLinkPreview state={linkPreview} onRemove={() => { if (linkPreview) dismissedLink.current = linkPreview.url; setLinkPreview(null); }} /> : null}
-      <View style={styles.composer}>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={t("mediaComposer.attachPhotoVideoOr")}
-          disabled={busy || hasAttachment}
-          onPress={() => {
-            setEmojiOpen(false);
-            setMenuOpen((open) => !open);
-            void Haptics.selectionAsync().catch(() => undefined);
-          }}
-          style={[styles.iconBtn, (busy || hasAttachment) && styles.disabled]}
-        >
-          <Ionicons name="attach" size={20} color={colors.muted} />
-        </Pressable>
-        {canSend ? null : (
-          <Animated.View entering={ZoomIn.duration(160)} exiting={ZoomOut.duration(120)}>
-            <NativeVoiceRecorder
-              disabled={disabled || sending || preparingFile || !joined || hasAttachment || selectedReplyIds.length > 0}
-              onRecorded={(note) => { void sendRecordedVoice(note); }}
-              onError={setError}
-              onRecordingChange={setRecording}
-              onPreview={setRecordingPreview}
-            />
-          </Animated.View>
+      <View style={[styles.composer, glass && styles.composerGlass, overLimit > 0 && styles.composerOver]}>
+        {recording && recordingLocked ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={t("voiceRecorder.discardTheLockedRecording")}
+            onPress={() => voiceRef.current?.cancel()}
+            hitSlop={6}
+            style={({ pressed }) => [styles.iconBtn, pressed && { opacity: 0.6 }]}
+          >
+            <Ionicons name="trash-outline" size={21} color={colors.red} />
+          </Pressable>
+        ) : recording ? null : (
+          <>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={t("mediaComposer.attachPhotoVideoOr")}
+              disabled={busy || hasAttachment}
+              onPress={() => {
+                setEmojiOpen(false);
+                setMenuOpen((open) => !open);
+                void Haptics.selectionAsync().catch(() => undefined);
+              }}
+              hitSlop={compact ? 4 : 0}
+              style={[styles.iconBtn, compact && styles.iconBtnCompact, (busy || hasAttachment) && styles.disabled]}
+            >
+              <Ionicons name={compact ? "add" : "attach"} size={22} color={colors.muted} />
+            </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={emojiOpen ? t("mediaComposer.closeEmojiPicker") : t("mediaComposer.openEmojiPicker")}
+              disabled={!joined || sending}
+              onPress={() => {
+                setMenuOpen(false);
+                if (emojiOpen) {
+                  setEmojiOpen(false);
+                  inputRef.current?.focus();
+                } else {
+                  setEmojiOpen(true);
+                }
+              }}
+              hitSlop={compact ? 4 : 0}
+              style={[styles.iconBtn, compact && styles.iconBtnCompact, (!joined || sending) && styles.disabled]}
+            >
+              <Ionicons name={emojiOpen ? "keypad-outline" : "happy-outline"} size={compact ? 21 : 22} color={emojiOpen ? colors.purple : colors.muted} />
+            </Pressable>
+          </>
         )}
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={emojiOpen ? t("mediaComposer.closeEmojiPicker") : t("mediaComposer.openEmojiPicker")}
-          disabled={!joined || sending}
-          onPress={() => {
-            setMenuOpen(false);
-            if (emojiOpen) {
-              setEmojiOpen(false);
-              inputRef.current?.focus();
-            } else {
-              setEmojiOpen(true);
+        {recording && recordingPreview ? (
+          <VoiceRecordingBar preview={recordingPreview} />
+        ) : (
+          <TextInput
+            ref={inputRef}
+            value={draft}
+            selection={forcedSelection ?? undefined}
+            onFocus={() => setEmojiOpen(false)}
+            onSelectionChange={(event) => {
+              const next = event.nativeEvent.selection;
+              selectionRef.current = next;
+              setSelection(next);
+              if (forcedSelection) setForcedSelection(null);
+            }}
+            onChangeText={(value) => {
+              draftRef.current = value;
+              setDraft(value);
+              if (forcedSelection) setForcedSelection(null);
+              if (conversationType === "GROUP" && value.trim()) sendGroupTyping(conversationId);
+            }}
+            placeholder={
+              hasAttachment
+                ? t("mediaComposer.addACaption")
+                : selectedReplyIds.length
+                  ? `Reply to ${selectedReplyIds.length}…`
+                  : placeholder
             }
-          }}
-          style={[styles.iconBtn, (!joined || sending) && styles.disabled]}
-        >
-          <Ionicons name={emojiOpen ? "keypad-outline" : "happy-outline"} size={20} color={emojiOpen ? colors.purple : colors.muted} />
-        </Pressable>
-        <TextInput
-          ref={inputRef}
-          value={draft}
-          selection={forcedSelection ?? undefined}
-          onFocus={() => setEmojiOpen(false)}
-          onSelectionChange={(event) => {
-            const next = event.nativeEvent.selection;
-            selectionRef.current = next;
-            setSelection(next);
-            if (forcedSelection) setForcedSelection(null);
-          }}
-          onChangeText={(value) => {
-            draftRef.current = value;
-            setDraft(value);
-            if (forcedSelection) setForcedSelection(null);
-            if (conversationType === "GROUP" && value.trim()) sendGroupTyping(conversationId);
-          }}
-          placeholder={
-            hasAttachment
-              ? t("mediaComposer.addACaption")
-              : selectedReplyIds.length
-                ? `Reply to ${selectedReplyIds.length}…`
-                : placeholder
-          }
-          placeholderTextColor={glass ? "#C5D0EA" : colors.muted}
-          multiline
-          maxLength={8000}
-          editable={!sending && joined}
-          textAlignVertical="center"
-          style={[styles.input, glass && { color: "#F4F7FF" }]}
-          accessibilityLabel={t("mediaComposer.message")}
-        />
-        {canSend ? (
+            placeholderTextColor={glass ? "#C5D0EA" : colors.muted}
+            multiline
+            editable={!sending && joined && !recording}
+            textAlignVertical="center"
+            style={[styles.input, compact && styles.inputCompact, glass && { color: "#F4F7FF" }]}
+            accessibilityLabel={t("mediaComposer.message")}
+          />
+        )}
+        {recording && recordingLocked ? (
+          <Animated.View entering={ZoomIn.duration(160)}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={t("voiceRecorder.sendTheLockedVoice")}
+              onPress={() => voiceRef.current?.send()}
+              style={({ pressed }) => [styles.sendButton, styles.roundButton, pressed && { opacity: 0.85 }]}
+            >
+              <Ionicons name="arrow-up" size={20} color={sendInk} />
+            </Pressable>
+          </Animated.View>
+        ) : canSend && !recording ? (
           <Animated.View entering={ZoomIn.duration(160)} exiting={ZoomOut.duration(120)}>
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={selectedReplyIds.length ? t("mediaComposer.sendReply") : t("mediaComposer.sendMessage")}
-              disabled={busy}
+              disabled={busy || overLimit > 0}
               onPress={() => {
                 void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => undefined);
                 playUi("send");
                 void submit();
               }}
               delayLongPress={350}
-              onLongPress={conversationType !== "GROUP" && !hasAttachment && !selectedReplyIds.length && draft.trim() ? () => {
+              onLongPress={conversationType !== "GROUP" && !hasAttachment && !selectedReplyIds.length && draft.trim() && overLimit === 0 ? () => {
                 void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => undefined);
                 const caption = draft.trim();
                 const ready = linkPreview?.status === "ready" && linkPreview.preview && linkPreview.url === firstLink(caption) ? linkPreview.preview : null;
@@ -809,12 +834,24 @@ export function NativeMediaComposer({
                 setScheduleEditing(null);
                 setScheduleOpen(true);
               } : undefined}
-              style={[styles.sendButton, busy && styles.sendDisabled]}
+              style={[styles.sendButton, styles.roundButton, (busy || overLimit > 0) && styles.sendDisabled]}
             >
               {sending ? <ActivityIndicator color={sendInk} size="small" /> : <Ionicons name="arrow-up" size={20} color={sendInk} />}
             </Pressable>
           </Animated.View>
         ) : null}
+        {/* The mic stays mounted through the whole hold so the slide gesture is never cut off. */}
+        <View style={canSend || (recording && recordingLocked) ? styles.hiddenSlot : null} pointerEvents={canSend || (recording && recordingLocked) ? "none" : "auto"}>
+          <NativeVoiceRecorder
+            ref={voiceRef}
+            disabled={disabled || sending || preparingFile || !joined || hasAttachment || selectedReplyIds.length > 0}
+            onRecorded={(note) => { void sendRecordedVoice(note); }}
+            onError={setError}
+            onRecordingChange={setRecording}
+            onPreview={setRecordingPreview}
+            onLockedChange={setRecordingLocked}
+          />
+        </View>
       </View>
 
       {selectingReplies ? (
@@ -841,11 +878,12 @@ export function NativeMediaComposer({
         </ScrollView>
       ) : null}
 
-      <View style={styles.footer}>
-        <Ionicons name="lock-closed" size={12} color={colors.green} />
-        <Text style={styles.footerText}>{t("endToEnd")}</Text>
-        <Text style={styles.charCount}>{draft.length}/8000</Text>
-      </View>
+      {overLimit > 0 ? (
+        <View style={styles.limitWarning} accessibilityLiveRegion="polite">
+          <Ionicons name="alert-circle-outline" size={13} color={colors.red} />
+          <Text style={[styles.limitWarningText, { color: colors.red }]}>{t("mediaComposer.overLimit", { count: overLimit, limit: MESSAGE_CHAR_LIMIT })}</Text>
+        </View>
+      ) : null}
       {sending ? <Text style={styles.status}>{t("mediaComposer.encryptingAndSending")}</Text> : null}
       {!!error && <Text style={styles.error}>{error}</Text>}
 
@@ -881,8 +919,9 @@ function makeStyles(C: Palette) {
   },
   glassWrap: {
     overflow: "hidden",
-    backgroundColor: "rgba(8, 12, 24, 0.72)",
-    borderTopColor: "rgba(186, 230, 253, 0.28)",
+    // The glass backdrop draws the blur, tint and hairline.
+    backgroundColor: "transparent",
+    borderTopWidth: 0,
   },
   toolbar: { flexDirection: "row", alignItems: "center", gap: 10 },
   chip: {
@@ -952,21 +991,30 @@ function makeStyles(C: Palette) {
   menuItem: { paddingHorizontal: 14, paddingVertical: 12, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: C.line },
   menuText: { color: C.ink, fontSize: 14 },
   composer: {
-    minHeight: 48,
-    maxHeight: 125,
-    borderRadius: 18,
+    minHeight: 50,
+    maxHeight: 132,
+    borderRadius: 25,
     backgroundColor: C.bg,
     borderWidth: 1,
     borderColor: C.line,
-    paddingLeft: 6,
-    paddingRight: 6,
+    paddingLeft: 4,
+    paddingRight: 4,
+    paddingVertical: 2,
     flexDirection: "row",
     alignItems: "flex-end",
-    gap: 4,
+    gap: 1,
   },
-  iconBtn: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
+  iconBtn: { width: 40, height: 44, alignItems: "center", justifyContent: "center" },
+  iconBtnCompact: { width: 30 },
+  hiddenSlot: { display: "none" },
+  roundButton: { borderRadius: 22 },
+  composerGlass: { backgroundColor: "rgba(255, 255, 255, 0.08)", borderColor: "rgba(186, 230, 253, 0.28)" },
+  composerOver: { borderColor: C.red },
+  limitWarning: { flexDirection: "row", alignItems: "center", gap: 5, paddingHorizontal: 8, paddingTop: 2 },
+  limitWarningText: { fontSize: 12, fontWeight: "500" },
   disabled: { opacity: 0.42 },
-  input: { flex: 1, minHeight: 44, maxHeight: 120, paddingTop: 12, paddingBottom: 11, color: C.ink, fontSize: 15, lineHeight: 20 },
+  input: { flex: 1, minHeight: 44, maxHeight: 124, paddingTop: 12, paddingBottom: 11, paddingHorizontal: 6, color: C.ink, fontSize: 16, lineHeight: 21 },
+  inputCompact: { paddingHorizontal: 4 },
   sendButton: {
     width: 44,
     height: 44,
