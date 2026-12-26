@@ -9,6 +9,7 @@ import {
   Alert,
   BackHandler,
   I18nManager,
+  Image,
   FlatList,
   Linking,
   Modal,
@@ -66,6 +67,7 @@ import { installedApp, requestUpdateSheet } from "./src/app-update-service";
 import { installedLabel } from "./src/app-update";
 import { registerBackgroundNotifications } from "./src/notification-task";
 import { currentPushToken, registerPushOnSignIn } from "./src/push-registration";
+import { useInAppAiIcon } from "./src/app-icons";
 import { MobileThemeProvider, useMobileTheme } from "./src/theme-provider";
 import { ThemeStudio } from "./src/theme-studio";
 import { rememberQuickReply } from "../frontend/lib/notifications/reply-store";
@@ -728,7 +730,11 @@ function Startup() {
 function Brand({ large = false }: { large?: boolean }) {
   const colors = useColors();
   const lightInk = colors.bg === "#070914";
-  return <View style={styles.brandRow}><View style={[styles.brandMark, large && { width: 58, height: 58, borderRadius: 20 }, lightInk && { backgroundColor: "#67E8F9" }]}><Text style={[styles.brandLetter, large && { fontSize: 37 }, lightInk && { color: "#071018" }]}>s</Text></View>{large && <Text style={[styles.brandLarge, lightInk && { color: colors.ink }]}>sophia</Text>}</View>;
+  // The user's AI icon replaces the "s" mark while "Show inside Sophia" is on.
+  const aiIcon = useInAppAiIcon();
+  const [aiIconFailed, setAiIconFailed] = useState<string | null>(null);
+  const showAiIcon = !!aiIcon && aiIconFailed !== aiIcon;
+  return <View style={styles.brandRow}><View style={[styles.brandMark, large && { width: 58, height: 58, borderRadius: 20 }, lightInk && { backgroundColor: "#67E8F9" }, showAiIcon && { overflow: "hidden" }]}>{showAiIcon ? <Image source={{ uri: aiIcon! }} style={StyleSheet.absoluteFill} resizeMode="cover" onError={() => setAiIconFailed(aiIcon)} accessibilityIgnoresInvertColors /> : <Text style={[styles.brandLetter, large && { fontSize: 37 }, lightInk && { color: "#071018" }]}>s</Text>}</View>{large && <Text style={[styles.brandLarge, lightInk && { color: colors.ink }]}>sophia</Text>}</View>;
 }
 
 function ScrollPage({ children, refreshing, onRefresh, contentStyle, tab }: { children: React.ReactNode; refreshing?: boolean; onRefresh?: () => void; contentStyle?: object; tab?: Tab }) {

@@ -9,8 +9,10 @@ process.env.TOTP_ENCRYPTION_KEY ??= "0123456789abcdef0123456789abcdef0123456789a
 process.env.FRONTEND_ORIGIN ??= "http://localhost:3000";
 
 const {
+  buildIconArtPrompt,
   designThemeWithAi,
   inferLauncherIcon,
+  SOPHIA_ICON_APPEARANCE,
   inferLiveStyle,
   signThemeAssetToken,
   verifyThemeAssetToken,
@@ -90,5 +92,46 @@ describe("AI Theme Designer", () => {
     assert.ok(out.chatColors);
     assert.equal(out.staticWallpaperPath, undefined);
     assert.ok(out.imageNotice);
+  });
+
+  it("always features Sophia in the AI icon prompt, whatever the user's idea", () => {
+    for (const idea of ["neon cyberpunk city", "pastel clouds", "minimal gold", ""]) {
+      const prompt = buildIconArtPrompt(idea);
+      assert.match(prompt, /Sophia/);
+      assert.ok(prompt.includes(SOPHIA_ICON_APPEARANCE));
+      assert.match(prompt, /no text/);
+    }
+    const refined = buildIconArtPrompt("ocean", "softer teal glow");
+    assert.match(refined, /Sophia/);
+    assert.match(refined, /ocean, softer teal glow/);
+  });
+
+  it("sends the Sophia icon prompt to the image provider for icon designs", async () => {
+    const prompts: string[] = [];
+    await designThemeWithAi(
+      { userId: "u1", prompt: "Neon cyberpunk", kind: "icon" },
+      {
+        modelConfig: { apiKey: "", baseUrl: "https://api.x.ai/v1", model: "test" },
+        mediaProvider: {
+          id: "mock",
+          imageModel: "mock-img",
+          videoModel: "mock-vid",
+          supports: () => true,
+          generateImage: async (input: { prompt: string }) => {
+            prompts.push(input.prompt);
+            return { bytes: new Uint8Array([137, 80, 78, 71]), mime: "image/png", model: "mock-img" };
+          },
+          startVideo: async () => ({ requestId: "r1", model: "mock-vid" }),
+          pollVideo: async () => ({ status: "pending", progress: 0 }),
+        } as never,
+        storage: {
+          put: async () => {},
+          signedDownloadUrl: async () => "https://b2.example.com/icon.png?sig=ok",
+        } as never,
+      },
+    );
+    assert.equal(prompts.length, 1);
+    assert.match(prompts[0], /Sophia/);
+    assert.match(prompts[0], /Neon cyberpunk/);
   });
 });

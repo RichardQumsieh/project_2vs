@@ -5,13 +5,16 @@ import {
   ActivityIndicator,
   Image,
   Modal,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
+  Switch,
   Text,
   TextInput,
   View,
 } from "react-native";
+import { BlurView } from "expo-blur";
 import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { parseGeneratedTheme, readSavedTheme, type GeneratedTheme, type SavedTheme } from "../../frontend/lib/themes/tokens";
@@ -19,11 +22,15 @@ import { API_URL, ApiError, api } from "./api";
 import {
   APP_ICON_VARIANTS,
   getActiveAppIcon,
-  loadCustomIconBadge,
-  saveCustomIconBadge,
+  applyCustomIconBadge,
+  clearCustomIconBadge,
+  customIconDisplayUri,
+  isPinShortcutSupported,
+  useCustomIconBadge,
+  pinAiIconShortcut,
   setActiveAppIcon,
+  setCustomIconShownInApp,
   type AppIconId,
-  type CustomIconBadge,
 } from "./app-icons";
 import {
   ACCENT_SWATCHES,
@@ -60,6 +67,8 @@ import {
 import { t } from "./i18n";
 import { PressableScale } from "./motion";
 import { markQuest } from "./quest-store";
+import { withExternalActivity } from "./app-lock";
+import { GlassOrbs } from "./chat-glass";
 import { useColors } from "./theme";
 import { saveChromeTheme } from "./theme-preference";
 import { useMobileTheme } from "./theme-provider";
@@ -125,7 +134,10 @@ export function ThemeStudio({ cookie }: { cookie: string }) {
   const [previewChoice, setPreviewChoice] = useState<ChatWallpaperChoice | null>(null);
 
   const [activeIcon, setActiveIcon] = useState<AppIconId>("default");
-  const [customBadge, setCustomBadge] = useState<CustomIconBadge | null>(null);
+  // Shared live state, so the card, the launch screen and the header stay in sync.
+  const customBadge = useCustomIconBadge();
+  const [pinSupported, setPinSupported] = useState(false);
+  const [pinBusy, setPinBusy] = useState(false);
   const [iconBusy, setIconBusy] = useState(false);
 
   const [mine, setMine] = useState<SavedTheme[]>([]);
@@ -144,16 +156,14 @@ export function ThemeStudio({ cookie }: { cookie: string }) {
   const [aiPreviewMode, setAiPreviewMode] = useState<"live" | "static">("live");
 
   const loadAll = useCallback(async () => {
-    const [wp, savedWp, icon, badge] = await Promise.all([
+    const [wp, savedWp, icon] = await Promise.all([
       loadGlobalChatWallpaper(),
       loadSavedWallpapers(),
       getActiveAppIcon(),
-      loadCustomIconBadge(),
     ]);
     setGlobalWallpaperState(wp);
     setSavedWallpapers(savedWp);
     setActiveIcon(icon);
-    setCustomBadge(badge);
 
     try {
       const [owned, community] = await Promise.all([api.myThemes(cookie), api.themeGallery("", cookie)]);
@@ -280,13 +290,15 @@ export function ThemeStudio({ cookie }: { cookie: string }) {
     }
 
     if (aiDraft.kind === "icon" && aiDraft.iconAssetUri) {
-      const badge: CustomIconBadge = {
+      const badge = await applyCustomIconBadge({
         uri: aiDraft.iconAssetUri,
         name: aiDraft.name,
         matchedLauncherIcon: aiDraft.matchedLauncherIcon,
-      };
-      await saveCustomIconBadge(badge);
-      setCustomBadge(badge);
+      });
+      setTab("icons");
+      setNotice(`"${aiDraft.name}" is now your AI icon inside Sophia. Android can't swap the home-screen app icon for an AI image, so use "Add to home screen" on the Icons tab to place it there as a shortcut.`);
+      setAiOpen(false);
+      return;
     }
 
     setNotice(`Applied "${aiDraft.name}" to your chats.`);
@@ -305,14 +317,12 @@ export function ThemeStudio({ cookie }: { cookie: string }) {
         ? { kind: "static-image", uri: aiDraft.staticWallpaperUri, name: aiDraft.name }
         : { kind: "custom-live", spec: aiDraft.liveWallpaper };
       setSavedWallpapers(await saveCustomWallpaper(wp));
-      if (aiDraft.iconAssetUri) {
-        const badge: CustomIconBadge = {
+      if (aiDraft.iconAssetUri && aiDraft.kind === "icon") {
+        const badge = await applyCustomIconBadge({
           uri: aiDraft.iconAssetUri,
           name: aiDraft.name,
           matchedLauncherIcon: aiDraft.matchedLauncherIcon,
-        };
-        await saveCustomIconBadge(badge);
-        setCustomBadge(badge);
+        });
       }
       await loadAll();
       setNotice(`Saved "${aiDraft.name}" to My themes.`);
@@ -333,6 +343,39 @@ export function ThemeStudio({ cookie }: { cookie: string }) {
     } catch (cause) {
       setError(errorMessage(cause));
     }
+  }
+
+  useEffect(() => {
+    let alive = true;
+    if (Platform.OS !== "android") return;
+    void isPinShortcutSupported().then((ok) => {
+      if (alive) setPinSupported(ok);
+    });
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  async function addAiIconToHomeScreen() {
+    if (!customBadge || pinBusy) return;
+    setPinBusy(true);
+    try {
+      // The launcher shows its own confirmation, which briefly backgrounds Sophia; don't let the app lock treat that as leaving.
+      const result = await withExternalActivity(() => pinAiIconShortcut(customBadge));
+      setNotice(result.message);
+    } finally {
+      setPinBusy(false);
+    }
+  }
+
+  async function toggleAiIconInApp(show: boolean) {
+    await setCustomIconShownInApp(show);
+    setNotice(show ? "Your AI icon now shows on the launch screen and in the header." : "Sophia's default mark is back inside the app. Your AI icon stays saved.");
+  }
+
+  async function removeAiIcon() {
+    await clearCustomIconBadge();
+    setNotice("AI icon removed. A shortcut already on your home screen can be removed there like any other shortcut.");
   }
 
   async function restoreAllDefaults() {
@@ -734,21 +777,62 @@ export function ThemeStudio({ cookie }: { cookie: string }) {
               })}
             </View>
 
-            <View style={[styles.panel, { backgroundColor: cardBg, borderColor: borderCol }]}>
-              <Text style={[styles.panelTitle, { color: colors.ink }]}>AI Custom Emblem</Text>
+            <View
+              style={[
+                styles.aiIconCard,
+                {
+                  borderColor: isDark ? "rgba(255,255,255,0.14)" : "rgba(39,36,51,0.08)",
+                  backgroundColor: isDark ? "rgba(24,22,34,0.62)" : "rgba(255,255,255,0.66)",
+                },
+              ]}
+            >
+              <GlassOrbs variant={1} />
+              <BlurView pointerEvents="none" intensity={isDark ? 36 : 48} tint={isDark ? "dark" : "light"} style={StyleSheet.absoluteFill} />
+              <Text style={[styles.panelTitle, { color: colors.ink }]}>Your AI icon</Text>
               {customBadge ? (
-                <View style={{ flexDirection: "row", alignItems: "center", gap: 12, marginTop: 6 }}>
-                  <Image source={{ uri: customBadge.uri }} style={styles.customBadgeImg} />
-                  <View style={{ flex: 1 }}>
-                    <Text style={{ color: colors.ink, fontWeight: "700", fontSize: 14 }}>{customBadge.name}</Text>
-                    <Text style={{ color: colors.muted, fontSize: 12 }}>
-                      Saved as your custom Sophia emblem. Android launcher icons must be pre-bundled in the APK, so you can pair this emblem with any launcher icon above.
-                    </Text>
+                <>
+                  <View style={styles.aiIconRow}>
+                    <Image source={{ uri: customIconDisplayUri(customBadge) ?? customBadge.uri }} style={styles.aiIconPreview} resizeMode="cover" />
+                    <View style={{ flex: 1, gap: 4 }}>
+                      <Text numberOfLines={1} style={{ color: colors.ink, fontWeight: "700", fontSize: 15 }}>{customBadge.name}</Text>
+                      <Text style={{ color: colors.muted, fontSize: 12, lineHeight: 17 }}>
+                        Android only lets an app use the icons built into it as its home-screen icon, so your AI icon can't replace the launcher icon above. Instead, add it to your home screen as a shortcut that opens Sophia, and show it inside Sophia.
+                      </Text>
+                    </View>
                   </View>
-                </View>
+
+                  {pinSupported ? (
+                    <PressableScale
+                      disabled={pinBusy}
+                      onPress={() => void addAiIconToHomeScreen()}
+                      style={[styles.aiIconPrimary, { backgroundColor: colors.purple, opacity: pinBusy ? 0.6 : 1 }]}
+                    >
+                      {pinBusy ? <ActivityIndicator color="#FFFFFF" size="small" /> : <Ionicons name="add-circle-outline" size={18} color="#FFFFFF" />}
+                      <Text style={{ color: "#FFFFFF", fontWeight: "700", fontSize: 14 }}>Add to home screen</Text>
+                    </PressableScale>
+                  ) : null}
+
+                  <View style={[styles.aiIconToggleRow, { borderColor: isDark ? "rgba(255,255,255,0.08)" : "rgba(39,36,51,0.07)" }]}>
+                    <View style={{ flex: 1 }}>
+                      <Text style={{ color: colors.ink, fontWeight: "600", fontSize: 14 }}>Show inside Sophia</Text>
+                      <Text style={{ color: colors.muted, fontSize: 12 }}>On the launch screen and in the header.</Text>
+                    </View>
+                    <Switch
+                      value={customBadge.showInApp !== false}
+                      onValueChange={(value) => void toggleAiIconInApp(value)}
+                      trackColor={{ true: colors.purple }}
+                      accessibilityLabel="Show AI icon inside Sophia"
+                    />
+                  </View>
+
+                  <PressableScale onPress={() => void removeAiIcon()} style={styles.aiIconRemove}>
+                    <Ionicons name="trash-outline" size={16} color={colors.muted} />
+                    <Text style={{ color: colors.muted, fontWeight: "600", fontSize: 13 }}>Remove AI icon</Text>
+                  </PressableScale>
+                </>
               ) : (
                 <Text style={{ color: colors.muted, fontSize: 12, lineHeight: 17 }}>
-                  Use the AI Theme Designer above to generate a custom emblem for your Sophia profile & theme, or pick one of the 6 Android launcher icons.
+                  Open the AI Theme Designer above and choose Icon to create an icon of Sophia in your own style. It can live on your home screen as a shortcut and appear inside Sophia.
                 </Text>
               )}
             </View>
@@ -881,7 +965,7 @@ export function ThemeStudio({ cookie }: { cookie: string }) {
             </Pressable>
           </View>
 
-          <ScrollView contentContainerStyle={styles.aiModalScroll} keyboardShouldPersistTaps="handled">
+          <KeyboardAwareScrollView bottomOffset={24} contentContainerStyle={styles.aiModalScroll} keyboardShouldPersistTaps="handled">
             {/* Kind selector */}
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
               {(
@@ -1003,7 +1087,7 @@ export function ThemeStudio({ cookie }: { cookie: string }) {
                   <View style={[styles.panel, { backgroundColor: cardBg, borderColor: borderCol, alignItems: "center", gap: 10 }]}>
                     <Image source={{ uri: aiDraft.iconAssetUri }} style={{ width: 112, height: 112, borderRadius: 28 }} />
                     <Text style={{ color: colors.muted, fontSize: 12, textAlign: "center" }}>
-                      Save as your custom Sophia emblem. Android home-screen launcher icons are bundled in the APK — closest matching launcher icon: {aiDraft.matchedLauncherIcon}.
+                      Sophia stars in every AI icon. Use it inside Sophia and add it to your home screen as a shortcut; Android keeps the launcher icon itself among the built-in ones.
                     </Text>
                   </View>
                 ) : (
@@ -1062,12 +1146,12 @@ export function ThemeStudio({ cookie }: { cookie: string }) {
                     onPress={() => void applyAiDraft()}
                     style={[styles.actionBtn, { backgroundColor: colors.purple }]}
                   >
-                    <Text style={{ color: "#FFFFFF", fontWeight: "700", fontSize: 14 }}>Apply now</Text>
+                    <Text style={{ color: "#FFFFFF", fontWeight: "700", fontSize: 14 }}>{aiDraft?.kind === "icon" ? "Use this icon" : "Apply now"}</Text>
                   </PressableScale>
                 </View>
               </View>
             ) : null}
-          </ScrollView>
+          </KeyboardAwareScrollView>
         </View>
       </Modal>
     </View>
@@ -1219,6 +1303,37 @@ const styles = StyleSheet.create({
   },
   iconName: { fontSize: 13.5, fontWeight: "700" },
   customBadgeImg: { width: 54, height: 54, borderRadius: 14 },
+  aiIconCard: {
+    padding: 16,
+    borderRadius: 22,
+    borderWidth: StyleSheet.hairlineWidth * 2,
+    gap: 12,
+    overflow: "hidden",
+  },
+  aiIconRow: { flexDirection: "row", alignItems: "center", gap: 14 },
+  aiIconPreview: { width: 76, height: 76, borderRadius: 20 },
+  aiIconPrimary: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+    minHeight: 46,
+    borderRadius: 14,
+  },
+  aiIconToggleRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    paddingTop: 12,
+    borderTopWidth: StyleSheet.hairlineWidth,
+  },
+  aiIconRemove: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+    minHeight: 40,
+  },
   savedRow: {
     flexDirection: "row",
     alignItems: "center",
