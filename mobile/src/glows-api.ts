@@ -23,6 +23,7 @@ export const glowsApi = {
     const result = await request<{ url: string; mime: string; expiresAt: string }>(path(id, "/media"), json("POST", {}));
     return { ...result, url: resolveGlowMediaUrl(result.url, API_URL) };
   },
+  music: (id: string) => request<{ url: string; expiresAt: string }>(path(id, "/music"), json("POST", {})),
   view: (id: string) => request<{ ok: true }>(path(id, "/view"), json("POST", {})),
   react: (id: string, emoji: string | null) => request<{ ok: true; reaction: string | null }>(path(id, "/react"), json("POST", { emoji })),
   viewers: (id: string) => request<{ viewers: { person: GlowPerson; viewedAt: string; reaction: string | null }[] }>(path(id, "/viewers")),

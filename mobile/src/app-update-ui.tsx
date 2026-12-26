@@ -8,6 +8,7 @@ import {
   startUpdateChecks, subscribeUpdateSheet, subscribeUpdates, type UpdateState,
 } from "./app-update-service";
 import { useColors } from "./theme";
+import { useScreenColors } from "./screen-colors";
 import { t } from "./i18n";
 
 export function useUpdateState(): UpdateState {
@@ -100,8 +101,7 @@ function Note({ text }: { text: string }) {
 
 /** You → Check for updates, with the installed version underneath. */
 export function CheckForUpdatesRow() {
-  const colors = useColors();
-  const dark = colors.bg === "#070914";
+  const sc = useScreenColors();
   const state = useUpdateState();
   const [message, setMessage] = useState<string | null>(null);
   async function check() {
@@ -113,13 +113,13 @@ export function CheckForUpdatesRow() {
   }
   const available = state.status !== "current" && state.latest;
   const meta = message ?? (available && state.latest ? "Sophia " + state.latest.version + " is ready · tap to see what's new" : installedLabel(state.installed));
-  return <Pressable accessibilityRole="button" accessibilityLabel={t("appUpdateUi.checkForUpdates")} style={row.settingRow} onPress={() => available ? requestUpdateSheet() : void check()}>
-    <View style={[row.settingIcon, { backgroundColor: colors.lilac }]}><Ionicons name={available ? "arrow-up-circle" : "cloud-download-outline"} size={18} color={colors.purple} /></View>
+  return <Pressable accessibilityRole="button" accessibilityLabel={t("appUpdateUi.checkForUpdates")} style={({ pressed }) => [row.settingRow, { borderBottomColor: sc.separator }, pressed && { backgroundColor: sc.pressed }]} onPress={() => available ? requestUpdateSheet() : void check()}>
+    <View style={[row.settingIcon, { backgroundColor: sc.iconTile }]}><Ionicons name={available ? "arrow-up-circle" : "cloud-download-outline"} size={18} color={sc.icon} /></View>
     <View style={{ flex: 1 }}>
-      <Text style={[row.settingTitle, dark && { color: colors.ink }]}>{t("appUpdateUi.checkForUpdates")}</Text>
-      <Text style={[row.settingMeta, dark && { color: colors.muted }, available ? { color: colors.purple } : null]}>{meta}</Text>
+      <Text style={[row.settingTitle, { color: sc.ink }]}>{t("appUpdateUi.checkForUpdates")}</Text>
+      <Text style={[row.settingMeta, { color: sc.secondary }, available ? { color: sc.accent, fontWeight: "600" } : null]}>{meta}</Text>
     </View>
-    {state.checking ? <ActivityIndicator size="small" color={colors.purple} /> : available ? <Pressable accessibilityRole="button" onPress={() => void openDownload(state.latest)} hitSlop={8}><Text style={[s.bannerAction, { color: colors.purple }]}>{t("appUpdateUi.update")}</Text></Pressable> : <Ionicons name="refresh" size={17} color={colors.faint} />}
+    {state.checking ? <ActivityIndicator size="small" color={sc.accent} /> : available ? <Pressable accessibilityRole="button" onPress={() => void openDownload(state.latest)} hitSlop={8}><Text style={[s.bannerAction, { color: sc.accent }]}>{t("appUpdateUi.update")}</Text></Pressable> : <Ionicons name="refresh" size={17} color={sc.chevron} />}
   </Pressable>;
 }
 

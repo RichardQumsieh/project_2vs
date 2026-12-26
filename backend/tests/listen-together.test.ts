@@ -295,3 +295,63 @@ test("WebSocket protocol: ping/pong, buffering, reactions, and disconnect cleanu
   const afterHostDisconnect = await hub.getActiveSession(CONV_DIRECT, USER_HOST);
   assert.equal(afterHostDisconnect.session, null);
 });
+
+test("together:media lets only the host change the track and broadcasts it to everyone", async () => {
+  const { hub, broadcasts } = createTestHub();
+  const hostWs = fakeSocket();
+  const peerWs = fakeSocket();
+  const { session } = await hub.startSession({
+    conversationId: CONV_DIRECT,
+    userId: USER_HOST,
+    media: { kind: "youtube", videoId: "dQw4w9WgXcQ", title: "First", artist: "YT" },
+  });
+  await hub.handleSocketMessage(hostWs.socket, USER_HOST, { type: "together:join", sessionId: session.id });
+  await hub.handleSocketMessage(peerWs.socket, USER_PEER, { type: "together:join", sessionId: session.id });
+  await hub.controlPlayback({ sessionId: session.id, userId: USER_HOST, action: "seek", positionMs: 42_000 });
+  const seqBefore = (await hub.getActiveSession(CONV_DIRECT, USER_HOST)).session!.playback.seq;
+
+  // Non-host cannot change the track, even in "everyone" control mode.
+  await hub.setControlMode(session.id, USER_HOST, "everyone");
+  await hub.handleSocketMessage(peerWs.socket, USER_PEER, {
+    type: "together:media",
+    sessionId: session.id,
+    media: { kind: "youtube", videoId: "oHg5SJYRHA0", title: "Hijack", artist: "YT" },
+  });
+  assert.equal(peerWs.sent.at(-1)?.type, "together:error");
+  assert.equal(peerWs.sent.at(-1)?.code, 403);
+  let active = (await hub.getActiveSession(CONV_DIRECT, USER_HOST)).session!;
+  assert.equal(active.media.kind === "youtube" ? active.media.videoId : "", "dQw4w9WgXcQ");
+
+  // Invalid media is rejected.
+  await hub.handleSocketMessage(hostWs.socket, USER_HOST, {
+    type: "together:media",
+    sessionId: session.id,
+    media: { kind: "youtube", videoId: "bad", title: "Nope", artist: "YT" },
+  });
+  assert.equal(hostWs.sent.at(-1)?.type, "together:error");
+  assert.equal(hostWs.sent.at(-1)?.code, 400);
+
+  // Host changes the track: resets to start, plays, bumps seq, broadcasts reason "media".
+  const trackId = randomUUID();
+  await hub.handleSocketMessage(hostWs.socket, USER_HOST, {
+    type: "together:media",
+    sessionId: session.id,
+    media: { kind: "generated", trackId, title: "Blend song", artist: "Sophia Studio" },
+  });
+  active = (await hub.getActiveSession(CONV_DIRECT, USER_PEER)).session!;
+  assert.equal(active.media.kind, "generated");
+  assert.equal(active.media.kind === "generated" ? active.media.trackId : "", trackId);
+  assert.equal(active.playback.positionMs, 0);
+  assert.equal(active.playback.playing, true);
+  assert.ok(active.playback.seq > seqBefore);
+  const last = broadcasts.at(-1)!;
+  assert.equal(last.event.type, "together:state");
+  assert.equal(last.event.reason, "media");
+  assert.ok(last.userIds.includes(USER_PEER));
+
+  // Outsiders cannot change media.
+  await assert.rejects(
+    () => hub.changeMedia(session.id, USER_OUTSIDER, { kind: "youtube", videoId: "oHg5SJYRHA0", title: "X", artist: "YT" }),
+    (err: unknown) => err instanceof ListenTogetherError && err.status === 403,
+  );
+});

@@ -4,6 +4,8 @@ import { ActivityIndicator, Pressable, StyleSheet, Text, View } from "react-nati
 import { api, ApiError, type DailyBrief } from "./api";
 import { ActionButton, C, Card, Eyebrow } from "./ui";
 import { briefCollapseStore } from "./brief-collapse-store";
+import { useScreenColors } from "./screen-colors";
+import { useColors } from "./theme";
 import { t } from "./i18n";
 
 function message(error: unknown) {
@@ -22,6 +24,13 @@ function prettyTime(value: string) {
  * Hidden entirely when the brief is off or not included in the plan (402/404).
  */
 export function DailyBriefCard({ cookie, refreshKey = 0 }: { cookie: string; refreshKey?: number }) {
+  const sc = useScreenColors();
+  const palette = useColors();
+  const dark = sc.scheme === "dark";
+  // Warm "attention" tones: the light wash on light screens, a deep amber glass on dark ones.
+  const warmFill = dark ? "rgba(58, 40, 16, 0.72)" : C.amberWash;
+  const warmInk = dark ? "#F6D9A6" : "#7A5222";
+  const warmIcon = dark ? palette.amber : C.amber;
   const [brief, setBrief] = useState<DailyBrief | null>(null);
   const [loading, setLoading] = useState(true);
   const [hidden, setHidden] = useState(false);
@@ -65,7 +74,7 @@ export function DailyBriefCard({ cookie, refreshKey = 0 }: { cookie: string; ref
     : "Tap to prepare today's brief";
   const dateText = doc ? new Intl.DateTimeFormat(undefined, { month: "long", day: "numeric" }).format(new Date(doc.localDate + "T12:00:00")) : null;
 
-  return <Card style={styles.card}>
+  return <Card glassTint={dark ? "dark" : "light"} style={{ ...styles.card, backgroundColor: sc.card, borderColor: sc.cardBorder }}>
     <Pressable
       accessibilityRole="button"
       accessibilityState={{ expanded }}
@@ -73,39 +82,39 @@ export function DailyBriefCard({ cookie, refreshKey = 0 }: { cookie: string; ref
       onPress={() => briefCollapseStore.toggle()}
       style={styles.head}
     >
-      <View style={styles.icon}><Ionicons name="sunny-outline" size={17} color={C.purple} /></View>
+      <View style={[styles.icon, { backgroundColor: sc.iconTile }]}><Ionicons name="sunny-outline" size={17} color={sc.icon} /></View>
       <View style={styles.headText}>
         <View style={styles.titleRow}>
-          <Text style={styles.title}>{t("dailyBriefCard.dailyBrief")}</Text>
-          {!!dateText && <Text style={styles.date}>{dateText}</Text>}
-          {doc?.mode === "live" && <View style={styles.liveBadge}><View style={styles.liveDot} /><Text style={styles.liveText}>{t("dailyBriefCard.personalized")}</Text></View>}
+          <Text style={[styles.title, { color: sc.ink }]}>{t("dailyBriefCard.dailyBrief")}</Text>
+          {!!dateText && <Text style={[styles.date, { color: sc.secondary }]}>{dateText}</Text>}
+          {doc?.mode === "live" && <View style={[styles.liveBadge, { backgroundColor: sc.privacyWash }]}><View style={[styles.liveDot, { backgroundColor: sc.privacy }]} /><Text style={[styles.liveText, { color: sc.privacy }]}>{t("dailyBriefCard.personalized")}</Text></View>}
         </View>
-        {!expanded && <Text numberOfLines={1} style={styles.summary}>{summary}</Text>}
+        {!expanded && <Text numberOfLines={1} style={[styles.summary, { color: sc.secondary }]}>{summary}</Text>}
       </View>
-      {loading && !expanded ? <ActivityIndicator size="small" color={C.purple} /> : null}
-      {!!doc?.meetings.length && !expanded && <Text style={styles.count}>{doc.meetings.length} {doc.meetings.length === 1 ? "meeting" : "meetings"}</Text>}
-      <Ionicons name={expanded ? "chevron-up" : "chevron-down"} size={17} color={C.muted} />
+      {loading && !expanded ? <ActivityIndicator size="small" color={sc.accent} /> : null}
+      {!!doc?.meetings.length && !expanded && <Text style={[styles.count, { color: sc.secondary }]}>{doc.meetings.length} {doc.meetings.length === 1 ? "meeting" : "meetings"}</Text>}
+      <Ionicons name={expanded ? "chevron-up" : "chevron-down"} size={17} color={sc.chevron} />
     </Pressable>
 
-    {expanded && <View style={styles.body}>
-      {loading ? <Text style={styles.summary}>{summary}</Text> : doc ? <>
-        <Text style={styles.narrative}>{doc.narrative}</Text>
-        {!!doc.meetings.length && <View style={styles.items}>{doc.meetings.slice(0, 3).map((meeting) => <View key={meeting.id} style={styles.item}>
-          <View style={styles.meetingTime}><Text style={styles.meetingTimeText}>{prettyTime(meeting.startsAt)}</Text></View>
-          <View style={{ flex: 1 }}><Text style={styles.itemTitle}>{meeting.title}</Text>{!!meeting.prepNote && <Text numberOfLines={2} style={styles.itemMeta}>{meeting.prepNote}</Text>}</View>
+    {expanded && <View style={[styles.body, { borderTopColor: sc.separator }]}>
+      {loading ? <Text style={[styles.summary, { color: sc.secondary }]}>{summary}</Text> : doc ? <>
+        <Text style={[styles.narrative, { color: sc.ink }]}>{doc.narrative}</Text>
+        {!!doc.meetings.length && <View style={[styles.items, { borderTopColor: sc.separator }]}>{doc.meetings.slice(0, 3).map((meeting) => <View key={meeting.id} style={styles.item}>
+          <View style={styles.meetingTime}><Text style={[styles.meetingTimeText, { color: sc.accent }]}>{prettyTime(meeting.startsAt)}</Text></View>
+          <View style={{ flex: 1 }}><Text style={[styles.itemTitle, { color: sc.ink }]}>{meeting.title}</Text>{!!meeting.prepNote && <Text numberOfLines={2} style={[styles.itemMeta, { color: sc.secondary }]}>{meeting.prepNote}</Text>}</View>
         </View>)}</View>}
-        {!!doc.needsReply.length && <View style={styles.subsection}><Eyebrow>{t("dailyBriefCard.needsYourAttention")}</Eyebrow>{doc.needsReply.slice(0, 2).map((item) => <View key={item.id} style={styles.attentionRow}>
-          <View style={[styles.priorityDot, item.urgency === "high" && { backgroundColor: C.amber }]} />
-          <View style={{ flex: 1 }}><Text numberOfLines={1} style={styles.itemTitle}>{item.subject}</Text><Text style={styles.itemMeta}>{item.fromAddress} · {item.reason}</Text></View>
+        {!!doc.needsReply.length && <View style={[styles.subsection, { borderTopColor: sc.separator }]}><Eyebrow color={sc.secondary}>{t("dailyBriefCard.needsYourAttention")}</Eyebrow>{doc.needsReply.slice(0, 2).map((item) => <View key={item.id} style={styles.attentionRow}>
+          <View style={[styles.priorityDot, { backgroundColor: sc.accent }, item.urgency === "high" && { backgroundColor: warmIcon }]} />
+          <View style={{ flex: 1 }}><Text numberOfLines={1} style={[styles.itemTitle, { color: sc.ink }]}>{item.subject}</Text><Text style={[styles.itemMeta, { color: sc.secondary }]}>{item.fromAddress} · {item.reason}</Text></View>
         </View>)}</View>}
-        {!!doc.overdueFollowUps?.length && <View style={styles.followup}><View style={styles.followupHead}><Ionicons name="time-outline" size={15} color={C.amber} /><Text style={styles.followupTitle}>{t("dailyBriefCard.followUpsToRevisit")}</Text></View>{doc.overdueFollowUps.slice(0, 2).map((item) => <Text key={item.id} style={styles.followupText}>{item.subject} · {item.daysOverdue}{t("dailyBriefCard.dOverdue")}</Text>)}</View>}
-        {!!doc.actions.length && <View style={styles.approvalNote}><Ionicons name="hand-left-outline" size={15} color={C.amber} /><Text style={styles.approvalText}>{t("dailyBriefCard.sophiaCanDraftSuggestions")}</Text></View>}
+        {!!doc.overdueFollowUps?.length && <View style={[styles.followup, { backgroundColor: warmFill }]}><View style={styles.followupHead}><Ionicons name="time-outline" size={15} color={warmIcon} /><Text style={[styles.followupTitle, { color: warmInk }]}>{t("dailyBriefCard.followUpsToRevisit")}</Text></View>{doc.overdueFollowUps.slice(0, 2).map((item) => <Text key={item.id} style={[styles.followupText, { color: warmInk }]}>{item.subject} · {item.daysOverdue}{t("dailyBriefCard.dOverdue")}</Text>)}</View>}
+        {!!doc.actions.length && <View style={[styles.approvalNote, { backgroundColor: warmFill }]}><Ionicons name="hand-left-outline" size={15} color={warmIcon} /><Text style={[styles.approvalText, { color: warmInk }]}>{t("dailyBriefCard.sophiaCanDraftSuggestions")}</Text></View>}
       </> : <View style={styles.empty}>
-        <Text style={styles.emptyTitle}>{brief?.pendingReason === "before_brief_time" ? t("dailyBriefCard.yourDayIsStill") : t("dailyBriefCard.aClearerStartWhenever")}</Text>
-        <Text style={styles.emptyCopy}>{brief?.pendingReason === "not_connected" ? t("dailyBriefCard.connectACalendarOr") : t("dailyBriefCard.prepareABriefFrom")}</Text>
+        <Text style={[styles.emptyTitle, { color: sc.ink }]}>{brief?.pendingReason === "before_brief_time" ? t("dailyBriefCard.yourDayIsStill") : t("dailyBriefCard.aClearerStartWhenever")}</Text>
+        <Text style={[styles.emptyCopy, { color: sc.secondary }]}>{brief?.pendingReason === "not_connected" ? t("dailyBriefCard.connectACalendarOr") : t("dailyBriefCard.prepareABriefFrom")}</Text>
         <ActionButton title={t("dailyBriefCard.prepareMyBrief")} icon="sparkles" onPress={prepare} busy={busy} />
       </View>}
-      {!!error && <Text accessibilityRole="alert" style={styles.error}>{error}</Text>}
+      {!!error && <Text accessibilityRole="alert" style={[styles.error, { color: sc.danger }]}>{error}</Text>}
     </View>}
   </Card>;
 }

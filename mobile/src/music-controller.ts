@@ -1,6 +1,6 @@
 /**
  * Shared music controller so the top bar, Studio, Sophia chat, and the 3D
- * avatar can play, create, hum, and recall the same player.
+ * avatar can play, create, and recall the same player.
  */
 
 import { stopAmbient, stopAmbientAll, stopMusic } from "./ambient-audio";
@@ -13,6 +13,7 @@ import { loadNeuralMaster, stopNeuralPlayback } from "./neural-audio-player";
 import { listSavedSongs } from "./studio-library";
 import { hydratePlayer, onPlayerRuntime, pausePlayback, playTrackNow, playerQueue, togglePlay } from "./player/player-runtime";
 import { currentTrack } from "./player/queue-store";
+import { reportMusicPlayback } from "./music-history-tracker";
 
 export type MusicRuntimeState = {
   playing: boolean;
@@ -21,7 +22,6 @@ export type MusicRuntimeState = {
   listening: boolean;
   conducting: boolean;
   studioOpen: boolean;
-  humRequested: boolean;
 };
 
 type Listener = (state: MusicRuntimeState) => void;
@@ -35,7 +35,6 @@ let state: MusicRuntimeState = {
   listening: false,
   conducting: false,
   studioOpen: false,
-  humRequested: false,
 };
 const listeners = new Set<Listener>();
 
@@ -43,6 +42,25 @@ onPlayerRuntime((player) => {
   const track = currentTrack(player.queue);
   const nextPlaying = player.queue.playing;
   const nextTitle = track?.title ?? state.title;
+  if (track) {
+    const src = track.source === "youtube" ? "youtube" : track.source === "neural" ? "sophia" : "device";
+    reportMusicPlayback(
+      {
+        source: src,
+        surface: "studio",
+        videoId: track.videoId ?? null,
+        sharedTrackId: track.songId ?? null,
+        title: track.title,
+        artist: track.artist || "Sophia Studio",
+        artworkUrl: track.artworkUrl ?? null,
+        durationMs: player.queue.durationMs || track.durationMs || null,
+      },
+      nextPlaying,
+      player.queue.durationMs || track.durationMs || null,
+    );
+  } else {
+    reportMusicPlayback(null, false);
+  }
   if (state.playing !== nextPlaying || state.title !== nextTitle) {
     state = { ...state, playing: nextPlaying, title: nextTitle, conducting: nextPlaying };
     emit();
@@ -202,14 +220,6 @@ export async function setRoomAmbience(_kind: "rain" | "cafe" | "fireplace" | "wi
   await saveMusicPrefs({ roomAmbienceEnabled: false, ambienceVolume: 0 });
 }
 
-export function requestHumCapture() {
-  setState({ humRequested: true, listening: true, studioOpen: true, conducting: true });
-}
-
-export function clearHumRequest() {
-  setState({ humRequested: false, listening: false });
-}
-
 export async function dispatchMusicAction(action: MusicAction, lang: "en" | "ar" = "en") {
   const key = `${action.action}:${action.prompt ?? ""}:${action.ambience ?? ""}`;
   if (key === lastDispatch.key && Date.now() - lastDispatch.at < 1600) return state;
@@ -231,8 +241,6 @@ export async function dispatchMusicAction(action: MusicAction, lang: "en" | "ar"
       await createMusicFromPrompt(action.prompt ?? "soft music", lang);
     } else if (action.action === "twist") {
       await twistMusic(action.prompt ?? "softer", lang);
-    } else if (action.action === "hum") {
-      requestHumCapture();
     } else if (action.action === "save_pref" && action.preference) {
       const next = rememberMusicPreference(currentMusicPrefs(), action.preference);
       await saveMusicPrefs(next);
@@ -241,7 +249,7 @@ export async function dispatchMusicAction(action: MusicAction, lang: "en" | "ar"
       try { await presenceApi.musicReference(action.prompt ?? "music"); } catch { /* studio reference panel can retry */ }
     }
   } finally {
-    if (action.action !== "hum") setState({ conducting: state.playing });
+    setState({ conducting: state.playing });
   }
   return state;
 }

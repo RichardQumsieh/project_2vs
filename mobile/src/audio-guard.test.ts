@@ -4,11 +4,9 @@ import { join } from "node:path";
 import {
   MAX_AUDIO_SOURCES,
   MAX_AUDIO_VOICES,
-  canBeginHum,
   clampAudioTime,
   createSerialQueue,
   recoverAudioState,
-  shouldAcceptHumTake,
   stealUntilCapped,
   stealVoices,
 } from "./audio-guard";
@@ -71,21 +69,6 @@ describe("audio voice capping and recovery", () => {
     });
     await expect(Promise.all([first, second])).resolves.toEqual(["a", "b"]);
     expect(order).toEqual([1, 2, 3]);
-  });
-});
-
-describe("hum recording guards", () => {
-  it("rejects ultra-short, empty, or silent takes", () => {
-    expect(shouldAcceptHumTake({ durationMs: 180, sampleCount: 4000 })).toBe(false);
-    expect(shouldAcceptHumTake({ durationMs: 800, sampleCount: 20 })).toBe(false);
-    expect(shouldAcceptHumTake({ durationMs: 800, sampleCount: 4000, peakRms: 0.001 })).toBe(false);
-    expect(shouldAcceptHumTake({ durationMs: 640, sampleCount: 4000, peakRms: 0.08 })).toBe(true);
-  });
-
-  it("blocks overlapping hum starts", () => {
-    expect(canBeginHum({ busy: false, recording: false })).toBe(true);
-    expect(canBeginHum({ busy: true, recording: false })).toBe(false);
-    expect(canBeginHum({ busy: false, recording: true })).toBe(false);
   });
 });
 

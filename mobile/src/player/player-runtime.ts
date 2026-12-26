@@ -37,7 +37,7 @@ import {
   toggleLiked,
   toggleShuffle,
 } from "./queue-store";
-import { publishClock, publishClockSeek, resetClock } from "./player-clock";
+import { publishClock, publishClockSeek, publishMasterClock, resetClock } from "./player-clock";
 import { POSITION_SAVE_MS, type PlayerError, type PlayerSnapshot, type PlayerTrack, type QueueState } from "./types";
 
 const YOUTUBE_EMBED_BLOCKED = new Set([101, 150, 152, 153]);
@@ -307,7 +307,7 @@ const HISTORY_WRITE_MS = 5000;
  * (playing state, duration, or an error clearing), so the studio tree is not
  * re-rendered on every tick. History and disk saves are throttled to ~5s.
  */
-export function reportYoutubeTick(timeSec: number, durationSec: number, playing: boolean | null) {
+export function reportYoutubeTick(timeSec: number, durationSec: number, playing: boolean | null, state?: number) {
   const track = currentTrack(snapshot.queue);
   if (!track || track.source !== "youtube") return;
   const nextPlaying = playing === null ? snapshot.queue.playing : playing;
@@ -324,7 +324,10 @@ export function reportYoutubeTick(timeSec: number, durationSec: number, playing:
     ...snapshot,
     queue: setQueuePosition({ ...snapshot.queue, playing: nextPlaying }, nextPos, nextDur),
   };
-  publishClock(snapshot.queue.positionMs, snapshot.queue.durationMs, nextPlaying);
+  // The beat clock follows YouTube (the master). Buffering (3) freezes it; a tick
+  // hidden by the command grace window keeps following the last known motion.
+  const masterStatus = state === 3 ? "buffering" : nextPlaying ? "playing" : "paused";
+  publishMasterClock(snapshot.queue.positionMs, snapshot.queue.durationMs, masterStatus);
   if (nextPlaying) startTicker();
   else if (playing === false) stopTicker();
   const now = Date.now();

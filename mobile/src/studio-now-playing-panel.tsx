@@ -46,6 +46,7 @@ export function StudioNowPlayingPanel({
   onLike,
   onGenerateSimilar,
   onShare,
+  onShareGlow,
 }: {
   visible: boolean;
   track: PlayerTrack | null;
@@ -74,6 +75,7 @@ export function StudioNowPlayingPanel({
   onLike: () => void;
   onGenerateSimilar: () => void;
   onShare?: () => void;
+  onShareGlow?: () => void;
 }) {
   const colors = useColors();
   const repeatLabel = repeat === "one" ? t("studio.repeatOne") : repeat === "all" ? t("studio.repeatAll") : t("studio.repeatOff");
@@ -107,6 +109,12 @@ export function StudioNowPlayingPanel({
             <Pressable onPress={onShare} style={[styles.chip, { borderColor: colors.purple }]}>
               <Ionicons name="paper-plane-outline" size={14} color={colors.purple} />
               <Text style={{ color: colors.purple, fontSize: 12, fontWeight: "700" }}>{t("musicShare.shareToChat")}</Text>
+            </Pressable>
+          ) : null}
+          {onShareGlow && track ? (
+            <Pressable onPress={onShareGlow} style={[styles.chip, { borderColor: colors.purple }]}>
+              <Ionicons name="sparkles-outline" size={14} color={colors.purple} />
+              <Text style={{ color: colors.purple, fontSize: 12, fontWeight: "700" }}>{t("glowMusic.shareToGlow")}</Text>
             </Pressable>
           ) : null}
         </View>

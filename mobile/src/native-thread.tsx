@@ -75,6 +75,16 @@ import { HIGHLIGHT_MS, planJump } from "./chat-info-model";
 import { MessageHighlight } from "./message-highlight";
 import { encodeTogetherPayload, type TogetherChatPayload } from "../../frontend/lib/together-payload";
 import { TogetherLiveBanner, TogetherSessionContext } from "./listen-together-card";
+import { encodePlaylistPayload } from "../../frontend/lib/playlist-payload";
+import {
+  playlistsApi,
+  playlistToTogetherQueue,
+  type ChatPlaylist,
+  type ChatPlaylistItemInput,
+} from "./chat-playlists-client";
+import { ChatPlaylistsContext } from "./playlist-chat-card";
+import { ChatPlaylistsSheet } from "./chat-playlists-sheet";
+import { AddToPlaylistSheet } from "./add-to-playlist-sheet";
 import { sendTogetherFrame, togetherApi } from "./listen-together-client";
 import { ListenTogetherModal } from "./listen-together-modal";
 import { ListenTogetherPicker } from "./listen-together-picker";
@@ -84,6 +94,7 @@ import {
   type ClockSample,
   type TogetherControlMode,
   type TogetherMedia,
+  type TogetherQueueState,
   type TogetherReactionEvent,
   type TogetherSession,
 } from "./listen-together-sync";
@@ -448,6 +459,52 @@ export function NativeThread({ conversation, cookie, embedded = false }: Props) 
   const [togetherReactions, setTogetherReactions] = useState<TogetherReactionEvent[]>([]);
   const [togetherClockOffset, setTogetherClockOffset] = useState(0);
   const togetherClockSamplesRef = useRef<ClockSample[]>([]);
+  const [chatPlaylists, setChatPlaylists] = useState<ChatPlaylist[]>([]);
+  const [playlistsSheetOpen, setPlaylistsSheetOpen] = useState(false);
+  const [playlistsInitialId, setPlaylistsInitialId] = useState<string | null>(null);
+  const [addToPlaylistTrack, setAddToPlaylistTrack] = useState<ChatPlaylistItemInput | null>(null);
+
+  const upsertPlaylist = useCallback((next: ChatPlaylist) => {
+    setChatPlaylists((prev) => {
+      const idx = prev.findIndex((p) => p.id === next.id);
+      if (idx === -1) return [next, ...prev];
+      const copy = [...prev];
+      copy[idx] = next;
+      return copy;
+    });
+  }, []);
+
+  const removePlaylistLocal = useCallback((playlistId: string) => {
+    setChatPlaylists((prev) => prev.filter((p) => p.id !== playlistId));
+  }, []);
+
+  const refreshPlaylists = useCallback(async () => {
+    try {
+      const res = await playlistsApi.list(conversation.id);
+      setChatPlaylists(res.playlists);
+    } catch {
+      // Ignore transient load errors
+    }
+  }, [conversation.id]);
+
+  useEffect(() => {
+    if (locked) return;
+    void refreshPlaylists();
+  }, [conversation.id, locked, refreshPlaylists]);
+
+  const sharePlaylistCardToChat = useCallback(
+    (playlist: ChatPlaylist) => {
+      const card = encodePlaylistPayload({
+        playlistId: playlist.id,
+        name: playlist.name,
+        trackCount: playlist.trackCount,
+        coverArtworks: playlist.coverArtworks,
+        creatorName: playlist.createdByName,
+      });
+      void sendRef.current(card).catch(() => undefined);
+    },
+    [],
+  );
 
   const calibrateTogetherClock = useCallback(() => {
     const ws = wsSocketRef.current;
@@ -470,11 +527,12 @@ export function NativeThread({ conversation, cookie, embedded = false }: Props) 
   }, [conversation.id, locked, refreshTogetherSession]);
 
   const startTogetherSession = useCallback(
-    async (media: TogetherMedia, controlMode: TogetherControlMode) => {
+    async (media: TogetherMedia, controlMode: TogetherControlMode, queue?: TogetherQueueState) => {
       const res = await togetherApi.start(conversation.id, {
         media,
         controlMode,
         playing: true,
+        ...(queue ? { queue } : {}),
       });
       setTogetherSession(res.session);
       setTogetherModalOpen(true);
@@ -601,6 +659,16 @@ export function NativeThread({ conversation, cookie, embedded = false }: Props) 
     if (payload.type === "together:ended" && payload.conversationId === conversation.id) {
       setTogetherSession(null);
       setTogetherModalOpen(false);
+      return;
+    }
+    if (payload.type === "playlist:updated" && payload.conversationId === conversation.id) {
+      const rawPl = payload as unknown as { playlist?: ChatPlaylist };
+      if (rawPl.playlist) upsertPlaylist(rawPl.playlist);
+      return;
+    }
+    if (payload.type === "playlist:deleted" && payload.conversationId === conversation.id) {
+      const rawDel = payload as unknown as { playlistId?: string };
+      if (rawDel.playlistId) removePlaylistLocal(rawDel.playlistId);
       return;
     }
     if (payload.type === "together:reaction" && payload.conversationId === conversation.id) {
@@ -1391,6 +1459,20 @@ if (locked && !hasSession.current) return unlockView;
         </Pressable>
         <Pressable
           accessibilityRole="button"
+          accessibilityLabel={t("playlist.title")}
+          onPress={() => {
+            setPlaylistsInitialId(null);
+            setPlaylistsSheetOpen(true);
+          }}
+          style={[styles.callButton, { borderColor: colors.line, backgroundColor: colors.paper }]}
+        >
+          <Ionicons name="musical-notes-outline" size={14} color={colors.purple} />
+          <Text style={[styles.callText, { color: colors.ink }]}>
+            {chatPlaylists.length > 0 ? `${t("playlist.short")} (${chatPlaylists.length})` : t("playlist.short")}
+          </Text>
+        </Pressable>
+        <Pressable
+          accessibilityRole="button"
           accessibilityLabel={t("together.title")}
           onPress={() => (togetherSession ? void joinTogetherSession(togetherSession.id) : setTogetherPickerOpen(true))}
           style={[styles.callButton, { borderColor: colors.line, backgroundColor: colors.paper }]}
@@ -1401,6 +1483,20 @@ if (locked && !hasSession.current) return unlockView;
       </View>
     ) : (
       <View style={styles.callBar}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={t("playlist.title")}
+          onPress={() => {
+            setPlaylistsInitialId(null);
+            setPlaylistsSheetOpen(true);
+          }}
+          style={[styles.callButton, { borderColor: colors.line, backgroundColor: colors.paper }]}
+        >
+          <Ionicons name="musical-notes-outline" size={14} color={colors.purple} />
+          <Text style={[styles.callText, { color: colors.ink }]}>
+            {chatPlaylists.length > 0 ? `${t("playlist.short")} (${chatPlaylists.length})` : t("playlist.short")}
+          </Text>
+        </Pressable>
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={t("together.title")}
@@ -1422,6 +1518,30 @@ if (locked && !hasSession.current) return unlockView;
       />
     ) : null}
     {!!sendError && <View style={styles.inlineNotice}><Notice text={sendQueued ? `Message safely queued. Sophia will retry when the connection returns. ${sendError}` : sendError} tone="info" /></View>}
+    <ChatPlaylistsContext.Provider value={{
+      playlists: chatPlaylists,
+      onOpenPlaylist: (playlistId) => {
+        setPlaylistsInitialId(playlistId);
+        setPlaylistsSheetOpen(true);
+      },
+      onStartPlaylistTogether: (playlistId) => {
+        const pl = chatPlaylists.find((p) => p.id === playlistId);
+        if (!pl) {
+          setPlaylistsInitialId(playlistId);
+          setPlaylistsSheetOpen(true);
+          return;
+        }
+        const queue = playlistToTogetherQueue(pl);
+        if (!queue) {
+          setPlaylistsInitialId(playlistId);
+          setPlaylistsSheetOpen(true);
+          return;
+        }
+        void startTogetherSession(queue.items[0], "host-only", queue).catch(() => {
+          Alert.alert(t("together.title"), t("together.startFailed"));
+        });
+      },
+    }}>
     <TogetherSessionContext.Provider value={{
       activeSession: togetherSession,
       selfUserId: myUserId ?? "",
@@ -1528,6 +1648,7 @@ if (locked && !hasSession.current) return unlockView;
     </View>
     </SmartTextMembers.Provider>
     </TogetherSessionContext.Provider>
+    </ChatPlaylistsContext.Provider>
     {undo ? (
       <View style={styles.undoBar}>
         <Text style={styles.undoText}>{undo.scope === "everyone" ? t("deletingForEveryone") : t("deletedForYou")}</Text>
@@ -1629,6 +1750,27 @@ if (locked && !hasSession.current) return unlockView;
       onLeave={() => { if (togetherSession) void leaveTogetherSession(togetherSession.id); }}
       onEnd={() => { if (togetherSession) void endTogetherSession(togetherSession.id); }}
     />
+    <ChatPlaylistsSheet
+      visible={playlistsSheetOpen}
+      conversationId={conversation.id}
+      playlists={chatPlaylists}
+      initialPlaylistId={playlistsInitialId}
+      onClose={() => setPlaylistsSheetOpen(false)}
+      onRefresh={() => { void refreshPlaylists(); }}
+      onPlaylistUpdated={upsertPlaylist}
+      onPlaylistDeleted={removePlaylistLocal}
+      onSharePlaylistCard={sharePlaylistCardToChat}
+      onStartListenTogetherQueue={startTogetherSession}
+    />
+    <AddToPlaylistSheet
+      visible={Boolean(addToPlaylistTrack)}
+      conversationId={conversation.id}
+      playlists={chatPlaylists}
+      track={addToPlaylistTrack}
+      onClose={() => setAddToPlaylistTrack(null)}
+      onPlaylistUpdated={upsertPlaylist}
+      onShareNewPlaylistCard={sharePlaylistCardToChat}
+    />
     <Modal visible={Boolean(menuMessage)} transparent animationType="slide" onRequestClose={() => setMenuMessage(null)}>
       <Pressable style={[styles.scrim, { backgroundColor: colors.scrim }]} onPress={() => setMenuMessage(null)} />
       <View style={[styles.sheet, { backgroundColor: colors.paper }]}>
@@ -1650,6 +1792,42 @@ if (locked && !hasSession.current) return unlockView;
           setMenuMessage(null);
           void copyMessage(target);
         }} style={styles.sheetButton}><Text style={[styles.sheetLabel, { color: colors.ink }]}>{t("copy")}</Text></Pressable>
+        {(() => {
+          if (!menuMessage) return null;
+          const parsed = parseChatPayload(menuMessage.plaintext);
+          if (parsed.type !== "music") return null;
+          const itemInput: ChatPlaylistItemInput =
+            parsed.kind === "youtube"
+              ? {
+                  kind: "youtube",
+                  videoId: parsed.videoId,
+                  title: parsed.title,
+                  artist: parsed.artist,
+                  artworkUrl: parsed.artworkUrl,
+                  durationMs: parsed.durationMs,
+                }
+              : {
+                  kind: "generated",
+                  trackId: parsed.trackId,
+                  title: parsed.title,
+                  artist: parsed.artist,
+                  artworkUrl: parsed.artworkUrl,
+                  durationMs: parsed.durationMs,
+                };
+          return (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={t("playlist.addToPlaylist")}
+              onPress={() => {
+                setMenuMessage(null);
+                setTimeout(() => setAddToPlaylistTrack(itemInput), Platform.OS === "ios" ? 360 : 60);
+              }}
+              style={styles.sheetButton}
+            >
+              <Text style={[styles.sheetLabel, { color: colors.purple }]}>{t("playlist.addToPlaylist")}</Text>
+            </Pressable>
+          );
+        })()}
         {menuMessage && forwardKind(menuMessage.plaintext) && !pendingIds.has(menuMessage.id) ? <Pressable accessibilityRole="button" accessibilityLabel={t("forward.action")} onPress={() => {
           const target = menuMessage;
           setMenuMessage(null);

@@ -44,6 +44,7 @@ import { SeekBar } from "./media-players";
 import { formatClock } from "./media-time";
 import { resolveMusicStreamUrl } from "./music-share";
 import { useColors } from "./theme";
+import { reportMusicPlayback } from "./music-history-tracker";
 import { YoutubeEmbedPlayer, type YoutubeEmbedHandle } from "./youtube-embed-player";
 
 const REACTIONS = ["❤️", "🔥", "🎵", "😂", "✨", "👏"] as const;
@@ -87,6 +88,7 @@ export function ListenTogetherModal({
   onReopen,
   onLeave,
   onEnd,
+  accessory,
 }: {
   visible: boolean;
   session: TogetherSession | null;
@@ -98,9 +100,33 @@ export function ListenTogetherModal({
   onReopen?: () => void;
   onLeave: () => void;
   onEnd: () => void;
+  /** Optional extra controls rendered above the transport controls (e.g. Blend queue navigation). */
+  accessory?: React.ReactNode;
 }) {
   const colors = useColors();
   const isDark = colors.scheme === "dark";
+
+  useEffect(() => {
+    if (!session || !session.playback.playing) {
+      reportMusicPlayback(null, false);
+      return;
+    }
+    const m = session.media;
+    reportMusicPlayback(
+      {
+        source: m.kind === "youtube" ? "youtube" : "sophia",
+        surface: "listen_together",
+        videoId: m.kind === "youtube" ? m.videoId : null,
+        sharedTrackId: m.kind === "generated" ? m.trackId : null,
+        title: m.title,
+        artist: m.artist || "Sophia Studio",
+        artworkUrl: m.artworkUrl ?? null,
+        durationMs: m.durationMs ?? null,
+      },
+      true,
+      m.durationMs ?? null,
+    );
+  }, [session?.id, session?.media, session?.playback.playing]);
   const { width } = useWindowDimensions();
 
   const [localTimeSec, setLocalTimeSec] = useState(0);
@@ -212,6 +238,18 @@ export function ListenTogetherModal({
             setLocalTimeSec(cur);
             if (dur > 0) setDurationSec(dur);
             setLocalPlaying(status.playing);
+            const sNow = sessionRef.current;
+            if (
+              sNow?.queue &&
+              sNow.hostUserId === selfUserId &&
+              ((status as { didJustFinish?: boolean }).didJustFinish || (dur > 1 && cur >= dur - 0.35 && !status.playing))
+            ) {
+              sendTogetherFrame(socketRef.current, {
+                type: "together:queue_nav",
+                sessionId: sNow.id,
+                direction: "auto",
+              });
+            }
           },
         });
         if (!ok && !cancelled) setMediaError(t("together.trackError"));
@@ -229,7 +267,7 @@ export function ListenTogetherModal({
       stopSharedLocalAudio(key);
       if (sharedKeyRef.current === key) sharedKeyRef.current = null;
     };
-  }, [session?.id, session?.media.kind]);
+  }, [session?.id, session?.media.kind, session?.media.kind === "generated" ? session?.media.trackId : ""]);
 
   // Apply follower sync correction against the host-authoritative clock.
   // Generated Studio tracks stay synced even when minimized or backgrounded.
@@ -501,6 +539,16 @@ export function ListenTogetherModal({
                       setLocalPlaying(isNowPlaying);
                     }
                   }}
+                  onEnded={() => {
+                    const sNow = sessionRef.current;
+                    if (sNow?.queue && sNow.hostUserId === selfUserId) {
+                      sendTogetherFrame(socketRef.current, {
+                        type: "together:queue_nav",
+                        sessionId: sNow.id,
+                        direction: "auto",
+                      });
+                    }
+                  }}
                   onError={() => setMediaError(t("together.youtubeError"))}
                 />
               ) : (
@@ -532,6 +580,8 @@ export function ListenTogetherModal({
             {mediaError ? <Text style={styles.errorText}>{mediaError}</Text> : null}
           </View>
 
+          {accessory ?? null}
+
           {/* Transport Controls */}
           <View style={styles.controlsCard}>
             <SeekBar
@@ -553,6 +603,90 @@ export function ListenTogetherModal({
               <Text style={[styles.timeText, { color: colors.muted }]}>{formatClock(shownSec)}</Text>
               <Text style={[styles.timeText, { color: colors.muted }]}>{formatClock(durationSec)}</Text>
             </View>
+
+            {session.queue ? (
+              <View style={[styles.queueStrip, { borderColor: colors.line, backgroundColor: isDark ? "rgba(255,255,255,0.06)" : "rgba(15,23,42,0.04)" }]}>
+                <View style={styles.queueInfo}>
+                  <Ionicons name="list" size={13} color={colors.purple} />
+                  <Text style={[styles.queueName, { color: colors.ink }]} numberOfLines={1}>
+                    {session.queue.playlistName || t("playlist.sharedPlaylist")}
+                  </Text>
+                  <Text style={[styles.queueCount, { color: colors.muted }]}>
+                    {t("playlist.queueTrack")
+                      .replace("{current}", String(session.queue.currentIndex + 1))
+                      .replace("{total}", String(session.queue.items.length))}
+                  </Text>
+                </View>
+                <View style={[styles.queueControls, !canControl ? { opacity: 0.45 } : null]}>
+                  <Pressable
+                    disabled={!canControl}
+                    onPress={() =>
+                      sendTogetherFrame(socketRef.current, {
+                        type: "together:queue_options",
+                        sessionId: session.id,
+                        shuffle: !session.queue?.shuffle,
+                      })
+                    }
+                    hitSlop={6}
+                  >
+                    <Ionicons
+                      name="shuffle"
+                      size={17}
+                      color={session.queue.shuffle ? colors.purple : colors.muted}
+                    />
+                  </Pressable>
+                  <Pressable
+                    disabled={!canControl}
+                    onPress={() =>
+                      sendTogetherFrame(socketRef.current, {
+                        type: "together:queue_nav",
+                        sessionId: session.id,
+                        direction: "prev",
+                      })
+                    }
+                    hitSlop={6}
+                  >
+                    <Ionicons name="play-skip-back" size={17} color={colors.ink} />
+                  </Pressable>
+                  <Pressable
+                    disabled={!canControl}
+                    onPress={() =>
+                      sendTogetherFrame(socketRef.current, {
+                        type: "together:queue_nav",
+                        sessionId: session.id,
+                        direction: "next",
+                      })
+                    }
+                    hitSlop={6}
+                  >
+                    <Ionicons name="play-skip-forward" size={17} color={colors.ink} />
+                  </Pressable>
+                  <Pressable
+                    disabled={!canControl}
+                    onPress={() => {
+                      const cur = session.queue?.repeat ?? "off";
+                      const next = cur === "off" ? "all" : cur === "all" ? "one" : "off";
+                      sendTogetherFrame(socketRef.current, {
+                        type: "together:queue_options",
+                        sessionId: session.id,
+                        repeat: next,
+                      });
+                    }}
+                    hitSlop={6}
+                    style={{ position: "relative", alignItems: "center", justifyContent: "center" }}
+                  >
+                    <Ionicons
+                      name="repeat"
+                      size={17}
+                      color={session.queue.repeat !== "off" ? colors.purple : colors.muted}
+                    />
+                    {session.queue.repeat === "one" ? (
+                      <Text style={{ position: "absolute", fontSize: 8, fontWeight: "800", color: colors.purple }}>1</Text>
+                    ) : null}
+                  </Pressable>
+                </View>
+              </View>
+            ) : null}
 
             <View style={[styles.transportRow, !canControl ? { opacity: 0.45 } : null]}>
               <Pressable
@@ -687,6 +821,37 @@ const styles = StyleSheet.create({
   controlsCard: { paddingHorizontal: 6, paddingVertical: 8, gap: 6 },
   timeRow: { flexDirection: "row", justifyContent: "space-between" },
   timeText: { fontSize: 11, fontWeight: "600" },
+  queueStrip: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 13,
+    borderWidth: StyleSheet.hairlineWidth,
+    marginBottom: 8,
+  },
+  queueInfo: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+  },
+  queueName: {
+    fontSize: 12,
+    fontWeight: "700",
+    flexShrink: 1,
+  },
+  queueCount: {
+    fontSize: 11,
+    fontWeight: "500",
+  },
+  queueControls: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+  },
   transportRow: {
     flexDirection: "row",
     alignItems: "center",

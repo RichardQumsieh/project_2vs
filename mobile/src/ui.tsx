@@ -35,45 +35,49 @@ export function Eyebrow({ children, color }: { children: React.ReactNode; color?
   return <Text style={[styles.eyebrow, { color: color ?? (floating ? colors.muted : C.muted) }]}>{children}</Text>;
 }
 
-export function Heading({ title, subtitle, right }: { title: string; subtitle?: string; right?: React.ReactNode }) {
+export function Heading({ title, subtitle, right, titleColor, subtitleColor }: { title: string; subtitle?: string; right?: React.ReactNode; titleColor?: string; subtitleColor?: string }) {
   const { colors, floating } = useFloatingChrome();
   return <View style={styles.heading}>
     <View style={{ flex: 1 }}>
-      <Text style={[styles.title, floating && { color: colors.ink }]}>{title}</Text>
-      {subtitle ? <Text style={[styles.subtitle, floating && { color: colors.muted }]}>{subtitle}</Text> : null}
+      <Text style={[styles.title, floating && { color: colors.ink }, !!titleColor && { color: titleColor }]}>{title}</Text>
+      {subtitle ? <Text style={[styles.subtitle, floating && { color: colors.muted }, !!subtitleColor && { color: subtitleColor }]}>{subtitle}</Text> : null}
     </View>
     {right}
   </View>;
 }
 
-export function Card({ children, style }: { children: React.ReactNode; style?: ViewStyle }) {
+export function Card({ children, style, glassTint }: { children: React.ReactNode; style?: ViewStyle; glassTint?: "light" | "dark" }) {
   const { floating } = useFloatingChrome();
   return <View style={[styles.card, floating && styles.cardGlass, style]}>
-    {floating ? <BlurView pointerEvents="none" intensity={28} tint="light" style={StyleSheet.absoluteFill} /> : null}
+    {floating ? <BlurView pointerEvents="none" intensity={28} tint={glassTint ?? "light"} style={StyleSheet.absoluteFill} /> : null}
     {children}
   </View>;
 }
 
-export function ActionButton({ title, onPress, icon, disabled, busy, secondary }: {
+export function ActionButton({ title, onPress, icon, disabled, busy, secondary, tone }: {
   title: string; onPress: () => void; icon?: keyof typeof Ionicons.glyphMap; disabled?: boolean; busy?: boolean; secondary?: boolean;
+  /** Optional colours for a secondary button (used by Settings only). */
+  tone?: { fill: string; ink: string };
 }) {
   const { floating } = useFloatingChrome();
-  const iconColor = secondary ? C.purple : floating ? "#071018" : "white";
+  const iconColor = secondary ? tone?.ink ?? C.purple : floating ? "#071018" : "white";
   return <PressableScale accessibilityRole="button" onPress={onPress} disabled={disabled || busy} pressedScale={0.97}
-    style={({ pressed }) => [styles.button, floating && !secondary && styles.buttonNeon, secondary && styles.buttonSecondary, pressed && !disabled && styles.buttonPressed, (disabled || busy) && styles.buttonDisabled]}>
+    style={({ pressed }) => [styles.button, floating && !secondary && styles.buttonNeon, secondary && styles.buttonSecondary, secondary && tone ? { backgroundColor: tone.fill } : null, pressed && !disabled && styles.buttonPressed, (disabled || busy) && styles.buttonDisabled]}>
     {busy ? <ActivityIndicator color={iconColor} size="small" /> : <>
       {icon ? <Ionicons name={icon} size={17} color={iconColor} /> : null}
-      <Text style={[styles.buttonText, floating && !secondary && styles.buttonTextNeon, secondary && styles.buttonTextSecondary]}>{title}</Text>
+      <Text style={[styles.buttonText, floating && !secondary && styles.buttonTextNeon, secondary && styles.buttonTextSecondary, secondary && tone ? { color: tone.ink } : null]}>{title}</Text>
     </>}
   </PressableScale>;
 }
 
-export function RoundAction({ icon, onPress, accessibilityLabel, active = false }: {
+export function RoundAction({ icon, onPress, accessibilityLabel, active = false, tone }: {
   icon: keyof typeof Ionicons.glyphMap; onPress: () => void; accessibilityLabel: string; active?: boolean;
+  /** Optional colours (used by the Inbox header actions only). */
+  tone?: { fill: string; border: string; icon: string; activeFill: string; activeBorder: string; activeIcon: string };
 }) {
   return <PressableScale accessibilityRole="button" accessibilityLabel={accessibilityLabel} onPress={onPress} pressedScale={0.9}
-    style={({ pressed }) => [styles.roundAction, active && styles.roundActionActive, pressed && { opacity: 0.85 }]}>
-    <Ionicons name={icon} size={19} color={active ? C.purple : C.ink} />
+    style={({ pressed }) => [styles.roundAction, active && styles.roundActionActive, tone ? { backgroundColor: active ? tone.activeFill : tone.fill, borderColor: active ? tone.activeBorder : tone.border } : null, pressed && { opacity: 0.85 }]}>
+    <Ionicons name={icon} size={19} color={tone ? (active ? tone.activeIcon : tone.icon) : active ? C.purple : C.ink} />
   </PressableScale>;
 }
 
@@ -128,7 +132,7 @@ export function LoadingLine({ label = t("ui.loading") }: { label?: string }) {
   </SkeletonGroup>;
 }
 
-export function EmptyState({ icon, title, detail, action }: { icon: keyof typeof Ionicons.glyphMap; title: string; detail: string; action?: React.ReactNode }) {
+export function EmptyState({ icon, title, detail, action, tone }: { icon: keyof typeof Ionicons.glyphMap; title: string; detail: string; action?: React.ReactNode; tone?: { tile: string; icon: string; title: string; detail: string } }) {
   const { colors, floating } = useFloatingChrome();
   return <View style={styles.empty}>
     <View style={styles.emptyArt} importantForAccessibility="no" accessibilityElementsHidden>
@@ -143,10 +147,10 @@ export function EmptyState({ icon, title, detail, action }: { icon: keyof typeof
         <Circle cx={78} cy={20} r={2} fill={colors.purple} opacity={0.3} />
         <Circle cx={82} cy={70} r={3.5} fill={colors.purple} opacity={0.22} />
       </Svg>
-      <View style={[styles.emptyIcon, { marginBottom: 0 }]}><Ionicons name={icon} size={22} color={floating ? colors.purple : C.purple} /></View>
+      <View style={[styles.emptyIcon, { marginBottom: 0 }, tone ? { backgroundColor: tone.tile } : null]}><Ionicons name={icon} size={22} color={tone ? tone.icon : floating ? colors.purple : C.purple} /></View>
     </View>
-    <Text style={[styles.emptyTitle, floating && { color: colors.ink }]}>{title}</Text>
-    <Text style={[styles.emptyDetail, floating && { color: colors.muted }]}>{detail}</Text>{action}
+    <Text style={[styles.emptyTitle, floating && { color: colors.ink }, tone ? { color: tone.title } : null]}>{title}</Text>
+    <Text style={[styles.emptyDetail, floating && { color: colors.muted }, tone ? { color: tone.detail } : null]}>{detail}</Text>{action}
   </View>;
 }
 
