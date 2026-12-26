@@ -50,7 +50,15 @@ function RecipientRow({
   }));
 
   const name = chat.title || chat.peer?.displayName || chat.peer?.username || "Chat";
-  const subtitle = chat.peer?.username ? `@${chat.peer.username}` : null;
+  const group = chat.type === "GROUP";
+  const memberCount = chat.members?.length ?? chat.memberUserIds?.length ?? 0;
+  const subtitle = group
+    ? memberCount > 0
+      ? t("musicShare.groupMembers", { count: String(memberCount) })
+      : t("musicShare.groupLabel")
+    : chat.peer?.username
+      ? `@${chat.peer.username}`
+      : null;
 
   return (
     <Pressable
@@ -140,6 +148,7 @@ export function MusicShareSheet({
     if (!q) return chats;
     return chats.filter((chat) => {
       const name = (chat.title || chat.peer?.displayName || "").toLowerCase();
+      if (chat.type === "GROUP" && name.includes(q)) return true;
       const username = (chat.peer?.username || "").toLowerCase();
       return name.includes(q) || username.includes(q);
     });
@@ -158,6 +167,7 @@ export function MusicShareSheet({
       const res = await shareTrackToChats({
         track,
         conversationIds: selectedIds,
+        conversations: chats.filter((chat) => selectedIds.includes(chat.id)),
         note: note.trim() || undefined,
       });
       onShared?.(res.sentCount);

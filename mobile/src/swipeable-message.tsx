@@ -241,7 +241,14 @@ function SwipeableMessageRow({
                 ? <PollCard plaintext={message.plaintext} tally={poll} fromMe={mine} ink={bubble?.color} onVote={(choices) => onVote?.(message, choices)} />
                 : isActivityPlaintext(message.plaintext)
                   ? <ChatActivityCard conversationId={conversation.id} plaintext={message.plaintext} />
-                  : <NativeMessageBody conversationId={conversation.id} plaintext={message.plaintext} fromMe={mine} onRetry={onRetry} color={bubble?.color} mediaWidth={mediaWidth} cardMaxWidth={cardMaxWidth} messageId={message.id} onReact={onReact ? (emoji) => onReact(message, emoji) : undefined} />}
+                  : <NativeMessageBody conversationId={conversation.id} plaintext={message.plaintext} fromMe={mine} onRetry={onRetry} color={bubble?.color} mediaWidth={mediaWidth} cardMaxWidth={cardMaxWidth} messageId={message.id} onReact={onReact ? (emoji) => onReact(message, emoji) : undefined} reactions={group ? reactions : undefined} reactorName={group ? (actor) => {
+                if (actor === "me") return t("musicShare.you");
+                if (actor.startsWith("u:")) {
+                  const member = conversation.members?.find((item) => item.userId === actor.slice(2));
+                  return member?.displayName?.trim() || member?.username || t("musicShare.member");
+                }
+                return t("musicShare.member");
+              } : undefined} />}
               {translation ? <TranslationBlock state={translation} ink={bubble?.color ?? (mine ? colors.mineInk : colors.ink)} onToggle={() => onToggleTranslation?.(message)} onRetry={() => onRetryTranslation?.(message)} /> : null}
               <View style={styles.meta}>
                 {edited ? <Text style={[styles.time, { color: bubble?.color ?? (mine ? colors.mineInk : colors.faint), fontStyle: "italic" }]}>{t("chatExtras.edited")}</Text> : null}

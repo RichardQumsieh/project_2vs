@@ -162,13 +162,14 @@ describe("music-share helpers and studio bridge", () => {
     expect(genTrack.uri).toBe("https://api.sophia-build.com/music/tracks/1/stream?token=abc");
   });
 
-  it("filters direct chats sorted by recency", () => {
+  it("lists direct and group chats sorted by recency", () => {
     const chats = shareableMusicChats([
       { id: "g1", type: "GROUP", title: "Group", updatedAt: "2026-12-26T00:00:00Z" } as never,
       { id: "d1", type: "DIRECT", peer: { id: "u1", username: "a" }, updatedAt: "2026-12-25T00:00:00Z" } as never,
-      { id: "d2", type: "DIRECT", peer: { id: "u2", username: "b" }, updatedAt: "2026-12-26T00:00:00Z" } as never,
+      { id: "d2", type: "DIRECT", peer: { id: "u2", username: "b" }, updatedAt: "2026-12-24T00:00:00Z" } as never,
+      { id: "d3", type: "DIRECT", peer: { id: "u3", username: "c" }, requestStatus: "declined", updatedAt: "2026-12-27T00:00:00Z" } as never,
     ]);
-    expect(chats.map((c) => c.id)).toEqual(["d2", "d1"]);
+    expect(chats.map((c) => c.id)).toEqual(["g1", "d1", "d2"]);
   });
 
   it("delivers Open-in-Studio requests via music-share-nav", () => {

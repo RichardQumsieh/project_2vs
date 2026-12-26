@@ -33,7 +33,7 @@ test.before(async () => {
   } = await import("../src/routes/music-share.js"));
 });
 
-function createMemoryStore(memberships: Record<string, string[]>): MusicShareStore & {
+function createMemoryStore(memberships: Record<string, string[]>, directIds: Set<string> = new Set()): MusicShareStore & {
   tracks: Map<string, StoredMusicTrack>;
   access: Map<string, Set<string>>;
 } {
@@ -85,6 +85,11 @@ function createMemoryStore(memberships: Record<string, string[]>): MusicShareSto
       }
       return false;
     },
+    async conversationMembers(conversationId) {
+      const members = memberships[conversationId];
+      if (!members) return null;
+      return { type: directIds.has(conversationId) ? "DIRECT" as const : "GROUP" as const, memberUserIds: [...members] };
+    },
     async grantAccess(trackId, _sharedByUserId, conversationIds) {
       const set = access.get(trackId) ?? new Set<string>();
       for (const id of conversationIds) set.add(id);
@@ -93,8 +98,8 @@ function createMemoryStore(memberships: Record<string, string[]>): MusicShareSto
   };
 }
 
-async function buildApp(memberships: Record<string, string[]>, nowMs = 1_766_707_200_000) {
-  const store = createMemoryStore(memberships);
+async function buildApp(memberships: Record<string, string[]>, nowMs = 1_766_707_200_000, directIds: Set<string> = new Set()) {
+  const store = createMemoryStore(memberships, directIds);
   let clock = nowMs;
   const app = Fastify();
   await app.register(musicShareRoutes, {
@@ -361,4 +366,130 @@ test("helper unit tests: parseByteRange, HMAC signing, and music push notificati
   assert.equal(plan.deliveries[0]!.title, MUSIC_TITLE);
   assert.equal(plan.deliveries[0]!.body, "Sent you a song");
   assert.equal(payloadIsSafe(plan.deliveries[0]!.payload), true);
+});
+
+test("group members can stream a shared generated track; non-members and removed members cannot", async () => {
+  const groupId = randomUUID();
+  const memberships: Record<string, string[]> = { [groupId]: ["alice", "bob", "carol"] };
+  const { app } = await buildApp(memberships);
+
+  const upload = await app.inject({
+    method: "POST",
+    url: "/music/tracks",
+    headers: { "x-test-user": "alice" },
+    payload: {
+      title: "Group Anthem",
+      mimeType: "audio/mpeg",
+      audioBase64: sampleAudioB64,
+      conversationIds: [groupId],
+    },
+  });
+  assert.equal(upload.statusCode, 200);
+  const { track } = upload.json() as { track: { id: string } };
+
+  // A later joiner is a current member, so the group-scoped grant covers them.
+  memberships[groupId] = ["alice", "bob", "carol", "dave"];
+  const dave = await app.inject({
+    method: "GET",
+    url: `/music/tracks/${track.id}/stream-url?conversationId=${groupId}`,
+    headers: { "x-test-user": "dave" },
+  });
+  assert.equal(dave.statusCode, 200);
+  const daveUrl = (dave.json() as { url: string }).url;
+  const daveStream = await app.inject({ method: "GET", url: daveUrl });
+  assert.equal(daveStream.statusCode, 200);
+
+  const bob = await app.inject({
+    method: "GET",
+    url: `/music/tracks/${track.id}/stream-url?conversationId=${groupId}`,
+    headers: { "x-test-user": "bob" },
+  });
+  assert.equal(bob.statusCode, 200);
+  const bobUrl = (bob.json() as { url: string }).url;
+
+  const outsider = await app.inject({
+    method: "GET",
+    url: `/music/tracks/${track.id}/stream-url?conversationId=${groupId}`,
+    headers: { "x-test-user": "eve" },
+  });
+  assert.equal(outsider.statusCode, 404);
+
+  // Bob is removed. A URL issued while he was a member stops working.
+  memberships[groupId] = ["alice", "carol", "dave"];
+  const removedIssue = await app.inject({
+    method: "GET",
+    url: `/music/tracks/${track.id}/stream-url?conversationId=${groupId}`,
+    headers: { "x-test-user": "bob" },
+  });
+  assert.equal(removedIssue.statusCode, 404);
+  const removedStream = await app.inject({ method: "GET", url: bobUrl });
+  assert.equal(removedStream.statusCode, 403);
+
+  // Remaining members still stream.
+  const carol = await app.inject({
+    method: "GET",
+    url: `/music/tracks/${track.id}/stream-url?conversationId=${groupId}`,
+    headers: { "x-test-user": "carol" },
+  });
+  assert.equal(carol.statusCode, 200);
+
+  await app.close();
+});
+
+test("group music share notification is limited to current members and uses the group template", async () => {
+  const groupId = randomUUID();
+  const directId = randomUUID();
+  const { app } = await buildApp({
+    [groupId]: ["alice", "bob"],
+    [directId]: ["alice", "bob"],
+  }, undefined, new Set([directId]));
+
+  const ok = await app.inject({
+    method: "POST",
+    url: "/music/notify-share",
+    headers: { "x-test-user": "alice" },
+    payload: { conversationId: groupId },
+  });
+  assert.equal(ok.statusCode, 200);
+  assert.equal(ok.json().notified, 1);
+
+  const outsider = await app.inject({
+    method: "POST",
+    url: "/music/notify-share",
+    headers: { "x-test-user": "eve" },
+    payload: { conversationId: groupId },
+  });
+  assert.equal(outsider.statusCode, 404);
+
+  const direct = await app.inject({
+    method: "POST",
+    url: "/music/notify-share",
+    headers: { "x-test-user": "alice" },
+    payload: { conversationId: directId },
+  });
+  assert.equal(direct.statusCode, 409);
+
+  const recipient: RecipientSnapshot = {
+    userId: "bob",
+    hidePreviews: true,
+    badgeCount: 0,
+    muteExists: false,
+    mutedUntil: null,
+    openConversationId: null,
+    openUntil: null,
+    foregroundUntil: null,
+    devices: [{ platform: "android", token: "ExponentPushToken[abc]" }],
+  };
+  const plan = planNotifications({
+    recipients: [recipient],
+    senderUserId: "alice",
+    conversationId: groupId,
+    now: new Date("2026-12-26T00:00:00.000Z"),
+    kind: "message",
+    pushHint: "group-music",
+  });
+  assert.equal(plan.deliveries[0]!.body, "Shared a song in a group");
+  assert.equal(payloadIsSafe(plan.deliveries[0]!.payload), true);
+
+  await app.close();
 });

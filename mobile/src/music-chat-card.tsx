@@ -10,6 +10,7 @@ import {
   View,
 } from "react-native";
 import type { MusicChatPayload } from "../../frontend/lib/chat-payload";
+import type { ReactionSummary } from "../../frontend/lib/chat-extras";
 import { api } from "./api";
 import { t } from "./i18n";
 import { SeekBar } from "./media-players";
@@ -27,12 +28,17 @@ export function MusicChatCard({
   fromMe,
   width,
   onReact,
+  reactions,
+  reactorName,
 }: {
   conversationId: string;
   payload: MusicChatPayload;
   fromMe: boolean;
   width: number;
   onReact?: (emoji: string) => void;
+  /** Folded reactions on this message, so a group card can say who reacted. */
+  reactions?: ReactionSummary[];
+  reactorName?: (actor: string) => string;
 }) {
   const colors = useColors();
   const isYoutube = payload.kind === "youtube";
@@ -307,6 +313,16 @@ export function MusicChatCard({
         </Text>
       ) : null}
 
+      {reactions?.length && reactorName ? (
+        <View style={styles.whoRow}>
+          {reactions.map((reaction) => (
+            <Text key={reaction.emoji} style={[styles.whoText, { color: muted }]}>
+              {reaction.emoji} {t("musicShare.reactedBy", { names: reaction.actors.map(reactorName).join(", ") })}
+            </Text>
+          ))}
+        </View>
+      ) : null}
+
       {payload.note ? (
         <Text style={[styles.noteText, { color: ink }]}>{payload.note}</Text>
       ) : null}
@@ -413,6 +429,8 @@ const styles = StyleSheet.create({
   clockText: { fontSize: 10.5, fontWeight: "600" },
   errorText: { fontSize: 11.5, fontWeight: "600" },
   noteText: { fontSize: 13.5, lineHeight: 18 },
+  whoRow: { gap: 2 },
+  whoText: { fontSize: 11.5, fontWeight: "600" },
   footer: {
     borderTopWidth: StyleSheet.hairlineWidth,
     paddingTop: 8,

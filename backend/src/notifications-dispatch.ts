@@ -29,7 +29,7 @@ export async function dispatchPush(input: {
   senderUserId: string;
   recipientUserIds: string[];
   kind: "message" | "call";
-  pushHint?: "message" | "music";
+  pushHint?: "message" | "music" | "group-music";
   call?: { callId: string; mode: "audio" | "video"; scope: "direct" | "group" };
   fetchImpl?: typeof fetch;
 }): Promise<{ deliveries: number }> {
@@ -116,7 +116,7 @@ export async function queueMessagePush(input: {
   conversationId: string;
   senderUserId: string;
   recipientUserIds: string[];
-  pushHint?: "message" | "music";
+  pushHint?: "message" | "music" | "group-music";
 }): Promise<void> {
   await dispatchPush({ ...input, kind: "message" }).catch(() => undefined);
 }

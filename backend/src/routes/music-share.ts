@@ -6,6 +6,7 @@ import { prisma } from "../db.js";
 import { b2Configured, env } from "../env.js";
 import { createMediaDownloadUrl, putMediaObject } from "../media-storage.js";
 import { meterUsage } from "../usage-meter.js";
+import { queueMessagePush } from "../notifications-dispatch.js";
 
 export const ALLOWED_MUSIC_MIMES = [
   "audio/mpeg",
@@ -172,6 +173,10 @@ export type MusicShareStore = {
     sharedByUserId: string,
     conversationIds: string[],
   ): Promise<void>;
+  /** Conversation type plus its current member ids, or null when it does not exist. */
+  conversationMembers(
+    conversationId: string,
+  ): Promise<{ type: "DIRECT" | "GROUP"; memberUserIds: string[] } | null>;
   putObject?(objectKey: string, bytes: Uint8Array, mimeType: string): Promise<void>;
   downloadUrl?(objectKey: string): Promise<string>;
 };
@@ -275,6 +280,17 @@ function defaultStore(): MusicShareStore {
         select: { trackId: true },
       });
       return Boolean(access);
+    },
+    async conversationMembers(conversationId) {
+      const row = await prisma.conversation.findUnique({
+        where: { id: conversationId },
+        select: { type: true, members: { select: { userId: true } } },
+      });
+      if (!row) return null;
+      return {
+        type: row.type,
+        memberUserIds: row.members.map((member) => member.userId),
+      };
     },
     async grantAccess(trackId, sharedByUserId, conversationIds) {
       const unique = [...new Set(conversationIds)];
@@ -581,14 +597,15 @@ export async function musicShareRoutes(
 
       if (query.token && query.uid && query.exp) {
         const expMs = Number(query.exp);
-        authorized = verifyTrackStreamToken(
-          trackId,
-          query.uid,
-          query.token,
-          expMs,
-          now(),
-          signingSecret,
-        );
+        authorized =
+          verifyTrackStreamToken(
+            trackId,
+            query.uid,
+            query.token,
+            expMs,
+            now(),
+            signingSecret,
+          ) && (await store.userHasTrackAccess(trackId, query.uid));
       } else {
         const session = await auth(request, reply);
         if (!session) return;
@@ -633,6 +650,40 @@ export async function musicShareRoutes(
         .code(200)
         .header("Content-Length", String(body.byteLength))
         .send(body);
+    },
+  );
+
+  // 6. Group music share push. Group (MLS) messages carry no push hint, so after a music card is
+  // posted into a group the sender asks the server to notify the other current members.
+  // The visible text is a fixed template; names never leave the phones.
+  app.post(
+    "/music/notify-share",
+    { config: { rateLimit: { max: 30, timeWindow: "1 minute" } } },
+    async (request, reply) => {
+      const session = await auth(request, reply);
+      if (!session) return;
+      const parsed = z
+        .object({ conversationId: uuidSchema })
+        .strict()
+        .safeParse(request.body ?? {});
+      if (!parsed.success) {
+        return reply.code(400).send({ error: "Invalid conversation ID." });
+      }
+      const conversation = await store.conversationMembers(parsed.data.conversationId);
+      if (!conversation || !conversation.memberUserIds.includes(session.sub)) {
+        return reply.code(404).send({ error: "Conversation not found." });
+      }
+      if (conversation.type !== "GROUP") {
+        return reply.code(409).send({ error: "Direct chats use the message push hint." });
+      }
+      const recipients = conversation.memberUserIds.filter((id) => id !== session.sub);
+      await queueMessagePush({
+        conversationId: parsed.data.conversationId,
+        senderUserId: session.sub,
+        recipientUserIds: recipients,
+        pushHint: "group-music",
+      });
+      return { ok: true, notified: recipients.length };
     },
   );
 }

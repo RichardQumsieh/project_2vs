@@ -301,6 +301,8 @@ export function NativeMessageBody({
   cardMaxWidth,
   messageId,
   onReact,
+  reactions,
+  reactorName,
 }: {
   conversationId: string;
   plaintext: string;
@@ -313,6 +315,8 @@ export function NativeMessageBody({
   /** The message this body belongs to; lets live previews (Sketch → 3D) know when they are on screen. */
   messageId?: string;
   onReact?: (emoji: string) => void;
+  reactions?: import("../../frontend/lib/chat-extras").ReactionSummary[];
+  reactorName?: (actor: string) => string;
 }) {
   const colors = useColors();
   const studioShare = parseStudioShare(plaintext);
@@ -336,7 +340,7 @@ export function NativeMessageBody({
   if (payload.type === "album") return <EncryptedAlbumView conversationId={conversationId} payload={payload} fromMe={fromMe} mediaWidth={mediaWidth} />;
   if (payload.type === "video") return <EncryptedVideoView conversationId={conversationId} payload={payload} fromMe={fromMe} mediaWidth={mediaWidth} />;
   if (payload.type === "voice") return <EncryptedVoiceView conversationId={conversationId} payload={payload} fromMe={fromMe} mediaWidth={mediaWidth} />;
-  if (payload.type === "music") return <MusicChatCard conversationId={conversationId} payload={payload} fromMe={fromMe} width={fitCardWidth(Math.max(mediaWidth + 40, 270), cardMaxWidth)} onReact={onReact} />;
+  if (payload.type === "music") return <MusicChatCard conversationId={conversationId} payload={payload} fromMe={fromMe} width={fitCardWidth(Math.max(mediaWidth + 40, 270), cardMaxWidth)} onReact={onReact} reactions={reactions} reactorName={reactorName} />;
   if (payload.type === "file") return <EncryptedFileView conversationId={conversationId} payload={payload} fromMe={fromMe} mediaWidth={mediaWidth} />;
   if (payload.type === "reply") return <ReplyView payload={payload} fromMe={fromMe} />;
   if (payload.type === "call") return <CallView payload={payload} fromMe={fromMe} />;

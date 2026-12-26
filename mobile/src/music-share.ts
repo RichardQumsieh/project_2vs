@@ -9,6 +9,8 @@ import {
   storeSentMessage,
 } from "../../frontend/lib/session";
 import { API_URL, api, type Conversation } from "./api";
+import { sendGroupHeadless } from "./group-sync";
+import { threadHandle } from "./thread-bridge";
 import type { PlayerTrack } from "./player/types";
 
 export const YOUTUBE_VIDEO_ID_RE = /^[A-Za-z0-9_-]{11}$/;
@@ -35,9 +37,10 @@ export function isShareableTrack(track: PlayerTrack | null | undefined): boolean
   return false;
 }
 
+/** Direct chats and group chats can both receive a shared song. */
 export function shareableMusicChats(conversations: Conversation[]): Conversation[] {
   return conversations
-    .filter((c) => c.type === "DIRECT" && c.peer)
+    .filter((c) => (c.type === "DIRECT" && c.peer && c.requestStatus !== "declined") || c.type === "GROUP")
     .sort(
       (a, b) =>
         Date.parse(b.lastMessageAt ?? b.updatedAt) -
@@ -89,9 +92,40 @@ export function trackFromMusicPayload(
   };
 }
 
+/**
+ * Sends one music card into a chat the same way forwarding does: the open chat's own send path
+ * when it is mounted, pairwise encryption for a one-to-one chat, or an MLS application message
+ * for a group.
+ */
+async function sendMusicPlaintext(chat: Conversation, plaintext: string) {
+  if (chat.type === "GROUP") {
+    const handle = threadHandle(chat.id);
+    if (handle && !handle.isLocked()) {
+      await handle.send(plaintext);
+      await api.notifyGroupMusicShare(chat.id).catch(() => undefined);
+      return;
+    }
+  }
+  if (chat.type === "GROUP") {
+    await sendGroupHeadless(chat, plaintext);
+    await api.notifyGroupMusicShare(chat.id).catch(() => undefined);
+    return;
+  }
+  const payload = await encryptOutgoing(chat.id, plaintext);
+  const result = await api.sendMessage(chat.id, payload, { pushHint: "music" });
+  await storeSentMessage({
+    id: result.logicalMessageId,
+    conversationId: chat.id,
+    plaintext,
+    createdAt: result.createdAt,
+  });
+}
+
 export async function shareTrackToChats(input: {
   track: PlayerTrack;
   conversationIds: string[];
+  /** Known chat records (direct or group). Missing ids are treated as direct chats. */
+  conversations?: Conversation[];
   note?: string;
   genre?: string;
   bpm?: number;
@@ -169,16 +203,19 @@ export async function shareTrackToChats(input: {
     throw new Error("Only Sophia Studio and YouTube tracks can be shared in chat.");
   }
 
+  const byId = new Map((input.conversations ?? []).map((chat) => [chat.id, chat]));
+  let sentCount = 0;
+  const failures: string[] = [];
   for (const conversationId of conversationIds) {
-    const payload = await encryptOutgoing(conversationId, plaintext);
-    const result = await api.sendMessage(conversationId, payload, { pushHint: "music" });
-    await storeSentMessage({
-      id: result.logicalMessageId,
-      conversationId,
-      plaintext,
-      createdAt: result.createdAt,
-    });
+    const chat = byId.get(conversationId) ?? ({ id: conversationId, type: "DIRECT" } as Conversation);
+    try {
+      await sendMusicPlaintext(chat, plaintext);
+      sentCount += 1;
+    } catch (error) {
+      failures.push(error instanceof Error ? error.message : "send failed");
+    }
   }
+  if (sentCount === 0) throw new Error(failures[0] || "Could not send the song.");
 
-  return { sentCount: conversationIds.length, trackId: sharedTrackId };
+  return { sentCount, trackId: sharedTrackId };
 }

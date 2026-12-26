@@ -313,6 +313,11 @@ export const api = {
       trackId?: string;
       conversationIds: string[];
     }>("/music/validate-share", { method: "POST", body: JSON.stringify(body) }),
+  notifyGroupMusicShare: (conversationId: string) =>
+    request<{ ok: true; notified: number }>("/music/notify-share", {
+      method: "POST",
+      body: JSON.stringify({ conversationId }),
+    }),
   musicTrackStreamUrl: (trackId: string, conversationId?: string) => {
     const query = conversationId ? `?conversationId=${encodeURIComponent(conversationId)}` : "";
     return request<{
