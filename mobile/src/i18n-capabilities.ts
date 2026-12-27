@@ -7,7 +7,7 @@ export const capabilitiesEn = {
   "capabilities.subtitle": "A real AI assistant with tools, not just a chat. Tap any example to put it in the message box, then send.",
   "capabilities.close": "Close",
   "capabilities.tryIt": "Try",
-  "capabilities.footer": "Sending a message, an email or a calendar change always waits for your confirmation first.",
+  "capabilities.footer": "Sending a message, booking or paying always waits for your confirmation first.",
   "capabilities.introTitle": "Meet {name}, your AI companion",
   "capabilities.introBody": "{name} can read and draft email, plan your day around your calendar, research live, make music and more.",
   "capabilities.introSee": "See everything",
@@ -38,6 +38,15 @@ export const capabilitiesEn = {
   "capabilities.apps.title": "Other apps on your phone",
   "capabilities.apps.body": "Opens WhatsApp, Maps, YouTube and more, prefilled. You finish the last tap there.",
   "capabilities.apps.prompt": "Open directions in Maps to the nearest pharmacy.",
+  "capabilities.booking.title": "Booking & errands",
+  "capabilities.booking.body": "Finds 2–4 restaurant, flight, hotel or ride options with prices and terms. Nothing is booked until you tap.",
+  "capabilities.booking.prompt": "Find 3 flight options from Amman to Dubai next week and show me the best choices.",
+  "capabilities.payments.title": "Payments with guardrails",
+  "capabilities.payments.body": "Prepares a confirmation sheet with spending limits and receipts. Never charges without your tap.",
+  "capabilities.payments.prompt": "Prepare a payment of $25 to Petra Coffee for beans and show me the confirmation sheet.",
+  "capabilities.money.title": "Money overview",
+  "capabilities.money.body": "Read-only breakdown of spending by category, recurring subscriptions and upcoming bills.",
+  "capabilities.money.prompt": "Where did my money go this month? Flag any subscriptions I might have forgotten.",
 } as const;
 
 export const capabilitiesAr: Record<keyof typeof capabilitiesEn, string> = {
@@ -79,4 +88,13 @@ export const capabilitiesAr: Record<keyof typeof capabilitiesEn, string> = {
   "capabilities.apps.title": "تطبيقات أخرى على هاتفك",
   "capabilities.apps.body": "يفتح واتساب والخرائط ويوتيوب وغيرها معبّأة مسبقًا. أنت تُكمل اللمسة الأخيرة هناك.",
   "capabilities.apps.prompt": "افتح الاتجاهات في الخرائط إلى أقرب صيدلية.",
+  "capabilities.booking.title": "الحجوزات والمشاوير",
+  "capabilities.booking.body": "يبحث عن ٢ إلى ٤ خيارات للمطاعم والرحلات والفنادق والمواصلات مع الأسعار والشروط. لا يتم أي حجز قبل موافقتك.",
+  "capabilities.booking.prompt": "ابحث لي عن ٣ خيارات رحلات طيران من عمّان إلى دبي الأسبوع القادم.",
+  "capabilities.payments.title": "مدفوعات بحدود أمان",
+  "capabilities.payments.body": "يجهز شاشة تأكيد واضحة مع حدود إنفاق شهرية وإيصالات. لا يوجد أي خصم دون موافقتك.",
+  "capabilities.payments.prompt": "جهّز دفعة بقيمة 25 دولاراً لـ Petra Coffee وأرني شاشة التأكيد.",
+  "capabilities.money.title": "نظرة على المال",
+  "capabilities.money.body": "عرض للقراءة فقط للإنفاق حسب الفئة والاشتراكات المتكررة والفواتير القادمة.",
+  "capabilities.money.prompt": "أين ذهبت أموالي هذا الشهر؟ ونبّهني لأي اشتراكات قد أكون نسيتها.",
 };

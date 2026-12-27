@@ -181,6 +181,7 @@ model User {
   archivedSentMessages AccountArchiveMessage[] @relation("ArchiveSender")
   messageDeletions     MessageDeletion[]        @relation("MessageDeletionActor")
   messagePins          MessagePin[]             @relation("MessagePinActor")
+  savedBookmarks       SavedBookmark[]
   projects             Project[]
   tasks                Task[]
   reminders            Reminder[]
@@ -227,6 +228,10 @@ model User {
   musicPlayEvents        MusicPlayEvent[]
   listenTogetherMessages ListenTogetherMessage[]
   musicProfile           UserMusicProfile?
+  usageAccount           UserUsageAccount?
+  usageReservations      UsageReservation[]
+  usageLedgerEntries     UsageLedgerEntry[]
+  longVideoJobs          LongVideoJob[]
   sophiaDocuments        SophiaDocument[]
   sophiaRoutines         SophiaRoutine[]
   sophiaRoutineRuns      SophiaRoutineRun[]
@@ -461,6 +466,7 @@ model Conversation {
   chatPlaylists          ChatPlaylist[]
   listenTogetherMessages ListenTogetherMessage[]
   messagePins          MessagePin[]
+  savedBookmarks       SavedBookmark[]
 }
 
 /// Opaque MLS (RFC 9420) wire bytes for a small group.
@@ -710,6 +716,11 @@ model SophiaMedia {
   expiresAt         DateTime
   createdAt         DateTime @default(now())
   updatedAt         DateTime @updatedAt
+  /// Durable copy of a saved item: Backblaze B2 object key when B2 is configured.
+  savedObjectKey    String?
+  /// Durable copy of a saved item kept in the database when B2 isn't configured.
+  savedData         Bytes?
+  savedAt           DateTime?
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
@@ -1855,6 +1866,287 @@ model MessagePin {
 
   @@unique([conversationId, messageKey])
   @@index([conversationId, createdAt])
+}
+
+/// A message the person starred, synced across their devices. Ids only: the chat id and the
+/// logical message key. Message text never leaves the phone (chats are end-to-end encrypted).
+model SavedBookmark {
+  id             String   @id @default(uuid())
+  userId         String
+  conversationId String
+  messageKey     String   @db.VarChar(120)
+  createdAt      DateTime @default(now())
+
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, conversationId, messageKey])
+  @@index([userId, createdAt])
+}
+
+/// Per-user usage entitlement and credit balance for reserve-then-settle metering.
+/// Free users get short clips and a monthly chat allowance; paid users unlock up to 60 min videos.
+model UserUsageAccount {
+  id                  String   @id @default(uuid())
+  userId              String   @unique
+  /// "free" | "pro" | "studio"
+  tier                String   @default("free")
+  /// Available credits (100 credits = $1.00 display unit; configurable when billing goes live).
+  balanceCredits      Int      @default(500)
+  /// Credits currently held by in-flight video jobs or chat turns so they always finish.
+  reservedCredits     Int      @default(0)
+  monthlyGrantCredits Int      @default(500)
+  /// Optional per-user override for max video duration in seconds (null uses tier default).
+  maxVideoSeconds     Int?
+  periodStart         DateTime @default(now())
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+/// Up-front budget hold for a long video job or chat turn. Settled on completion; unused reserve is refunded.
+model UsageReservation {
+  id               String    @id @default(uuid())
+  userId           String
+  /// "video" | "chat"
+  kind             String
+  referenceId      String
+  /// "reserved" | "settled" | "refunded"
+  status           String    @default("reserved")
+  estimatedCredits Int
+  settledCredits   Int?
+  refundedCredits  Int?
+  metaJson         String?
+  createdAt        DateTime  @default(now())
+  settledAt        DateTime?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+  @@index([referenceId])
+}
+
+/// Append-only credit ledger for grants, reserves, settlements, refunds and future top-ups.
+model UsageLedgerEntry {
+  id            String   @id @default(uuid())
+  userId        String
+  reservationId String?
+  /// "grant" | "reserve" | "settle" | "refund" | "topup"
+  kind          String
+  deltaCredits  Int
+  balanceAfter  Int
+  summary       String
+  createdAt     DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+}
+
+/// Multi-clip background video render job (up to 60 minutes), stitched with ffmpeg and stored in the vault.
+model LongVideoJob {
+  id               String    @id @default(uuid())
+  userId           String
+  conversationId   String?
+  /// "queued" | "planning" | "rendering" | "stitching" | "uploading" | "ready" | "failed" | "canceled"
+  status           String    @default("queued")
+  stage            String    @default("queued")
+  promptCiphertext String
+  styleGuide       String?
+  requestedSeconds Int
+  actualSeconds    Int?
+  aspectRatio      String    @default("16:9")
+  resolution       String    @default("480p")
+  clipCount        Int
+  completedClips   Int       @default(0)
+  progress         Int       @default(0)
+  reservationId    String?
+  estimatedCredits Int       @default(0)
+  settledCredits   Int?
+  storageKey       String?
+  /// "s3" | "disk"
+  storageBackend   String?
+  mime             String?
+  bytes            BigInt?
+  error            String?
+  saved            Boolean   @default(false)
+  expiresAt        DateTime
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+  completedAt      DateTime?
+
+  user  User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  clips LongVideoClip[]
+
+  @@index([userId, createdAt])
+  @@index([status, updatedAt])
+}
+
+/// One scene/clip within a LongVideoJob. Persisted so the job can resume after a server restart.
+model LongVideoClip {
+  id                String   @id @default(uuid())
+  jobId             String
+  index             Int
+  durationSeconds   Int
+  promptCiphertext  String
+  /// "pending" | "submitted" | "ready" | "failed"
+  status            String   @default("pending")
+  providerRequestId String?
+  attempts          Int      @default(0)
+  localPath         String?
+  bytes             Int?
+  error             String?
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  job LongVideoJob @relation(fields: [jobId], references: [id], onDelete: Cascade)
+
+  @@unique([jobId, index])
+  @@index([jobId, status])
+}
+
+/// Concierge booking proposals and user-approved confirmations (flights, restaurants, hotels, rides).
+model ConciergeBooking {
+  id               String    @id @default(uuid())
+  userId           String
+  conversationId   String?
+  /// restaurant | flight | hotel | ride
+  category         String    @db.VarChar(24)
+  /// duffel | flight_handoff | opentable | booking_com | careem | uber
+  provider         String    @db.VarChar(40)
+  /// api | deeplink
+  mode             String    @db.VarChar(24)
+  /// proposed | approved | confirmed | handoff | cancelled | failed
+  status           String    @db.VarChar(24)
+  title            String    @db.VarChar(180)
+  subtitle         String?   @db.VarChar(240)
+  amountCents      Int?
+  currency         String    @default("USD") @db.VarChar(8)
+  scheduledAt      String?   @db.VarChar(64)
+  rating           Float?
+  terms            String?   @db.VarChar(320)
+  handoffUrl       String?   @db.VarChar(1024)
+  providerRef      String?   @db.VarChar(160)
+  confirmationCode String?   @db.VarChar(64)
+  idempotencyKey   String    @unique @db.VarChar(128)
+  optionsJson      Json?
+  selectedOptionId String?   @db.VarChar(80)
+  approvedAt       DateTime?
+  confirmedAt      DateTime?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  @@index([userId, createdAt])
+}
+
+/// Per-user spending limits and confirmation guardrails for concierge payments.
+model PaymentGuardrail {
+  userId            String   @id
+  /// Default monthly cap: 500.00 in minor units.
+  monthlyLimitCents Int      @default(50000)
+  /// Optional per-transaction cap in minor units.
+  perTxCapCents     Int?
+  currency          String   @default("USD") @db.VarChar(8)
+  requireBiometric  Boolean  @default(true)
+  updatedAt         DateTime @updatedAt
+}
+
+/// Server-side payment ledger. Never stores raw card data; charges require explicit user tap confirmation.
+model PaymentLedgerEntry {
+  id                String    @id @default(uuid())
+  userId            String
+  bookingId         String?
+  idempotencyKey    String    @unique @db.VarChar(128)
+  merchant          String    @db.VarChar(140)
+  description       String    @db.VarChar(280)
+  category          String    @default("other") @db.VarChar(32)
+  amountCents       Int
+  currency          String    @default("USD") @db.VarChar(8)
+  /// pending_confirmation | awaiting_checkout | succeeded | cancelled | failed | rejected_limit
+  status            String    @db.VarChar(24)
+  /// stripe | stripe_checkout
+  provider          String    @default("stripe_checkout") @db.VarChar(24)
+  providerIntentId  String?   @db.VarChar(160)
+  checkoutUrl       String?   @db.VarChar(1024)
+  confirmationToken String    @unique @db.VarChar(96)
+  confirmedByUserAt DateTime?
+  receiptNumber     String?   @db.VarChar(48)
+  failureReason     String?   @db.VarChar(240)
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  @@index([userId, createdAt])
+  @@index([userId, status, createdAt])
+}
+
+/// Immutable audit log for every payment proposal, guardrail check, user tap and provider event.
+model PaymentAuditLog {
+  id        String   @id @default(uuid())
+  userId    String
+  ledgerId  String?
+  action    String   @db.VarChar(48)
+  actor     String   @db.VarChar(24)
+  details   Json?
+  createdAt DateTime @default(now())
+
+  @@index([userId, createdAt])
+  @@index([ledgerId])
+}
+
+/// Read-only bank aggregator connection (Plaid, Salt Edge, or CSV import source).
+model BankConnection {
+  id                    String    @id @default(uuid())
+  userId                String
+  /// plaid | saltedge | csv
+  provider              String    @db.VarChar(24)
+  institution           String    @db.VarChar(120)
+  externalConnectionId  String?   @db.VarChar(160)
+  accessTokenCiphertext String?   @db.Text
+  status                String    @default("connected") @db.VarChar(24)
+  lastSyncedAt          DateTime?
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+
+  @@index([userId, provider])
+}
+
+/// Read-only financial transactions from CSV statements or connected bank aggregators.
+model FinanceTransaction {
+  id                 String   @id @default(uuid())
+  userId             String
+  /// csv | plaid | saltedge
+  source             String   @db.VarChar(24)
+  connectionId       String?
+  externalId         String   @db.VarChar(128)
+  occurredAt         DateTime
+  merchant           String   @db.VarChar(140)
+  normalizedMerchant String   @db.VarChar(120)
+  category           String   @db.VarChar(32)
+  /// Positive = spend/outflow, negative = refund/credit.
+  amountCents        Int
+  currency           String   @default("USD") @db.VarChar(8)
+  note               String?  @db.VarChar(240)
+  createdAt          DateTime @default(now())
+
+  @@unique([userId, source, externalId])
+  @@index([userId, occurredAt])
+  @@index([userId, normalizedMerchant])
+}
+
+/// Deduplicates upcoming-bill push reminders per user, merchant and due cycle.
+model BillReminderLog {
+  id          String   @id @default(uuid())
+  userId      String
+  reminderKey String   @db.VarChar(160)
+  merchant    String   @db.VarChar(140)
+  amountCents Int
+  currency    String   @db.VarChar(8)
+  dueDate     DateTime
+  sentAt      DateTime @default(now())
+
+  @@unique([userId, reminderKey])
+  @@index([userId, sentAt])
 }
 
 /// Ephemeral document (PDF, photo of an invoice/contract/form) uploaded to a 3D character chat.

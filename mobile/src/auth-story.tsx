@@ -41,6 +41,7 @@ import { FloatingBackdrop, useCalmMotion } from "./floating-backdrop";
 import { getGoogleIdToken, GoogleSignInCancelled, googleNativeAvailable } from "./google-auth";
 import { PressableScale, useReduceMotion } from "./motion";
 import { useColors, type Palette } from "./theme";
+import { accentLabelColor } from "./theme-controls";
 import { Card, Input, Notice } from "./ui";
 import { t, dirIcon } from "./i18n";
 
@@ -333,20 +334,20 @@ export function AuthStory({ onSignedIn }: { onSignedIn: (cookie: string, passwor
             </>}
 
             {step === "authenticator" && totpSetup && <Card style={s.card}>
-              <Text style={[s.cardTitle]}>{t("authStory.setUpYourAuthenticator")}</Text>
-              <Text style={s.cardCopy}>{t("authStory.inYourAuthenticatorAdd")}</Text>
-              <Text selectable style={s.secret}>{totpSetup.secret}</Text>
-              <Text style={s.cardCopy}>{t("authStory.thenEnterTheCurrent")}</Text>
+              <Text style={[s.cardTitle, { color: colors.ink }]}>{t("authStory.setUpYourAuthenticator")}</Text>
+              <Text style={[s.cardCopy, { color: colors.muted }]}>{t("authStory.inYourAuthenticatorAdd")}</Text>
+              <Text selectable style={[s.secret, { color: colors.scheme === "dark" ? colors.purple : "#6D55A5", backgroundColor: colors.scheme === "dark" ? colors.lilac : "#F0ECF7" }]}>{totpSetup.secret}</Text>
+              <Text style={[s.cardCopy, { color: colors.muted }]}>{t("authStory.thenEnterTheCurrent")}</Text>
               <Input label={t("accountRecovery.6DigitCode")} value={code} onChangeText={(value) => setCode(value.replace(/\D/g, "").slice(0, 6))} placeholder="000000" keyboardType="number-pad" maxLength={6} editable={!busy} onSubmitEditing={submitAuthenticator} />
             </Card>}
             {step === "authenticator" && <StoryButton title={t("authStory.verifyAuthenticator")} busyTitle="Checking" icon="key-outline" onPress={submitAuthenticator} busy={busy === "primary"} colors={colors} floating={floating} />}
 
             {step === "recovery" && <>
               <Card style={s.card}>
-                <Text selectable style={s.codes}>{recoveryCodes.join("\n")}</Text>
+                <Text selectable style={[s.codes, { color: colors.ink }]}>{recoveryCodes.join("\n")}</Text>
                 <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: codesSaved }} onPress={() => setCodesSaved((saved) => !saved)} style={s.checkRow}>
-                  <View style={[s.check, codesSaved && s.checkOn]}>{codesSaved && <Ionicons name="checkmark" size={15} color="white" />}</View>
-                  <Text style={s.checkText}>{t("authStory.iSavedTheseRecovery")}</Text>
+                  <View style={[s.check, { borderColor: colors.scheme === "dark" ? colors.faint : "#E6DFF0" }, codesSaved && s.checkOn, codesSaved && { backgroundColor: colors.scheme === "dark" ? colors.purple : "#6D55A5", borderColor: colors.scheme === "dark" ? colors.purple : "#6D55A5" }]}>{codesSaved && <Ionicons name="checkmark" size={15} color={colors.scheme === "dark" ? accentLabelColor(colors.purple) : "white"} />}</View>
+                  <Text style={[s.checkText, { color: colors.ink }]}>{t("authStory.iSavedTheseRecovery")}</Text>
                 </Pressable>
               </Card>
               <StoryButton title={t("authStory.continue")} icon={dirIcon("arrow-forward")} onPress={submitRecovery} disabled={!codesSaved} colors={colors} floating={floating} />

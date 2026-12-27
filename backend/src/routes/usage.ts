@@ -3,6 +3,7 @@ import { requireUser } from "../auth.js";
 import { env } from "../env.js";
 import { usageDay } from "../usage-meter.js";
 import { parseAdminIds, rankUsers, shiftDay, summarizeUsage, type UsageRow } from "../usage-summary.js";
+import { getUsageMeterView, PrismaUsageLedgerStore, type UsageLedgerStore } from "../usage-ledger.js";
 
 export type UsageRouteOptions = {
   requireUser?: typeof requireUser;
@@ -10,6 +11,7 @@ export type UsageRouteOptions = {
   now?: () => Date;
   loadRows?: (filter: { userId?: string; sinceDay: string }) => Promise<UsageRow[]>;
   loadUsernames?: (ids: string[]) => Promise<Map<string, string>>;
+  ledger?: UsageLedgerStore;
 };
 
 async function prismaRows(filter: { userId?: string; sinceDay: string }): Promise<UsageRow[]> {
@@ -35,6 +37,14 @@ export async function usageRoutes(app: FastifyInstance, opts: UsageRouteOptions 
   const now = opts.now ?? (() => new Date());
   const loadRows = opts.loadRows ?? prismaRows;
   const loadUsernames = opts.loadUsernames ?? prismaUsernames;
+
+  app.get("/usage/meter", { config: { rateLimit: { max: 30, timeWindow: "1 minute" } } }, async (request, reply) => {
+    const session = await authenticate(request, reply);
+    if (!session) return;
+    reply.header("Cache-Control", "no-store");
+    const ledger = opts.ledger ?? new PrismaUsageLedgerStore((await import("../db.js")).prisma);
+    return getUsageMeterView(ledger, session.sub, now());
+  });
 
   app.get("/usage/me", { config: { rateLimit: { max: 30, timeWindow: "1 minute" } } }, async (request, reply) => {
     const session = await authenticate(request, reply);

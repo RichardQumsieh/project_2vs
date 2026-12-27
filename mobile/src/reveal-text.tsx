@@ -1,16 +1,20 @@
 import React, { memo, useEffect, useMemo, useState } from "react";
-import { StyleSheet, Text, View, type StyleProp, type TextStyle } from "react-native";
+import { I18nManager, StyleSheet, Text, View, type StyleProp, type TextStyle } from "react-native";
 import Animated, { Easing, ReduceMotion, useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
+import { bidiText, directionStyle, hasRtl } from "./bidi";
 import type { SophiaConductor } from "./sophia-conductor";
 import { tokenizeWords } from "./speech-timing";
-
-const RTL = /[\u0590-\u08FF]/;
 
 /**
  * Sophia's reply, revealed word by word in step with her voice: each word fades
  * in, rises 6 px and comes into focus from a soft blur (text-shadow glow, which
  * works on both platforms). Unrevealed words keep their space, so lines never
  * reflow while she speaks. Reduce-motion shows the whole reply at once.
+ *
+ * Arabic (and any text with Arabic letters) is drawn as ONE Text instead: separate
+ * word views in a row break the Unicode bidi algorithm, which scrambled mixed
+ * Arabic/English such as "Software Engineer II" or an email address. The whole
+ * paragraph then fades in smoothly, with the direction marks from bidi.ts.
  */
 export function RevealText({
   text,
@@ -60,7 +64,14 @@ export function RevealText({
     };
   }, [conductor, performanceId, reduceMotion, words.length]);
 
-  const rtl = RTL.test(text);
+  const rtl = hasRtl(text);
+  const display = rtl ? bidiText(text) : text;
+  const dirStyle = rtl ? directionStyle(text, I18nManager.isRTL) : null;
+
+  if (rtl) {
+    if (reduceMotion || performanceId === null) return <Text style={[style, dirStyle]}>{display}</Text>;
+    return <ParagraphFade text={display} style={[style, dirStyle]} glow={glow} live={shown < words.length - 1} />;
+  }
   if (reduceMotion || performanceId === null) {
     return <Text style={style}>{text}</Text>;
   }
@@ -69,12 +80,33 @@ export function RevealText({
       accessible
       accessibilityRole="text"
       accessibilityLabel={text}
-      style={[styles.row, rtl && styles.rtl]}
+      style={styles.row}
     >
       {words.map((word, index) => (
-        <Word key={`${index}-${word.start}`} text={word.text} visible={index <= shown} style={style} glow={glow} />
+        <Word key={word.start + "-" + index} text={word.text} visible={index <= shown} style={style} glow={glow} />
       ))}
     </View>
+  );
+}
+
+/** Arabic reply: one paragraph that fades in and settles 6 px, with a soft focus glow. Timing only, no springs. */
+function ParagraphFade({ text, style, glow, live }: { text: string; style: StyleProp<TextStyle>; glow: string; live: boolean }) {
+  const progress = useSharedValue(live ? 0 : 1);
+  useEffect(() => {
+    progress.value = withTiming(1, { duration: 520, easing: Easing.out(Easing.cubic), reduceMotion: ReduceMotion.System });
+  }, [progress]);
+  const animated = useAnimatedStyle(() => ({
+    opacity: progress.value,
+    transform: [{ translateY: (1 - progress.value) * 6 }],
+    textShadowRadius: (1 - progress.value) * 9,
+  }));
+  return (
+    <Animated.Text
+      accessibilityRole="text"
+      style={[style, { textShadowColor: glow, textShadowOffset: { width: 0, height: 0 } }, animated]}
+    >
+      {text}
+    </Animated.Text>
   );
 }
 
@@ -112,6 +144,5 @@ const Word = memo(function Word({ text, visible, style, glow }: { text: string; 
 
 const styles = StyleSheet.create({
   row: { flexDirection: "row", flexWrap: "wrap", alignItems: "flex-end" },
-  rtl: { flexDirection: "row-reverse" },
   word: { marginHorizontal: 2 },
 });

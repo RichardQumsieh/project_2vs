@@ -45,6 +45,7 @@ import {
   planSyncCorrection,
   mergeTogetherChatMessage,
   shouldSendYoutubeHeartbeat,
+  shouldSkipFollowerSync,
   TOGETHER_REACTIONS,
   type TogetherChatMessage,
   type TogetherControlMode,
@@ -56,7 +57,7 @@ import { formatClock } from "./media-time";
 import { resolveMusicStreamUrl } from "./music-share";
 import { useColors } from "./theme";
 import { reportMusicPlayback } from "./music-history-tracker";
-import { YoutubeEmbedPlayer, type YoutubeEmbedHandle } from "./youtube-embed-player";
+import { YOUTUBE_EMBED_BLOCKED_ERRORS, YoutubeEmbedPlayer, type YoutubeEmbedHandle } from "./youtube-embed-player";
 
 
 function FloatingReaction({
@@ -181,6 +182,8 @@ export function ListenTogetherModal({
     [selfUserId, socketRef],
   );
   const lastSeekAtRef = useRef(0);
+  const lastLocalControlAtRef = useRef(0);
+  const lastAppliedRateRef = useRef(1);
   const localPosRef = useRef(0);
   const localPlayingRef = useRef(false);
   const localBufferingRef = useRef(false);
@@ -314,14 +317,23 @@ export function ListenTogetherModal({
     const s = sessionRef.current;
     if (!s) return;
     if (s.media.kind === "youtube" && !visible) return;
-    // Host is authoritative unless another user just updated playback in "everyone" mode
-    const isSelfAuthoritative = s.hostUserId === selfUserId && s.playback.updatedBy === selfUserId;
-    if (isSelfAuthoritative) {
+    const now = Date.now();
+    // Host is authoritative for its own updates, and any participant who just sent
+    // a control action ignores the server echo so a seek never fires twice.
+    if (
+      shouldSkipFollowerSync({
+        hostUserId: s.hostUserId,
+        selfUserId,
+        updatedBy: s.playback.updatedBy,
+        lastLocalControlAtMs: lastLocalControlAtRef.current,
+        nowMs: now,
+      })
+    ) {
       setSyncBadge(localBufferingRef.current ? "buffering" : "synced");
       return;
     }
 
-    const estServerNow = Date.now() + clockOffsetRef.current;
+    const estServerNow = now + clockOffsetRef.current;
     const expectedMs = computeExpectedPositionMs(s.playback, estServerNow, s.media.durationMs);
     const plan = planSyncCorrection({
       localPositionMs: localPosRef.current,
@@ -330,8 +342,9 @@ export function ListenTogetherModal({
       expectedPositionMs: expectedMs,
       targetPlaying: s.playback.playing && !isHostBuffering(s),
       lastSeekAtMs: lastSeekAtRef.current,
-      nowMs: Date.now(),
+      nowMs: now,
       supportsRateNudge: s.media.kind === "youtube",
+      playerState: s.media.kind === "youtube" ? ytStateRef.current : 1,
     });
 
     if (plan.action === "hold") {
@@ -340,20 +353,30 @@ export function ListenTogetherModal({
     }
     if (plan.action === "none") {
       setSyncBadge("synced");
-      if (s.media.kind === "youtube") ytRef.current?.setRate(1);
+      if (s.media.kind === "youtube" && Math.abs(lastAppliedRateRef.current - 1) > 0.005) {
+        lastAppliedRateRef.current = 1;
+        ytRef.current?.setRate(1, { silent: true });
+      }
       return;
     }
 
     setSyncBadge("syncing");
     if (s.media.kind === "youtube") {
       if (plan.seekToMs !== undefined) {
-        ytRef.current?.seek(plan.seekToMs / 1000, true);
-        lastSeekAtRef.current = Date.now();
+        ytRef.current?.seek(plan.seekToMs / 1000, true, { explicit: false });
+        lastSeekAtRef.current = now;
       }
       if (plan.action === "play") ytRef.current?.play();
       else if (plan.action === "pause") ytRef.current?.pause();
-      else if (plan.action === "nudge") ytRef.current?.setRate(plan.playbackRate);
-      else if (plan.action === "seek") ytRef.current?.setRate(1);
+      else if (plan.action === "nudge") {
+        if (Math.abs(lastAppliedRateRef.current - plan.playbackRate) > 0.005) {
+          lastAppliedRateRef.current = plan.playbackRate;
+          ytRef.current?.setRate(plan.playbackRate, { silent: true });
+        }
+      } else if (plan.action === "seek" && Math.abs(lastAppliedRateRef.current - 1) > 0.005) {
+        lastAppliedRateRef.current = 1;
+        ytRef.current?.setRate(1, { silent: true });
+      }
     } else if (sharedKeyRef.current) {
       const key = sharedKeyRef.current;
       if (plan.seekToMs !== undefined) {
@@ -434,8 +457,11 @@ export function ListenTogetherModal({
   function sendControl(action: "play" | "pause" | "seek", positionSec: number, playing?: boolean) {
     if (!session || !canControl) return;
     const posMs = Math.max(0, Math.round(positionSec * 1000));
+    const now = Date.now();
+    lastLocalControlAtRef.current = now;
+    if (action === "seek") lastSeekAtRef.current = now;
     if (isYoutube) {
-      if (action === "seek") ytRef.current?.seek(positionSec, true);
+      if (action === "seek") ytRef.current?.seek(positionSec, true, { explicit: true });
       if (action === "play") ytRef.current?.play();
       if (action === "pause") ytRef.current?.pause();
     } else if (sharedKeyRef.current) {
@@ -683,7 +709,7 @@ export function ListenTogetherModal({
                       ytStateRef.current = state;
                       // State 3 = buffering. Hold sync corrections while it buffers so a
                       // slow network never turns into repeated corrective seeks.
-                      const buffering = state === 3;
+                      const buffering = state === 3 || state === -1;
                       if (localBufferingRef.current !== buffering) {
                         localBufferingRef.current = buffering;
                         setLocalBuffering(buffering);
@@ -762,7 +788,7 @@ export function ListenTogetherModal({
                     </Pressable>
                   </View>
                 ) : null}
-                {isYoutube && (ytErrorCode === 101 || ytErrorCode === 150) ? (
+                {isYoutube && ytErrorCode !== null && YOUTUBE_EMBED_BLOCKED_ERRORS.has(ytErrorCode) ? (
                   <Text style={[styles.errorHint, { color: colors.muted }]}>{t("together.youtubeEmbedBlocked")}</Text>
                 ) : null}
               </View>

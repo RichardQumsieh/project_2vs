@@ -52,17 +52,43 @@ import {
   generateImageMedia,
   getMedia,
   listMedia,
+  listSavedMedia,
+  mediaForFile,
   mediaToolData,
   mediaView,
+  readMediaBytes,
   saveMedia,
   startVideoMedia,
+  sweepMedia,
   type MediaDeps,
 } from "../sophia-media-service.js";
 import { decryptMemoryText, encryptMemoryText, extractMemory, mergeMemory, type MemoryKind, type MemoryNote } from "../sophia-memory.js";
 import { callSophiaCompletion, consoleLogger, type ChatMessage, type ChatTool, type SophiaLogger } from "../sophia-model.js";
 import { agentSystemPrompt, type SophiaAppState } from "../sophia-prompt.js";
-import { isSpokenReply, replyTokenBudget } from "../sophia-reply-limits.js";
+import { isSpokenReply, MAX_REPLY_CONTINUATIONS, replyTokenBudget } from "../sophia-reply-limits.js";
+import { billingEnabled } from "../env.js";
+import { createLiveMediaVault, type MediaVault } from "../media-vault.js";
+import {
+  cancelLongVideoJob,
+  deleteLongVideoJob,
+  getLongVideoJob,
+  listLongVideoJobs,
+  resumePendingLongVideos,
+  saveLongVideoJob,
+  startLongVideoJob,
+  type LongVideoDeps,
+} from "../long-video-service.js";
+import {
+  actualChatTurnCredits,
+  estimateChatTurnCost,
+  estimateVideoCost,
+  normalizeResolution,
+  PrismaUsageLedgerStore,
+  type UsageLedgerStore,
+} from "../usage-ledger.js";
+import { estimateTokens } from "../usage-meter.js";
 import { sophiaTools, type ToolName } from "../sophia-tools.js";
+import { executeConciergeServerTool } from "../concierge-tools.js";
 import { searchAvailability, searchToolData, searchWeb, searchX, SearchError, type SearchConfig, type SearchResult } from "../sophia-search.js";
 import { fetchPage, type PageResult } from "../sophia-page.js";
 import { ConnectorError, draftEmail, listAccounts, listEmails, readEmail, type ConnectorConfig } from "../sophia-connectors.js";
@@ -89,6 +115,11 @@ export type SophiaChatRouteOptions = {
   complete?: (messages: ChatMessage[], tools: ChatTool[]) => Promise<ModelStep>;
   mediaProvider?: MediaProvider | null;
   mediaStore?: MediaStore;
+  mediaVault?: MediaVault;
+  ledger?: UsageLedgerStore;
+  enforceChatBudget?: boolean;
+  /** Test hook: durable storage for saved media. */
+  savedArchive?: import("../saved-media-archive.js").SavedArchive;
   encryptionKey?: string;
   historyBudgetTokens?: number;
   /** Test hook: live search configuration (providers and fetch). */
@@ -164,7 +195,7 @@ export async function sophiaChatRoutes(app: FastifyInstance, opts: SophiaChatRou
         videoResolution: env.SOPHIA_VIDEO_RESOLUTION,
       })
       : null;
-  const media: MediaDeps = { db, store: mediaStore, provider: mediaProvider, key, buckets: mediaBuckets };
+  const media: MediaDeps = { db, store: mediaStore, provider: mediaProvider, key, buckets: mediaBuckets, ...(opts.savedArchive ? { archive: opts.savedArchive } : {}) };
   const searchConfig: SearchConfig = opts.search ?? {
     provider: env.SOPHIA_SEARCH_PROVIDER,
     xai: { apiKey: env.SOPHIA_MODEL_API_KEY, baseUrl: env.SOPHIA_MODEL_BASE_URL, model: env.SOPHIA_SEARCH_MODEL || env.SOPHIA_MODEL_NAME },
@@ -196,8 +227,17 @@ export async function sophiaChatRoutes(app: FastifyInstance, opts: SophiaChatRou
   const enc = (text: string) => encryptMemoryText(text, key);
   const dec = (payload: string) => decryptMemoryText(payload, key);
 
+  const vault: MediaVault = opts.mediaVault ?? createLiveMediaVault();
+  const ledger: UsageLedgerStore = opts.ledger ?? new PrismaUsageLedgerStore(db);
+  const longVideo: LongVideoDeps = { db, provider: mediaProvider, vault, ledger, key };
+
+  if (!opts.mediaStore && !opts.mediaVault) {
+    // Resume any interrupted long video jobs on startup (best-effort if schema is ready).
+    void resumePendingLongVideos(longVideo).catch(() => undefined);
+  }
+
   if (!opts.mediaStore) {
-    const timer = setInterval(() => void mediaStore.sweep(MEDIA_LIMITS.savedTtlHours * 3_600_000).catch(() => undefined), 3_600_000);
+    const timer = setInterval(() => void sweepMedia(media, MEDIA_LIMITS.savedTtlHours * 3_600_000).catch(() => undefined), 3_600_000);
     timer.unref?.();
   }
 
@@ -456,9 +496,34 @@ export async function sophiaChatRoutes(app: FastifyInstance, opts: SophiaChatRou
         }
         case "generate_video": {
           try {
+            const requestedDuration = typeof args.duration_seconds === "number" ? Math.round(args.duration_seconds) : undefined;
+            if (requestedDuration !== undefined && requestedDuration > MEDIA_LIMITS.maxVideoSeconds) {
+              const job = await startLongVideoJob(longVideo, session.sub, {
+                prompt: String(args.prompt),
+                durationSeconds: requestedDuration,
+                aspectRatio: args.aspect_ratio as never,
+              });
+              return {
+                ok: true,
+                summary: `Started a ${job.requestedSeconds}s background video (${job.clipCount} scenes, ${job.estimatedCredits} credits reserved, id ${job.id})`,
+                data: {
+                  media_id: job.id,
+                  long_video: true,
+                  status: job.status,
+                  stage: job.stage,
+                  progress: job.progress,
+                  duration_seconds: job.requestedSeconds,
+                  clip_count: job.clipCount,
+                  estimated_credits: job.estimatedCredits,
+                  background: true,
+                  next: "Do NOT call wait_for_media. Tell the person their video is rendering in the background as stitched scenes stored in the cloud vault and will stream directly in chat when ready. Mention the estimated credits reserved up front so it finishes cleanly.",
+                },
+                effect: { type: "media", media: job as unknown as Record<string, unknown> },
+              };
+            }
             const view = await startVideoMedia(media, session.sub, {
               prompt: String(args.prompt),
-              durationSeconds: typeof args.duration_seconds === "number" ? args.duration_seconds : undefined,
+              durationSeconds: requestedDuration,
               aspectRatio: args.aspect_ratio as never,
               fromMediaId: typeof args.from_media_id === "string" ? args.from_media_id : undefined,
             });
@@ -474,9 +539,28 @@ export async function sophiaChatRoutes(app: FastifyInstance, opts: SophiaChatRou
         }
         case "check_media": {
           const row = await getMedia(media, session.sub, String(args.media_id));
-          if (!row) return { ok: false, summary: "Media not found", error: "No media with that id for this person." };
-          const view = mediaView(row, key);
-          return { ok: true, summary: `Media ${view.id} is ${view.status}${view.status === "pending" ? ` (${view.progress}%)` : ""}`, data: mediaToolData(view) };
+          if (row) {
+            const view = mediaView(row, key);
+            return { ok: true, summary: `Media ${view.id} is ${view.status}${view.status === "pending" ? ` (${view.progress}%)` : ""}`, data: mediaToolData(view) };
+          }
+          const job = await getLongVideoJob(longVideo, session.sub, String(args.media_id)).catch(() => null);
+          if (!job) return { ok: false, summary: "Media not found", error: "No media with that id for this person." };
+          return {
+            ok: true,
+            summary: `Long video ${job.id} is ${job.status} (${job.completedClips}/${job.clipCount} scenes, ${job.progress}%)`,
+            data: {
+              media_id: job.id,
+              long_video: true,
+              status: job.status,
+              stage: job.stage,
+              progress: job.progress,
+              completed_clips: job.completedClips,
+              clip_count: job.clipCount,
+              duration_seconds: job.actualSeconds ?? job.requestedSeconds,
+              stream_url: job.streamUrl,
+              error: job.error,
+            },
+          };
         }
         case "search_x":
         case "search_web": {
@@ -762,6 +846,13 @@ export async function sophiaChatRoutes(app: FastifyInstance, opts: SophiaChatRou
           });
           return { ok: true, summary: `Updated routine "${re.title}" (${re.scheduleText})`, data: { id: existing.id, title: re.title, scheduleText: re.scheduleText, nextRunAt: nextRunAt.toISOString() } };
         }
+        case "search_booking_options":
+        case "propose_payment":
+        case "money_overview":
+        case "check_bill_reminders": {
+          const outcome = await executeConciergeServerTool(name, args, session.sub);
+          return outcome ?? { ok: false, summary: "Concierge tool unavailable", error: "Unavailable" };
+        }
         default:
           return { ok: false, summary: `${name} is not a server tool`, error: "That tool runs on the phone." };
       }
@@ -800,24 +891,99 @@ export async function sophiaChatRoutes(app: FastifyInstance, opts: SophiaChatRou
     const messages: ChatMessage[] = [{ role: "system", content: system }, ...plan.keep.map((item) => toChatMessage(item.body))];
     const tools = sophiaTools({ media: Boolean(mediaProvider), search: searchState.web || searchState.x });
     const modelConfig = config();
-    const deps: LoopDeps = {
-      tools,
-      complete: opts.complete ?? (async (msgs, toolList) => {
-        const result = await callSophiaCompletion({
+    const maxOutputTokens = replyTokenBudget(modelConfig.maxOutputTokens, spoken);
+    const estimatedInputChars = messages.reduce((sum, m) => sum + (typeof m.content === "string" ? m.content.length : 400), 0);
+    const chatEstimate = estimateChatTurnCost({
+      estimatedInputTokens: estimateTokens(estimatedInputChars),
+      maxOutputTokens,
+      maxContinuations: MAX_REPLY_CONTINUATIONS,
+    });
+    let chatReservationId: string | null = null;
+    try {
+      const reserved = await ledger.reserve({
+        userId: session.sub,
+        kind: "chat",
+        referenceId: conversationId,
+        estimatedCredits: chatEstimate.estimatedCredits,
+        meta: { maxOutputTokens, maxContinuations: MAX_REPLY_CONTINUATIONS },
+        now: new Date(),
+      });
+      if (reserved.ok) {
+        chatReservationId = reserved.reservation.id;
+      } else if (opts.enforceChatBudget || billingEnabled) {
+        return respond(
+          conversationId,
+          conversationView(conversation).title,
+          {
+            appended: [],
+            status: "final",
+            final: {
+              reply: reserved.message,
+              actions: [],
+              performance: { gestures: [], camera: [] },
+              memory: [],
+              title: null,
+            },
+            pending: [],
+            effects: [],
+            events: [],
+            steps: 0,
+          },
+          memory.available,
+          0,
+          log,
+        );
+      }
+    } catch {
+      // Usage tables may not exist yet or mock db in unit tests; proceed without blocking chat.
+    }
+
+    let trackedInputTokens = 0;
+    let trackedOutputTokens = 0;
+    const baseComplete =
+      opts.complete ??
+      (async (msgs: ChatMessage[], toolList: ChatTool[]) => {
+        const completion = await callSophiaCompletion({
           purpose: "agent",
           config: modelConfig,
           log,
           temperature: 0.5,
-          maxTokens: replyTokenBudget(modelConfig.maxOutputTokens, spoken),
+          maxTokens: maxOutputTokens,
           timeoutMs: 60_000,
           messages: msgs,
           tools: toolList,
         });
-        return { text: result.text, toolCalls: result.toolCalls, finishReason: result.finishReason };
-      }),
+        return { text: completion.text, toolCalls: completion.toolCalls, finishReason: completion.finishReason };
+      });
+
+    const deps: LoopDeps = {
+      tools,
+      complete: async (msgs, toolList) => {
+        trackedInputTokens += estimateTokens(msgs.reduce((sum, m) => sum + (typeof m.content === "string" ? m.content.length : 400), 0));
+        const step = await baseComplete(msgs, toolList);
+        trackedOutputTokens += estimateTokens((step.text ?? "").length + JSON.stringify(step.toolCalls ?? []).length);
+        return step;
+      },
       executeServerTool: serverToolExecutor(session, state, log),
     };
-    const result = await runAgentLoop(messages, deps, input.priorEvents);
+    let result: LoopResult;
+    try {
+      result = await runAgentLoop(messages, deps, input.priorEvents);
+    } finally {
+      if (chatReservationId) {
+        const actual = actualChatTurnCredits({ inputTokens: trackedInputTokens, outputTokens: trackedOutputTokens });
+        await ledger
+          .settle({
+            reservationId: chatReservationId,
+            actualCredits: actual,
+            status: "settled",
+            summary: `Chat turn (${trackedInputTokens} in / ${trackedOutputTokens} out tokens)`,
+            meta: { inputTokens: trackedInputTokens, outputTokens: trackedOutputTokens },
+            now: new Date(),
+          })
+          .catch(() => undefined);
+      }
+    }
     const startSeq = conversation.lastSeq;
     const lastSeq = await append(conversationId, session.sub, startSeq, result.appended);
     let title = conversationView({ ...conversation, lastSeq }).title;
@@ -1056,7 +1222,10 @@ export async function sophiaChatRoutes(app: FastifyInstance, opts: SophiaChatRou
     const session = await authenticate(request, reply);
     if (!session) return;
     reply.header("Cache-Control", "no-store");
-    return { media: await listMedia(media, session.sub), enabled: Boolean(mediaProvider), limits: MEDIA_LIMITS };
+    // ?saved=1 lists only the items the person saved (the Saved screen).
+    const savedOnly = (request.query as { saved?: string } | undefined)?.saved === "1";
+    const items = savedOnly ? await listSavedMedia(media, session.sub) : await listMedia(media, session.sub);
+    return { media: items, enabled: Boolean(mediaProvider), limits: MEDIA_LIMITS };
   });
 
   app.get("/sophia/media/:id", async (request, reply) => {
@@ -1073,9 +1242,9 @@ export async function sophiaChatRoutes(app: FastifyInstance, opts: SophiaChatRou
     const session = await authenticate(request, reply);
     if (!session) return;
     const id = (request.params as { id: string }).id;
-    const row = /^[0-9a-f-]{36}$/i.test(id) ? await db.sophiaMedia.findFirst({ where: { id, userId: session.sub } }) : null;
-    if (!row || row.status !== "ready" || row.expiresAt.getTime() < Date.now()) return reply.code(404).send({ error: "That file is gone or not ready." });
-    const bytes = await mediaStore.get(id);
+    const row = /^[0-9a-f-]{36}$/i.test(id) ? await mediaForFile(media, session.sub, id) : null;
+    if (!row || row.status !== "ready" || (!row.saved && row.expiresAt.getTime() < Date.now())) return reply.code(404).send({ error: "That file is gone or not ready." });
+    const bytes = await readMediaBytes(media, row);
     if (!bytes) return reply.code(410).send({ error: "That file expired on the server." });
     reply.header("Cache-Control", "private, no-store");
     reply.header("Content-Type", row.mime ?? "application/octet-stream");
@@ -1088,7 +1257,13 @@ export async function sophiaChatRoutes(app: FastifyInstance, opts: SophiaChatRou
     if (!session) return;
     const parsed = saveSchema.safeParse(request.body ?? { saved: true });
     if (!parsed.success) return reply.code(400).send({ error: "Invalid request." });
-    const view = await saveMedia(media, session.sub, (request.params as { id: string }).id, parsed.data.saved);
+    let view;
+    try {
+      view = await saveMedia(media, session.sub, (request.params as { id: string }).id, parsed.data.saved);
+    } catch (error) {
+      if (error instanceof MediaError) return reply.code(410).send({ error: error.message });
+      throw error;
+    }
     if (!view) return reply.code(404).send({ error: "That media was not found." });
     return { media: view };
   });
@@ -1098,6 +1273,142 @@ export async function sophiaChatRoutes(app: FastifyInstance, opts: SophiaChatRou
     if (!session) return;
     const ok = await deleteMedia(media, session.sub, (request.params as { id: string }).id);
     if (!ok) return reply.code(404).send({ error: "That media was not found." });
+    return { deleted: 1 };
+  });
+
+  // ---------------------------------------------------------------- long videos
+  const startLongVideoSchema = z.object({
+    prompt: z.string().trim().min(3).max(900),
+    durationSeconds: z.number().int().min(2).max(3600),
+    aspectRatio: z.enum(["1:1", "16:9", "9:16", "4:3", "3:4"]).optional(),
+    resolution: z.enum(["480p", "720p", "1080p"]).optional(),
+    conversationId: z.string().uuid().optional(),
+  }).strict();
+
+  app.get("/sophia/videos/estimate", async (request, reply) => {
+    const session = await authenticate(request, reply);
+    if (!session) return;
+    reply.header("Cache-Control", "no-store");
+    const query = request.query as { durationSeconds?: string; resolution?: string };
+    const duration = Math.max(2, Math.min(3600, Math.round(Number(query.durationSeconds ?? 30) || 30)));
+    const resolution = normalizeResolution(query.resolution ?? env.SOPHIA_VIDEO_RESOLUTION);
+    const estimate = estimateVideoCost({ durationSeconds: duration, resolution });
+    const account = await ledger.getOrCreateAccount(session.sub, new Date());
+    const allowed = duration <= account.maxVideoSeconds && account.balanceCredits >= estimate.estimatedCredits;
+    return {
+      ...estimate,
+      tier: account.tier,
+      maxVideoSeconds: account.maxVideoSeconds,
+      availableCredits: account.balanceCredits,
+      allowed,
+    };
+  });
+
+  app.get("/sophia/videos", async (request, reply) => {
+    const session = await authenticate(request, reply);
+    if (!session) return;
+    reply.header("Cache-Control", "no-store");
+    return { videos: await listLongVideoJobs(longVideo, session.sub), storageBackend: vault.backend };
+  });
+
+  app.post("/sophia/videos", async (request, reply) => {
+    const session = await authenticate(request, reply);
+    if (!session) return;
+    reply.header("Cache-Control", "no-store");
+    const parsed = startLongVideoSchema.safeParse(request.body);
+    if (!parsed.success) return reply.code(400).send({ error: "Invalid video request." });
+    try {
+      const video = await startLongVideoJob(longVideo, session.sub, parsed.data);
+      return reply.code(202).send({ video });
+    } catch (error) {
+      if (error instanceof MediaError) {
+        const status = error.code === "media_credits" ? 402 : error.code === "media_unconfigured" ? 503 : 400;
+        return reply.code(status).send({ error: error.message, code: error.code });
+      }
+      throw error;
+    }
+  });
+
+  app.get("/sophia/videos/:id", async (request, reply) => {
+    const session = await authenticate(request, reply);
+    if (!session) return;
+    reply.header("Cache-Control", "no-store");
+    const id = (request.params as { id: string }).id;
+    if (!/^[0-9a-f-]{36}$/i.test(id)) return reply.code(404).send({ error: "Video not found." });
+    const video = await getLongVideoJob(longVideo, session.sub, id);
+    if (!video) return reply.code(404).send({ error: "Video not found." });
+    return { video };
+  });
+
+  app.get("/sophia/videos/:id/stream", async (request, reply) => {
+    const session = await authenticate(request, reply);
+    if (!session) return;
+    const id = (request.params as { id: string }).id;
+    if (!/^[0-9a-f-]{36}$/i.test(id)) return reply.code(404).send({ error: "Video not found." });
+    const row = await db.longVideoJob.findFirst({ where: { id, userId: session.sub } });
+    if (!row || row.status !== "ready" || !row.storageKey) {
+      return reply.code(404).send({ error: "Video is not ready to stream." });
+    }
+    if (vault.backend === "s3") {
+      const url = await vault.getStreamUrl(row.storageKey, { expiresSeconds: 15 * 60 });
+      if (!url) return reply.code(404).send({ error: "Video file not available." });
+      return reply.redirect(url);
+    }
+    const info = await vault.statLocal?.(row.storageKey);
+    if (!info) return reply.code(410).send({ error: "Video file expired on the server." });
+    const total = info.size;
+    const rangeHeader = typeof request.headers.range === "string" ? request.headers.range : "";
+    reply.header("Accept-Ranges", "bytes");
+    reply.header("Cache-Control", "private, max-age=300");
+    reply.header("Content-Type", row.mime ?? "video/mp4");
+
+    const rangeMatch = /^bytes=(\d*)-(\d*)$/.exec(rangeHeader);
+    if (rangeMatch) {
+      const start = rangeMatch[1] ? Math.min(total - 1, Number(rangeMatch[1])) : 0;
+      const end = rangeMatch[2] ? Math.min(total - 1, Number(rangeMatch[2])) : total - 1;
+      if (start > end || start < 0) {
+        reply.header("Content-Range", `bytes */${total}`);
+        return reply.code(416).send();
+      }
+      reply.code(206);
+      reply.header("Content-Range", `bytes ${start}-${end}/${total}`);
+      reply.header("Content-Length", String(end - start + 1));
+      const stream = vault.openLocalStream?.(row.storageKey, { start, end });
+      if (stream) return reply.send(stream);
+      const buf = await vault.readBuffer?.(row.storageKey);
+      return reply.send(buf ? Buffer.from(buf.subarray(start, end + 1)) : Buffer.alloc(0));
+    }
+
+    reply.header("Content-Length", String(total));
+    const stream = vault.openLocalStream?.(row.storageKey);
+    if (stream) return reply.send(stream);
+    const buf = await vault.readBuffer?.(row.storageKey);
+    return reply.send(buf ? Buffer.from(buf) : Buffer.alloc(0));
+  });
+
+  app.post("/sophia/videos/:id/save", async (request, reply) => {
+    const session = await authenticate(request, reply);
+    if (!session) return;
+    const parsed = saveSchema.safeParse(request.body ?? { saved: true });
+    if (!parsed.success) return reply.code(400).send({ error: "Invalid request." });
+    const video = await saveLongVideoJob(longVideo, session.sub, (request.params as { id: string }).id, parsed.data.saved);
+    if (!video) return reply.code(404).send({ error: "Video not found." });
+    return { video };
+  });
+
+  app.post("/sophia/videos/:id/cancel", async (request, reply) => {
+    const session = await authenticate(request, reply);
+    if (!session) return;
+    const video = await cancelLongVideoJob(longVideo, session.sub, (request.params as { id: string }).id);
+    if (!video) return reply.code(404).send({ error: "Video not found." });
+    return { video };
+  });
+
+  app.delete("/sophia/videos/:id", async (request, reply) => {
+    const session = await authenticate(request, reply);
+    if (!session) return;
+    const ok = await deleteLongVideoJob(longVideo, session.sub, (request.params as { id: string }).id);
+    if (!ok) return reply.code(404).send({ error: "Video not found." });
     return { deleted: 1 };
   });
 }

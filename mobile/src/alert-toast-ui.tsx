@@ -3,7 +3,9 @@ import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } fro
 import {
   Animated, BackHandler, Keyboard, Modal, PanResponder, Platform, Pressable, ScrollView, StyleSheet, Text,
   useWindowDimensions, View,
+  I18nManager,
 } from "react-native";
+import { bidiText, directionStyle } from "./bidi";
 import * as ReactNative from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import {
@@ -158,8 +160,8 @@ function AlertCard({ alert }: { alert: AlertRequest }) {
     <View style={s.row}>
       <Ionicons name={alert.tone === "error" ? "alert-circle-outline" : "information-circle-outline"} size={22} color={toneColor} style={{ marginTop: 11 }} />
       <ScrollView style={[s.textScroll, { maxHeight: scrollMax }]} contentContainerStyle={s.textContent} bounces={false} nestedScrollEnabled>
-        {!!alert.title && <Text accessibilityRole="header" style={[s.title, { color: colors.ink }]}>{alert.title}</Text>}
-        {!!alert.message && <Text style={[s.message, { color: colors.muted }]} selectable>{alert.message}</Text>}
+        {!!alert.title && <Text accessibilityRole="header" style={[s.title, { color: colors.ink }, directionStyle(alert.title, I18nManager.isRTL)]}>{bidiText(alert.title)}</Text>}
+        {!!alert.message && <Text style={[s.message, { color: colors.muted }, directionStyle(alert.message, I18nManager.isRTL)]} selectable>{bidiText(alert.message)}</Text>}
       </ScrollView>
       <Pressable
         accessibilityRole="button"

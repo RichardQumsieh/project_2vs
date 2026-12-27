@@ -128,10 +128,10 @@ export const TOOL_SPECS = {
   },
   generate_video: {
     where: "server",
-    description: "Start generating a short video (async). Returns a media_id with status 'pending'. Call wait_for_media before sending or describing the finished video. Optionally animate an image you generated earlier (from_media_id).",
+    description: "Generate a video from 2 seconds up to 60 minutes (3600s). Short clips (2–10s) render quickly; call wait_for_media for short clips. Longer videos (11–3600s, paid plans) render in the background as stitched scenes stored in the cloud vault and stream directly in chat — never claim a video is too big for chat. Optionally animate an image you generated earlier (from_media_id, short clips only).",
     schema: z.object({
       prompt: z.string().trim().min(3).max(900),
-      duration_seconds: z.number().int().min(2).max(10).optional().describe("Default 6. Short clips fit chat attachment limits."),
+      duration_seconds: z.number().int().min(2).max(3600).optional().describe("Length in seconds (2–10s for quick clips, 11–3600s for background long videos). Default 6."),
       aspect_ratio: z.enum(ASPECTS).optional(),
       from_media_id: z.string().uuid().optional(),
     }).strict(),
@@ -194,6 +194,49 @@ export const TOOL_SPECS = {
       body: z.string().trim().min(1).max(20000),
       reply_to_id: z.string().trim().max(450).optional(),
       provider: z.enum(["google", "microsoft"]).optional(),
+    }).strict(),
+  },
+
+  search_booking_options: {
+    where: "server",
+    description: "Search restaurants, flights, hotels or rides and present 2-4 option cards in the chat (price, time, rating, key terms). Never books anything on its own — the person approves an option with a tap.",
+    schema: z.object({
+      category: z.enum(["restaurant", "flight", "hotel", "ride"]),
+      query: z.string().trim().min(1).max(160).describe("What they want to book, e.g. 'Italian dinner in Abdoun' or 'Amman to Dubai'."),
+      location: z.string().trim().max(120).optional(),
+      origin: z.string().trim().max(80).optional().describe("Departure city/IATA code or ride pickup."),
+      destination: z.string().trim().max(120).optional().describe("Arrival city/IATA code, hotel city, or ride drop-off."),
+      date: z.string().trim().max(32).optional().describe("YYYY-MM-DD date or check-in date."),
+      return_date: z.string().trim().max(32).optional().describe("YYYY-MM-DD return or check-out date."),
+      time: z.string().trim().max(16).optional().describe("Preferred time, e.g. '19:30'."),
+      party_size: z.number().int().min(1).max(12).optional(),
+      currency: z.string().trim().min(3).max(8).optional(),
+    }).strict(),
+  },
+  propose_payment: {
+    where: "server",
+    description: "Prepare a guarded payment confirmation sheet for the person to review and tap Confirm. Checks their monthly limit and per-transaction cap. NEVER charges without their tap.",
+    schema: z.object({
+      merchant: z.string().trim().min(1).max(140),
+      description: z.string().trim().min(1).max(280).describe("Exactly what is being paid for."),
+      amount: z.number().positive().max(500_000).describe("Amount in major currency units, e.g. 24.50."),
+      currency: z.string().trim().min(3).max(8).optional().describe("ISO currency code, e.g. USD or JOD."),
+      category: z.enum(["dining", "groceries", "transport", "travel", "utilities", "subscriptions", "shopping", "health", "entertainment", "other"]).optional(),
+      booking_id: z.string().trim().max(80).optional(),
+    }).strict(),
+  },
+  money_overview: {
+    where: "server",
+    description: "Read-only overview of where the person's money went: spending by category and month, detected recurring subscriptions (flagging possibly forgotten ones), and upcoming bills.",
+    schema: z.object({
+      month: z.string().regex(/^\d{4}-\d{2}$/).optional().describe("Optional YYYY-MM month; defaults to current month."),
+    }).strict(),
+  },
+  check_bill_reminders: {
+    where: "server",
+    description: "List upcoming recurring bills due soon and optionally send push reminder notifications for bills due within 3 days.",
+    schema: z.object({
+      send_notifications: z.boolean().optional().describe("Set true only when the person asks to be reminded or notified now."),
     }).strict(),
   },
 

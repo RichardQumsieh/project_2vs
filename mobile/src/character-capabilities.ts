@@ -16,7 +16,7 @@ import type { CopyKey } from "./i18n-en";
 
 type IconName = ComponentProps<typeof Ionicons>["name"];
 
-export type CapabilityId = "email" | "day" | "research" | "music" | "media" | "messages" | "look" | "apps" | "documents" | "routines";
+export type CapabilityId = "email" | "day" | "research" | "music" | "media" | "messages" | "look" | "apps" | "booking" | "payments" | "money" | "documents" | "routines";
 
 export type Capability = {
   id: CapabilityId;
@@ -37,6 +37,9 @@ export const CAPABILITIES: readonly Capability[] = [
   { id: "messages", icon: "chatbubble-ellipses-outline", title: "capabilities.messages.title", body: "capabilities.messages.body", prompt: "capabilities.messages.prompt", chip: false },
   { id: "look", icon: "color-palette-outline", title: "capabilities.look.title", body: "capabilities.look.body", prompt: "capabilities.look.prompt", chip: false },
   { id: "apps", icon: "apps-outline", title: "capabilities.apps.title", body: "capabilities.apps.body", prompt: "capabilities.apps.prompt", chip: false },
+  { id: "booking", icon: "airplane-outline", title: "capabilities.booking.title", body: "capabilities.booking.body", prompt: "capabilities.booking.prompt", chip: false },
+  { id: "payments", icon: "shield-checkmark-outline", title: "capabilities.payments.title", body: "capabilities.payments.body", prompt: "capabilities.payments.prompt", chip: false },
+  { id: "money", icon: "wallet-outline", title: "capabilities.money.title", body: "capabilities.money.body", prompt: "capabilities.money.prompt", chip: false },
   { id: "documents", icon: "document-text-outline", title: "capabilities.documents.title", body: "capabilities.documents.body", prompt: "capabilities.documents.prompt", chip: false },
   { id: "routines", icon: "repeat-outline", title: "capabilities.routines.title", body: "capabilities.routines.body", prompt: "capabilities.routines.prompt", chip: false },
 ];
@@ -53,6 +56,9 @@ export const CAPABILITY_TOOLS: Record<CapabilityId, readonly string[]> = {
   messages: ["list_chats", "draft_message", "send_message", "start_call"],
   look: ["set_studio_scene", "apply_theme"],
   apps: ["open_app"],
+  booking: ["search_booking_options"],
+  payments: ["propose_payment"],
+  money: ["money_overview", "check_bill_reminders"],
   documents: ["analyze_document", "ask_document", "fill_pdf_form"],
   routines: ["remember", "create_routine", "list_routines", "manage_routine"],
 };
