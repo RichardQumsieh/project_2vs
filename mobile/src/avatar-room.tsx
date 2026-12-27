@@ -73,9 +73,11 @@ import { useColors, type Palette } from "./theme";
 import { markQuest } from "./quest-store";
 import { useMobileTheme } from "./theme-provider";
 import { threadHandle, waitForThread } from "./thread-bridge";
-import { appLocale, t, type CopyKey } from "./i18n";
+import { appLocale, dirIcon, t, type CopyKey } from "./i18n";
 import { CHARACTER_LIST, characterCopy, useAvatarCharacter, type CharacterId } from "./avatar-characters";
 import { createGreetingDebouncer, pickGreeting } from "./character-greetings";
+import { composePromptDraft, markCapabilityIntroSeen, shouldShowCapabilityIntro, type Capability } from "./character-capabilities";
+import { CapabilityChips, CapabilityIntro, CapabilityPanel } from "./character-capabilities-ui";
 
 type Line = { id: string; role: "user" | "sophia" | "event"; text: string; performanceId?: number; ok?: boolean };
 type MiniChat = { conversation: Conversation; state: MiniWindowState };
@@ -183,6 +185,10 @@ export function AvatarRoom({
   const [characterId, setCharacterId] = useAvatarCharacter();
   const copy = useMemo(() => characterCopy(characterId), [characterId]);
   const [characterPickerOpen, setCharacterPickerOpen] = useState(false);
+  // "What I can do" showcase, first-run intro and empty-chat suggestions.
+  const [capabilitiesOpen, setCapabilitiesOpen] = useState(false);
+  const [capabilityIntro, setCapabilityIntro] = useState(false);
+  const composerRef = useRef<React.ComponentRef<typeof TextInput>>(null);
   const [autoHint, setAutoHint] = useState("");
   const autoHintTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [speaking, setSpeaking] = useState(false);
@@ -297,6 +303,33 @@ export function AvatarRoom({
   useEffect(() => {
     if (keyboardHeight > 0) messagesRef.current?.scrollToEnd({ animated: true });
   }, [keyboardHeight, lines.length]);
+
+  useEffect(() => {
+    let alive = true;
+    void shouldShowCapabilityIntro().then((show) => { if (alive && show) setCapabilityIntro(true); });
+    return () => { alive = false; };
+  }, []);
+
+  function dismissCapabilityIntro() {
+    setCapabilityIntro(false);
+    void markCapabilityIntroSeen();
+  }
+
+  function openCapabilities() {
+    tap();
+    setCharacterPickerOpen(false);
+    setCapabilitiesOpen(true);
+    if (capabilityIntro) dismissCapabilityIntro();
+  }
+
+  /** An example prompt lands in the composer, ready to edit or send. */
+  function useCapabilityPrompt(capability: Capability) {
+    tap();
+    setDraft((current) => composePromptDraft(current, t(capability.prompt)));
+    setCapabilitiesOpen(false);
+    if (capabilityIntro) dismissCapabilityIntro();
+    setTimeout(() => composerRef.current?.focus(), 80);
+  }
 
   // ------------------------------------------------------------ performance --
 
@@ -999,8 +1032,14 @@ export function AvatarRoom({
         keyboardShouldPersistTaps="handled"
         onContentSizeChange={() => messagesRef.current?.scrollToEnd({ animated: true })}
       >
+        {capabilityIntro && !capabilitiesOpen ? (
+          <CapabilityIntro character={copy} onSee={openCapabilities} onDismiss={() => { tap(); dismissCapabilityIntro(); }} />
+        ) : null}
         {lines.length === 0 ? (
-          <Text style={[styles.empty, directionStyle(copy.emptyPrompt, I18nManager.isRTL)]}>{bidiText(copy.emptyPrompt)}</Text>
+          <>
+            <Text style={[styles.empty, directionStyle(copy.emptyPrompt, I18nManager.isRTL)]}>{bidiText(copy.emptyPrompt)}</Text>
+            <CapabilityChips onPick={useCapabilityPrompt} onMore={openCapabilities} />
+          </>
         ) : null}
         {lines.map((line) => (
           line.role === "event" ? (
@@ -1091,6 +1130,7 @@ export function AvatarRoom({
       ) : null}
       <View style={styles.composer}>
         <TextInput
+          ref={composerRef}
           value={draft}
           onChangeText={onDraftChange}
           onFocus={() => setSophiaFocused(true)}
@@ -1277,8 +1317,33 @@ export function AvatarRoom({
                 </Pressable>
               );
             })}
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={t("capabilities.open", { name: copy.name })}
+              accessibilityHint={t("capabilities.openHint", { name: copy.name })}
+              onPress={openCapabilities}
+              style={({ pressed }) => [styles.capabilityEntry, pressed && styles.pressed]}
+            >
+              <View style={[styles.characterAvatar, { backgroundColor: withAlpha(colors.purple, 0.16), borderColor: withAlpha(colors.purple, 0.45) }]}>
+                <Ionicons name="bulb-outline" size={18} color={colors.purple} />
+              </View>
+              <View style={styles.characterOptionBody}>
+                <Text numberOfLines={1} style={styles.characterOptionName}>{t("capabilities.open", { name: copy.name })}</Text>
+                <Text numberOfLines={2} style={styles.characterOptionSub}>{t("capabilities.subtitle")}</Text>
+              </View>
+              <Ionicons name={dirIcon("chevron-forward")} size={16} color={colors.muted} />
+            </Pressable>
           </Animated.View>
         </View>
+      ) : null}
+      {capabilitiesOpen ? (
+        <CapabilityPanel
+          character={copy}
+          top={chrome.topBarTop + 56}
+          bottom={chrome.bottom + 8}
+          onPick={useCapabilityPrompt}
+          onClose={() => { tap(); setCapabilitiesOpen(false); }}
+        />
       ) : null}
       {results ? (
         <View pointerEvents="box-none" style={[styles.linkChrome, { top: chrome.topBarTop + 56 }]}>
@@ -1423,6 +1488,17 @@ function makeStyles(colors: Palette) {
       letterSpacing: 1.1,
       paddingHorizontal: 4,
       paddingTop: 2,
+    },
+    capabilityEntry: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 10,
+      marginTop: 4,
+      paddingTop: 10,
+      paddingHorizontal: 4,
+      paddingBottom: 4,
+      borderTopWidth: StyleSheet.hairlineWidth,
+      borderTopColor: glassLine,
     },
     characterOption: {
       minHeight: 54,

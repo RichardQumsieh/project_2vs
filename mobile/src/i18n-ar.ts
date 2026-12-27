@@ -11,6 +11,7 @@ import { exploreAr } from "./i18n-explore";
 import { presenceAr } from "./i18n-presence";
 import { pinsAr } from "./i18n-pins";
 import { rtlAr } from "./i18n-rtl";
+import { capabilitiesAr } from "./i18n-capabilities";
 import { musicProfileAr } from "./i18n-music-profile";
 import { tasteMatchAr } from "./i18n-taste-match";
 
@@ -27,6 +28,7 @@ export const ar: Record<CopyKey, string> = {
   ...tasteMatchAr,
   ...pinsAr,
   ...rtlAr,
+  ...capabilitiesAr,
   // Journeys
   "journeys.title": "الرحلات",
   "journeys.entrySubtitle": "شارك رحلتك كخطٍّ زمني حيّ",

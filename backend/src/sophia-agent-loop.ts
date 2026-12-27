@@ -10,7 +10,8 @@
 
 import { acceptMemoryNote, type MemoryNote } from "./sophia-memory.js";
 import type { ChatMessage, ChatTool, ChatToolCall } from "./sophia-model.js";
-import { cleanReply, normalizeActions, parseAvatarModelJson } from "./sophia-avatar.js";
+import { CONTINUATION_REQUEST, cleanReply, continueTruncatedReply, jsonReplyComplete, normalizeActions, parseAvatarModelJson, salvagePartialReply } from "./sophia-avatar.js";
+import { hitOutputLimit } from "./sophia-reply-limits.js";
 import { normalizePerformance, type AvatarPerformance } from "./sophia-performance.js";
 import type { StoredBody } from "./sophia-history.js";
 import { isClientTool, parseToolArguments, type ToolName } from "./sophia-tools.js";
@@ -38,7 +39,7 @@ export type ToolEvent = { id: string; tool: string; ok: boolean; summary: string
 
 export type PendingClientCall = { id: string; name: ToolName; args: Record<string, unknown> };
 
-export type ModelStep = { text: string; toolCalls: ChatToolCall[] };
+export type ModelStep = { text: string; toolCalls: ChatToolCall[]; finishReason?: string };
 
 export type LoopDeps = {
   complete: (messages: ChatMessage[], tools: ChatTool[]) => Promise<ModelStep>;
@@ -118,7 +119,11 @@ export function parseFinal(text: string): FinalAnswer {
       title: typeof record.title === "string" && record.title.trim() ? record.title.replace(/\s+/g, " ").trim().slice(0, 48) : null,
     };
   } catch {
-    const reply = cleanReply(text.replace(/^```(?:json)?|```$/g, "")) || "Done.";
+    // Cut-off JSON: show the partial reply text, never the raw JSON around it.
+    const salvaged = salvagePartialReply(text);
+    const unfenced = text.replace(/^\s*```(?:json)?\s*/i, "").replace(/\s*```\s*$/, "").trim();
+    const prose = unfenced.startsWith("{") ? "" : unfenced;
+    const reply = cleanReply(salvaged ?? prose) || "Done.";
     return { reply, actions: [], performance: { gestures: [], camera: [] }, memory: [], title: null };
   }
 }
@@ -159,12 +164,26 @@ export async function runAgentLoop(messages: ChatMessage[], deps: LoopDeps, prio
       };
     }
     if (step.toolCalls.length === 0) {
-      const final = parseFinal(step.text);
+      let answerText = step.text;
+      if (hitOutputLimit(step.finishReason) && !jsonReplyComplete(answerText)) {
+        // The answer hit the output limit mid-way: continue it (bounded), or salvage what was written.
+        const base = [...working];
+        answerText = await continueTruncatedReply(answerText, async (partial) => {
+          steps += 1;
+          const next = await deps.complete([
+            ...base,
+            { role: "assistant", content: partial || null },
+            { role: "user", content: CONTINUATION_REQUEST },
+          ], []);
+          return { text: next.text, finishReason: next.finishReason };
+        });
+      }
+      const final = parseFinal(answerText);
       const missing = unbackedClaim(final.reply, [...priorEvents, ...events]);
       if (missing && !corrected && steps < maxSteps) {
         corrected = true;
         // Transient correction: not persisted, so history only keeps the honest answer.
-        working.push({ role: "assistant", content: step.text });
+        working.push({ role: "assistant", content: answerText });
         working.push({
           role: "user",
           content: `[system check] Your reply claims an action that no tool result confirms (expected one of: ${missing.join(", ")}). Either call the tool now, or rewrite the reply so it only states what actually happened. Do not mention this check.`,
