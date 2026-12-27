@@ -83,7 +83,7 @@ class WakeWordService : Service() {
     }
     if (!isRunning) {
       isRunning = true
-      val notification = buildPersistentNotification("Listening for \"Sophia\" or \"Oscar\"")
+      val notification = buildPersistentNotification("Listening for 'Sophia' or 'Oscar'")
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
         startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
       } else {
@@ -260,7 +260,7 @@ class WakeWordService : Service() {
         "Wake Word Listener",
         NotificationManager.IMPORTANCE_LOW,
       ).apply {
-        description = "Keeps listening for \"Sophia\" or \"Oscar\" when enabled."
+        description = "Keeps listening for 'Sophia' or 'Oscar' when enabled."
         setShowBadge(false)
       }
       val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
