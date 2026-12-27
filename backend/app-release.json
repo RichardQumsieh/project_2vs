@@ -1,17 +1,17 @@
 {
   "android": {
     "version": "1.0.0",
-    "build": 82,
+    "build": 83,
     "notes": [
-      "Server on Node 24 and PDF form filling fixed",
-      "Flights with Travelpayouts (Aviasales) prices and Book links",
-      "Money Overview: PDF/Excel statement import and bank sync from email",
-      "Routines: offline tools, event triggers, approvals and run history",
-      "Polish: loading states, Arabic RTL inputs, accessibility labels"
+      "Arabic presentations with right-to-left text",
+      "My files keeps everything you create",
+      "Step-by-step math, statistics and physics with figures",
+      "Chat-only mode with voice and wake words",
+      "Cleaner hotel and flight results"
     ],
-    "downloadUrl": "https://github.com/RichardQumsieh/project_2vs/releases/download/build-77/Sophia-build-77.apk",
+    "downloadUrl": "https://github.com/RichardQumsieh/project_2vs/releases/download/build-78/Sophia-build-78.apk",
     "minSupportedBuild": 0,
-    "publishedAt": "2026-12-27T12:05:53.176Z"
+    "publishedAt": "2026-12-27T21:01:48.219Z"
   },
   "ios": {
     "version": "1.0.0",
