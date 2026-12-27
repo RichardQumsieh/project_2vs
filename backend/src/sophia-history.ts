@@ -9,9 +9,11 @@
 
 import type { ChatMessage, ChatToolCall } from "./sophia-model.js";
 
+export type StoredCharacter = "sophia" | "oscar";
+
 export type StoredBody =
   | { role: "user"; content: string }
-  | { role: "assistant"; content: string | null; toolCalls?: ChatToolCall[] }
+  | { role: "assistant"; content: string | null; toolCalls?: ChatToolCall[]; character?: StoredCharacter }
   | { role: "tool"; toolCallId: string; name: string; content: string };
 
 export type StoredItem = { seq: number; body: StoredBody };
@@ -31,12 +33,22 @@ export function estimateTokens(body: StoredBody): number {
   return Math.ceil(chars / 4) + 4;
 }
 
-export function toChatMessage(body: StoredBody): ChatMessage {
+export function formatAssistantContent(content: string | null, character?: StoredCharacter, labelSpeaker?: boolean): string {
+  const text = content ?? "";
+  if (!text) return "";
+  if (!labelSpeaker && !character) return text;
+  if (/^\[(?:Sophia|Oscar)\]:\s*/i.test(text)) return text;
+  const label = character === "oscar" ? "Oscar" : "Sophia";
+  return `[${label}]: ${text}`;
+}
+
+export function toChatMessage(body: StoredBody, options?: { labelSpeaker?: boolean }): ChatMessage {
   if (body.role === "user") return { role: "user", content: body.content };
   if (body.role === "tool") return { role: "tool", tool_call_id: body.toolCallId, content: body.content };
+  const content = formatAssistantContent(body.content, body.character, options?.labelSpeaker);
   return body.toolCalls && body.toolCalls.length > 0
-    ? { role: "assistant", content: body.content ?? "", tool_calls: body.toolCalls }
-    : { role: "assistant", content: body.content ?? "" };
+    ? { role: "assistant", content, tool_calls: body.toolCalls }
+    : { role: "assistant", content };
 }
 
 /** Group items so an assistant tool-call message and its results are one unit. */
@@ -108,7 +120,8 @@ export function heuristicSummary(previous: string | null, fold: StoredItem[], ma
     const body = item.body;
     if (body.role === "user") lines.push(`- They said: ${clip(body.content, 200)}`);
     else if (body.role === "assistant") {
-      if (body.content) lines.push(`- Sophia said: ${clip(body.content, 200)}`);
+      const speaker = body.character === "oscar" ? "Oscar" : "Sophia";
+      if (body.content) lines.push(`- ${speaker} said: ${clip(body.content, 200)}`);
     } else lines.push(toolLine(body.name, body.content));
   }
   let text = lines.join("\n");

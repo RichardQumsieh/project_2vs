@@ -86,6 +86,9 @@ import { AvatarStage, avatarBackdropFor, preloadAvatar } from "./src/avatar-stag
 import { getCharacter, useAvatarCharacter } from "./src/avatar-characters";
 import { DEFAULT_FILL_FRAME, type AvatarFrame } from "./src/avatar-framing";
 import { AvatarRoom } from "./src/avatar-room";
+import { sophiaViewModeStore, useSophiaViewMode } from "./src/chat-mode";
+import { parseWakeDeepLink } from "./src/voice-conversation";
+import { avatarCharacterStore, type CharacterId } from "./src/avatar-characters";
 import type { StudioScene } from "../frontend/lib/sophia/studio-scene";
 import { sophiaConductor } from "./src/sophia-conductor";
 import { avatarActionForPage, type AvatarAction } from "./src/avatar-director";
@@ -319,11 +322,6 @@ function AppContent() {
   useEffect(() => subscribeMyProfile((next) => setProfile((current) => current && current.id === next.id ? { ...current, ...next } : current)), []);
   useEffect(() => { if (profile) publishMyProfile(profile); else resetMyProfile(); }, [profile?.id]);
 
-  useEffect(() => {
-    // Warm Sophia's model and colours during boot so the Avatar Room opens straight to her.
-    preloadAvatar();
-  }, []);
-
   const signOut = useCallback(async () => {
     const session = cookie;
 const token = currentPushToken();
@@ -478,9 +476,29 @@ const token = currentPushToken();
     setMusicStudioOpen(true);
   }), []);
 
+  const [viewMode, setViewMode] = useSophiaViewMode(profile?.id);
+
+  useEffect(() => {
+    // Warm Sophia's model and colours once we know who is signed in, so the Avatar Room opens
+    // straight to her. Chat-only users never see the 3D studio, so skip loading it for them.
+    if (!profile?.id) return;
+    if (sophiaViewModeStore.loadForUser(profile.id) === "chat") return;
+    preloadAvatar();
+  }, [profile?.id, viewMode]);
+  const [wakeSignal, setWakeSignal] = useState<{ character: CharacterId; nonce: number } | null>(null);
   const [contactLinkCode, setContactLinkCode] = useState<string | null>(null);
   useEffect(() => {
-    const handle = (url: string | null | undefined) => { const code = parseContactLink(url); if (code) setContactLinkCode(code); };
+    const handle = (url: string | null | undefined) => {
+      const wake = parseWakeDeepLink(url);
+      if (wake) {
+        avatarCharacterStore.set(wake.character);
+        setDeck("home");
+        if (wake.autoListen) setWakeSignal({ character: wake.character, nonce: Date.now() });
+        return;
+      }
+      const code = parseContactLink(url);
+      if (code) setContactLinkCode(code);
+    };
     void Linking.getInitialURL().then(handle).catch(() => undefined);
     const sub = Linking.addEventListener("url", (event) => handle(event.url));
     return () => sub.remove();
@@ -500,7 +518,7 @@ const token = currentPushToken();
   const exiting = pageExiting(pushDirectionSV, reduceMotion);
 
   const home = (live: boolean) => <View style={{ flex: 1, backgroundColor: colors.bg }}>
-    {live ? <AvatarStage
+    {live && viewMode === "studio" ? <AvatarStage
       fill
       person={profile}
       action={avatarAction}
@@ -525,6 +543,9 @@ const token = currentPushToken();
       onExit={() => setDeck("app")}
       onOpenConnectedApps={() => { navigate("connected-apps"); setDeck("app"); }}
       onOpenSaved={() => { navigate("saved"); setDeck("app"); }}
+      viewMode={viewMode}
+      onViewModeChange={setViewMode}
+      wakeSignal={wakeSignal}
       onOpenMyFiles={() => { setLibraryFocus(null); navigate("my-files"); setDeck("app"); }}
     />
   </View>;
@@ -543,7 +564,7 @@ const token = currentPushToken();
               onPress={() => setDeck("home")}
               style={styles.sophiaHeaderBtn}
             >
-              {deck === "app" ? <AvatarStage size={36} action={avatarAction} /> : <Brand />}
+              {deck === "app" && viewMode !== "chat" ? <AvatarStage size={36} action={avatarAction} /> : <Brand />}
             </PressableScale>
           )}
           <Animated.View key={title ?? "brand"} entering={RFadeIn.duration(200)} style={{ flex: 1 }}>

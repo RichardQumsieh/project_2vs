@@ -3,7 +3,7 @@ import { BlurView } from "expo-blur";
 import * as Haptics from "expo-haptics";
 import { playUi } from "./sounds";
 import * as WebBrowser from "expo-web-browser";
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AccessibilityInfo,
   ActivityIndicator,
@@ -109,8 +109,13 @@ import { SophiaDocumentCard } from "./sophia-document-card";
 import { sophiaDocsApi, type SophiaDocumentItem } from "./sophia-docs-routines-api";
 import { SophiaMemoryModal } from "./sophia-memory-screen";
 import { SophiaRoutinesModal } from "./sophia-routines-screen";
+import { GlassOrbs } from "./chat-glass";
+import { AgentVoiceControls, type AgentVoiceBarHandle } from "./agent-voice-bar";
+import type { SophiaViewMode } from "./chat-mode";
+import { WakeWordModal } from "./wake-word-modal";
+import { restoreBackgroundWakeWord, setWakeWordConversationActive, subscribeWakeWordEvents } from "./wake-word";
 
-type Line = { id: string; role: "user" | "sophia" | "event"; text: string; performanceId?: number; ok?: boolean; figures?: SophiaFigure[] };
+type Line = { id: string; role: "user" | "sophia" | "event"; text: string; character?: CharacterId; performanceId?: number; ok?: boolean; figures?: SophiaFigure[] };
 type MiniChat = { conversation: Conversation; state: MiniWindowState };
 type ChatDraft = { conversation: Conversation; text: string };
 
@@ -166,12 +171,20 @@ export function AvatarRoom({
   onSceneChange,
   onOpenConnectedApps,
   onOpenSaved,
+  viewMode = "studio",
+  onViewModeChange,
+  wakeSignal,
   onOpenMyFiles,
 }: {
   /** Opens Settings > Connected apps (after a not-connected tool result). */
   onOpenConnectedApps?: () => void;
   /** Opens the Saved screen (saved creations and starred messages). */
   onOpenSaved?: () => void;
+  /** Active surface: 3D Avatar Studio ("studio") or distraction-free full-screen Chat ("chat"). */
+  viewMode?: SophiaViewMode;
+  onViewModeChange?: (mode: SophiaViewMode) => void;
+  /** Deep-link wake trigger (e.g. sophia://wake?character=oscar&listen=1). */
+  wakeSignal?: { character: CharacterId; nonce: number } | null;
   /** Opens "My files" (every presentation, document, image, video and song Sophia made). */
   onOpenMyFiles?: () => void;
   /** Reports the band left for her face between the top bar and the panel. */
@@ -218,6 +231,11 @@ export function AvatarRoom({
   const [docUploading, setDocUploading] = useState(false);
   const [memoryOpen, setMemoryOpen] = useState(false);
   const [routinesOpen, setRoutinesOpen] = useState(false);
+  const [wakeWordOpen, setWakeWordOpen] = useState(false);
+  const voiceRef = useRef<AgentVoiceBarHandle>(null);
+  const isChatOnly = viewMode === "chat";
+  const characterRef = useRef<CharacterId>(characterId);
+  characterRef.current = characterId;
   const composerRef = useRef<React.ComponentRef<typeof TextInput>>(null);
   const [autoHint, setAutoHint] = useState("");
   const autoHintTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -425,6 +443,52 @@ export function AvatarRoom({
   // ------------------------------------------------------------ performance --
 
   /** Starts the spoken performance for a reply and returns its id for the text reveal. */
+  useEffect(() => {
+    // Bring the opt-in listener back if the phone restarted or the system stopped it.
+    void restoreBackgroundWakeWord();
+    return subscribeWakeWordEvents((char) => {
+      setCharacterId(char);
+      voiceRef.current?.startListening({ handsFree: true });
+    });
+  }, [setCharacterId]);
+
+  // While the user is recording, the reply is being transcribed, hands-free mode is on,
+  // or the companion is thinking/speaking, the wake-word service releases the microphone.
+  const [voiceActivity, setVoiceActivity] = useState({ recording: false, transcribing: false, handsFree: false });
+  const onVoiceStateChange = useCallback((state: { recording: boolean; transcribing: boolean; handsFree: boolean }) => {
+    setVoiceActivity((current) =>
+      current.recording === state.recording && current.transcribing === state.transcribing && current.handsFree === state.handsFree
+        ? current
+        : state);
+  }, []);
+  const wakeConversationActive = voiceActivity.recording || voiceActivity.transcribing || voiceActivity.handsFree || busy || speaking;
+  useEffect(() => {
+    void setWakeWordConversationActive(wakeConversationActive);
+  }, [wakeConversationActive]);
+  useEffect(() => {
+    const sub = AppState.addEventListener("change", (state) => {
+      if (state === "active") void restoreBackgroundWakeWord();
+      else {
+        // Leaving the app ends an in-app voice conversation's hold on the mic.
+        voiceRef.current?.stopListening({ send: false });
+        void setWakeWordConversationActive(false);
+      }
+    });
+    return () => {
+      sub.remove();
+      void setWakeWordConversationActive(false);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!wakeSignal) return;
+    setCharacterId(wakeSignal.character);
+    const timer = setTimeout(() => {
+      voiceRef.current?.startListening({ handsFree: true });
+    }, 280);
+    return () => clearTimeout(timer);
+  }, [wakeSignal, setCharacterId]);
+
   function perform(reply: string, emotion: string | undefined, cues: { gestures: GestureCue[]; camera: CameraCue[] }) {
     const engine = speechEngine();
     engine.stop();
@@ -441,7 +505,7 @@ export function AvatarRoom({
         onStart: () => { if (mine()) conductor.audioStarted(performance.now()); },
         onLevel: (level) => { if (mine()) conductor.level(level, performance.now()); },
         onBoundary: (charIndex) => { if (mine()) conductor.boundary(charIndex, performance.now()); },
-        onDone: () => { if (mine()) conductor.finish(performance.now()); },
+        onDone: () => { if (mine()) conductor.finish(performance.now()); voiceRef.current?.notifyReplyFinished(); },
         // No voice on this phone: the silent performance carries on with the estimate.
         onError: () => undefined,
       });
@@ -733,6 +797,8 @@ export function AvatarRoom({
   function appState(): SophiaAppState {
     const open = miniRef.current;
     return {
+      character: characterRef.current,
+      chatOnly: isChatOnly,
       themeName: themes.theme?.name ?? null,
       scheme: themes.scheme,
       sceneLabel: sceneRef.current?.label ?? null,
@@ -841,7 +907,7 @@ export function AvatarRoom({
       } else if (effect.type === "document") {
         setActiveDoc(effect.document as unknown as SophiaDocumentItem);
       } else if (effect.type === "memory") {
-        setNotice(`Sophia will remember: ${effect.text}`);
+        setNotice(`${copy.name} will remember: ${effect.text}`);
       } else if (effect.type === "results") {
         setResults(effect.results.items.length ? effect.results : null);
       } else if (effect.type === "booking_options") {
@@ -918,8 +984,9 @@ export function AvatarRoom({
       const actions = parseSophiaActions(final.actions);
       onDirectives(actions.length > 0 ? actions : [directiveFromSentiment(text)]);
       const performanceId = perform(reply, actions[0]?.emotion, parsePerformance(final));
+      const speakerChar: CharacterId = final.character === "oscar" ? "oscar" : characterRef.current;
       const figures = figuresOf(final);
-      setLines((current) => [...current, { id: `${id}-sophia`, role: "sophia", text: reply, performanceId, ...(figures.length > 0 ? { figures } : {}) } satisfies Line].slice(-MAX_LINES));
+      setLines((current) => [...current, { id: `${id}-sophia`, role: "sophia", text: reply, character: speakerChar, performanceId, ...(figures.length > 0 ? { figures } : {}) } satisfies Line].slice(-MAX_LINES));
       setOfferCloud(final.reason === "consent");
       if (final.mode === "rules") {
         setNotice(final.reason === "consent"
@@ -1027,7 +1094,7 @@ export function AvatarRoom({
       const result = await sophiaAgentApi.history(cookie, id);
       rememberConversation(id);
       setLines(historyToLines(result.messages));
-      setNotice(`Back in "${result.conversation.title}". Sophia remembers this conversation.`);
+      setNotice(`Back in "${result.conversation.title}". This conversation is remembered.`);
     } catch (error) {
       setNotice(friendlySophiaError(error));
     }
@@ -1166,6 +1233,12 @@ export function AvatarRoom({
               entering={line.role === "user" ? USER_ENTER : SOPHIA_ENTER}
               style={[styles.bubble, line.role === "user" ? styles.mine : styles.hers, line.role === "sophia" && hasMath(line.text) && styles.mathBubble]}
             >
+              {line.role === "sophia" && (isChatOnly || line.character === "oscar") ? (
+                <View style={styles.speakerBadge}>
+                  <View style={[styles.speakerDot, { backgroundColor: line.character === "oscar" ? "#60A5FA" : colors.purple }]} />
+                  <Text style={styles.speakerName}>{line.character === "oscar" ? "Oscar" : "Sophia"}</Text>
+                </View>
+              ) : null}
               {line.role === "sophia" ? (
                 <MathText text={line.text} style={styles.bubbleText} toggleColor={colors.purple}>
                   {line.performanceId !== undefined ? (
@@ -1315,6 +1388,17 @@ export function AvatarRoom({
           returnKeyType="send"
           onSubmitEditing={send}
         />
+        <AgentVoiceControls
+          ref={voiceRef}
+          cookie={cookie}
+          characterName={copy.name}
+          busy={busy}
+          speaking={speaking}
+          onInterrupt={interrupt}
+          onTranscript={(spokenText) => { void runTurn(spokenText); }}
+          onError={(errMsg) => setNotice(errMsg)}
+          onStateChange={onVoiceStateChange}
+        />
         {speaking && !draft.trim() && !busy ? (
           <Pressable
             accessibilityRole="button"
@@ -1354,6 +1438,459 @@ export function AvatarRoom({
     />
   ) : null;
 
+
+  const modeToggle = onViewModeChange ? (
+    <View style={styles.modeToggle} accessibilityRole="tablist">
+      <Pressable
+        accessibilityRole="tab"
+        accessibilityState={{ selected: !isChatOnly }}
+        accessibilityLabel="3D Studio mode"
+        onPress={() => { tap(); onViewModeChange("studio"); }}
+        style={[styles.modeToggleBtn, !isChatOnly && styles.modeToggleBtnActive]}
+      >
+        <Text style={[styles.modeToggleText, !isChatOnly && styles.modeToggleTextActive]}>Studio</Text>
+      </Pressable>
+      <Pressable
+        accessibilityRole="tab"
+        accessibilityState={{ selected: isChatOnly }}
+        accessibilityLabel="Chat-only mode"
+        onPress={() => { tap(); onViewModeChange("chat"); }}
+        style={[styles.modeToggleBtn, isChatOnly && styles.modeToggleBtnActive]}
+      >
+        <Text style={[styles.modeToggleText, isChatOnly && styles.modeToggleTextActive]}>Chat</Text>
+      </Pressable>
+    </View>
+  ) : null;
+
+
+  if (isChatOnly) {
+    return (
+      <View style={[StyleSheet.absoluteFill, { backgroundColor: colors.bg }]}>
+        <GlassOrbs variant={characterId === "oscar" ? 1 : 0} />
+
+        {/* Calm, distraction-free glass top bar */}
+        <View style={[styles.chatOnlyHeader, { paddingTop: insets.top + 8 }]}>
+          <BlurView pointerEvents="none" intensity={48} tint={tint} style={StyleSheet.absoluteFill} />
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={t("avatarRoom.openChats")}
+            hitSlop={8}
+            onPress={() => { tap(); onExit(); }}
+            style={({ pressed }) => [styles.iconButton, pressed && styles.pressed]}
+          >
+            <Ionicons name="people-outline" size={19} color={colors.ink} />
+          </Pressable>
+
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={copy.pastChatsLabel}
+            hitSlop={6}
+            onPress={openDrawer}
+            style={({ pressed }) => [styles.iconButton, pressed && styles.pressed]}
+          >
+            <Ionicons name="chatbubbles-outline" size={18} color={colors.purple} />
+          </Pressable>
+
+          <View style={{ flex: 1, alignItems: "center" }}>{modeToggle}</View>
+
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Wake word settings"
+            hitSlop={6}
+            onPress={() => { tap(); setWakeWordOpen(true); }}
+            style={({ pressed }) => [styles.iconButton, pressed && styles.pressed]}
+          >
+            <Ionicons name="radio-outline" size={18} color={colors.purple} />
+          </Pressable>
+
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={t("character.switchCharacter", { name: copy.name })}
+            hitSlop={6}
+            onPress={() => { tap(); setCharacterPickerOpen((open) => !open); }}
+            style={({ pressed }) => [styles.characterPill, characterPickerOpen && styles.characterPillOpen, pressed && styles.pressed]}
+          >
+            <View style={[styles.speakerDot, { backgroundColor: characterId === "oscar" ? "#60A5FA" : colors.purple }]} />
+            <Text numberOfLines={1} style={styles.characterPillText}>{copy.name}</Text>
+            <Ionicons name={characterPickerOpen ? "chevron-up" : "chevron-down"} size={13} color={colors.muted} />
+          </Pressable>
+        </View>
+
+        {/* Full-screen message thread with all result cards inline */}
+        <ScrollView
+          ref={messagesRef}
+          style={{ flex: 1 }}
+          contentContainerStyle={[styles.chatOnlyContent, { paddingBottom: 18 }]}
+          keyboardShouldPersistTaps="handled"
+          onContentSizeChange={() => messagesRef.current?.scrollToEnd({ animated: true })}
+        >
+          {lines.length === 0 ? (
+            <View style={styles.chatOnlyEmpty}>
+              <Text style={styles.chatOnlyEmptyTitle}>{copy.name}</Text>
+              <Text style={[styles.empty, directionStyle(copy.emptyPrompt, I18nManager.isRTL)]}>{bidiText(copy.emptyPrompt)}</Text>
+              <CapabilityChips onPick={useCapabilityPrompt} onMore={openCapabilities} />
+            </View>
+          ) : null}
+
+          {lines.map((line) => (
+            line.role === "event" ? (
+              <Animated.View key={line.id} entering={SOPHIA_ENTER} style={styles.event}>
+                <Ionicons name={line.ok === false ? "alert-circle-outline" : "checkmark-circle-outline"} size={13} color={line.ok === false ? colors.amber : colors.green} />
+                <Text style={[styles.eventText, directionStyle(line.text, I18nManager.isRTL)]} numberOfLines={2}>{bidiText(line.text)}</Text>
+              </Animated.View>
+            ) : (
+              <React.Fragment key={line.id}>
+              {line.text.trim() || line.role === "user" ? <Animated.View
+                entering={line.role === "user" ? USER_ENTER : SOPHIA_ENTER}
+                style={[styles.bubble, line.role === "user" ? styles.mine : styles.hers, styles.chatOnlyBubble, line.role === "sophia" && hasMath(line.text) && styles.mathBubble]}
+              >
+                {line.role === "sophia" ? (
+                  <View style={styles.speakerBadge}>
+                    <View style={[styles.speakerDot, { backgroundColor: line.character === "oscar" ? "#60A5FA" : colors.purple }]} />
+                    <Text style={styles.speakerName}>{line.character === "oscar" ? "Oscar" : "Sophia"}</Text>
+                  </View>
+                ) : null}
+                {line.role === "sophia" ? (
+                  <MathText text={line.text} style={styles.bubbleText} toggleColor={colors.purple} />
+                ) : (
+                  <CollapsibleText
+                    text={line.text}
+                    style={[styles.bubbleText, styles.mineText]}
+                    toggleColor="#FFFFFF"
+                  />
+                )}
+              </Animated.View> : null}
+              {line.role === "sophia" && line.figures?.length ? <FigureCards figures={line.figures} cookie={cookie} /> : null}
+              </React.Fragment>
+            )
+          ))}
+
+          {activeMedia ? (
+            <MediaCard
+              media={activeMedia}
+              cookie={cookie}
+              sending={mediaSending}
+              onSave={() => void toggleSaveMedia()}
+              onRegenerate={regenerateMedia}
+              onSend={() => void startMediaSend()}
+              onDismiss={() => { showMedia(null); setPickingChat(null); }}
+            />
+          ) : null}
+          {activeStudioDoc ? (
+            <DocResultCard
+              doc={activeStudioDoc}
+              cookie={cookie}
+              onOpen={(doc, present) => setViewerDoc({ doc, present: Boolean(present) })}
+              onDismiss={() => setActiveStudioDoc(null)}
+            />
+          ) : null}
+          {activeDoc ? (
+            <SophiaDocumentCard
+              doc={activeDoc}
+              cookie={cookie}
+              conversationId={conversationId}
+              onUpdated={setActiveDoc}
+              onDismiss={() => setActiveDoc(null)}
+            />
+          ) : null}
+          {results ? (
+            <SearchResultCards
+              results={results}
+              onOpen={(url) => { tap(); void openInApp(url); }}
+              onDismiss={() => setResults(null)}
+            />
+          ) : null}
+          {bookingCard ? (
+            <BookingOptionsCard
+              booking={bookingCard}
+              busyOptionId={bookingBusyOptionId}
+              onApprove={(opt: BookingOption) => {
+                tap();
+                setBookingBusyOptionId(opt.id);
+                void approveConciergeBooking(cookie, bookingCard.id, opt.id, `tap_${bookingCard.id}_${opt.id}`)
+                  .then((res) => {
+                    setBookingCard(res.booking);
+                    setNotice(res.message);
+                  })
+                  .catch((err) => setNotice(err instanceof Error ? err.message : "Booking approval failed."))
+                  .finally(() => setBookingBusyOptionId(null));
+              }}
+              onDismiss={() => setBookingCard(null)}
+            />
+          ) : null}
+          {paymentReceipt ? (
+            <PaymentReceiptCard receipt={paymentReceipt} onDismiss={() => setPaymentReceipt(null)} />
+          ) : null}
+          {moneySummary ? (
+            <MoneySummaryCard
+              summary={moneySummary}
+              onOpenDashboard={() => { tap(); setMoneySummary(null); setMoneyOpen(true); }}
+              onDismiss={() => setMoneySummary(null)}
+            />
+          ) : null}
+          {confirmCard}
+          {draftCard}
+        </ScrollView>
+
+        {/* Bottom glassmorphic composer bar */}
+        <View style={[styles.chatOnlyComposerWrap, { paddingBottom: Math.max(insets.bottom, 10) + keyboardHeight }]}>
+          <BlurView pointerEvents="none" intensity={52} tint={tint} style={StyleSheet.absoluteFill} />
+          {busy && working ? (
+            <View style={styles.workingPill}>
+              <ActivityIndicator size="small" color={colors.purple} />
+              <Text numberOfLines={1} style={[styles.workingPillText, { color: colors.ink }]}>{working}</Text>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={t("app.close")}
+                onPress={() => {
+                  // Stop waiting for this reply (same as the Studio panel's dismiss).
+                  turnToken.current += 1;
+                  setBusy(false);
+                  setWorking("");
+                }}
+                hitSlop={8}
+                style={styles.workingDismissBtn}
+              >
+                <Ionicons name="close" size={16} color={colors.muted} />
+              </Pressable>
+            </View>
+          ) : null}
+          {suggestConnect && onOpenConnectedApps ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={t("avatarRoom.openConnectedApps")}
+              onPress={() => { tap(); setSuggestConnect(false); onOpenConnectedApps(); }}
+              style={({ pressed }) => [styles.cloudButton, pressed && styles.pressed]}
+            >
+              <Ionicons name="apps-outline" size={14} color={colors.mineInk} />
+              <Text style={styles.cloudButtonText}>{t("avatarRoom.connectEmailAndCalendar")}</Text>
+            </Pressable>
+          ) : null}
+          {pickingChat ? (
+            <View style={styles.picker}>
+              <Text style={styles.pickerTitle}>{t("avatarRoom.sendItTo")}</Text>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips} keyboardShouldPersistTaps="handled">
+                {pickingChat.map((conversation) => (
+                  <Pressable
+                    key={conversation.id}
+                    accessibilityRole="button"
+                    onPress={() => { tap(); void sendMediaTo(conversation); }}
+                    style={({ pressed }) => [styles.chip, pressed && styles.chipPressed]}
+                  >
+                    <Ionicons name={conversation.type === "GROUP" ? "people-outline" : "person-outline"} size={14} color={colors.purple} />
+                    <Text style={styles.chipText}>{chatLabel(conversation)}</Text>
+                  </Pressable>
+                ))}
+                <Pressable accessibilityRole="button" onPress={() => setPickingChat(null)} style={({ pressed }) => [styles.chip, pressed && styles.chipPressed]}>
+                  <Text style={styles.chipText}>{t("app.cancel")}</Text>
+                </Pressable>
+              </ScrollView>
+            </View>
+          ) : null}
+          {offerCloud ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={t("avatarRoom.turnOnCloudSophia")}
+              onPress={() => void enableCloud()}
+              style={({ pressed }) => [styles.cloudButton, pressed && styles.pressed]}
+            >
+              <Ionicons name="sparkles" size={14} color={colors.mineInk} />
+              <Text style={styles.cloudButtonText}>{t("avatarRoom.turnOnCloudSophia")}</Text>
+            </Pressable>
+          ) : null}
+          {notice ? <Text style={styles.notice}>{notice}</Text> : null}
+          <View style={styles.composer}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={t("docsRoutines.attachDoc")}
+              disabled={docUploading}
+              onPress={() => { tap(); pickDocumentOrPhoto(); }}
+              style={({ pressed }) => [{ width: 34, height: 34, borderRadius: 17, alignItems: "center", justifyContent: "center", opacity: docUploading ? 0.45 : pressed ? 0.7 : 1 }]}
+            >
+              <Ionicons name="document-attach-outline" size={19} color={colors.purple} />
+            </Pressable>
+            <TextInput
+              ref={composerRef}
+              value={draft}
+              onChangeText={onDraftChange}
+              onFocus={() => setSophiaFocused(true)}
+              onBlur={() => setSophiaFocused(false)}
+              placeholder={busy ? t("avatarRoom.typeToChangeCourse") : copy.talkPlaceholder}
+              placeholderTextColor={colors.muted}
+              selectionColor={colors.purple}
+              style={[styles.input, directionStyle(draft, I18nManager.isRTL)]}
+              maxLength={4000}
+              returnKeyType="send"
+              onSubmitEditing={send}
+            />
+            <AgentVoiceControls
+              ref={voiceRef}
+              cookie={cookie}
+              characterName={copy.name}
+              busy={busy}
+              speaking={speaking}
+              onInterrupt={interrupt}
+              onTranscript={(spokenText) => { void runTurn(spokenText); }}
+              onError={(errMsg) => setNotice(errMsg)}
+          onStateChange={onVoiceStateChange}
+            />
+            {speaking && !draft.trim() && !busy ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={copy.stopSpeakingLabel}
+                onPress={() => { tap(); interrupt(); }}
+                style={({ pressed }) => [styles.send, styles.stop, pressed && styles.pressed]}
+              >
+                <Ionicons name="stop" size={16} color={colors.purple} />
+              </Pressable>
+            ) : (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={copy.sendToLabel}
+                disabled={!draft.trim()}
+                onPress={() => { tap(); playUi("send"); send(); }}
+                style={({ pressed }) => [styles.send, !draft.trim() && styles.sendIdle, pressed && styles.pressed]}
+              >
+                <Ionicons name={busy && !draft.trim() ? "ellipsis-horizontal" : "arrow-up"} size={18} color={colors.mineInk} />
+              </Pressable>
+            )}
+          </View>
+        </View>
+
+        {characterPickerOpen ? (
+          <View pointerEvents="box-none" style={StyleSheet.absoluteFill}>
+            <Pressable style={StyleSheet.absoluteFill} onPress={() => setCharacterPickerOpen(false)} />
+            <Animated.View entering={SOPHIA_ENTER} style={[styles.characterSheet, { top: insets.top + 58 }]}>
+              <BlurView pointerEvents="none" intensity={56} tint={tint} style={StyleSheet.absoluteFill} />
+              <Text style={styles.characterSheetEyebrow}>COMPANION & TOOLS</Text>
+              {CHARACTER_LIST.map((item) => {
+                const selected = item.id === characterId;
+                return (
+                  <Pressable
+                    key={item.id}
+                    accessibilityRole="radio"
+                    accessibilityState={{ checked: selected }}
+                    onPress={() => selectCharacter(item.id)}
+                    style={({ pressed }) => [styles.characterOption, selected && styles.characterOptionSelected, pressed && styles.pressed]}
+                  >
+                    <View style={[styles.characterAvatar, { backgroundColor: withAlpha(item.accent, 0.18), borderColor: withAlpha(item.accent, 0.5) }]}>
+                      <Ionicons name={item.id === "sophia" ? "sparkles" : "person"} size={18} color={item.accent} />
+                    </View>
+                    <View style={styles.characterOptionBody}>
+                      <Text numberOfLines={1} style={styles.characterOptionName}>{item.name}</Text>
+                      <Text numberOfLines={1} style={styles.characterOptionSub}>{item.subtitle}</Text>
+                    </View>
+                    {selected ? <Ionicons name="checkmark-circle" size={20} color={colors.purple} /> : null}
+                  </Pressable>
+                );
+              })}
+              <View style={styles.chatOnlyToolRow}>
+                <Pressable onPress={() => { setCharacterPickerOpen(false); toggleMute(); }} style={styles.chatOnlyToolChip}>
+                  <Ionicons name={muted ? "volume-mute-outline" : "volume-high-outline"} size={15} color={colors.purple} />
+                  <Text style={styles.chatOnlyToolText}>{muted ? "Unmute" : "Mute"}</Text>
+                </Pressable>
+                <Pressable onPress={() => { setCharacterPickerOpen(false); setMemoryOpen(true); }} style={styles.chatOnlyToolChip}>
+                  <Ionicons name="bookmark-outline" size={15} color={colors.purple} />
+                  <Text style={styles.chatOnlyToolText}>Memory</Text>
+                </Pressable>
+                <Pressable onPress={() => { setCharacterPickerOpen(false); setRoutinesOpen(true); }} style={styles.chatOnlyToolChip}>
+                  <Ionicons name="repeat-outline" size={15} color={colors.purple} />
+                  <Text style={styles.chatOnlyToolText}>Routines</Text>
+                </Pressable>
+              </View>
+            </Animated.View>
+          </View>
+        ) : null}
+
+        {drawerOpen ? (
+          <SophiaHistoryDrawer
+            conversations={history}
+            activeId={conversationId}
+            loading={historyLoading}
+            error={historyError}
+            autoSend={autoSend}
+            top={insets.top + 8}
+            bottom={Math.max(insets.bottom, 12)}
+            onAutoSendChange={changeAutoSend}
+            onNew={newConversation}
+            onResume={(id) => void resumeConversation(id)}
+            onRename={(id, title) => void renameConversation(id, title)}
+            onDelete={(id) => void deleteConversation(id)}
+            onClose={() => setDrawerOpen(false)}
+          />
+        ) : null}
+        <SophiaMemoryModal visible={memoryOpen} cookie={cookie} characterName={copy.name} onClose={() => { tap(); setMemoryOpen(false); }} />
+        <SophiaRoutinesModal visible={routinesOpen} cookie={cookie} conversationId={conversationId} onClose={() => { tap(); setRoutinesOpen(false); }} />
+        <WakeWordModal
+          visible={wakeWordOpen}
+          onClose={() => setWakeWordOpen(false)}
+          onStartHandsFree={() => voiceRef.current?.startListening({ handsFree: true })}
+        />
+        <SophiaDocViewer
+          visible={Boolean(viewerDoc)}
+          summary={viewerDoc?.doc ?? null}
+          cookie={cookie}
+          initialPresent={viewerDoc?.present ?? false}
+          onClose={() => setViewerDoc(null)}
+        />
+        {paymentProposal ? (
+          <PaymentConfirmSheet
+            proposal={paymentProposal.proposal}
+            guardrails={paymentProposal.guardrails}
+            busy={paymentBusy}
+            error={paymentError}
+            onConfirm={() => {
+              tap();
+              const token = paymentProposal.proposal.confirmationToken;
+              if (!token) {
+                setPaymentError("Missing confirmation token.");
+                return;
+              }
+              setPaymentBusy(true);
+              setPaymentError(null);
+              void confirmConciergePayment(cookie, paymentProposal.proposal.id, {
+                confirmationToken: token,
+                idempotencyKey: `confirm_${paymentProposal.proposal.id}`,
+                authMethod: "explicit_confirm",
+              })
+                .then((res) => {
+                  setPaymentProposal(null);
+                  setPaymentReceipt(res.receipt);
+                  setNotice(res.receipt.receiptNumber ? `Receipt ${res.receipt.receiptNumber}` : "Payment confirmed.");
+                })
+                .catch((err) => setPaymentError(err instanceof Error ? err.message : "Payment confirmation failed."))
+                .finally(() => setPaymentBusy(false));
+            }}
+            onCancel={() => {
+              tap();
+              const id = paymentProposal.proposal.id;
+              setPaymentProposal(null);
+              setPaymentError(null);
+              void cancelConciergePayment(cookie, id).catch(() => undefined);
+            }}
+          />
+        ) : null}
+        {capabilitiesOpen ? (
+          <CapabilityPanel
+            character={copy}
+            top={insets.top + 64}
+            bottom={Math.max(insets.bottom, 12) + keyboardHeight}
+            onPick={useCapabilityPrompt}
+            onClose={() => { tap(); setCapabilitiesOpen(false); }}
+          />
+        ) : null}
+        {moneyOpen ? (
+          <MoneyOverviewPanel
+            cookie={cookie}
+            top={insets.top + 56}
+            bottom={Math.max(insets.bottom, 12)}
+            onClose={() => { tap(); setMoneyOpen(false); }}
+          />
+        ) : null}
+      </View>
+    );
+  }
+
   return (
     <View pointerEvents="box-none" style={StyleSheet.absoluteFill}>
       {/* Minimal, uncluttered top bar: back button, single-line name & status, character switcher pill */}
@@ -1376,6 +1913,7 @@ export function AvatarRoom({
             <Text numberOfLines={1} ellipsizeMode="tail" style={[styles.statusText, directionStyle(status, I18nManager.isRTL)]} accessibilityLiveRegion="polite">{bidiText(status)}</Text>
           </View>
         </View>
+        {modeToggle}
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={t("character.switchCharacter", { name: copy.name })}
@@ -1413,6 +1951,16 @@ export function AvatarRoom({
         >
           <BlurView pointerEvents="none" intensity={42} tint={tint} style={StyleSheet.absoluteFill} />
           <Ionicons name={muted ? "volume-mute-outline" : "volume-high-outline"} size={19} color={muted ? colors.muted : colors.purple} />
+        </Pressable>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Wake word settings"
+          hitSlop={4}
+          onPress={() => { tap(); setWakeWordOpen(true); }}
+          style={({ pressed }) => [styles.railButton, pressed && styles.pressed]}
+        >
+          <BlurView pointerEvents="none" intensity={42} tint={tint} style={StyleSheet.absoluteFill} />
+          <Ionicons name="radio-outline" size={19} color={colors.purple} />
         </Pressable>
         <Pressable
           accessibilityRole="button"
@@ -1581,6 +2129,11 @@ export function AvatarRoom({
         cookie={cookie}
         conversationId={conversationId}
         onClose={() => { tap(); setRoutinesOpen(false); }}
+      />
+      <WakeWordModal
+        visible={wakeWordOpen}
+        onClose={() => setWakeWordOpen(false)}
+        onStartHandsFree={() => voiceRef.current?.startListening({ handsFree: true })}
       />
       {capabilitiesOpen ? (
         <CapabilityPanel
@@ -1962,5 +2515,102 @@ function makeStyles(colors: Palette) {
   picker: { gap: 6, marginTop: 8 },
     pickerTitle: { color: colors.muted, fontSize: 12, fontWeight: "700" },
     pressed: { opacity: 0.75 },
+    modeToggle: {
+      flexDirection: "row",
+      alignItems: "center",
+      padding: 3,
+      borderRadius: 18,
+      backgroundColor: withAlpha(colors.paper, 0.78),
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: colors.line,
+    },
+    modeToggleBtn: {
+      paddingHorizontal: 11,
+      paddingVertical: 5,
+      borderRadius: 15,
+    },
+    modeToggleBtnActive: {
+      backgroundColor: colors.purple,
+    },
+    modeToggleText: {
+      fontSize: 12,
+      fontWeight: "700",
+      color: colors.muted,
+    },
+    modeToggleTextActive: {
+      color: colors.mineInk,
+    },
+    speakerBadge: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 5,
+      marginBottom: 4,
+    },
+    speakerDot: {
+      width: 7,
+      height: 7,
+      borderRadius: 3.5,
+    },
+    speakerName: {
+      fontSize: 11,
+      fontWeight: "700",
+      color: colors.muted,
+      letterSpacing: 0.3,
+    },
+    chatOnlyHeader: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 8,
+      paddingHorizontal: 14,
+      paddingBottom: 10,
+      borderBottomWidth: StyleSheet.hairlineWidth,
+      borderBottomColor: colors.line,
+      overflow: "hidden",
+    },
+    chatOnlyContent: {
+      paddingHorizontal: 16,
+      paddingTop: 14,
+      gap: 10,
+    },
+    chatOnlyEmpty: {
+      alignItems: "center",
+      paddingVertical: 32,
+      gap: 12,
+    },
+    chatOnlyEmptyTitle: {
+      fontSize: 22,
+      fontWeight: "700",
+      color: colors.ink,
+    },
+    chatOnlyBubble: {
+      maxWidth: "88%",
+    },
+    chatOnlyComposerWrap: {
+      paddingHorizontal: 14,
+      paddingTop: 10,
+      borderTopWidth: StyleSheet.hairlineWidth,
+      borderTopColor: colors.line,
+      overflow: "hidden",
+    },
+    chatOnlyToolRow: {
+      flexDirection: "row",
+      gap: 8,
+      marginTop: 8,
+    },
+    chatOnlyToolChip: {
+      flex: 1,
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "center",
+      gap: 5,
+      paddingVertical: 8,
+      borderRadius: 12,
+      backgroundColor: withAlpha(colors.purple, 0.12),
+    },
+    chatOnlyToolText: {
+      fontSize: 12,
+      fontWeight: "600",
+      color: colors.ink,
+    },
   });
 }
