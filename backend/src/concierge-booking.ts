@@ -240,13 +240,14 @@ export class DuffelFlightAdapter implements BookingProviderAdapter {
     const payload = (await response.json()) as {
       data?: { id?: string; booking_reference?: string };
     };
-    const code = payload.data?.booking_reference ?? `HOLD-${crypto.randomBytes(3).toString("hex").toUpperCase()}`;
+    // Only Duffel's own booking reference is shown; none is invented when it is missing.
+    const code = payload.data?.booking_reference ?? null;
     return {
       status: "confirmed",
       providerRef: payload.data?.id ?? option.providerOfferId,
       confirmationCode: code,
       handoffUrl: null,
-      message: `Flight hold confirmed via Duffel (ref ${code}).`,
+      message: code ? `Flight hold confirmed via Duffel (ref ${code}).` : "Flight hold confirmed via Duffel.",
     };
   }
 }
@@ -369,14 +370,14 @@ export class OpenTableAdapter implements BookingProviderAdapter {
         provider: "opentable",
         providerLabel: "OpenTable",
         mode: "deeplink",
-        title: `${query} — Prime Table (${location})`,
+        title: `${query} · ${location} · ${baseTime}`,
         subtitle: `Party of ${party} · ${date}`,
         priceCents: null,
         currency,
-        priceLabel: "Free reservation",
+        priceLabel: "See availability on OpenTable",
         timeLabel: baseTime,
-        rating: 4.8,
-        terms: "Free cancellation up to 2 hours before seating. Completes in OpenTable.",
+        rating: null,
+        terms: "Opens OpenTable search results for this place, date and party size. Availability and cancellation terms are shown on OpenTable. Nothing is booked in Sophia.",
         handoffUrl: makeUrl(query, baseTime),
       },
       {
@@ -385,14 +386,14 @@ export class OpenTableAdapter implements BookingProviderAdapter {
         provider: "opentable",
         providerLabel: "OpenTable",
         mode: "deeplink",
-        title: `${query} — Earlier Seating (${location})`,
-        subtitle: `Party of ${party} · Quieter ambiance`,
+        title: `${query} · ${location} · 18:30`,
+        subtitle: `Party of ${party} · ${date}`,
         priceCents: null,
         currency,
-        priceLabel: "Free reservation",
+        priceLabel: "See availability on OpenTable",
         timeLabel: "18:30",
-        rating: 4.7,
-        terms: "Free cancellation up to 2 hours before seating. Completes in OpenTable.",
+        rating: null,
+        terms: "Opens OpenTable search results for this place, date and party size. Availability and cancellation terms are shown on OpenTable. Nothing is booked in Sophia.",
         handoffUrl: makeUrl(query, "18:30"),
       },
       {
@@ -401,14 +402,14 @@ export class OpenTableAdapter implements BookingProviderAdapter {
         provider: "opentable",
         providerLabel: "OpenTable",
         mode: "deeplink",
-        title: `${query} — Late Evening (${location})`,
-        subtitle: `Party of ${party} · Best availability`,
+        title: `${query} · ${location} · 20:45`,
+        subtitle: `Party of ${party} · ${date}`,
         priceCents: null,
         currency,
-        priceLabel: "Free reservation",
+        priceLabel: "See availability on OpenTable",
         timeLabel: "20:45",
-        rating: 4.6,
-        terms: "Standard restaurant cancellation policy applies on OpenTable.",
+        rating: null,
+        terms: "Opens OpenTable search results for this place, date and party size. Availability and cancellation terms are shown on OpenTable. Nothing is booked in Sophia.",
         handoffUrl: makeUrl(query, "20:45"),
       },
     ];
@@ -418,9 +419,10 @@ export class OpenTableAdapter implements BookingProviderAdapter {
     return {
       status: "handoff",
       providerRef: option.id,
-      confirmationCode: `OT-${crypto.randomBytes(3).toString("hex").toUpperCase()}`,
+      // A handoff is not a reservation, so there is no confirmation code.
+      confirmationCode: null,
       handoffUrl: option.handoffUrl,
-      message: "Approved. Open OpenTable to lock in your table.",
+      message: "Approved. Open OpenTable to check availability and reserve there. Nothing is booked in Sophia.",
     };
   }
 }
@@ -456,14 +458,14 @@ export class RideHandoffAdapter implements BookingProviderAdapter {
         provider: "careem",
         providerLabel: "Careem",
         mode: "deeplink",
-        title: `Careem Comfort → ${dropoff}`,
-        subtitle: `From ${pickup} · Popular in Amman & MENA`,
+        title: `Careem → ${dropoff}`,
+        subtitle: `From ${pickup}`,
         priceCents: null,
         currency,
         priceLabel: "Live fare in app",
-        timeLabel: "Est. 4–7 min pickup",
-        rating: 4.8,
-        terms: "Opens Careem app/web with your destination prefilled. Confirm driver & fare inside Careem.",
+        timeLabel: "",
+        rating: null,
+        terms: "Opens Careem with your destination prefilled. Confirm driver and fare inside Careem.",
         handoffUrl: careemUrl,
       },
       {
@@ -472,14 +474,14 @@ export class RideHandoffAdapter implements BookingProviderAdapter {
         provider: "uber",
         providerLabel: "Uber",
         mode: "deeplink",
-        title: `UberX → ${dropoff}`,
-        subtitle: `From ${pickup} · Standard everyday ride`,
+        title: `Uber → ${dropoff}`,
+        subtitle: `From ${pickup}`,
         priceCents: null,
         currency,
         priceLabel: "Live fare in app",
-        timeLabel: "Est. 5–8 min pickup",
-        rating: 4.7,
-        terms: "Opens Uber with your drop-off prefilled. Free cancel within 2 minutes of match.",
+        timeLabel: "",
+        rating: null,
+        terms: "Opens Uber with your drop-off prefilled. The fare is shown inside Uber before you request.",
         handoffUrl: uberUrl,
       },
       {
@@ -488,14 +490,14 @@ export class RideHandoffAdapter implements BookingProviderAdapter {
         provider: "uber",
         providerLabel: "Uber",
         mode: "deeplink",
-        title: `Uber Comfort → ${dropoff}`,
-        subtitle: `From ${pickup} · Newer cars, extra legroom`,
+        title: `Uber → ${dropoff} (Comfort)`,
+        subtitle: `From ${pickup}`,
         priceCents: null,
         currency,
         priceLabel: "Live fare in app",
-        timeLabel: "Est. 6–10 min pickup",
-        rating: 4.9,
-        terms: "Opens Uber Comfort handoff. Upfront fare shown before you request.",
+        timeLabel: "",
+        rating: null,
+        terms: "Opens Uber with your drop-off prefilled. Choose the ride type and see the fare inside Uber.",
         handoffUrl: uberUrl,
       },
     ];
@@ -505,7 +507,8 @@ export class RideHandoffAdapter implements BookingProviderAdapter {
     return {
       status: "handoff",
       providerRef: option.id,
-      confirmationCode: `RIDE-${crypto.randomBytes(3).toString("hex").toUpperCase()}`,
+      // A handoff is not a ride request, so there is no confirmation code.
+      confirmationCode: null,
       handoffUrl: option.handoffUrl,
       message: `Approved. Opening ${option.providerLabel} to request your ride.`,
     };

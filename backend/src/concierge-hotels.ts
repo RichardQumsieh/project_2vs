@@ -1,22 +1,22 @@
 /**
- * Travelpayouts (Aviasales) hotel adapter for the concierge.
+ * Travelpayouts hotel adapter for the concierge.
  *
  * There is no live hotel inventory API available to partners any more (the old
  * Hotellook cache/lookup endpoints are gone), so this adapter never lists hotel
- * names, ratings or prices. Instead it offers real Aviasales hotel SEARCH links:
+ * names, ratings or prices. Instead it offers real Booking.com hotel SEARCH links:
  *
  *   1. The destination is resolved with the public Aviasales hotel suggest API
  *      https://suggest.aviasales.com/hotels/v2/hotellook/suggest
  *      which returns real places (cities, neighbourhoods, landmarks) with ids.
- *   2. Each option links to the Aviasales hotel redirect for that place, dates
- *      and guests, carrying TRAVELPAYOUTS_MARKER:
- *      https://hotels-api.aviasales.com/v1/redirect?destination=<id>&adults=...
- *        &checkin=...&checkout=...&locale=...&marker=...
- *      which forwards to the partner hotel results (Booking.com with the
- *      Travelpayouts affiliate label).
+ *   2. Each option links straight to the Booking.com search results for that
+ *      place, dates and guests:
+ *      https://www.booking.com/searchresults.html?ss=<place>&checkin=...&checkout=...&group_adults=...
+ *      The old hotels-api.aviasales.com/v1/redirect endpoint is NOT used: without
+ *      browser-like headers it forwarded to unrelated third-party domains.
  *   3. When TRAVELPAYOUTS_TOKEN, TRAVELPAYOUTS_MARKER and
- *      TRAVELPAYOUTS_PROJECT_ID are set, the link is converted into a tracked
- *      partner link through POST https://api.travelpayouts.com/links/v1/create.
+ *      TRAVELPAYOUTS_PROJECT_ID are set, the Booking.com link is converted into a
+ *      tracked Travelpayouts partner link through
+ *      POST https://api.travelpayouts.com/links/v1/create.
  *
  * If the destination cannot be resolved, the search fails honestly instead of
  * showing invented cards. Nothing is booked or charged in Sophia.
@@ -32,7 +32,7 @@ import { TRAVELPAYOUTS_PROVIDER } from "./concierge-travelpayouts.js";
 import { env } from "./env.js";
 
 const SUGGEST_URL = "https://suggest.aviasales.com/hotels/v2/hotellook/suggest";
-const HOTEL_REDIRECT_URL = "https://hotels-api.aviasales.com/v1/redirect";
+const BOOKING_SEARCH_URL = "https://www.booking.com/searchresults.html";
 const PARTNER_LINKS_URL = "https://api.travelpayouts.com/links/v1/create";
 const REQUEST_TIMEOUT_MS = 8_000;
 const MAX_OPTIONS = 3;
@@ -106,21 +106,31 @@ export function destinationFromQuery(query: string): string {
     .trim();
 }
 
-/** Builds the Aviasales hotel redirect link for a resolved place. */
-export function buildAviasalesHotelUrl(input: {
-  destinationId: string;
+/**
+ * Builds the direct Booking.com search link for a resolved place. Booking.com's
+ * `ss` text search takes the place name (with its country when known).
+ */
+export function buildBookingHotelSearchUrl(input: {
+  place: string;
+  country?: string | null;
   checkin: string;
   checkout: string;
   adults: number;
   locale: string;
   marker?: string;
 }): string {
-  const url = new URL(HOTEL_REDIRECT_URL);
-  url.searchParams.set("destination", input.destinationId);
-  url.searchParams.set("adults", String(Math.min(Math.max(Math.round(input.adults), 1), 8)));
+  const url = new URL(BOOKING_SEARCH_URL);
+  const place = input.place.trim();
+  const country = (input.country ?? "").trim();
+  const ss = country && normalizePlaceName(country) !== normalizePlaceName(place) ? `${place}, ${country}` : place;
+  url.searchParams.set("ss", ss);
   url.searchParams.set("checkin", input.checkin);
   url.searchParams.set("checkout", input.checkout);
-  url.searchParams.set("locale", input.locale === "ar" ? "ar" : "en");
+  url.searchParams.set("group_adults", String(Math.min(Math.max(Math.round(input.adults), 1), 8)));
+  url.searchParams.set("no_rooms", "1");
+  url.searchParams.set("group_children", "0");
+  if (input.locale === "ar") url.searchParams.set("lang", "ar");
+  // Travelpayouts marker tag, so the click can be tied to the partner account.
   if (isSet(input.marker)) url.searchParams.set("marker", input.marker.trim());
   return url.toString();
 }
@@ -175,7 +185,7 @@ export class TravelpayoutsHotelAdapter implements BookingProviderAdapter {
     private readonly projectId: string | undefined = env.TRAVELPAYOUTS_PROJECT_ID,
   ) {}
 
-  /** Hotel search links work for everyone; the marker is added when configured. */
+  /** Hotel search links work for everyone; affiliate tracking is added by the partner-links API when configured. */
   isConfigured(): boolean {
     return true;
   }
@@ -251,12 +261,12 @@ export class TravelpayoutsHotelAdapter implements BookingProviderAdapter {
       const where = place.country && normalizePlaceName(place.country) !== normalizePlaceName(place.title)
         ? `${place.title}, ${place.country}`
         : place.title;
-      const direct = buildAviasalesHotelUrl({ destinationId: place.id, checkin, checkout, adults, locale, marker: this.marker });
+      const direct = buildBookingHotelSearchUrl({ place: place.title, country: place.country, checkin, checkout, adults, locale, marker: this.marker });
       return {
         id: `tp_hotel_${place.id.replace("-", "m")}_${checkin.replace(/-/g, "")}`,
         category: "hotel",
         provider: TRAVELPAYOUTS_PROVIDER,
-        providerLabel: "Aviasales Hotels",
+        providerLabel: "Booking.com",
         mode: "deeplink",
         title: locale === "ar" ? `فنادق في ${where}` : `Hotels in ${where}`,
         subtitle: [
@@ -290,7 +300,7 @@ export class TravelpayoutsHotelAdapter implements BookingProviderAdapter {
       // A handoff is not a booking, so there is no confirmation code.
       confirmationCode: null,
       handoffUrl: option.handoffUrl,
-      message: "Opened the Aviasales hotel search on the partner site. Nothing is booked or charged in Sophia until you book there.",
+      message: "Opened the hotel search on Booking.com. Nothing is booked or charged in Sophia until you book there.",
     };
   }
 }

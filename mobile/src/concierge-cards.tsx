@@ -47,15 +47,17 @@ export function safeAviasalesUrl(url: string | null | undefined): string | null 
     if (parsed.protocol !== "https:") return null;
     const host = parsed.hostname.toLowerCase();
     const aviasales = /(^|\.)aviasales\.[a-z.]+$/.test(host);
-    const partner = host === "tp.st" || host.endsWith(".tp.st");
-    if (!aviasales && !partner) return null;
+    const partner = host === "tp.st" || host.endsWith(".tp.st") || host === "tp.media";
+    // Hotel searches land on Booking.com directly (never through a redirect endpoint).
+    const booking = host === "booking.com" || host.endsWith(".booking.com");
+    if (!aviasales && !partner && !booking) return null;
     return parsed.toString();
   } catch {
     return null;
   }
 }
 
-/** Travelpayouts hotel search offers (Aviasales Hotels). */
+/** Travelpayouts hotel search offers (Booking.com via the travel partner). */
 export function isHotelAffiliateOption(opt: Pick<BookingOption, "provider" | "category">): boolean {
   return opt.provider === TRAVELPAYOUTS_PROVIDER && opt.category === "hotel";
 }
@@ -102,7 +104,7 @@ export function BookingOptionsCard({
             {done
               ? (booking.status === "confirmed"
                 ? t("concierge.booking.confirmed")
-                : t("concierge.booking.handoff", { provider: hotelAffiliate ? "Aviasales Hotels" : booking.provider === TRAVELPAYOUTS_PROVIDER ? "Aviasales" : booking.provider }))
+                : t("concierge.booking.handoff", { provider: hotelAffiliate ? "Booking.com" : booking.provider === TRAVELPAYOUTS_PROVIDER ? "Aviasales" : booking.provider }))
               : booking.title}
           </Text>
           {!done ? (

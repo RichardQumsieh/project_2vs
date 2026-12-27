@@ -109,6 +109,24 @@ export const conciergeEn = {
   "concierge.money.cat.health": "Health",
   "concierge.money.cat.entertainment": "Entertainment",
   "concierge.money.cat.other": "Other",
+
+  // Hotel / flight results (unified travel panel)
+  "concierge.travel.hotelSubtitle": "Live hotel searches on Booking.com through our travel partner. Tap one to see real hotels and prices.",
+  "concierge.travel.hotelHandoffNote": "The hotel search opens on Booking.com, where you see real hotels, prices and reviews and book. Nothing is booked or charged in Sophia.",
+  "concierge.travel.handoffNote": "Continue on the provider's site to finish. Nothing is booked or charged in Sophia.",
+  "concierge.travel.hotelOpen": "Open Booking.com",
+  "concierge.travel.hotelSearchBadge": "Hotel search",
+  "concierge.travel.hotelNote": "Opens the live hotel search for this place and these dates on Booking.com. Nothing is booked or charged in Sophia.",
+  "concierge.travel.hotelSearch": "Search hotels",
+  "concierge.travel.panelHotel": "Hotels",
+  "concierge.travel.panelFlight": "Flights",
+  "concierge.travel.tabOffers": "Book first",
+  "concierge.travel.tabWeb": "Web insights",
+  "concierge.travel.loading": "Finding the best options…",
+  "concierge.travel.noOffers": "No booking offers came back for this search.",
+  "concierge.travel.noWeb": "No web results came back for this search.",
+  "concierge.travel.offersNote": "Partner booking links are listed first. Prices and availability are confirmed on the provider's site.",
+  "concierge.travel.dismiss": "Close results",
 } as const;
 
 export const conciergeAr: Record<keyof typeof conciergeEn, string> = {
@@ -218,4 +236,21 @@ export const conciergeAr: Record<keyof typeof conciergeEn, string> = {
   "concierge.money.cat.health": "صحة",
   "concierge.money.cat.entertainment": "ترفيه",
   "concierge.money.cat.other": "أخرى",
+
+  "concierge.travel.hotelSubtitle": "عمليات بحث مباشرة عن الفنادق على Booking.com عبر شريك السفر. اضغط على أحدها لرؤية الفنادق والأسعار الحقيقية.",
+  "concierge.travel.hotelHandoffNote": "يُفتح البحث عن الفنادق على Booking.com حيث ترى الفنادق والأسعار والتقييمات الحقيقية وتحجز. لا يتم الحجز أو خصم أي مبلغ داخل Sophia.",
+  "concierge.travel.handoffNote": "تابع على موقع مزوّد الخدمة لإكمال العملية. لا يتم الحجز أو خصم أي مبلغ داخل Sophia.",
+  "concierge.travel.hotelOpen": "فتح Booking.com",
+  "concierge.travel.hotelSearchBadge": "بحث عن فنادق",
+  "concierge.travel.hotelNote": "يفتح البحث المباشر عن الفنادق لهذا المكان ولهذه التواريخ على Booking.com. لا يتم الحجز أو خصم أي مبلغ داخل Sophia.",
+  "concierge.travel.hotelSearch": "ابحث عن فنادق",
+  "concierge.travel.panelHotel": "الفنادق",
+  "concierge.travel.panelFlight": "الرحلات الجوية",
+  "concierge.travel.tabOffers": "الحجز أولاً",
+  "concierge.travel.tabWeb": "نتائج الويب",
+  "concierge.travel.loading": "جارٍ البحث عن أفضل الخيارات…",
+  "concierge.travel.noOffers": "لم تصل عروض حجز لهذا البحث.",
+  "concierge.travel.noWeb": "لم تصل نتائج ويب لهذا البحث.",
+  "concierge.travel.offersNote": "تظهر روابط الحجز عبر الشريك أولاً. يتم تأكيد الأسعار والتوفر على موقع مزوّد الخدمة.",
+  "concierge.travel.dismiss": "إغلاق النتائج",
 };

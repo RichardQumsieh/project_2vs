@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 const {
   TravelpayoutsHotelAdapter,
-  buildAviasalesHotelUrl,
+  buildBookingHotelSearchUrl,
   destinationFromQuery,
   placesFromSuggest,
 } = await import("../src/concierge-hotels.js");
@@ -48,11 +48,24 @@ function fakeFetch(opts: { suggest?: unknown; suggestStatus?: number; partner?: 
   return { impl, calls };
 }
 
-test("hotel search link carries place id, dates, adults, locale and marker", () => {
-  assert.equal(
-    buildAviasalesHotelUrl({ destinationId: "-970362", checkin: "2027-01-10", checkout: "2027-01-12", adults: 2, locale: "en", marker: "424242" }),
-    "https://hotels-api.aviasales.com/v1/redirect?destination=-970362&adults=2&checkin=2027-01-10&checkout=2027-01-12&locale=en&marker=424242",
-  );
+test("hotel search link is a direct Booking.com search with place, dates, adults and marker", () => {
+  const url = new URL(buildBookingHotelSearchUrl({ place: "Amman", country: "Jordan", checkin: "2027-01-10", checkout: "2027-01-12", adults: 2, locale: "en", marker: "424242" }));
+  assert.equal(url.origin + url.pathname, "https://www.booking.com/searchresults.html");
+  assert.equal(url.searchParams.get("ss"), "Amman, Jordan");
+  assert.equal(url.searchParams.get("checkin"), "2027-01-10");
+  assert.equal(url.searchParams.get("checkout"), "2027-01-12");
+  assert.equal(url.searchParams.get("group_adults"), "2");
+  assert.equal(url.searchParams.get("marker"), "424242");
+  const ar = new URL(buildBookingHotelSearchUrl({ place: "عمّان", country: "الأردن", checkin: "2027-01-10", checkout: "2027-01-12", adults: 1, locale: "ar" }));
+  assert.equal(ar.searchParams.get("lang"), "ar");
+  assert.equal(ar.searchParams.get("marker"), null);
+});
+
+test("hotel links never use the hotels-api redirect endpoint", async () => {
+  const { impl } = fakeFetch();
+  const adapter = new TravelpayoutsHotelAdapter("tok", "424242", impl, "777");
+  const options = await adapter.search({ category: "hotel", query: "Amman" });
+  for (const option of options) assert.doesNotMatch(option.handoffUrl ?? "", /hotels-api|aviasales/);
 });
 
 test("destination words are stripped from free-text queries", () => {
@@ -67,7 +80,7 @@ test("suggest results keep real places, best match first, de-duplicated", () => 
   assert.deepEqual(placesFromSuggest({ blocks: [] }, "Nowhere"), []);
 });
 
-test("hotel options are real Aviasales searches with the marker and no invented ratings or prices", async () => {
+test("hotel options are real Booking.com searches with the marker and no invented ratings or prices", async () => {
   const { impl } = fakeFetch();
   const adapter = new TravelpayoutsHotelAdapter(undefined, "424242", impl, undefined);
   const options = await adapter.search({ category: "hotel", query: "hotels in Amman", destination: "Amman", date: "2027-01-10", returnDate: "2027-01-12", partySize: 2 });
@@ -77,11 +90,12 @@ test("hotel options are real Aviasales searches with the marker and no invented 
   for (const option of options) {
     assert.equal(option.rating, null);
     assert.equal(option.priceCents, null);
-    assert.match(option.handoffUrl ?? "", /^https:\/\/hotels-api\.aviasales\.com\/v1\/redirect\?/);
+    assert.match(option.handoffUrl ?? "", /^https:\/\/www\.booking\.com\/searchresults\.html\?/);
     assert.match(option.handoffUrl ?? "", /marker=424242/);
     assert.doesNotMatch(option.title, /Top-Rated|Best Value|5-Star/);
   }
-  assert.match(options[0]!.handoffUrl ?? "", /destination=-970362/);
+  assert.equal(new URL(options[0]!.handoffUrl!).searchParams.get("ss"), "Amman, Jordan");
+  assert.equal(options[0]!.providerLabel, "Booking.com");
   assert.match(options[0]!.subtitle, /1,666 hotels/);
 });
 
@@ -91,7 +105,7 @@ test("hotel links become tracked partner links when token, marker and project id
   const options = await adapter.search({ category: "hotel", query: "Amman", date: "2027-01-10", returnDate: "2027-01-12" });
   assert.ok(options.every((o) => o.handoffUrl === "https://tp.st/abc123"));
   const post = calls.find((c) => c.url.includes("links/v1/create"));
-  assert.ok(post?.body?.includes("hotels-api.aviasales.com"));
+  assert.ok(post?.body?.includes("www.booking.com/searchresults.html"));
 });
 
 test("partner link failure keeps the direct marker link", async () => {
@@ -123,10 +137,10 @@ test("checkout is always after checkin", async () => {
 
 test("hotel handoff has no fabricated confirmation code", async () => {
   const adapter = new TravelpayoutsHotelAdapter(undefined, "424242", fakeFetch().impl, undefined);
-  const result = await adapter.confirm({ id: "x", handoffUrl: "https://hotels-api.aviasales.com/v1/redirect?destination=1" } as BookingOption);
+  const result = await adapter.confirm({ id: "x", handoffUrl: "https://www.booking.com/searchresults.html?ss=Amman" } as BookingOption);
   assert.equal(result.status, "handoff");
   assert.equal(result.confirmationCode, null);
-  assert.match(result.message, /partner site/);
+  assert.match(result.message, /Booking\.com/);
 });
 
 function memoryDb() {
@@ -177,5 +191,5 @@ test("approving a Travelpayouts hotel option goes to the hotel adapter, with no 
   });
   assert.equal(approved.booking.status, "handoff");
   assert.equal(approved.booking.confirmationCode, null);
-  assert.match(approved.message, /partner site/);
+  assert.match(approved.message, /Booking\.com/);
 });

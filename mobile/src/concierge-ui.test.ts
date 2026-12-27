@@ -51,6 +51,6 @@ describe("concierge UI, copy & guardrails", () => {
     expect(cards).toContain('if (parsed.protocol !== "https:") return null;');
     expect(cards).toContain("aviasales");
     expect(cards).toContain("safeAviasalesUrl(opt.handoffUrl)");
-    expect(cards).toContain("const bookUrl = aviasalesOption ? safeAviasalesUrl(opt.handoffUrl) : null;");
+    expect(cards).toContain("const bookUrl = affiliateOption ? safeAviasalesUrl(opt.handoffUrl) : null;");
   });
 });

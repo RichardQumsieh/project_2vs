@@ -94,6 +94,8 @@ import {
   type PaymentLedgerView,
 } from "./concierge-api";
 import { BookingOptionsCard, MoneySummaryCard, PaymentConfirmSheet, PaymentReceiptCard } from "./concierge-cards";
+import { TravelResultsPanel } from "./travel-results-panel";
+import { isTravelBooking, looksLikeTravelRequest, travelPanelMaxHeight } from "./travel-results-model";
 import { MoneyOverviewPanel } from "./money-overview-screen";
 import * as DocumentPicker from "expo-document-picker";
 import * as FileSystem from "expo-file-system/legacy";
@@ -241,6 +243,12 @@ export function AvatarRoom({
   const [results, setResults] = useState<SearchResults | null>(null);
   const [bookingCard, setBookingCard] = useState<ConciergeBookingView | null>(null);
   const [bookingBusyOptionId, setBookingBusyOptionId] = useState<string | null>(null);
+  // True while a hotel / flight turn runs, so the unified travel panel can show skeletons.
+  const [travelPending, setTravelPending] = useState(false);
+  // Set when the user closes the travel panel; cleared by the next travel turn.
+  const [travelDismissed, setTravelDismissed] = useState(false);
+  // True from a hotel / flight request until the next non-travel request, so web-only travel results stay in the unified panel.
+  const [travelTurnActive, setTravelTurnActive] = useState(false);
   const [paymentProposal, setPaymentProposal] = useState<{ proposal: PaymentLedgerView; guardrails: PaymentGuardrailView } | null>(null);
   const [paymentBusy, setPaymentBusy] = useState(false);
   const [paymentError, setPaymentError] = useState<string | null>(null);
@@ -492,6 +500,21 @@ export function AvatarRoom({
   function onDraftChange(value: string) {
     setDraft(value);
     if (value.length > 0 && conductor.isSpeaking(performance.now())) interrupt();
+  }
+
+  const travelBooking = bookingCard && isTravelBooking(bookingCard) ? bookingCard : null;
+  // One panel for hotel / flight searches: offers, web insights, or a loading skeleton.
+  const travelPanelVisible = !travelDismissed && (
+    travelBooking !== null
+    || travelPending
+    || (travelTurnActive && results !== null && (bookingCard === null || isTravelBooking(bookingCard)))
+  );
+  function dismissTravelPanel() {
+    setTravelDismissed(true);
+    setTravelPending(false);
+    setBookingCard((current) => (current && isTravelBooking(current) ? null : current));
+    setResults(null);
+    setTravelTurnActive(false);
   }
 
   // ----------------------------------------------------------------- layout --
@@ -895,6 +918,15 @@ export function AvatarRoom({
     }).catch(() => undefined);
     setBusy(true);
     setWorking("");
+    const travelTurn = looksLikeTravelRequest(text);
+    setTravelTurnActive(travelTurn);
+    if (travelTurn) {
+      setTravelPending(true);
+      setTravelDismissed(false);
+      // Start the travel panel fresh instead of mixing in an earlier search.
+      setResults(null);
+      setBookingCard((current) => (current && !isTravelBooking(current) ? current : null));
+    }
     try {
       const first = await sophiaAgentApi.turn(cookie, { conversationId: conversationRef.current ?? undefined, text, appState: appState() });
       const final: AgentTurnResponse = await driveTurn(first, {
@@ -958,6 +990,7 @@ export function AvatarRoom({
       if (token === turnToken.current) {
         setBusy(false);
         setWorking("");
+        if (travelTurn) setTravelPending(false);
       }
     }
   }
@@ -1574,11 +1607,41 @@ export function AvatarRoom({
           onClose={() => { tap(); setCapabilitiesOpen(false); }}
         />
       ) : null}
-      {bookingCard ? (
-        <View pointerEvents="box-none" style={[styles.linkChrome, { top: chrome.topBarTop + 56, maxHeight: 320 }]}>
-          <BookingOptionsCard
-            booking={bookingCard}
+      {travelPanelVisible ? (
+        <View pointerEvents="box-none" style={[styles.linkChrome, styles.travelChrome, { top: chrome.topBarTop + 56 }]}>
+          <TravelResultsPanel
+            booking={travelBooking}
+            results={results}
+            loading={travelPending}
             busyOptionId={bookingBusyOptionId}
+            maxHeight={travelPanelMaxHeight({
+              screenHeight: height,
+              top: chrome.topBarTop + 56,
+              composerHeight: panelHeight,
+              bottomInset: chrome.bottom,
+            })}
+            onApprove={(opt: BookingOption) => {
+              tap();
+              setBookingBusyOptionId(opt.id);
+              void approveConciergeBooking(cookie, travelBooking!.id, opt.id, `tap_${travelBooking!.id}_${opt.id}`)
+                .then((res) => {
+                  setBookingCard(res.booking);
+                  setNotice(res.message);
+                })
+                .catch((err) => setNotice(err instanceof Error ? err.message : "Booking approval failed."))
+                .finally(() => setBookingBusyOptionId(null));
+            }}
+            onOpenWeb={(url) => { tap(); void openInApp(url); }}
+            onDismiss={dismissTravelPanel}
+          />
+        </View>
+      ) : (
+        /* Non-travel cards share one column so they stack instead of overlapping. */
+        <View pointerEvents="box-none" style={[styles.linkChrome, styles.cardStack, { top: chrome.topBarTop + 56 }]}>
+          {bookingCard && !isTravelBooking(bookingCard) ? (
+            <BookingOptionsCard
+              booking={bookingCard}
+              busyOptionId={bookingBusyOptionId}
             onApprove={(opt: BookingOption) => {
               tap();
               setBookingBusyOptionId(opt.id);
@@ -1590,33 +1653,28 @@ export function AvatarRoom({
                 .catch((err) => setNotice(err instanceof Error ? err.message : "Booking approval failed."))
                 .finally(() => setBookingBusyOptionId(null));
             }}
-            onDismiss={() => setBookingCard(null)}
-          />
+              onDismiss={() => setBookingCard(null)}
+            />
+          ) : null}
+          {paymentReceipt && !bookingCard ? (
+            <PaymentReceiptCard receipt={paymentReceipt} onDismiss={() => setPaymentReceipt(null)} />
+          ) : null}
+          {moneySummary && !bookingCard && !paymentReceipt ? (
+            <MoneySummaryCard
+              summary={moneySummary}
+              onOpenDashboard={() => { tap(); setMoneySummary(null); setMoneyOpen(true); }}
+              onDismiss={() => setMoneySummary(null)}
+            />
+          ) : null}
+          {results ? (
+            <SearchResultCards
+              results={results}
+              onOpen={(url) => { tap(); void openInApp(url); }}
+              onDismiss={() => setResults(null)}
+            />
+          ) : null}
         </View>
-      ) : null}
-      {paymentReceipt && !bookingCard ? (
-        <View pointerEvents="box-none" style={[styles.linkChrome, { top: chrome.topBarTop + 56, maxHeight: 240 }]}>
-          <PaymentReceiptCard receipt={paymentReceipt} onDismiss={() => setPaymentReceipt(null)} />
-        </View>
-      ) : null}
-      {moneySummary && !bookingCard && !paymentReceipt ? (
-        <View pointerEvents="box-none" style={[styles.linkChrome, { top: chrome.topBarTop + 56, maxHeight: 220 }]}>
-          <MoneySummaryCard
-            summary={moneySummary}
-            onOpenDashboard={() => { tap(); setMoneySummary(null); setMoneyOpen(true); }}
-            onDismiss={() => setMoneySummary(null)}
-          />
-        </View>
-      ) : null}
-      {results ? (
-        <View pointerEvents="box-none" style={[styles.linkChrome, { top: chrome.topBarTop + 56 }]}>
-          <SearchResultCards
-            results={results}
-            onOpen={(url) => { tap(); void openInApp(url); }}
-            onDismiss={() => setResults(null)}
-          />
-        </View>
-      ) : null}
+      )}
       {/* Whichever one has the keyboard draws on top. */}
       {sophiaFocused ? <>{window}{panel}</> : <>{panel}{window}</>}
       {sceneEditing && scene ? (
@@ -1695,6 +1753,8 @@ function makeStyles(colors: Palette) {
   return StyleSheet.create({
     topBar: { position: "absolute", left: 16, right: 16, height: 48, flexDirection: "row", alignItems: "center", gap: 12 },
     linkChrome: { position: "absolute", left: 12, right: 12, zIndex: 4, maxHeight: 168 },
+    travelChrome: { maxHeight: undefined },
+    cardStack: { maxHeight: undefined, gap: 8 },
     iconButton: {
       width: 44,
       height: 44,
