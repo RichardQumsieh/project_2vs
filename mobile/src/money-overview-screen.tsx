@@ -28,7 +28,14 @@ import {
   getMoneyProviders,
   getPaymentGuardrails,
   getPaymentLedger,
+  deleteMoneyTransaction,
+  getMoneyEmailSyncStatus,
   importMoneyCsv,
+  importMoneyStatement,
+  runMoneyEmailSync,
+  setMoneyEmailSyncOptIn,
+  type MoneyEmailSyncStatus,
+  type StatementPreviewRow,
   updatePaymentGuardrails,
   type BankProviderInfo,
   type MoneyCategory,
@@ -73,6 +80,8 @@ export function MoneyOverviewPanel({
   const [monthlyInput, setMonthlyInput] = useState("500");
   const [perTxInput, setPerTxInput] = useState("");
   const [csvDraft, setCsvDraft] = useState("");
+  const [importPreview, setImportPreview] = useState<{ count: number; rows: StatementPreviewRow[] } | null>(null);
+  const [emailSync, setEmailSync] = useState<MoneyEmailSyncStatus | null>(null);
   const [busyAction, setBusyAction] = useState(false);
   const [banner, setBanner] = useState<string | null>(null);
 
@@ -138,17 +147,124 @@ export function MoneyOverviewPanel({
   async function handlePickCsv() {
     setBusyAction(true);
     setBanner(null);
+    setImportPreview(null);
     try {
-      const picked = await DocumentPicker.getDocumentAsync({ type: ["text/csv", "text/comma-separated-values", "text/plain"] });
+      const picked = await DocumentPicker.getDocumentAsync({
+        type: [
+          "text/csv",
+          "text/comma-separated-values",
+          "text/plain",
+          "application/pdf",
+          "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+          "application/vnd.ms-excel",
+        ],
+      });
       if (picked.canceled || !picked.assets?.[0]?.uri) return;
       const asset = picked.assets[0]!;
-      const text = await FileSystem.readAsStringAsync(asset.uri);
-      const res = await importMoneyCsv(cookie, text, asset.name || "CSV Statement");
-      setOverview(res.overview);
-      setBanner(t("concierge.money.csvImported", { count: String(res.imported), skipped: String(res.skippedDuplicates) }));
-      setTab("overview");
+      const filename = asset.name || "statement.csv";
+      const lower = filename.toLowerCase();
+      const mimeType = asset.mimeType || "";
+      const isBinary =
+        lower.endsWith(".pdf") ||
+        lower.endsWith(".xlsx") ||
+        lower.endsWith(".xls") ||
+        mimeType.includes("pdf") ||
+        mimeType.includes("spreadsheet") ||
+        mimeType.includes("excel");
+
+      if (isBinary) {
+        const base64 = await FileSystem.readAsStringAsync(asset.uri, { encoding: FileSystem.EncodingType.Base64 });
+        const res = await importMoneyStatement(cookie, {
+          filename,
+          mimeType: mimeType || undefined,
+          base64,
+          institution: filename,
+        });
+        setOverview(res.overview);
+        setImportPreview({ count: res.imported, rows: res.preview });
+        setBanner(
+          t("concierge.money.statementImported", {
+            count: String(res.imported),
+            format: res.format.toUpperCase(),
+            skipped: String(res.skippedDuplicates),
+          }),
+        );
+        const es = await getMoneyEmailSyncStatus(cookie).catch(() => null);
+        if (es) setEmailSync(es);
+      } else {
+        const text = await FileSystem.readAsStringAsync(asset.uri);
+        const res = await importMoneyStatement(cookie, {
+          filename,
+          mimeType: mimeType || "text/csv",
+          text,
+          institution: filename,
+        });
+        setOverview(res.overview);
+        setImportPreview({ count: res.imported, rows: res.preview });
+        setBanner(
+          t("concierge.money.statementImported", {
+            count: String(res.imported),
+            format: res.format.toUpperCase(),
+            skipped: String(res.skippedDuplicates),
+          }),
+        );
+        const es = await getMoneyEmailSyncStatus(cookie).catch(() => null);
+        if (es) setEmailSync(es);
+      }
     } catch (err) {
-      setBanner(err instanceof Error ? err.message : "CSV import failed.");
+      setBanner(err instanceof Error ? err.message : t("concierge.money.importFailed"));
+    } finally {
+      setBusyAction(false);
+    }
+  }
+
+  async function handleToggleEmailSync() {
+    setBusyAction(true);
+    setBanner(null);
+    try {
+      const next = !(emailSync?.enabled ?? false);
+      await setMoneyEmailSyncOptIn(cookie, next);
+      if (next && (emailSync?.connectedProviders.length ?? 0) > 0) {
+        const run = await runMoneyEmailSync(cookie);
+        setOverview(run.overview);
+        setBanner(t("concierge.money.emailSyncDone", { count: String(run.imported), emails: String(run.emailsUsed.length) }));
+      }
+      const fresh = await getMoneyEmailSyncStatus(cookie);
+      setEmailSync(fresh);
+    } catch (err) {
+      setBanner(err instanceof Error ? err.message : "Email sync failed.");
+    } finally {
+      setBusyAction(false);
+    }
+  }
+
+  async function handleRunEmailSync() {
+    setBusyAction(true);
+    setBanner(null);
+    try {
+      const run = await runMoneyEmailSync(cookie);
+      setOverview(run.overview);
+      setBanner(t("concierge.money.emailSyncDone", { count: String(run.imported), emails: String(run.emailsUsed.length) }));
+      const fresh = await getMoneyEmailSyncStatus(cookie);
+      setEmailSync(fresh);
+    } catch (err) {
+      setBanner(err instanceof Error ? err.message : "Email sync failed.");
+    } finally {
+      setBusyAction(false);
+    }
+  }
+
+  async function handleRemoveTransaction(txId: string) {
+    setBusyAction(true);
+    setBanner(null);
+    try {
+      const res = await deleteMoneyTransaction(cookie, txId);
+      setOverview(res.overview);
+      setBanner(t("concierge.money.txRemoved"));
+      const fresh = await getMoneyEmailSyncStatus(cookie);
+      setEmailSync(fresh);
+    } catch (err) {
+      setBanner(err instanceof Error ? err.message : "Could not remove transaction.");
     } finally {
       setBusyAction(false);
     }
@@ -404,18 +520,34 @@ export function MoneyOverviewPanel({
 
             {tab === "sources" ? (
               <>
-                <Text style={styles.sectionTitle}>{t("concierge.money.importCsvTitle")}</Text>
+                <Text style={styles.sectionTitle}>{t("concierge.money.importStatementTitle")}</Text>
                 <View style={styles.listCard}>
-                  <Text style={styles.mutedLine}>{t("concierge.money.importCsvHint")}</Text>
+                  <Text style={styles.mutedLine}>{t("concierge.money.importStatementHint")}</Text>
                   <Pressable
                     accessibilityRole="button"
+                    accessibilityLabel={t("concierge.money.pickStatement")}
                     disabled={busyAction}
                     onPress={() => { void handlePickCsv(); }}
                     style={({ pressed }) => [styles.primaryBtn, pressed && styles.pressed]}
                   >
                     <Ionicons name="document-text-outline" size={15} color={(colors.scheme === "dark" ? "#0B1020" : "#FFFFFF")} />
-                    <Text style={styles.primaryBtnText}>{t("concierge.money.pickCsv")}</Text>
+                    <Text style={styles.primaryBtnText}>{t("concierge.money.pickStatement")}</Text>
                   </Pressable>
+                  {importPreview && importPreview.rows.length > 0 ? (
+                    <View style={{ gap: 6, marginTop: 6 }}>
+                      <Text style={styles.listTitle}>
+                        {t("concierge.money.previewTitle", { count: String(importPreview.count) })}
+                      </Text>
+                      {importPreview.rows.slice(0, 5).map((row, idx) => (
+                        <View key={`${row.date}-${row.merchant}-${idx}`} style={styles.catHead}>
+                          <Text style={[styles.mutedLine, { flex: 1 }]} numberOfLines={1}>
+                            {row.date} · {row.merchant}
+                          </Text>
+                          <Text style={styles.catVal}>{formatMoneyCents(row.amountCents, row.currency)}</Text>
+                        </View>
+                      ))}
+                    </View>
+                  ) : null}
                   <TextInput
                     value={csvDraft}
                     onChangeText={setCsvDraft}
@@ -433,6 +565,86 @@ export function MoneyOverviewPanel({
                     >
                       <Text style={styles.smallActionText}>{t("concierge.money.importPasted")}</Text>
                     </Pressable>
+                  ) : null}
+                </View>
+
+                
+                <Text style={styles.sectionTitle}>{t("concierge.money.emailSyncTitle")}</Text>
+                <View style={styles.listCard}>
+                  <Text style={styles.mutedLine}>{t("concierge.money.emailSyncHint")}</Text>
+                  {emailSync && emailSync.connectedProviders.length === 0 ? (
+                    <Text style={styles.mutedLine}>{t("concierge.money.emailSyncNoMail")}</Text>
+                  ) : (
+                    <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel={emailSync?.enabled ? t("concierge.money.emailSyncDisable") : t("concierge.money.emailSyncEnable")}
+                        disabled={busyAction}
+                        onPress={() => { void handleToggleEmailSync(); }}
+                        style={({ pressed }) => [styles.primaryBtn, { flex: 1 }, pressed && styles.pressed]}
+                      >
+                        <Ionicons name="mail-outline" size={15} color={(colors.scheme === "dark" ? "#0B1020" : "#FFFFFF")} />
+                        <Text style={styles.primaryBtnText}>
+                          {emailSync?.enabled ? t("concierge.money.emailSyncDisable") : t("concierge.money.emailSyncEnable")}
+                        </Text>
+                      </Pressable>
+                      {emailSync?.enabled ? (
+                        <Pressable
+                          accessibilityRole="button"
+                          accessibilityLabel={t("concierge.money.emailSyncNow")}
+                          disabled={busyAction}
+                          onPress={() => { void handleRunEmailSync(); }}
+                          style={({ pressed }) => [styles.smallActionBtn, pressed && styles.pressed]}
+                        >
+                          <Text style={styles.smallActionText}>
+                            {busyAction ? t("concierge.money.emailSyncing") : t("concierge.money.emailSyncNow")}
+                          </Text>
+                        </Pressable>
+                      ) : null}
+                    </View>
+                  )}
+                  {emailSync?.lastSyncedAt ? (
+                    <Text style={styles.mutedLine}>
+                      {t("concierge.money.emailSyncLastAt", { date: emailSync.lastSyncedAt.slice(0, 16).replace("T", " ") })}
+                    </Text>
+                  ) : null}
+                  {emailSync && emailSync.syncedEmails.length > 0 ? (
+                    <View style={{ gap: 6, marginTop: 4 }}>
+                      <Text style={styles.listTitle}>{t("concierge.money.emailsUsedTitle")}</Text>
+                      {emailSync.syncedEmails.slice(0, 6).map((em) => (
+                        <View key={em.messageId} style={styles.catHead}>
+                          <View style={{ flex: 1 }}>
+                            <Text style={styles.mutedLine} numberOfLines={1}>{em.subject}</Text>
+                            <Text style={styles.mutedLine} numberOfLines={1}>{em.from}</Text>
+                          </View>
+                          <Text style={styles.catVal}>{em.transactionCount}</Text>
+                        </View>
+                      ))}
+                    </View>
+                  ) : null}
+                  {emailSync && emailSync.recentTransactions.length > 0 ? (
+                    <View style={{ gap: 6, marginTop: 6 }}>
+                      <Text style={styles.listTitle}>{t("concierge.money.recentTxTitle")}</Text>
+                      {emailSync.recentTransactions.slice(0, 8).map((tx) => (
+                        <View key={tx.id} style={styles.catHead}>
+                          <View style={{ flex: 1 }}>
+                            <Text style={styles.mutedLine} numberOfLines={1}>
+                              {tx.occurredAt} · {tx.merchant} ({tx.source})
+                            </Text>
+                          </View>
+                          <Text style={styles.catVal}>{formatMoneyCents(tx.amountCents, tx.currency)}</Text>
+                          <Pressable
+                            accessibilityRole="button"
+                            accessibilityLabel={t("concierge.money.removeTx")}
+                            disabled={busyAction}
+                            onPress={() => { void handleRemoveTransaction(tx.id); }}
+                            style={({ pressed }) => [styles.smallActionBtn, pressed && styles.pressed]}
+                          >
+                            <Text style={styles.smallActionText}>{t("concierge.money.removeTx")}</Text>
+                          </Pressable>
+                        </View>
+                      ))}
+                    </View>
                   ) : null}
                 </View>
 

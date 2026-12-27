@@ -218,3 +218,95 @@ export async function connectReadOnlyBank(
 export async function dispatchBillReminders(cookie: string): Promise<{ sent: number }> {
   return request("/concierge/money/reminders/dispatch", { method: "POST" }, cookie);
 }
+
+export type StatementPreviewRow = {
+  date: string;
+  merchant: string;
+  amountCents: number;
+  currency: string;
+  category: MoneyCategory;
+  direction: "debit" | "credit";
+};
+
+export type StatementImportResult = {
+  format: "csv" | "pdf" | "excel";
+  imported: number;
+  skippedDuplicates: number;
+  preview: StatementPreviewRow[];
+  overview: MoneyOverview;
+};
+
+export type SyncedEmailSummary = {
+  messageId: string;
+  from: string;
+  subject: string;
+  receivedAt: string | null;
+  transactionCount: number;
+};
+
+export type MoneyEmailSyncStatus = {
+  enabled: boolean;
+  connectedProviders: Array<"google" | "microsoft">;
+  lastSyncedAt: string | null;
+  syncedEmails: SyncedEmailSummary[];
+  recentTransactions: Array<{
+    id: string;
+    source: string;
+    occurredAt: string;
+    merchant: string;
+    category: string;
+    amountCents: number;
+    currency: string;
+    emailFrom: string | null;
+    emailSubject: string | null;
+  }>;
+};
+
+export type MoneyEmailSyncRunResult = {
+  scanned: number;
+  matched: number;
+  skippedAlreadyProcessed: number;
+  imported: number;
+  skippedDuplicates: number;
+  emailsUsed: SyncedEmailSummary[];
+  overview: MoneyOverview;
+};
+
+export async function importMoneyStatement(
+  cookie: string,
+  payload: {
+    filename: string;
+    mimeType?: string;
+    base64?: string;
+    text?: string;
+    institution?: string;
+    currency?: string;
+  },
+): Promise<StatementImportResult> {
+  return request("/concierge/money/import-statement", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  }, cookie);
+}
+
+export async function getMoneyEmailSyncStatus(cookie: string): Promise<MoneyEmailSyncStatus> {
+  return request("/concierge/money/email-sync", {}, cookie);
+}
+
+export async function setMoneyEmailSyncOptIn(cookie: string, enabled: boolean): Promise<{ enabled: boolean }> {
+  return request("/concierge/money/email-sync/opt-in", {
+    method: "POST",
+    body: JSON.stringify({ enabled }),
+  }, cookie);
+}
+
+export async function runMoneyEmailSync(cookie: string): Promise<MoneyEmailSyncRunResult> {
+  return request("/concierge/money/email-sync/run", { method: "POST" }, cookie);
+}
+
+export async function deleteMoneyTransaction(
+  cookie: string,
+  transactionId: string,
+): Promise<{ deleted: boolean; overview: MoneyOverview }> {
+  return request(`/concierge/money/transactions/${encodeURIComponent(transactionId)}`, { method: "DELETE" }, cookie);
+}

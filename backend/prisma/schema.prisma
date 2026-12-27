@@ -2098,7 +2098,7 @@ model PaymentAuditLog {
 model BankConnection {
   id                    String    @id @default(uuid())
   userId                String
-  /// plaid | saltedge | csv
+  /// plaid | saltedge | csv | pdf | excel | email
   provider              String    @db.VarChar(24)
   institution           String    @db.VarChar(120)
   externalConnectionId  String?   @db.VarChar(160)
@@ -2115,7 +2115,7 @@ model BankConnection {
 model FinanceTransaction {
   id                 String   @id @default(uuid())
   userId             String
-  /// csv | plaid | saltedge
+  /// csv | pdf | excel | email | plaid | saltedge
   source             String   @db.VarChar(24)
   connectionId       String?
   externalId         String   @db.VarChar(128)
@@ -2126,10 +2126,15 @@ model FinanceTransaction {
   /// Positive = spend/outflow, negative = refund/credit.
   amountCents        Int
   currency           String   @default("USD") @db.VarChar(8)
-  note               String?  @db.VarChar(240)
-  createdAt          DateTime @default(now())
+  note               String?   @db.VarChar(240)
+  emailMessageId     String?   @db.VarChar(180)
+  emailFrom          String?   @db.VarChar(160)
+  emailSubject       String?   @db.VarChar(200)
+  emailReceivedAt    DateTime?
+  createdAt          DateTime  @default(now())
 
   @@unique([userId, source, externalId])
+  @@index([userId, emailMessageId])
   @@index([userId, occurredAt])
   @@index([userId, normalizedMerchant])
 }

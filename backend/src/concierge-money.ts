@@ -10,6 +10,13 @@
 import crypto from "node:crypto";
 import { prisma } from "./db.js";
 import { env } from "./env.js";
+import {
+  parseBankStatementExcel,
+  parseBankStatementPdf,
+  type AiCompleteFn,
+  type StatementPreviewRow,
+} from "./concierge-money-statements.js";
+
 import type { PlannedDelivery, PushPlatform } from "./notifications-policy.js";
 import { defaultWebPushSender, sendExpoPush, sendWebPush } from "./push-delivery.js";
 
@@ -27,7 +34,7 @@ export type MoneyCategory =
 
 export type NormalizedTransaction = {
   id: string;
-  source: "csv" | "plaid" | "saltedge" | "ledger";
+  source: "csv" | "pdf" | "excel" | "email" | "plaid" | "saltedge" | "ledger";
   occurredAt: Date;
   merchant: string;
   normalizedMerchant: string;
@@ -652,6 +659,120 @@ export class ConciergeMoneyService {
     return { imported, skippedDuplicates, overview };
   }
 
+  async importStatement(
+    userId: string,
+    input: {
+      filename: string;
+      mimeType?: string;
+      base64?: string;
+      text?: string;
+      institution?: string;
+      currency?: string;
+    },
+    aiComplete?: AiCompleteFn,
+  ): Promise<{
+    format: "csv" | "pdf" | "excel";
+    imported: number;
+    skippedDuplicates: number;
+    preview: StatementPreviewRow[];
+    overview: MoneyOverview;
+  }> {
+    const lowerName = (input.filename || "").toLowerCase();
+    const lowerMime = (input.mimeType || "").toLowerCase();
+
+    let format: "csv" | "pdf" | "excel";
+    let rows: ParsedCsvRow[];
+    let preview: StatementPreviewRow[];
+
+    if (lowerName.endsWith(".pdf") || lowerMime.includes("pdf")) {
+      if (!input.base64) throw new Error("PDF file content (base64) is required.");
+      const bytes = Buffer.from(input.base64, "base64");
+      const parsed = await parseBankStatementPdf(bytes, { defaultCurrency: input.currency, aiComplete });
+      format = "pdf";
+      rows = parsed.rows;
+      preview = parsed.preview;
+    } else if (
+      lowerName.endsWith(".xlsx") ||
+      lowerName.endsWith(".xls") ||
+      lowerMime.includes("spreadsheetml") ||
+      lowerMime.includes("ms-excel")
+    ) {
+      if (!input.base64) throw new Error("Excel file content (base64) is required.");
+      const bytes = Buffer.from(input.base64, "base64");
+      const parsed = await parseBankStatementExcel(bytes, { defaultCurrency: input.currency, aiComplete });
+      format = "excel";
+      rows = parsed.rows;
+      preview = parsed.preview;
+    } else {
+      const csvText = input.text ?? (input.base64 ? Buffer.from(input.base64, "base64").toString("utf8") : "");
+      if (!csvText.trim()) throw new Error("Statement content is empty.");
+      rows = parseBankStatementCsv(csvText, input.currency ?? "USD");
+      if (rows.length === 0) throw new Error("No valid transactions found in CSV.");
+      format = "csv";
+      preview = rows.slice(0, 10).map((r) => ({
+        date: r.occurredAt.toISOString().slice(0, 10),
+        merchant: r.merchant,
+        amountCents: r.amountCents,
+        currency: r.currency,
+        category: r.category,
+        direction: r.amountCents < 0 ? "credit" : "debit",
+      }));
+    }
+
+    const defaultInst = format === "pdf" ? "PDF Statement" : format === "excel" ? "Excel Statement" : "CSV Statement";
+    const institution = (input.institution || input.filename || defaultInst).trim().slice(0, 120);
+    let conn = await this.db.bankConnection.findFirst({
+      where: { userId, provider: format, institution },
+    });
+    if (!conn) {
+      conn = await this.db.bankConnection.create({
+        data: { userId, provider: format, institution, status: "connected", lastSyncedAt: new Date() },
+      });
+    } else {
+      conn = await this.db.bankConnection.update({
+        where: { id: conn.id },
+        data: { lastSyncedAt: new Date() },
+      });
+    }
+
+    let imported = 0;
+    let skippedDuplicates = 0;
+    for (const row of rows) {
+      try {
+        await this.db.financeTransaction.create({
+          data: {
+            userId,
+            source: format,
+            connectionId: conn.id,
+            externalId: row.externalId,
+            occurredAt: row.occurredAt,
+            merchant: row.merchant,
+            normalizedMerchant: row.normalizedMerchant,
+            category: row.category,
+            amountCents: row.amountCents,
+            currency: row.currency,
+            note: row.note,
+          },
+        });
+        imported += 1;
+      } catch {
+        skippedDuplicates += 1;
+      }
+    }
+
+    const overview = await this.getOverview(userId);
+    return { format, imported, skippedDuplicates, preview, overview };
+  }
+
+  async deleteTransaction(userId: string, transactionId: string): Promise<{ deleted: boolean; overview: MoneyOverview }> {
+    const res = await this.db.financeTransaction.deleteMany({
+      where: { id: transactionId, userId },
+    });
+    const overview = await this.getOverview(userId);
+    return { deleted: res.count > 0, overview };
+  }
+
+
   async getOverview(userId: string, month?: string, now = new Date()): Promise<MoneyOverview> {
     const [txRows, ledgerRows, connections] = await Promise.all([
       this.db.financeTransaction.findMany({
@@ -673,7 +794,7 @@ export class ConciergeMoneyService {
     const combined: NormalizedTransaction[] = [
       ...txRows.map((r) => ({
         id: r.id,
-        source: r.source as "csv" | "plaid" | "saltedge",
+        source: r.source as "csv" | "pdf" | "excel" | "email" | "plaid" | "saltedge",
         occurredAt: r.occurredAt,
         merchant: r.merchant,
         normalizedMerchant: r.normalizedMerchant,

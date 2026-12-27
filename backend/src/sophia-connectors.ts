@@ -431,6 +431,171 @@ export async function readEmail(deps: ConnectorDeps, userId: string, id: string)
   return { id, from: [from?.name, from?.address].filter(Boolean).join(" "), to, subject: String(message.subject ?? ""), date: String(message.receivedDateTime ?? ""), messageId: "", threadId: "", text: (body?.text ?? "").slice(0, 8_000), truncated: Boolean(body?.truncated) };
 }
 
+
+export type MailAttachment = {
+  filename: string;
+  mimeType: string;
+  bytes: Buffer;
+};
+
+export type MailWithAttachments = {
+  id: string;
+  provider: ConnectorProvider;
+  from: string;
+  to: string;
+  subject: string;
+  date: string;
+  messageId: string;
+  text: string;
+  attachments: MailAttachment[];
+};
+
+const MAX_STATEMENT_ATTACHMENT_BYTES = 5 * 1024 * 1024;
+const MAX_STATEMENT_ATTACHMENTS = 3;
+
+function isStatementAttachment(filename: string, mimeType: string): boolean {
+  const lower = filename.toLowerCase();
+  const mime = mimeType.toLowerCase();
+  return (
+    lower.endsWith(".pdf") ||
+    lower.endsWith(".xlsx") ||
+    lower.endsWith(".xls") ||
+    lower.endsWith(".csv") ||
+    mime.includes("pdf") ||
+    mime.includes("spreadsheetml") ||
+    mime.includes("ms-excel") ||
+    mime.includes("text/csv")
+  );
+}
+
+function collectGmailAttachmentMeta(
+  part: unknown,
+  out: Array<{ filename: string; mimeType: string; attachmentId?: string; data?: string; size?: number }>,
+): void {
+  if (!part || typeof part !== "object") return;
+  const p = part as {
+    filename?: string;
+    mimeType?: string;
+    body?: { attachmentId?: string; data?: string; size?: number };
+    parts?: unknown[];
+  };
+  if (p.filename && p.mimeType && isStatementAttachment(p.filename, p.mimeType)) {
+    out.push({
+      filename: p.filename,
+      mimeType: p.mimeType,
+      attachmentId: p.body?.attachmentId,
+      data: p.body?.data,
+      size: p.body?.size,
+    });
+  }
+  if (Array.isArray(p.parts)) {
+    for (const child of p.parts) collectGmailAttachmentMeta(child, out);
+  }
+}
+
+/**
+ * Read-only email reader with statement attachments (PDF/Excel/CSV).
+ * Uses only the existing gmail.readonly / Mail.Read OAuth scopes already granted.
+ */
+export async function readEmailWithAttachments(
+  deps: ConnectorDeps,
+  userId: string,
+  id: string,
+): Promise<MailWithAttachments> {
+  const { provider, raw } = splitId(id);
+  const token = await accessToken(deps, userId, provider);
+  if (provider === "google") {
+    const message = await api(deps, token, `https://gmail.googleapis.com/gmail/v1/users/me/messages/${encodeURIComponent(raw)}?format=full`);
+    const headers = (message.payload as { headers?: unknown } | undefined)?.headers;
+    const body = parseGmailMessageBody(message);
+    const meta: Array<{ filename: string; mimeType: string; attachmentId?: string; data?: string; size?: number }> = [];
+    collectGmailAttachmentMeta(message.payload, meta);
+    const attachments: MailAttachment[] = [];
+    for (const item of meta.slice(0, MAX_STATEMENT_ATTACHMENTS)) {
+      if (item.size && item.size > MAX_STATEMENT_ATTACHMENT_BYTES) continue;
+      try {
+        let rawB64 = item.data ?? "";
+        if (!rawB64 && item.attachmentId) {
+          const att = await api(
+            deps,
+            token,
+            `https://gmail.googleapis.com/gmail/v1/users/me/messages/${encodeURIComponent(raw)}/attachments/${encodeURIComponent(item.attachmentId)}`,
+          );
+          rawB64 = typeof att.data === "string" ? att.data : "";
+        }
+        if (!rawB64) continue;
+        const normalized = rawB64.replace(/-/g, "+").replace(/_/g, "/");
+        const bytes = Buffer.from(normalized, "base64");
+        if (bytes.length > 0 && bytes.length <= MAX_STATEMENT_ATTACHMENT_BYTES) {
+          attachments.push({ filename: item.filename, mimeType: item.mimeType, bytes });
+        }
+      } catch {
+        // Skip unreadable attachment without failing the email sync.
+      }
+    }
+    return {
+      id,
+      provider,
+      from: header(headers, "From"),
+      to: header(headers, "To"),
+      subject: header(headers, "Subject"),
+      date: header(headers, "Date"),
+      messageId: header(headers, "Message-ID"),
+      text: (body?.text ?? "").slice(0, 12_000),
+      attachments,
+    };
+  }
+  const message = await api(
+    deps,
+    token,
+    `https://graph.microsoft.com/v1.0/me/messages/${encodeURIComponent(raw)}?$select=subject,from,toRecipients,receivedDateTime,body,hasAttachments`,
+    { headers: { Prefer: 'outlook.body-content-type="text"' } },
+  );
+  const body = parseOutlookMessageBody(message);
+  const from = (message.from as { emailAddress?: { address?: string; name?: string } } | undefined)?.emailAddress;
+  const to = Array.isArray(message.toRecipients)
+    ? (message.toRecipients as Array<{ emailAddress?: { address?: string } }>).map((entry) => entry.emailAddress?.address).filter(Boolean).join(", ")
+    : "";
+  const attachments: MailAttachment[] = [];
+  if (message.hasAttachments) {
+    try {
+      const list = await api(
+        deps,
+        token,
+        `https://graph.microsoft.com/v1.0/me/messages/${encodeURIComponent(raw)}/attachments?$select=id,name,contentType,size,contentBytes`,
+      );
+      const rows = Array.isArray(list.value) ? (list.value as Array<Record<string, unknown>>) : [];
+      for (const row of rows) {
+        if (attachments.length >= MAX_STATEMENT_ATTACHMENTS) break;
+        const filename = String(row.name ?? "");
+        const mimeType = String(row.contentType ?? "");
+        const size = typeof row.size === "number" ? row.size : 0;
+        if (!filename || !isStatementAttachment(filename, mimeType)) continue;
+        if (size > MAX_STATEMENT_ATTACHMENT_BYTES) continue;
+        const contentBytes = typeof row.contentBytes === "string" ? row.contentBytes : "";
+        if (!contentBytes) continue;
+        const bytes = Buffer.from(contentBytes, "base64");
+        if (bytes.length > 0 && bytes.length <= MAX_STATEMENT_ATTACHMENT_BYTES) {
+          attachments.push({ filename, mimeType, bytes });
+        }
+      }
+    } catch {
+      // Skip attachment fetch failures gracefully.
+    }
+  }
+  return {
+    id,
+    provider,
+    from: [from?.name, from?.address].filter(Boolean).join(" "),
+    to,
+    subject: String(message.subject ?? ""),
+    date: String(message.receivedDateTime ?? ""),
+    messageId: "",
+    text: (body?.text ?? "").slice(0, 12_000),
+    attachments,
+  };
+}
+
 export type OutgoingMail = { to: string[]; cc?: string[]; subject: string; body: string; replyToId?: string; provider?: unknown };
 
 const EMAIL = /^[^\s@<>(),;:"]+@[^\s@<>(),;:"]+\.[^\s@<>(),;:"]+$/;
