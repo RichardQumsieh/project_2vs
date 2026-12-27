@@ -29,7 +29,8 @@ export type ClientEffect =
   | { type: "payment_proposal"; proposal: Record<string, unknown>; guardrails: Record<string, unknown> }
   | { type: "money_summary"; summary: Record<string, unknown> }
   | { type: "document"; document: Record<string, unknown> }
-  | { type: "routine"; routine: Record<string, unknown> };
+  | { type: "routine"; routine: Record<string, unknown> }
+  | { type: "doc"; doc: Record<string, unknown> };
 
 export type ToolOutcome = {
   ok: boolean;
@@ -90,6 +91,7 @@ const CLAIMS: Array<{ pattern: RegExp; tools: string[] }> = [
   { pattern: /\b(changed|switched|set|made)\b[^.]{0,40}\b(scene|background|studio|room|sky|weather)\b/i, tools: ["set_studio_scene"] },
   { pattern: /\b(opened|pulled up)\b[^.]{0,30}\b(chat|conversation)\b/i, tools: ["open_chat"] },
   { pattern: /\b(generated|created|made)\b[^.]{0,30}\b(image|picture|photo|video|clip)\b|\bhere('s| is) (your|the) (image|picture|video)\b/i, tools: ["generate_image", "generate_video", "wait_for_media"] },
+  { pattern: /\b(generated|created|made|built)\b[^.]{0,30}\b(presentation|deck|slides|pptx|document|docx|worksheet|report)\b|\bhere('s| is) (your|the) (presentation|deck|document|worksheet)\b/i, tools: ["create_presentation", "create_document"] },
   { pattern: /\b(remembered|saved that|noted that|i'll remember)\b/i, tools: ["remember"] },
   { pattern: /\b(emailed|sent (the|an|your) (e-?mail|reply))\b/i, tools: ["send_email"] },
   { pattern: /\b(saved|created|made)\b[^.]{0,20}\bdraft\b/i, tools: ["draft_email", "draft_message"] },

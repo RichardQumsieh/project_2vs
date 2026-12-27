@@ -60,6 +60,9 @@ import {
 } from "./sophia-agent-api";
 import { buildToolHandlers, driveTurn, runClientTools, type ToolDeps } from "./sophia-agent-tools";
 import { DraftCard, MediaCard, SearchResultCards } from "./sophia-cards";
+import { DocResultCard } from "./sophia-doc-card";
+import { SophiaDocViewer } from "./sophia-doc-viewer";
+import type { SophiaDocSummary } from "./sophia-docs-api";
 import { createDeviceEvent, deviceCalendarEnabled, listDeviceEvents, updateDeviceEvent } from "./device-calendar";
 import type { SearchResults } from "./sophia-agent-api";
 import { chatLabel, ConfirmGate, type ConfirmRequest, type ReadableMessage } from "./sophia-client-tools";
@@ -243,6 +246,8 @@ export function AvatarRoom({
   const [paymentReceipt, setPaymentReceipt] = useState<PaymentLedgerView | null>(null);
   const [moneySummary, setMoneySummary] = useState<MoneySummaryEffect | null>(null);
   const [moneyOpen, setMoneyOpen] = useState(false);
+  const [activeStudioDoc, setActiveStudioDoc] = useState<SophiaDocSummary | null>(null);
+  const [viewerDoc, setViewerDoc] = useState<{ doc: SophiaDocSummary; present: boolean } | null>(null);
   const [suggestConnect, setSuggestConnect] = useState(false);
   const connectedRef = useRef<string[]>([]);
   const deviceCalendarRef = useRef(false);
@@ -847,6 +852,8 @@ export function AvatarRoom({
         setPaymentProposal({ proposal: effect.proposal, guardrails: effect.guardrails });
       } else if (effect.type === "money_summary") {
         setMoneySummary(effect.summary);
+      } else if (effect.type === "doc") {
+        setActiveStudioDoc(effect.doc);
       }
     }
   }
@@ -1188,6 +1195,20 @@ export function AvatarRoom({
           onDismiss={() => setActiveDoc(null)}
         />
       ) : null}
+      {activeStudioDoc ? (
+        <DocResultCard
+          doc={activeStudioDoc}
+          cookie={cookie}
+          onOpen={(doc, present) => setViewerDoc({ doc, present: Boolean(present) })}
+        />
+      ) : null}
+      <SophiaDocViewer
+        visible={Boolean(viewerDoc)}
+        summary={viewerDoc?.doc ?? null}
+        cookie={cookie}
+        initialPresent={viewerDoc?.present ?? false}
+        onClose={() => setViewerDoc(null)}
+      />
       {activeMedia ? (
         <MediaCard
           media={activeMedia}

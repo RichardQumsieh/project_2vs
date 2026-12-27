@@ -2,6 +2,7 @@
 
 import type { StudioScene } from "../../frontend/lib/sophia/studio-scene";
 import { request, requestBytes } from "./api";
+import type { SophiaDocSummary } from "./sophia-docs-api";
 import type { ConciergeBookingView, MoneySummaryEffect, PaymentGuardrailView, PaymentLedgerView } from "./concierge-api";
 
 export type SophiaAppState = {
@@ -70,7 +71,8 @@ export type ClientEffect =
   | { type: "payment_proposal"; proposal: PaymentLedgerView; guardrails: PaymentGuardrailView }
   | { type: "money_summary"; summary: MoneySummaryEffect }
   | { type: "document"; document: Record<string, unknown> }
-  | { type: "routine"; routine: Record<string, unknown> };
+  | { type: "routine"; routine: Record<string, unknown> }
+  | { type: "doc"; doc: SophiaDocSummary };
 
 export type SearchResultItem = {
   title: string;
