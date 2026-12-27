@@ -2,6 +2,7 @@
 
 import type { StudioScene } from "../../frontend/lib/sophia/studio-scene";
 import { request, requestBytes } from "./api";
+import type { ConciergeBookingView, MoneySummaryEffect, PaymentGuardrailView, PaymentLedgerView } from "./concierge-api";
 
 export type SophiaAppState = {
   /** App language the person picked; Sophia replies in it. */
@@ -64,7 +65,10 @@ export type ClientEffect =
   | { type: "scene"; scene: StudioScene }
   | { type: "media"; media: SophiaMedia }
   | { type: "memory"; kind: string; text: string }
-  | { type: "results"; results: SearchResults };
+  | { type: "results"; results: SearchResults }
+  | { type: "booking_options"; booking: ConciergeBookingView }
+  | { type: "payment_proposal"; proposal: PaymentLedgerView; guardrails: PaymentGuardrailView }
+  | { type: "money_summary"; summary: MoneySummaryEffect };
 
 export type SearchResultItem = {
   title: string;

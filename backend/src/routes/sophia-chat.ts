@@ -88,6 +88,7 @@ import {
 } from "../usage-ledger.js";
 import { estimateTokens } from "../usage-meter.js";
 import { sophiaTools, type ToolName } from "../sophia-tools.js";
+import { executeConciergeServerTool } from "../concierge-tools.js";
 import { searchAvailability, searchToolData, searchWeb, searchX, SearchError, type SearchConfig, type SearchResult } from "../sophia-search.js";
 import { fetchPage, type PageResult } from "../sophia-page.js";
 import { ConnectorError, draftEmail, listAccounts, listEmails, readEmail, type ConnectorConfig } from "../sophia-connectors.js";
@@ -638,6 +639,13 @@ export async function sophiaChatRoutes(app: FastifyInstance, opts: SophiaChatRou
           } catch (error) {
             return connectorFailure(error, "Saving the draft");
           }
+        }
+        case "search_booking_options":
+        case "propose_payment":
+        case "money_overview":
+        case "check_bill_reminders": {
+          const outcome = await executeConciergeServerTool(name, args, session.sub);
+          return outcome ?? { ok: false, summary: "Concierge tool unavailable", error: "Unavailable" };
         }
         default:
           return { ok: false, summary: `${name} is not a server tool`, error: "That tool runs on the phone." };

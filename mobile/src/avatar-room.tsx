@@ -79,6 +79,18 @@ import { CHARACTER_LIST, characterCopy, useAvatarCharacter, type CharacterId } f
 import { createGreetingDebouncer, pickGreeting } from "./character-greetings";
 import { composePromptDraft, markCapabilityIntroSeen, shouldShowCapabilityIntro, type Capability } from "./character-capabilities";
 import { CapabilityChips, CapabilityIntro, CapabilityPanel } from "./character-capabilities-ui";
+import {
+  approveConciergeBooking,
+  cancelConciergePayment,
+  confirmConciergePayment,
+  type BookingOption,
+  type ConciergeBookingView,
+  type MoneySummaryEffect,
+  type PaymentGuardrailView,
+  type PaymentLedgerView,
+} from "./concierge-api";
+import { BookingOptionsCard, MoneySummaryCard, PaymentConfirmSheet, PaymentReceiptCard } from "./concierge-cards";
+import { MoneyOverviewPanel } from "./money-overview-screen";
 
 type Line = { id: string; role: "user" | "sophia" | "event"; text: string; performanceId?: number; ok?: boolean };
 type MiniChat = { conversation: Conversation; state: MiniWindowState };
@@ -211,6 +223,14 @@ export function AvatarRoom({
   const miniRef = useRef<MiniChat | null>(null);
   const gate = useRef(new ConfirmGate()).current;
   const [results, setResults] = useState<SearchResults | null>(null);
+  const [bookingCard, setBookingCard] = useState<ConciergeBookingView | null>(null);
+  const [bookingBusyOptionId, setBookingBusyOptionId] = useState<string | null>(null);
+  const [paymentProposal, setPaymentProposal] = useState<{ proposal: PaymentLedgerView; guardrails: PaymentGuardrailView } | null>(null);
+  const [paymentBusy, setPaymentBusy] = useState(false);
+  const [paymentError, setPaymentError] = useState<string | null>(null);
+  const [paymentReceipt, setPaymentReceipt] = useState<PaymentLedgerView | null>(null);
+  const [moneySummary, setMoneySummary] = useState<MoneySummaryEffect | null>(null);
+  const [moneyOpen, setMoneyOpen] = useState(false);
   const [suggestConnect, setSuggestConnect] = useState(false);
   const connectedRef = useRef<string[]>([]);
   const deviceCalendarRef = useRef(false);
@@ -755,6 +775,13 @@ export function AvatarRoom({
         setNotice(`Sophia will remember: ${effect.text}`);
       } else if (effect.type === "results") {
         setResults(effect.results.items.length ? effect.results : null);
+      } else if (effect.type === "booking_options") {
+        setBookingCard(effect.booking);
+      } else if (effect.type === "payment_proposal") {
+        setPaymentError(null);
+        setPaymentProposal({ proposal: effect.proposal, guardrails: effect.guardrails });
+      } else if (effect.type === "money_summary") {
+        setMoneySummary(effect.summary);
       }
     }
   }
@@ -1290,6 +1317,16 @@ export function AvatarRoom({
           <Ionicons name="body-outline" size={17} color={automatic ? colors.purple : colors.muted} />
           <Text numberOfLines={1} style={[styles.railAutoLabel, automatic && styles.railAutoLabelActive]}>{t("avatarRoom.auto")}</Text>
         </Pressable>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={t("concierge.money.openLabel")}
+          hitSlop={4}
+          onPress={() => { tap(); setMoneyOpen(true); }}
+          style={({ pressed }) => [styles.railButton, pressed && styles.pressed]}
+        >
+          <BlurView pointerEvents="none" intensity={42} tint={tint} style={StyleSheet.absoluteFill} />
+          <Ionicons name="wallet-outline" size={18} color={colors.purple} />
+        </Pressable>
       </View>
 
       {autoHint ? (
@@ -1371,6 +1408,40 @@ export function AvatarRoom({
           onClose={() => { tap(); setCapabilitiesOpen(false); }}
         />
       ) : null}
+      {bookingCard ? (
+        <View pointerEvents="box-none" style={[styles.linkChrome, { top: chrome.topBarTop + 56, maxHeight: 320 }]}>
+          <BookingOptionsCard
+            booking={bookingCard}
+            busyOptionId={bookingBusyOptionId}
+            onApprove={(opt: BookingOption) => {
+              tap();
+              setBookingBusyOptionId(opt.id);
+              void approveConciergeBooking(cookie, bookingCard.id, opt.id, `tap_${bookingCard.id}_${opt.id}`)
+                .then((res) => {
+                  setBookingCard(res.booking);
+                  setNotice(res.message);
+                })
+                .catch((err) => setNotice(err instanceof Error ? err.message : "Booking approval failed."))
+                .finally(() => setBookingBusyOptionId(null));
+            }}
+            onDismiss={() => setBookingCard(null)}
+          />
+        </View>
+      ) : null}
+      {paymentReceipt && !bookingCard ? (
+        <View pointerEvents="box-none" style={[styles.linkChrome, { top: chrome.topBarTop + 56, maxHeight: 240 }]}>
+          <PaymentReceiptCard receipt={paymentReceipt} onDismiss={() => setPaymentReceipt(null)} />
+        </View>
+      ) : null}
+      {moneySummary && !bookingCard && !paymentReceipt ? (
+        <View pointerEvents="box-none" style={[styles.linkChrome, { top: chrome.topBarTop + 56, maxHeight: 220 }]}>
+          <MoneySummaryCard
+            summary={moneySummary}
+            onOpenDashboard={() => { tap(); setMoneySummary(null); setMoneyOpen(true); }}
+            onDismiss={() => setMoneySummary(null)}
+          />
+        </View>
+      ) : null}
       {results ? (
         <View pointerEvents="box-none" style={[styles.linkChrome, { top: chrome.topBarTop + 56 }]}>
           <SearchResultCards
@@ -1384,6 +1455,51 @@ export function AvatarRoom({
       {sophiaFocused ? <>{window}{panel}</> : <>{panel}{window}</>}
       {sceneEditing && scene ? (
         <ScenePanel scene={scene} onPreview={onSceneChange} onDone={finishScene} onCancel={cancelScene} bottom={chrome.bottom} />
+      ) : null}
+      {paymentProposal ? (
+        <PaymentConfirmSheet
+          proposal={paymentProposal.proposal}
+          guardrails={paymentProposal.guardrails}
+          busy={paymentBusy}
+          error={paymentError}
+          onConfirm={() => {
+            tap();
+            const token = paymentProposal.proposal.confirmationToken;
+            if (!token) {
+              setPaymentError("Missing confirmation token.");
+              return;
+            }
+            setPaymentBusy(true);
+            setPaymentError(null);
+            void confirmConciergePayment(cookie, paymentProposal.proposal.id, {
+              confirmationToken: token,
+              idempotencyKey: `confirm_${paymentProposal.proposal.id}`,
+              authMethod: "explicit_confirm",
+            })
+              .then((res) => {
+                setPaymentProposal(null);
+                setPaymentReceipt(res.receipt);
+                setNotice(res.receipt.receiptNumber ? `Receipt ${res.receipt.receiptNumber}` : "Payment confirmed.");
+              })
+              .catch((err) => setPaymentError(err instanceof Error ? err.message : "Payment confirmation failed."))
+              .finally(() => setPaymentBusy(false));
+          }}
+          onCancel={() => {
+            tap();
+            const id = paymentProposal.proposal.id;
+            setPaymentProposal(null);
+            setPaymentError(null);
+            void cancelConciergePayment(cookie, id).catch(() => undefined);
+          }}
+        />
+      ) : null}
+      {moneyOpen ? (
+        <MoneyOverviewPanel
+          cookie={cookie}
+          top={chrome.topBarTop + 56}
+          bottom={chrome.bottom + 8}
+          onClose={() => { tap(); setMoneyOpen(false); }}
+        />
       ) : null}
       {drawerOpen ? (
         <SophiaHistoryDrawer
