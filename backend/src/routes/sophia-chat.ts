@@ -1245,8 +1245,9 @@ export async function sophiaChatRoutes(app: FastifyInstance, opts: SophiaChatRou
       if (!isSchemaMissing(error)) throw error;
       return reply.code(503).send(sophiaErrorBody("db_schema_missing"));
     }
-    if (!consent) return rulesTurn(session, conversation.id, seq, text, "consent");
-    if (!opts.complete && !isSophiaModelConfigured(config())) return rulesTurn(session, conversation.id, seq, text, "unconfigured");
+    const fallbackCharacter = normalizeCharacter(appState.character);
+    if (!consent) return rulesTurn(session, conversation.id, seq, text, "consent", fallbackCharacter);
+    if (!opts.complete && !isSophiaModelConfigured(config())) return rulesTurn(session, conversation.id, seq, text, "unconfigured", fallbackCharacter);
     return runTurn({ request, session, conversationId: conversation.id, appState, priorEvents: [] });
   });
 
