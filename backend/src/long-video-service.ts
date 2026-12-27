@@ -513,8 +513,13 @@ export async function processLongVideoJob(deps: LongVideoDeps, jobId: string): P
         completedAt: now(),
       },
     });
-    const finished = await deps.db.longVideoJob.findFirst({ where: { id: job.id } }).catch(() => null);
-    if (finished) await recordLongVideoInLibrary(finished, { memoryKey: deps.key });
+    // Mirror the finished video into "My files". Never fails the job.
+    try {
+      const finished = await deps.db.longVideoJob.findFirst({ where: { id: job.id } });
+      if (finished) await recordLongVideoInLibrary(finished, { db: deps.db as never, memoryKey: deps.key });
+    } catch {
+      // The library also mirrors older long videos lazily when it is listed.
+    }
   } catch (error) {
     const msg = error instanceof Error ? error.message : "Failed to stitch or upload video.";
     await failJob(deps, job, msg, completedCount, now());
