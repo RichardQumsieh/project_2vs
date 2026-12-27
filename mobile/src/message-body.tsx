@@ -2,7 +2,9 @@ import { Ionicons } from "@expo/vector-icons";
 import { Image } from "expo-image";
 import * as VideoThumbnails from "expo-video-thumbnails";
 import React, { useEffect, useState } from "react";
-import { ActivityIndicator, Linking, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, Linking, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View, I18nManager,
+} from "react-native";
+import { bidiText, directionStyle } from "./bidi";
 import {
   callLogLabel,
   parseChatPayload,
@@ -565,13 +567,13 @@ function QuotedMessageSheet({ quote, onClose }: { quote: { sender: string; text:
             <>
               <View style={styles.quoteSheetHeader}>
                 <View style={[styles.quoteSheetBar, { backgroundColor: colors.purple }]} />
-                <Text style={[styles.quoteSheetSender, { color: colors.purple }]} numberOfLines={1}>{quote.sender}</Text>
+                <Text style={[styles.quoteSheetSender, { color: colors.purple }, directionStyle(quote.sender, I18nManager.isRTL)]} numberOfLines={1}>{bidiText(quote.sender)}</Text>
                 <Pressable onPress={onClose} hitSlop={8} accessibilityRole="button" accessibilityLabel={t("cancel")} style={styles.quoteSheetClose}>
                   <Ionicons name="close" size={18} color={colors.muted} />
                 </Pressable>
               </View>
               <ScrollView style={styles.quoteSheetScroll} contentContainerStyle={{ paddingBottom: 4 }}>
-                <Text selectable style={[styles.quoteSheetText, { color: colors.ink }]}>{quote.text}</Text>
+                <Text selectable style={[styles.quoteSheetText, { color: colors.ink }, directionStyle(quote.text, I18nManager.isRTL)]}>{bidiText(quote.text)}</Text>
               </ScrollView>
             </>
           ) : null}
@@ -607,9 +609,9 @@ function ReplyView({ conversationId, payload, fromMe, maxWidth }: { conversation
               {/* No flex:1 here: flexBasis 0 made the quote contribute no width, so the bubble
                   sized itself to the short reply and cut the quoted text off. */}
               <View style={styles.replyRefText}>
-                <Text style={[styles.replySender, { color: fromMe ? "#E8DFF8" : colors.purple }]} numberOfLines={1}>{sender}</Text>
-                <Text style={[styles.replyRef, { color: fromMe ? "#DDD5EB" : colors.muted }]} numberOfLines={3}>
-                  {ref.preview}
+                <Text style={[styles.replySender, { color: fromMe ? "#E8DFF8" : colors.purple }, directionStyle(sender, I18nManager.isRTL)]} numberOfLines={1}>{bidiText(sender)}</Text>
+                <Text style={[styles.replyRef, { color: fromMe ? "#DDD5EB" : colors.muted }, directionStyle(ref.preview, I18nManager.isRTL)]} numberOfLines={3}>
+                  {bidiText(ref.preview)}
                 </Text>
               </View>
             </Pressable>

@@ -8,7 +8,7 @@ import { allowedFrontendOrigins, isAllowedFrontendOrigin } from "./cors-allowlis
 import { env, trustProxy } from "./env.js";
 import { createLoggerOptions } from "./log-redaction.js";
 import { apiSecurityHeaders } from "./security-config.js";
-import { sanitizeYoutubeVideoId, youtubePlayerHeaders, youtubePlayerHtml, youtubePlayerOrigin } from "./youtube-player.js";
+import { sanitizeYoutubeStartSeconds, sanitizeYoutubeVideoId, youtubePlayerHeaders, youtubePlayerHtml, youtubePlayerOrigin } from "./youtube-player.js";
 import { prisma } from "./db.js";
 import { redis, redisSub } from "./redis.js";
 import { authRoutes } from "./routes/auth.js";
@@ -163,12 +163,14 @@ app.setNotFoundHandler((request, reply) => {
 });
 
 app.get("/yt-player", { config: { rateLimit: { max: 60, timeWindow: "1 minute" } } }, async (request, reply) => {
-  const videoId = sanitizeYoutubeVideoId((request.query as { v?: unknown }).v);
+  const query = request.query as { v?: unknown; start?: unknown };
+  const videoId = sanitizeYoutubeVideoId(query.v);
   if (!videoId) return reply.code(400).send({ error: "Pass a YouTube video id as v." });
+  const startSeconds = sanitizeYoutubeStartSeconds(query.start);
   const origin = youtubePlayerOrigin(env.API_PUBLIC_ORIGIN, request.hostname, request.protocol);
   const headers = youtubePlayerHeaders();
   for (const [name, value] of Object.entries(headers)) reply.header(name, value);
-  return reply.send(youtubePlayerHtml(videoId, origin));
+  return reply.send(youtubePlayerHtml(videoId, origin, startSeconds));
 });
 
 app.get("/health", async (request) => ({

@@ -3,6 +3,7 @@ import { BlurView } from "expo-blur";
 import React, { useEffect, useRef } from "react";
 import { ActivityIndicator, Animated, Pressable, StyleSheet, Text, TextInput, View, type DimensionValue, type TextInputProps, type ViewStyle } from "react-native";
 import { useColors } from "./theme";
+import { cardSurface, inputSurface, noticeSurface, secondaryButtonSurface } from "./theme-controls";
 import Svg, { Circle, Defs, RadialGradient, Stop } from "react-native-svg";
 import { PressableScale, useReduceMotion } from "./motion";
 import { t } from "./i18n";
@@ -47,9 +48,11 @@ export function Heading({ title, subtitle, right, titleColor, subtitleColor }: {
 }
 
 export function Card({ children, style, glassTint }: { children: React.ReactNode; style?: ViewStyle; glassTint?: "light" | "dark" }) {
-  const { floating } = useFloatingChrome();
-  return <View style={[styles.card, floating && styles.cardGlass, style]}>
-    {floating ? <BlurView pointerEvents="none" intensity={28} tint={glassTint ?? "light"} style={StyleSheet.absoluteFill} /> : null}
+  const { colors, floating } = useFloatingChrome();
+  const surface = cardSurface(colors, floating);
+  const dark = colors.scheme === "dark";
+  return <View style={[styles.card, floating && styles.cardGlass, dark && { backgroundColor: surface.backgroundColor, borderColor: surface.borderColor }, style]}>
+    {floating ? <BlurView pointerEvents="none" intensity={28} tint={glassTint ?? "dark"} style={StyleSheet.absoluteFill} /> : null}
     {children}
   </View>;
 }
@@ -59,13 +62,14 @@ export function ActionButton({ title, onPress, icon, disabled, busy, secondary, 
   /** Optional colours for a secondary button (used by Settings only). */
   tone?: { fill: string; ink: string };
 }) {
-  const { floating } = useFloatingChrome();
-  const iconColor = secondary ? tone?.ink ?? C.purple : floating ? "#071018" : "white";
+  const { colors, floating } = useFloatingChrome();
+  const secondaryTone = tone ?? (colors.scheme === "dark" ? secondaryButtonSurface(colors) : undefined);
+  const iconColor = secondary ? secondaryTone?.ink ?? C.purple : floating ? "#071018" : "white";
   return <PressableScale accessibilityRole="button" onPress={onPress} disabled={disabled || busy} pressedScale={0.97}
-    style={({ pressed }) => [styles.button, floating && !secondary && styles.buttonNeon, secondary && styles.buttonSecondary, secondary && tone ? { backgroundColor: tone.fill } : null, pressed && !disabled && styles.buttonPressed, (disabled || busy) && styles.buttonDisabled]}>
+    style={({ pressed }) => [styles.button, floating && !secondary && styles.buttonNeon, secondary && styles.buttonSecondary, secondary && secondaryTone ? { backgroundColor: secondaryTone.fill } : null, pressed && !disabled && styles.buttonPressed, (disabled || busy) && styles.buttonDisabled]}>
     {busy ? <ActivityIndicator color={iconColor} size="small" /> : <>
       {icon ? <Ionicons name={icon} size={17} color={iconColor} /> : null}
-      <Text style={[styles.buttonText, floating && !secondary && styles.buttonTextNeon, secondary && styles.buttonTextSecondary, secondary && tone ? { color: tone.ink } : null]}>{title}</Text>
+      <Text style={[styles.buttonText, floating && !secondary && styles.buttonTextNeon, secondary && styles.buttonTextSecondary, secondary && secondaryTone ? { color: secondaryTone.ink } : null]}>{title}</Text>
     </>}
   </PressableScale>;
 }
@@ -81,16 +85,22 @@ export function RoundAction({ icon, onPress, accessibilityLabel, active = false,
   </PressableScale>;
 }
 
-export function Input({ label, style, ...props }: TextInputProps & { label?: string }) {
+export function Input({ label, style, placeholderTextColor, selectionColor, ...props }: TextInputProps & { label?: string }) {
+  const colors = useColors();
+  const surface = inputSurface(colors);
+  const dark = colors.scheme === "dark";
   return <View style={{ gap: 8 }}>
-    {label ? <Text style={styles.inputLabel}>{label}</Text> : null}
-    <TextInput placeholderTextColor={C.faint} selectionColor={C.purple} style={[styles.input, style]} {...props} />
+    {label ? <Text style={[styles.inputLabel, dark && { color: surface.label }]}>{label}</Text> : null}
+    <TextInput placeholderTextColor={placeholderTextColor ?? surface.placeholder} selectionColor={selectionColor ?? surface.selection}
+      style={[styles.input, dark && { backgroundColor: surface.backgroundColor, borderColor: surface.borderColor, color: surface.color }, style]} {...props} />
   </View>;
 }
 
 export function Notice({ text, tone = "error" }: { text: string; tone?: "error" | "info" | "success" }) {
-  const color = tone === "error" ? C.red : tone === "success" ? C.green : C.purple;
-  const background = tone === "error" ? C.redWash : tone === "success" ? C.greenWash : C.lilac;
+  const colors = useColors();
+  const themed = noticeSurface(colors, tone);
+  const color = colors.scheme === "dark" ? themed.color : tone === "error" ? C.red : tone === "success" ? C.green : C.purple;
+  const background = colors.scheme === "dark" ? themed.backgroundColor : tone === "error" ? C.redWash : tone === "success" ? C.greenWash : C.lilac;
   return <View accessibilityRole={tone === "error" ? "alert" : undefined} style={[styles.notice, { backgroundColor: background }]}>
     <Ionicons name={tone === "error" ? "alert-circle-outline" : tone === "success" ? "checkmark-circle-outline" : "information-circle-outline"} color={color} size={18} />
     <Text style={[styles.noticeText, { color }]}>{text}</Text>

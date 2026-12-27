@@ -13,8 +13,10 @@ import { build51En } from "./i18n-build51";
 import { exploreEn } from "./i18n-explore";
 import { presenceEn } from "./i18n-presence";
 import { pinsEn } from "./i18n-pins";
+import { rtlEn } from "./i18n-rtl";
 import { musicProfileEn } from "./i18n-music-profile";
 import { tasteMatchEn } from "./i18n-taste-match";
+import { capabilitiesEn } from "./i18n-capabilities";
 
 export const en = {
   ...chatExtrasEn,
@@ -28,6 +30,8 @@ export const en = {
   ...musicProfileEn,
   ...tasteMatchEn,
   ...pinsEn,
+  ...rtlEn,
+  ...capabilitiesEn,
   ...savedEn,
   // Journeys
   "journeys.title": "Journeys",
