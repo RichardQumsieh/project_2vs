@@ -603,6 +603,8 @@ export function AvatarRoom({
     () => ({ width, height, top: chrome.topBarBottom + 8, bottom: height - insets.bottom - 8 }),
     [chrome.topBarBottom, height, insets.bottom, width],
   );
+  // Chat-only: cap the inline travel panel so part of the thread stays visible above it.
+  const chatTravelMaxHeight = Math.max(260, Math.round(height * 0.56));
   // Room between the top bar and the chat composer (and keyboard), shared by the results stacks.
   const stackMaxHeight = travelPanelMaxHeight({
     screenHeight: height,
@@ -1633,6 +1635,30 @@ export function AvatarRoom({
               onDismiss={() => setActiveDoc(null)}
             />
           ) : null}
+          {travelPanelVisible ? (
+            /* Chat-only: the unified travel panel sits inline in the thread, so it never covers the messages or the composer. */
+            <TravelResultsPanel
+              booking={travelBooking}
+              results={results}
+              loading={travelPending}
+              busyOptionId={bookingBusyOptionId}
+              maxHeight={chatTravelMaxHeight}
+              onApprove={(opt: BookingOption) => {
+                tap();
+                setBookingBusyOptionId(opt.id);
+                void approveConciergeBooking(cookie, travelBooking!.id, opt.id, `tap_${travelBooking!.id}_${opt.id}`)
+                  .then((res) => {
+                    setBookingCard(res.booking);
+                    setNotice(res.message);
+                  })
+                  .catch((err) => setNotice(err instanceof Error ? err.message : "Booking approval failed."))
+                  .finally(() => setBookingBusyOptionId(null));
+              }}
+              onOpenWeb={(url) => { tap(); void openInApp(url); }}
+              onDismiss={dismissTravelPanel}
+            />
+          ) : (
+            <>
           {results ? (
             <SearchResultCards
               results={results}
@@ -1640,7 +1666,7 @@ export function AvatarRoom({
               onDismiss={() => setResults(null)}
             />
           ) : null}
-          {bookingCard ? (
+          {bookingCard && !isTravelBooking(bookingCard) ? (
             <BookingOptionsCard
               booking={bookingCard}
               busyOptionId={bookingBusyOptionId}
@@ -1658,6 +1684,8 @@ export function AvatarRoom({
               onDismiss={() => setBookingCard(null)}
             />
           ) : null}
+            </>
+          )}
           {paymentReceipt ? (
             <PaymentReceiptCard receipt={paymentReceipt} onDismiss={() => setPaymentReceipt(null)} />
           ) : null}

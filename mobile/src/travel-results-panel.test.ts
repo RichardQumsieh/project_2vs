@@ -10,7 +10,8 @@ const room = read("./avatar-room.tsx");
 describe("unified travel results panel", () => {
   it("renders one panel for travel instead of two overlapping panels", () => {
     expect(room).toContain("<TravelResultsPanel");
-    expect(room.match(/<TravelResultsPanel/g)?.length).toBe(1);
+    // One in the Studio overlay, one inline in the chat-only thread.
+    expect(room.match(/<TravelResultsPanel/g)?.length).toBe(2);
     // The travel branch and the stacked non-travel branch are mutually exclusive.
     expect(room).toContain("{travelPanelVisible ? (");
     expect(room).toContain("travelChrome");
@@ -20,6 +21,17 @@ describe("unified travel results panel", () => {
     expect(room).not.toMatch(/maxHeight: undefined/);
     // Non-travel web results still render in the stacked column.
     expect(room).toContain("<SearchResultCards");
+  });
+
+  it("shows the travel panel inline in chat-only mode, not as an absolute overlay", () => {
+    const chatOnly = room.slice(room.indexOf("  if (isChatOnly) {"), room.indexOf("{/* Bottom glassmorphic composer bar */}"));
+    expect(chatOnly).toContain("<TravelResultsPanel");
+    expect(chatOnly).toContain("maxHeight={chatTravelMaxHeight}");
+    expect(chatOnly).not.toContain("linkChrome");
+    expect(chatOnly).not.toContain("topBarTop + 56");
+    // Travel bookings never fall back to the separate booking card in chat-only mode.
+    expect(chatOnly).toContain("{bookingCard && !isTravelBooking(bookingCard) ? (");
+    expect(chatOnly).not.toContain("{bookingCard ? (");
   });
 
   it("has Book first and Web insights tabs with de-duplication", () => {
