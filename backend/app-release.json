@@ -1,18 +1,17 @@
 {
   "android": {
     "version": "1.0.0",
-    "build": 81,
+    "build": 82,
     "notes": [
-      "Saved screen & durable bookmarks",
-      "Long videos up to 60 min with cloud vault",
-      "Presentations & Documents Studio (animated PPTX, DOCX, PDF, math & physics)",
-      "Booking with approval, guarded payments & Money Overview",
-      "Document reading, PDF forms, memory & routines",
-      "Arabic RTL chat fixes, YouTube playback & theme polish"
+      "Server on Node 24 and PDF form filling fixed",
+      "Flights with Travelpayouts (Aviasales) prices and Book links",
+      "Money Overview: PDF/Excel statement import and bank sync from email",
+      "Routines: offline tools, event triggers, approvals and run history",
+      "Polish: loading states, Arabic RTL inputs, accessibility labels"
     ],
-    "downloadUrl": "https://github.com/RichardQumsieh/project_2vs/releases/download/build-76/Sophia-build-76.apk",
+    "downloadUrl": "https://github.com/RichardQumsieh/project_2vs/releases/download/build-77/Sophia-build-77.apk",
     "minSupportedBuild": 0,
-    "publishedAt": "2026-12-27T01:33:50.584Z"
+    "publishedAt": "2026-12-27T12:05:53.176Z"
   },
   "ios": {
     "version": "1.0.0",
