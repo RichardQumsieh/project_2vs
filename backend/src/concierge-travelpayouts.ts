@@ -26,9 +26,12 @@ export const TRAVELPAYOUTS_PROVIDER = "travelpayouts";
 const PRICES_URL = "https://api.travelpayouts.com/aviasales/v3/prices_for_dates";
 const PLACES_URL = "https://autocomplete.travelpayouts.com/places2";
 const AIRLINES_URL = "https://api.travelpayouts.com/data/en/airlines.json";
+const PARTNER_LINKS_URL = "https://api.travelpayouts.com/links/v1/create";
 const AVIASALES_ORIGIN = "https://www.aviasales.com";
 const REQUEST_TIMEOUT_MS = 8_000;
 const AIRLINE_CACHE_MS = 24 * 60 * 60 * 1000;
+const PARTNER_LINK_CACHE_MS = 24 * 60 * 60 * 1000;
+const PARTNER_LINK_CACHE_MAX = 500;
 
 export const CACHED_PRICE_NOTE =
   "Recent price found by Aviasales users. The final live price is shown on Aviasales, where you book and pay. Nothing is charged in Sophia.";
@@ -147,12 +150,14 @@ export class TravelpayoutsFlightAdapter implements BookingProviderAdapter {
   readonly mode = "deeplink" as const;
 
   private readonly placeCache = new Map<string, string | null>();
+  private readonly partnerLinkCache = new Map<string, { url: string; at: number }>();
   private airlineNames: { at: number; map: Map<string, string> } | null = null;
 
   constructor(
     private readonly token: string | undefined = env.TRAVELPAYOUTS_TOKEN,
     private readonly marker: string | undefined = env.TRAVELPAYOUTS_MARKER,
     private readonly fetchImpl: FetchLike = fetch,
+    private readonly projectId: string | undefined = env.TRAVELPAYOUTS_PROJECT_ID,
   ) {}
 
   isConfigured(): boolean {
@@ -230,6 +235,110 @@ export class TravelpayoutsFlightAdapter implements BookingProviderAdapter {
     const payload = (await res.json()) as { success?: boolean; data?: PriceRow[]; error?: string | null };
     if (payload.success === false) throw new Error(`Travelpayouts error: ${payload.error ?? "unknown"}`);
     return Array.isArray(payload.data) ? payload.data : [];
+  }
+
+
+  private parsePositiveInt(value: string | undefined): number | null {
+    if (!isSet(value)) return null;
+    const trimmed = value.trim();
+    if (!/^\d+$/.test(trimmed)) return null;
+    const n = Number.parseInt(trimmed, 10);
+    return Number.isSafeInteger(n) && n > 0 ? n : null;
+  }
+
+  private stripMarker(rawUrl: string): string {
+    try {
+      const u = new URL(rawUrl);
+      u.searchParams.delete("marker");
+      return u.toString();
+    } catch {
+      return rawUrl;
+    }
+  }
+
+  /**
+   * Converts direct Aviasales URLs into tracked Travelpayouts partner links via
+   * POST https://api.travelpayouts.com/links/v1/create when token, marker, and
+   * TRAVELPAYOUTS_PROJECT_ID (trs) are all configured. Results are cached.
+   * Falls back to the original direct ?marker= URL on any error.
+   */
+  async convertToPartnerLinks(urls: string[]): Promise<Map<string, string>> {
+    const resolved = new Map<string, string>();
+    const trs = this.parsePositiveInt(this.projectId);
+    const markerNum = this.parsePositiveInt(this.marker);
+    if (!isSet(this.token) || trs === null || markerNum === null || urls.length === 0) {
+      return resolved;
+    }
+
+    const now = Date.now();
+    const uncached: Array<{ original: string; clean: string }> = [];
+    const seenClean = new Set<string>();
+
+    for (const original of urls) {
+      const clean = this.stripMarker(original);
+      const cached = this.partnerLinkCache.get(clean);
+      if (cached && now - cached.at < PARTNER_LINK_CACHE_MS) {
+        resolved.set(original, cached.url);
+        continue;
+      }
+      if (!seenClean.has(clean)) {
+        seenClean.add(clean);
+        uncached.push({ original, clean });
+      }
+    }
+
+    if (uncached.length === 0) return resolved;
+
+    // Travelpayouts limits each request to 10 links.
+    const batch = uncached.slice(0, 10);
+    try {
+      const res = await fetchWithTimeout(this.fetchImpl, PARTNER_LINKS_URL, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Access-Token": this.token.trim(),
+        },
+        body: JSON.stringify({
+          trs,
+          marker: markerNum,
+          shorten: false,
+          links: batch.map((b) => ({ url: b.clean })),
+        }),
+      });
+      if (!res.ok) return resolved;
+      const body = (await res.json()) as {
+        code?: string;
+        result?: {
+          links?: Array<{ url?: string; code?: string; partner_url?: string }>;
+        };
+      };
+      const items = Array.isArray(body.result?.links) ? body.result.links : [];
+      const byClean = new Map<string, string>();
+      for (const item of items) {
+        if (
+          item?.code === "success" &&
+          typeof item.url === "string" &&
+          typeof item.partner_url === "string" &&
+          item.partner_url.startsWith("https://")
+        ) {
+          byClean.set(item.url, item.partner_url);
+          if (this.partnerLinkCache.size >= PARTNER_LINK_CACHE_MAX) {
+            const oldestKey = this.partnerLinkCache.keys().next().value;
+            if (oldestKey !== undefined) this.partnerLinkCache.delete(oldestKey);
+          }
+          this.partnerLinkCache.set(item.url, { url: item.partner_url, at: now });
+        }
+      }
+      for (const original of urls) {
+        if (resolved.has(original)) continue;
+        const clean = this.stripMarker(original);
+        const partnerUrl = byClean.get(clean);
+        if (partnerUrl) resolved.set(original, partnerUrl);
+      }
+    } catch {
+      // Graceful fallback to direct ?marker= URLs.
+    }
+    return resolved;
   }
 
   async search(input: BookingSearchInput): Promise<BookingOption[]> {
@@ -353,6 +462,15 @@ export class TravelpayoutsFlightAdapter implements BookingProviderAdapter {
         terms: "Opens the Aviasales search for this route and date with live prices. You book and pay on Aviasales.",
         handoffUrl: buildAviasalesSearchUrl({ origin, destination, departureDate, returnDate, adults, marker: this.marker }),
       });
+    }
+    const urls = options.map((o) => o.handoffUrl).filter((u): u is string => typeof u === "string" && u.length > 0);
+    const partnerMap = await this.convertToPartnerLinks(urls);
+    if (partnerMap.size > 0) {
+      for (const opt of options) {
+        if (!opt.handoffUrl) continue;
+        const partnerUrl = partnerMap.get(opt.handoffUrl);
+        if (partnerUrl) opt.handoffUrl = partnerUrl;
+      }
     }
     return options;
   }

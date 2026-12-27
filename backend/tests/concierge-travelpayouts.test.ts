@@ -250,3 +250,185 @@ test("Travelpayouts: unresolvable places fall through to the generic flight link
   });
   assert.ok(res.options.every((o) => o.provider === "flight_handoff"));
 });
+
+test("Travelpayouts partner-links API: converts handoff URLs via links/v1/create when project ID is set and caches them", async () => {
+    let linksApiCalls = 0;
+    let capturedHeaders: Record<string, string> = {};
+    let capturedBody: Record<string, unknown> = {};
+
+    const mockFetch: typeof fetch = async (input, init) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.startsWith("https://api.travelpayouts.com/aviasales/v3/prices_for_dates")) {
+        return new Response(
+          JSON.stringify({
+            success: true,
+            data: [
+              {
+                origin: "AMM",
+                destination: "DXB",
+                origin_airport: "AMM",
+                destination_airport: "DXB",
+                price: 215,
+                airline: "RJ",
+                flight_number: "610",
+                departure_at: "2027-02-10T09:15:00+03:00",
+                transfers: 0,
+                duration_to: 185,
+                link: "/search/AMM1002DXB1?t=rj610",
+              },
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (url === "https://api.travelpayouts.com/data/en/airlines.json") {
+        return new Response(JSON.stringify([{ code: "RJ", name: "Royal Jordanian" }]), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      if (url === "https://api.travelpayouts.com/links/v1/create") {
+        linksApiCalls += 1;
+        capturedHeaders = (init?.headers as Record<string, string>) ?? {};
+        capturedBody = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+        const links = (capturedBody.links as Array<{ url: string }>) ?? [];
+        return new Response(
+          JSON.stringify({
+            code: "success",
+            status: 200,
+            result: {
+              trs: 197987,
+              marker: 339296,
+              shorten: false,
+              links: links.map((l) => ({
+                url: l.url,
+                code: "success",
+                partner_url: `https://aviasales.tp.st/tracked?src=${encodeURIComponent(l.url)}`,
+              })),
+            },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    };
+
+    const adapter = new TravelpayoutsFlightAdapter("tp-secret-token", "339296", mockFetch, "197987");
+    const first = await adapter.search({
+      category: "flight",
+      origin: "AMM",
+      destination: "DXB",
+      date: "2027-02-10",
+    });
+
+    assert.equal(first.length, 1);
+    assert.equal(linksApiCalls, 1);
+    assert.equal(capturedHeaders["X-Access-Token"], "tp-secret-token");
+    assert.equal(capturedBody.trs, 197987);
+    assert.equal(capturedBody.marker, 339296);
+    assert.equal(capturedBody.shorten, false);
+    assert.ok(first[0].handoffUrl.startsWith("https://aviasales.tp.st/tracked?src="));
+
+    // Second search with same URL should hit cache and not call links/v1/create again.
+    const second = await adapter.search({
+      category: "flight",
+      origin: "AMM",
+      destination: "DXB",
+      date: "2027-02-10",
+    });
+    assert.equal(linksApiCalls, 1);
+    assert.equal(second[0].handoffUrl, first[0].handoffUrl);
+  });
+
+test("Travelpayouts partner-links API: falls back to direct Aviasales ?marker= URL when links/v1/create fails or returns per-link failure", async () => {
+    const mockFetch: typeof fetch = async (input) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.startsWith("https://api.travelpayouts.com/aviasales/v3/prices_for_dates")) {
+        return new Response(
+          JSON.stringify({
+            success: true,
+            data: [
+              {
+                origin: "AMM",
+                destination: "IST",
+                price: 180,
+                airline: "TK",
+                flight_number: "815",
+                departure_at: "2027-03-01T12:00:00+03:00",
+                transfers: 0,
+                duration_to: 140,
+                link: "/search/AMM0103IST1?t=tk815",
+              },
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (url === "https://api.travelpayouts.com/data/en/airlines.json") {
+        return new Response(JSON.stringify([{ code: "TK", name: "Turkish Airlines" }]), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      if (url === "https://api.travelpayouts.com/links/v1/create") {
+        return new Response(
+          JSON.stringify({
+            code: "success",
+            status: 200,
+            result: {
+              links: [
+                {
+                  url: "https://www.aviasales.com/search/AMM0103IST1?t=tk815",
+                  code: "failed",
+                  message: "trs is not subscribed for brand",
+                  partner_url: "",
+                },
+              ],
+            },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    };
+
+    const adapter = new TravelpayoutsFlightAdapter("tp-secret-token", "339296", mockFetch, "197987");
+    const opts = await adapter.search({
+      category: "flight",
+      origin: "AMM",
+      destination: "IST",
+      date: "2027-03-01",
+    });
+
+    assert.equal(opts.length, 1);
+    assert.equal(opts[0].handoffUrl, "https://www.aviasales.com/search/AMM0103IST1?t=tk815&marker=339296");
+  });
+
+test("Travelpayouts partner-links API: does not call links/v1/create when TRAVELPAYOUTS_PROJECT_ID is omitted", async () => {
+    let linksCalled = false;
+    const mockFetch: typeof fetch = async (input) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.startsWith("https://api.travelpayouts.com/aviasales/v3/prices_for_dates")) {
+        return new Response(JSON.stringify({ success: true, data: [] }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      if (url === "https://api.travelpayouts.com/links/v1/create") {
+        linksCalled = true;
+      }
+      return new Response(JSON.stringify([]), { status: 200 });
+    };
+
+    const adapter = new TravelpayoutsFlightAdapter("tp-secret-token", "339296", mockFetch, undefined);
+    const opts = await adapter.search({
+      category: "flight",
+      origin: "AMM",
+      destination: "DXB",
+      date: "2027-02-10",
+    });
+
+    assert.equal(linksCalled, false);
+    assert.equal(opts.length, 1);
+    assert.ok(opts[0].handoffUrl.includes("marker=339296"));
+  });

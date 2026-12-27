@@ -607,7 +607,7 @@ export type BookingRegistry = {
 export function createDefaultBookingRegistry(fetchImpl: typeof fetch = fetch): BookingRegistry {
   return {
     flight: new DuffelFlightAdapter(env.DUFFEL_API_TOKEN, fetchImpl),
-    flightAffiliate: new TravelpayoutsFlightAdapter(env.TRAVELPAYOUTS_TOKEN, env.TRAVELPAYOUTS_MARKER, fetchImpl),
+    flightAffiliate: new TravelpayoutsFlightAdapter(env.TRAVELPAYOUTS_TOKEN, env.TRAVELPAYOUTS_MARKER, fetchImpl, env.TRAVELPAYOUTS_PROJECT_ID),
     flightFallback: new FlightHandoffAdapter(),
     restaurant: new OpenTableAdapter(),
     hotel: new BookingComAdapter(),

@@ -200,6 +200,8 @@ const envSchema = z.object({
   TRAVELPAYOUTS_TOKEN: cleanedOptionalEnvironmentValue,
   /** Optional Travelpayouts partner ID (marker) appended to Aviasales affiliate links. */
   TRAVELPAYOUTS_MARKER: cleanedOptionalEnvironmentValue,
+  /** Optional Travelpayouts project ID (trs) for the partner-links API (links/v1/create). */
+  TRAVELPAYOUTS_PROJECT_ID: cleanedOptionalEnvironmentValue,
   /** Optional return URL after Stripe Hosted Checkout for concierge payments. Defaults to FRONTEND_ORIGIN. */
   STRIPE_CONCIERGE_RETURN_URL: z.preprocess(cleanEnvString, z.string().url().optional()),
   /** Optional Plaid read-only bank aggregator keys for Money Overview. */

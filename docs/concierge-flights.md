@@ -21,9 +21,11 @@ Set these in `backend/.env` on the server (never commit real values):
 ```
 TRAVELPAYOUTS_TOKEN=<your Travelpayouts API token>
 TRAVELPAYOUTS_MARKER=<your Travelpayouts partner ID / marker>
+TRAVELPAYOUTS_PROJECT_ID=<optional Travelpayouts project ID (trs)>
 ```
 
 - `TRAVELPAYOUTS_TOKEN`: Travelpayouts account, **Profile**, **API token** section.
 - `TRAVELPAYOUTS_MARKER`: your partner ID, shown in the Travelpayouts dashboard (bottom-left corner of the account, or in Profile). Join the Aviasales affiliate program in the dashboard so bookings through your links earn commission.
+- `TRAVELPAYOUTS_PROJECT_ID` (optional): your Travelpayouts project ID (`trs`, shown in your Travelpayouts Projects list). When set alongside the token and marker, Sophia converts Aviasales URLs through the Travelpayouts partner-links API (`POST https://api.travelpayouts.com/links/v1/create`) and caches the resulting tracked partner links. When omitted (or if the API errors), Sophia falls back to direct Aviasales search links with `?marker=`.
 
 After adding them, recreate the backend container with the normal deploy command so it reads the new env.
