@@ -557,7 +557,7 @@ export function SophiaDocViewer({ visible, summary, cookie, initialPresent = fal
 
         {/* Top Bar */}
         <View style={[styles.header, { borderBottomColor: presentMode ? palette.border : colors.line }, rtl && styles.rowReverse]}>
-          <Pressable onPress={onClose} style={styles.iconBtn}>
+          <Pressable accessibilityRole="button" accessibilityLabel={t("app.close")} onPress={onClose} style={styles.iconBtn}>
             <Ionicons name="close" size={22} color={presentMode ? palette.text : colors.ink} />
           </Pressable>
           <View style={styles.headerCenter}>
@@ -626,6 +626,8 @@ export function SophiaDocViewer({ visible, summary, cookie, initialPresent = fal
             {/* Bottom Controls */}
             <View style={[styles.controlsRow, { borderTopColor: presentMode ? palette.border : colors.line }]}>
               <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={`${Math.max(1, slideIndex)} / ${slideCount}`}
                 onPress={() => setSlideIndex((i) => Math.max(0, i - 1))}
                 disabled={slideIndex === 0}
                 style={[styles.navBtn, { opacity: slideIndex === 0 ? 0.35 : 1 }]}
@@ -646,6 +648,8 @@ export function SophiaDocViewer({ visible, summary, cookie, initialPresent = fal
               {summary?.formats.map((fmt) => (
                 <Pressable
                   key={fmt}
+                  accessibilityRole="button"
+                  accessibilityLabel={`${t("share")} ${fmt.toUpperCase()}`}
                   onPress={() => void shareFile(fmt)}
                   disabled={sharingFmt !== null}
                   style={[styles.pillBtn, { backgroundColor: presentMode ? palette.surface : colors.paper, borderColor: colors.line }]}
@@ -664,6 +668,8 @@ export function SophiaDocViewer({ visible, summary, cookie, initialPresent = fal
               ))}
 
               <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={`${Math.min(slideCount, slideIndex + 2)} / ${slideCount}`}
                 onPress={() => setSlideIndex((i) => Math.min(slideCount - 1, i + 1))}
                 disabled={slideIndex >= slideCount - 1}
                 style={[styles.navBtn, { opacity: slideIndex >= slideCount - 1 ? 0.35 : 1 }]}
@@ -776,6 +782,8 @@ export function SophiaDocViewer({ visible, summary, cookie, initialPresent = fal
               {docSpec.answerKey && docSpec.answerKey.length > 0 ? (
                 <View style={[styles.docSection, { backgroundColor: colors.paper, borderColor: palette.accent }]}>
                   <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={showAnswers ? t("sophiaDocs.hideAnswerKey") : t("sophiaDocs.showAnswerKey")}
                     onPress={() => setShowAnswers((v) => !v)}
                     style={[styles.answerToggle, rtl && styles.rowReverse]}
                   >
