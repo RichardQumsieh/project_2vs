@@ -11,7 +11,7 @@ import Animated, { Easing, FadeIn, FadeOut, useAnimatedStyle, useSharedValue, wi
 import { GlassOrbs } from "./chat-glass";
 import { CAPABILITIES, CHIP_CAPABILITIES, type Capability } from "./character-capabilities";
 import { withAlpha } from "./color";
-import { t } from "./i18n";
+import { dirIcon, isRTL, t } from "./i18n";
 import { useColors, type Palette } from "./theme";
 
 const EASE = Easing.bezier(0.22, 1, 0.36, 1);
@@ -158,7 +158,7 @@ export function CapabilityIntro({
           style={({ pressed }) => [styles.introPrimary, pressed && styles.pressed]}
         >
           <Text style={styles.introPrimaryText}>{t("capabilities.introSee")}</Text>
-          <Ionicons name="arrow-forward" size={14} color={colors.mineInk} />
+          <Ionicons name={dirIcon("arrow-forward")} size={14} color={colors.mineInk} />
         </Pressable>
         <Pressable accessibilityRole="button" onPress={onDismiss} hitSlop={6} style={({ pressed }) => [pressed && styles.pressed]}>
           <Text style={styles.introSecondaryText}>{t("capabilities.introDismiss")}</Text>
@@ -226,7 +226,7 @@ function makeStyles(colors: Palette) {
     edge: { position: "absolute", top: 0, left: 24, right: 24, height: StyleSheet.hairlineWidth, backgroundColor: withAlpha(colors.purple, 0.55) },
     header: { flexDirection: "row", alignItems: "center", gap: 10 },
     headerText: { flex: 1, minWidth: 0, gap: 2 },
-    eyebrow: { color: colors.muted, fontSize: 10, fontWeight: "700", letterSpacing: 1.1 },
+    eyebrow: { color: colors.muted, fontSize: 10, fontWeight: "700", letterSpacing: isRTL() ? 0 : 1.1 },
     title: { color: colors.ink, fontSize: 19, fontWeight: "700", letterSpacing: -0.2 },
     closeButton: {
       width: 34,
@@ -300,7 +300,7 @@ function makeStyles(colors: Palette) {
     introPrimaryText: { color: colors.mineInk, fontSize: 12.5, fontWeight: "700" },
     introSecondaryText: { color: colors.muted, fontSize: 12.5, fontWeight: "600" },
     chipsWrap: { gap: 6, marginTop: 8 },
-    chipsLabel: { color: colors.muted, fontSize: 10, fontWeight: "700", letterSpacing: 1.1, textTransform: "uppercase" },
+    chipsLabel: { color: colors.muted, fontSize: 10, fontWeight: "700", letterSpacing: isRTL() ? 0 : 1.1, textTransform: "uppercase" },
     chips: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
     chip: {
       flexDirection: "row",

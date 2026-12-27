@@ -71,7 +71,7 @@ import { useColors, type Palette } from "./theme";
 import { markQuest } from "./quest-store";
 import { useMobileTheme } from "./theme-provider";
 import { threadHandle, waitForThread } from "./thread-bridge";
-import { appLocale, t } from "./i18n";
+import { appLocale, dirIcon, t } from "./i18n";
 import { CHARACTER_LIST, characterCopy, useAvatarCharacter, type CharacterId } from "./avatar-characters";
 import { createGreetingDebouncer, pickGreeting } from "./character-greetings";
 import { composePromptDraft, markCapabilityIntroSeen, shouldShowCapabilityIntro, type Capability } from "./character-capabilities";
@@ -1328,7 +1328,7 @@ export function AvatarRoom({
                 <Text numberOfLines={1} style={styles.characterOptionName}>{t("capabilities.open", { name: copy.name })}</Text>
                 <Text numberOfLines={2} style={styles.characterOptionSub}>{t("capabilities.subtitle")}</Text>
               </View>
-              <Ionicons name="chevron-forward" size={16} color={colors.muted} />
+              <Ionicons name={dirIcon("chevron-forward")} size={16} color={colors.muted} />
             </Pressable>
           </Animated.View>
         </View>

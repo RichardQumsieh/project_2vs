@@ -129,6 +129,15 @@ const FINAL_FORMAT = [
   "memory is optional: only durable facts they told you. title only on the first reply of a chat.",
 ].join("\n");
 
+/**
+ * Performance notes for text chat (voice muted): the reply is read, not heard,
+ * so plain lists and line breaks are fine for multi-part answers.
+ */
+const TEXT_PERFORMANCE_PROMPT = PERFORMANCE_PROMPT.replace(
+  "Your reply is spoken aloud by your 3D avatar. Write it to be heard: natural spoken sentences, no markdown, no lists of symbols.",
+  "Your reply is shown as text in the chat (your voice is muted). Write natural sentences; for multi-part answers you may use short paragraphs and simple numbered or dashed lists, with no other markdown.",
+);
+
 /** How Sophia picks her reply language from the app language the person chose. */
 export function languageRule(language: "en" | "ar" | null | undefined): string {
   if (language === "ar") {
@@ -189,7 +198,7 @@ export function agentSystemPrompt(input: {
     input.profile ?? "",
     input.checkIn ?? "",
     input.summary ? `EARLIER IN THIS CHAT (summary of older turns, including tool results):\n${input.summary}` : "",
-    PERFORMANCE_PROMPT,
+    input.voice === false ? TEXT_PERFORMANCE_PROMPT : PERFORMANCE_PROMPT,
     FINAL_FORMAT,
   ].filter(Boolean).join("\n\n");
 }
