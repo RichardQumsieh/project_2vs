@@ -171,11 +171,14 @@ export function AvatarRoom({
   onSceneChange,
   onOpenConnectedApps,
   onOpenSaved,
+  onOpenMyFiles,
 }: {
   /** Opens Settings > Connected apps (after a not-connected tool result). */
   onOpenConnectedApps?: () => void;
   /** Opens the Saved screen (saved creations and starred messages). */
   onOpenSaved?: () => void;
+  /** Opens "My files" (every presentation, document, image, video and song Sophia made). */
+  onOpenMyFiles?: () => void;
   /** Reports the band left for her face between the top bar and the panel. */
   onFrame?: (frame: AvatarFrame) => void;
   cookie: string;
@@ -1429,6 +1432,18 @@ export function AvatarRoom({
           >
             <BlurView pointerEvents="none" intensity={42} tint={tint} style={StyleSheet.absoluteFill} />
             <Ionicons name="bookmark-outline" size={19} color={colors.purple} />
+          </Pressable>
+        ) : null}
+        {onOpenMyFiles ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={t("myFiles.open")}
+            hitSlop={4}
+            onPress={() => { tap(); onOpenMyFiles(); }}
+            style={({ pressed }) => [styles.railButton, pressed && styles.pressed]}
+          >
+            <BlurView pointerEvents="none" intensity={42} tint={tint} style={StyleSheet.absoluteFill} />
+            <Ionicons name="folder-open-outline" size={19} color={colors.purple} />
           </Pressable>
         ) : null}
         <Pressable

@@ -1,3 +1,4 @@
+import { myFilesEn } from "./i18n-my-files";
 import { savedEn } from "./i18n-saved";
 /**
  * English copy for the mobile app. Every key here has an Arabic twin in i18n-ar.ts
@@ -36,6 +37,7 @@ export const en = {
   ...rtlEn,
   ...capabilitiesEn,
   ...savedEn,
+  ...myFilesEn,
   ...longVideoEn,
   ...conciergeEn,
   ...docsRoutinesEn,
