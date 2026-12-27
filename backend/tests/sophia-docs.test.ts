@@ -1,3 +1,9 @@
+process.env.DATABASE_URL ??= "postgresql://user:pass@localhost:5432/test";
+process.env.REDIS_URL ??= "redis://localhost:6379";
+process.env.JWT_SECRET ??= "test-jwt-secret-that-is-long-enough-123456";
+process.env.TOTP_ENCRYPTION_KEY ??= "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+process.env.FRONTEND_ORIGIN ??= "http://localhost:3000";
+
 import assert from "node:assert/strict";
 import { mkdtemp, rm, unlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -17,7 +23,6 @@ import {
 } from "../src/sophia-docs-planner.js";
 import { renderPresentationPptx } from "../src/sophia-docs-pptx.js";
 import { renderDocumentDocx } from "../src/sophia-docs-docx.js";
-import { SophiaDocsStore, createDocumentArtifact, createPresentationArtifact } from "../src/sophia-docs-service.js";
 import {
   documentSpecSchema,
   getDocTheme,
@@ -25,11 +30,13 @@ import {
   type DocumentSpec,
   type PresentationSpec,
 } from "../src/sophia-docs-spec.js";
-import { MemoryMediaVault } from "../src/media-vault.js";
-import { sophiaDocsRoutes } from "../src/routes/sophia-docs.js";
 import { setUsageSinkForTests, type UsageRecord } from "../src/usage-meter.js";
 import { TOOL_SPECS } from "../src/sophia-tools.js";
 import { unbackedClaim } from "../src/sophia-agent-loop.js";
+
+const { SophiaDocsStore, createDocumentArtifact, createPresentationArtifact } = await import("../src/sophia-docs-service.js");
+const { MemoryMediaVault } = await import("../src/media-vault.js");
+const { sophiaDocsRoutes } = await import("../src/routes/sophia-docs.js");
 
 function samplePetraDeck(): PresentationSpec {
   return presentationSpecSchema.parse({
