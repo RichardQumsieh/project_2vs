@@ -1,7 +1,7 @@
 /**
  * "My files" client: every file Sophia generated for the signed-in person, kept in the cloud.
  */
-import { cacheDirectory, EncodingType, readAsStringAsync, writeAsStringAsync } from "expo-file-system/legacy";
+import { cacheDirectory, EncodingType, getInfoAsync, readAsStringAsync, writeAsStringAsync } from "expo-file-system/legacy";
 import * as Sharing from "expo-sharing";
 import { request, requestBytes } from "./api";
 
@@ -111,6 +111,17 @@ export const libraryApi = {
     return target;
   },
 };
+
+/** Write an authenticated file into the cache (reusing an earlier copy) and return its local uri. */
+export async function cacheLibraryFile(cookie: string, url: string, filename: string, mimeType: string) {
+  const ext = mimeType.includes("pdf") ? "pdf" : (mimeType.split("/")[1] ?? "bin").replace(/[^a-z0-9]/gi, "") || "bin";
+  const target = (cacheDirectory ?? "") + "myfiles-" + safeFileName(filename, ext);
+  const info = await getInfoAsync(target).catch(() => null);
+  if (info && info.exists && (info.size ?? 0) > 0) return target;
+  const { bytes } = await requestBytes(url, cookie);
+  await writeAsStringAsync(target, bytesToBase64(bytes), { encoding: EncodingType.Base64 });
+  return target;
+}
 
 export async function readLocalFileBase64(uri: string) {
   return readAsStringAsync(uri, { encoding: EncodingType.Base64 });
