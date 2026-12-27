@@ -65,7 +65,7 @@ import {
 } from "../sophia-media-service.js";
 import { decryptMemoryText, encryptMemoryText, extractMemory, mergeMemory, type MemoryKind, type MemoryNote } from "../sophia-memory.js";
 import { callSophiaCompletion, consoleLogger, type ChatMessage, type ChatTool, type SophiaLogger } from "../sophia-model.js";
-import { agentSystemPrompt, type SophiaAppState } from "../sophia-prompt.js";
+import { agentSystemPrompt, normalizeCharacter, stripSpeakerPrefix, type CharacterId, type SophiaAppState } from "../sophia-prompt.js";
 import { isSpokenReply, MAX_REPLY_CONTINUATIONS, replyTokenBudget } from "../sophia-reply-limits.js";
 import { createLiveMediaVault, type MediaVault } from "../media-vault.js";
 import {
@@ -132,6 +132,8 @@ export type SophiaChatRouteOptions = {
 };
 
 const appStateSchema = z.object({
+  character: z.enum(["sophia", "oscar"]).nullish(),
+  chatOnly: z.boolean().nullish(),
   themeName: z.string().max(60).nullish(),
   scheme: z.enum(["light", "dark"]).nullish(),
   sceneLabel: z.string().max(60).nullish(),
@@ -952,12 +954,13 @@ export async function sophiaChatRoutes(app: FastifyInstance, opts: SophiaChatRou
     }
     const memory = await listMemory(session.sub);
     const scene = await studioScene(session.sub);
-    const state: SophiaAppState = { ...appState, sceneLabel: appState.sceneLabel ?? scene.label };
+    const activeCharacter: CharacterId = normalizeCharacter(appState.character);
+    const state: SophiaAppState = { ...appState, character: activeCharacter, sceneLabel: appState.sceneLabel ?? scene.label };
     const searchState = searchOn();
     const { profile, checkIn } = await profileContext(session.sub);
     const spoken = isSpokenReply(appState);
     const system = agentSystemPrompt({ voice: spoken, profile, checkIn, memory: memory.notes, summary, appState: state, mediaEnabled: Boolean(mediaProvider), searchEnabled: searchState.web || searchState.x, connectors: await connectorState(session.sub) });
-    const messages: ChatMessage[] = [{ role: "system", content: system }, ...plan.keep.map((item) => toChatMessage(item.body))];
+    const messages: ChatMessage[] = [{ role: "system", content: system }, ...plan.keep.map((item) => toChatMessage(item.body, { labelSpeaker: true }))];
     const tools = sophiaTools({ media: Boolean(mediaProvider), search: searchState.web || searchState.x });
     const modelConfig = config();
     const maxOutputTokens = replyTokenBudget(modelConfig.maxOutputTokens, spoken);
@@ -1001,6 +1004,7 @@ export async function sophiaChatRoutes(app: FastifyInstance, opts: SophiaChatRou
           memory.available,
           0,
           log,
+          activeCharacter,
         );
       }
     } catch {
@@ -1053,8 +1057,20 @@ export async function sophiaChatRoutes(app: FastifyInstance, opts: SophiaChatRou
           .catch(() => undefined);
       }
     }
+    if (result.final?.reply) {
+      result.final.reply = stripSpeakerPrefix(result.final.reply);
+    }
+    const taggedAppended: StoredBody[] = result.appended.map((entry) =>
+      entry.role === "assistant"
+        ? {
+            ...entry,
+            content: typeof entry.content === "string" ? stripSpeakerPrefix(entry.content) : entry.content,
+            character: activeCharacter,
+          }
+        : entry,
+    );
     const startSeq = conversation.lastSeq;
-    const lastSeq = await append(conversationId, session.sub, startSeq, result.appended);
+    const lastSeq = await append(conversationId, session.sub, startSeq, taggedAppended);
     let title = conversationView({ ...conversation, lastSeq }).title;
     if (result.final?.title && startSeq <= 2) {
       title = result.final.title;
@@ -1066,10 +1082,10 @@ export async function sophiaChatRoutes(app: FastifyInstance, opts: SophiaChatRou
       const fallback = lastUser && lastUser.body.role === "user" ? extractMemory(lastUser.body.content) : [];
       learned = await saveMemory(session.sub, mergeMemory(memory.notes, [...result.final.memory, ...fallback]));
     }
-    return respond(conversationId, title, result, memory.available, learned, log);
+    return respond(conversationId, title, result, memory.available, learned, log, activeCharacter);
   }
 
-  function respond(conversationId: string, title: string, result: LoopResult, memoryAvailable: boolean, learned: number, log: SophiaLogger) {
+  function respond(conversationId: string, title: string, result: LoopResult, memoryAvailable: boolean, learned: number, log: SophiaLogger, character: CharacterId = "sophia") {
     let failure: { code: SophiaErrorCode; message: string } | null = null;
     if (result.failure) {
       const code: SophiaErrorCode = result.failure instanceof SophiaModelError ? result.failure.code : "sophia_internal";
@@ -1080,8 +1096,9 @@ export async function sophiaChatRoutes(app: FastifyInstance, opts: SophiaChatRou
     return {
       conversationId,
       title,
+      character,
       status: result.status,
-      reply: result.final?.reply ?? null,
+      reply: result.final?.reply ? stripSpeakerPrefix(result.final.reply) : null,
       actions: result.final?.actions ?? [],
       performance: result.final?.performance ?? { gestures: [], camera: [] },
       pending: result.pending,
@@ -1095,16 +1112,17 @@ export async function sophiaChatRoutes(app: FastifyInstance, opts: SophiaChatRou
     };
   }
 
-  async function rulesTurn(session: Session, conversationId: string, startSeq: number, text: string, reason: "consent" | "unconfigured") {
+  async function rulesTurn(session: Session, conversationId: string, startSeq: number, text: string, reason: "consent" | "unconfigured", character: CharacterId = "sophia") {
     const memory = await listMemory(session.sub);
     const failure = reason === "unconfigured" ? { code: "config_missing_key" as const, message: sophiaErrorMessage("config_missing_key") } : undefined;
     const turn = composeAvatarTurn({ userText: text, memory: memory.notes, modelText: null, reason, failure });
-    await append(conversationId, session.sub, startSeq, [{ role: "assistant", content: turn.reply }]);
+    await append(conversationId, session.sub, startSeq, [{ role: "assistant", content: turn.reply, character }]);
     const learned = await saveMemory(session.sub, turn.learned);
     const conversation = await db.sophiaConversation.findFirstOrThrow({ where: { id: conversationId } });
     return {
       conversationId,
       title: conversationView(conversation).title,
+      character,
       status: "final" as const,
       reply: turn.reply,
       actions: turn.actions,
@@ -1155,11 +1173,11 @@ export async function sophiaChatRoutes(app: FastifyInstance, opts: SophiaChatRou
     if (!conversation) return reply.code(404).send({ error: "That Sophia chat was not found." });
     const items = await loadItems(id, 0);
     // The phone shows what was said plus a line for each thing she did.
-    type HistoryLine = { seq: number; role: "user" | "sophia" | "tool"; text: string; tool?: string; ok?: boolean };
+    type HistoryLine = { seq: number; role: "user" | "sophia" | "tool"; text: string; character?: CharacterId; tool?: string; ok?: boolean };
     const messages = items.flatMap((item): HistoryLine[] => {
       const body = item.body;
       if (body.role === "user") return [{ seq: item.seq, role: "user", text: body.content }];
-      if (body.role === "assistant") return body.content ? [{ seq: item.seq, role: "sophia", text: body.content }] : [];
+      if (body.role === "assistant") return body.content ? [{ seq: item.seq, role: "sophia", text: body.content, character: body.character ?? "sophia" }] : [];
       let summary = "";
       let ok = true;
       try {

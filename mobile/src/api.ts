@@ -442,6 +442,11 @@ export const api = {
   /** Sophia's cloud voice: base64 mp3 plus optional per-character timing for lip sync. */
   voiceTts: (body: { text: string; persona?: "masculine" | "feminine"; emotion?: string; language?: string }, cookie?: string | null) =>
     request<{ audio: string; mime: string; chars?: string[]; times?: number[]; duration?: number; voice: string; language: string; style: string; provider: string; cached: boolean }>("/voice/tts", { method: "POST", body: JSON.stringify(body) }, cookie),
+  /** Cloud Speech-to-Text for Sophia & Oscar voice conversations. */
+  voiceStt: (body: { audio: string; mime?: string; language?: string }, cookie?: string | null) =>
+    request<{ text: string; language: string | null; provider: string; durationSeconds?: number }>("/voice/stt", { method: "POST", body: JSON.stringify(body) }, cookie),
+  voiceStatus: (cookie?: string | null) =>
+    request<{ available: boolean; provider: string; sttAvailable: boolean; sttProvider: string }>("/voice/status", { method: "GET" }, cookie),
   studioSketch3d: (body: { prompt?: string; image?: string | null }, cookie?: string | null) =>
     request<{ ok: true; mode: "create"; name: string; emoji: string; description: string; reply: string; edit: { files?: Record<string, string> }; bytes: number; warnings: string[]; source: "model" | "mock" | "fallback"; notice: string | null }>("/studio/sketch3d", { method: "POST", body: JSON.stringify(body) }, cookie),
   forgotPassword: (identifier: string) => request<{ ok: true; message: string }>("/auth/password/forgot", { method: "POST", body: JSON.stringify({ identifier }) }),

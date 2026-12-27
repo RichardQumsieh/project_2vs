@@ -6,6 +6,10 @@ import type { SophiaDocSummary } from "./sophia-docs-api";
 import type { ConciergeBookingView, MoneySummaryEffect, PaymentGuardrailView, PaymentLedgerView } from "./concierge-api";
 
 export type SophiaAppState = {
+  /** Active companion speaking this turn ("sophia" default or "oscar"). */
+  character?: "sophia" | "oscar" | null;
+  /** True when in full-screen distraction-free Chat-only mode (no 3D studio). */
+  chatOnly?: boolean | null;
   /** App language the person picked; Sophia replies in it. */
   language?: "en" | "ar" | null;
   themeName?: string | null;
@@ -116,6 +120,7 @@ export type ToolEvent = { id: string; tool: string; ok: boolean; summary: string
 export type AgentTurnResponse = {
   conversationId: string;
   title: string;
+  character?: "sophia" | "oscar";
   status: "final" | "awaiting_client";
   reply: string | null;
   actions: unknown[];
@@ -133,7 +138,7 @@ export type AgentTurnResponse = {
 export type ClientToolResult = { id: string; ok: boolean; summary: string; error?: string; data?: unknown };
 
 export type SophiaConversationSummary = { id: string; title: string; createdAt: string; updatedAt: string; messageCount: number };
-export type SophiaHistoryLine = { seq: number; role: "user" | "sophia" | "tool"; text: string; tool?: string; ok?: boolean };
+export type SophiaHistoryLine = { seq: number; role: "user" | "sophia" | "tool"; text: string; character?: "sophia" | "oscar"; tool?: string; ok?: boolean };
 
 export const sophiaAgentApi = {
   turn: (cookie: string, body: { conversationId?: string; text: string; appState: SophiaAppState }) =>
