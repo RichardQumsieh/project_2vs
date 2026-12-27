@@ -42,6 +42,7 @@ import {
   stopSharedLocalAudio,
   toggleSharedLocalAudio,
 } from "./player/shared-local-audio";
+import { requestOpenMyFiles } from "./sophia-library-nav";
 import { useColors } from "./theme";
 
 const TIMING = { duration: 220, easing: Easing.out(Easing.cubic) };
@@ -431,6 +432,22 @@ export function GlobalMiniPlayer({
               ) : (
                 <View style={styles.iconSpacer} />
               )}
+
+              {model.kind === "studio" && !model.isYoutube ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={t("myFiles.openInMyFiles")}
+                  onPress={() => {
+                    void Haptics.selectionAsync().catch(() => undefined);
+                    setExpanded(false);
+                    requestOpenMyFiles(null);
+                  }}
+                  hitSlop={6}
+                  style={styles.iconBtn}
+                >
+                  <Ionicons name="folder-open-outline" size={18} color={colors.purple} />
+                </Pressable>
+              ) : null}
 
               {model.kind === "studio" ? (
                 <Pressable
