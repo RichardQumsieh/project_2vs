@@ -2,9 +2,12 @@
  * Concierge booking & errands provider-adapter layer.
  *
  * Categories: restaurant, flight, hotel, ride.
- * - Flights use the live Duffel Air API v2 when DUFFEL_API_TOKEN is set (creating
- *   a hold order on explicit user approval so no silent charge happens), and fall
- *   back to deep-link handoff cards when unconfigured.
+ * - Flights provider layer:
+ *     1. Duffel Air API v2 when DUFFEL_API_TOKEN is set (creating a hold order on
+ *        explicit user approval so no silent charge happens);
+ *     2. otherwise Travelpayouts / Aviasales cached prices when TRAVELPAYOUTS_TOKEN
+ *        is set — affiliate handoff only, the user books and pays on Aviasales;
+ *     3. otherwise generic deep-link handoff cards (Google Flights, etc.).
  * - Restaurants (OpenTable), hotels (Booking.com) and rides (Careem / Uber) use
  *   clean adapter interfaces and deep-link handoff to the provider's app or site.
  * - No booking is ever confirmed without an explicit user tap via approveBooking().
@@ -13,6 +16,7 @@
 import crypto from "node:crypto";
 import { prisma } from "./db.js";
 import { env } from "./env.js";
+import { TravelpayoutsFlightAdapter, TRAVELPAYOUTS_PROVIDER } from "./concierge-travelpayouts.js";
 
 export type BookingCategory = "restaurant" | "flight" | "hotel" | "ride";
 export type BookingMode = "api" | "deeplink";
@@ -592,6 +596,8 @@ export class RideHandoffAdapter implements BookingProviderAdapter {
 
 export type BookingRegistry = {
   flight: BookingProviderAdapter;
+  /** Optional affiliate provider used when Duffel is not configured. */
+  flightAffiliate?: BookingProviderAdapter;
   flightFallback: BookingProviderAdapter;
   restaurant: BookingProviderAdapter;
   hotel: BookingProviderAdapter;
@@ -601,6 +607,7 @@ export type BookingRegistry = {
 export function createDefaultBookingRegistry(fetchImpl: typeof fetch = fetch): BookingRegistry {
   return {
     flight: new DuffelFlightAdapter(env.DUFFEL_API_TOKEN, fetchImpl),
+    flightAffiliate: new TravelpayoutsFlightAdapter(env.TRAVELPAYOUTS_TOKEN, env.TRAVELPAYOUTS_MARKER, fetchImpl),
     flightFallback: new FlightHandoffAdapter(),
     restaurant: new OpenTableAdapter(),
     hotel: new BookingComAdapter(),
@@ -661,9 +668,19 @@ export class ConciergeBookingService {
     private readonly registry: BookingRegistry = createDefaultBookingRegistry(),
   ) {}
 
+  /** Flight providers in priority order: Duffel, Travelpayouts, generic handoff. */
+  private flightChain(): BookingProviderAdapter[] {
+    const chain: BookingProviderAdapter[] = [];
+    if (this.registry.flight.isConfigured()) chain.push(this.registry.flight);
+    const affiliate = this.registry.flightAffiliate;
+    if (affiliate && affiliate.isConfigured()) chain.push(affiliate);
+    chain.push(this.registry.flightFallback);
+    return chain;
+  }
+
   private adapterFor(category: BookingCategory): BookingProviderAdapter {
     if (category === "flight") {
-      return this.registry.flight.isConfigured() ? this.registry.flight : this.registry.flightFallback;
+      return this.flightChain()[0]!;
     }
     if (category === "restaurant") return this.registry.restaurant;
     if (category === "hotel") return this.registry.hotel;
@@ -688,19 +705,25 @@ export class ConciergeBookingService {
 
     let adapter = this.adapterFor(input.search.category);
     let options: BookingOption[] = [];
-    try {
-      options = await adapter.search(input.search);
-    } catch {
-      if (input.search.category === "flight" && adapter.name === "duffel") {
-        adapter = this.registry.flightFallback;
+    if (input.search.category === "flight") {
+      // Walk the flight provider chain; a provider error or empty result moves on
+      // to the next one, and the generic handoff cards are always last.
+      const chain = this.flightChain();
+      for (const candidate of chain) {
+        adapter = candidate;
+        try {
+          options = await candidate.search(input.search);
+        } catch {
+          options = [];
+        }
+        if (options.length > 0) break;
+      }
+    } else {
+      try {
         options = await adapter.search(input.search);
-      } else {
+      } catch {
         throw new Error("Booking search failed");
       }
-    }
-    if (options.length === 0 && input.search.category === "flight" && adapter.name === "duffel") {
-      adapter = this.registry.flightFallback;
-      options = await adapter.search(input.search);
     }
     const capped = options.slice(0, 4);
     const lead = capped[0];
@@ -763,7 +786,11 @@ export class ConciergeBookingService {
 
     const adapter = selected.mode === "api" && selected.provider === "duffel"
       ? this.registry.flight
-      : this.adapterFor(selected.category);
+      : selected.provider === TRAVELPAYOUTS_PROVIDER && this.registry.flightAffiliate
+        ? this.registry.flightAffiliate
+        : selected.provider === "flight_handoff"
+          ? this.registry.flightFallback
+          : this.adapterFor(selected.category);
 
     const now = new Date();
     const result = await adapter.confirm(selected, {

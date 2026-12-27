@@ -196,6 +196,10 @@ const envSchema = z.object({
   YOUTUBE_API_KEY: optionalEnvironmentValue,
   /** Optional Duffel Air API v2 token for live flight offers and hold orders. Empty falls back to deep-link handoff. */
   DUFFEL_API_TOKEN: cleanedOptionalEnvironmentValue,
+  /** Optional Travelpayouts API token for Aviasales cached flight prices (Data API). Used when Duffel is not configured. */
+  TRAVELPAYOUTS_TOKEN: cleanedOptionalEnvironmentValue,
+  /** Optional Travelpayouts partner ID (marker) appended to Aviasales affiliate links. */
+  TRAVELPAYOUTS_MARKER: cleanedOptionalEnvironmentValue,
   /** Optional return URL after Stripe Hosted Checkout for concierge payments. Defaults to FRONTEND_ORIGIN. */
   STRIPE_CONCIERGE_RETURN_URL: z.preprocess(cleanEnvString, z.string().url().optional()),
   /** Optional Plaid read-only bank aggregator keys for Money Overview. */
