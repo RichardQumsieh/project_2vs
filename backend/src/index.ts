@@ -43,6 +43,9 @@ import { sophiaRoutineRoutes } from "./routes/sophia-routines.js";
 import { startRoutineScheduler } from "./sophia-routines.js";
 import { sophiaConnectionsRoutes } from "./routes/sophia-connections.js";
 import { conciergeRoutes } from "./routes/concierge.js";
+import { ConciergeMoneyService } from "./concierge-money.js";
+import { createConnectorMailReader, runMoneyEmailSync, startMoneyEmailSyncScheduler } from "./concierge-money-email.js";
+import { liveConnectorConfig } from "./routes/sophia-connections.js";
 import { integrationCalendarRoutes } from "./routes/integrations-calendar.js";
 import { integrationEmailRoutes } from "./routes/integrations-email.js";
 import { integrationWorkRoutes } from "./routes/integrations-work.js";
@@ -297,6 +300,17 @@ await app.register(sophiaRoutineRoutes());
 await app.register(sophiaInterviewRoutes);
 await app.register(sophiaConnectionsRoutes);
 await app.register(conciergeRoutes);
+const moneyEmailService = new ConciergeMoneyService();
+const moneyEmailReader = createConnectorMailReader({ db: prisma, config: liveConnectorConfig(), key: env.TOTP_ENCRYPTION_KEY });
+startMoneyEmailSyncScheduler(
+  async (userId) => {
+    await runMoneyEmailSync(userId, {
+      mailReader: moneyEmailReader,
+      getOverview: (uid) => moneyEmailService.getOverview(uid),
+    });
+  },
+  (fields) => app.log.info(fields, "money email sync scheduler"),
+);
 await app.register(integrationCalendarRoutes);
 await app.register(integrationEmailRoutes);
 await app.register(integrationWorkRoutes);
