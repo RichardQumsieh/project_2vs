@@ -21,7 +21,7 @@ import { createReadStream, type ReadStream } from "node:fs";
 import { mkdir, open, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { env, mediaS3Configured } from "./env.js";
+import { b2Configured, env, mediaS3Configured } from "./env.js";
 
 const MULTIPART_PART_BYTES = 8 * 1024 * 1024; // 8 MiB (above S3/B2/R2 5 MiB minimum)
 const DEFAULT_SIGNED_URL_SECONDS = 15 * 60; // 15 minutes
@@ -314,6 +314,24 @@ export function createLiveMediaVault(): MediaVault {
       bucket: env.MEDIA_S3_BUCKET,
       keyId: env.MEDIA_S3_KEY_ID,
       secret: env.MEDIA_S3_SECRET,
+      publicBase: env.MEDIA_PUBLIC_BASE,
+    });
+    return cachedVault;
+  }
+  if (
+    b2Configured &&
+    env.B2_ENDPOINT &&
+    env.B2_REGION &&
+    env.B2_BUCKET &&
+    env.B2_KEY_ID &&
+    env.B2_APPLICATION_KEY
+  ) {
+    cachedVault = new S3MediaVault({
+      endpoint: env.B2_ENDPOINT,
+      region: env.B2_REGION,
+      bucket: env.B2_BUCKET,
+      keyId: env.B2_KEY_ID,
+      secret: env.B2_APPLICATION_KEY,
       publicBase: env.MEDIA_PUBLIC_BASE,
     });
     return cachedVault;
