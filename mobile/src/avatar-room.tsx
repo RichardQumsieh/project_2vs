@@ -515,13 +515,21 @@ export function AvatarRoom({
     const existing = polls.current.get(id);
     if (existing) return existing;
     const run = (async () => {
-      const deadline = Date.now() + MEDIA_WAIT_MS;
-      let item = mediaRef.current[id] ?? (await sophiaAgentApi.mediaItem(cookie, id)).media;
+      const initial = mediaRef.current[id];
+      const isLong = Boolean(initial?.longVideo);
+      const deadline = isLong ? Date.now() + 90 * 60_000 : Date.now() + MEDIA_WAIT_MS;
+      const fetchOne = async () =>
+        isLong
+          ? (await sophiaAgentApi.videoItem(cookie, id)).video
+          : (await sophiaAgentApi.mediaItem(cookie, id)).media;
+      const isActive = (s: SophiaMedia["status"]) =>
+        s === "pending" || s === "queued" || s === "planning" || s === "rendering" || s === "stitching" || s === "uploading";
+      let item = initial ?? (await fetchOne());
       upsertMedia(item);
-      while (item.status === "pending" && Date.now() < deadline && alive.current) {
-        await sleep(MEDIA_POLL_MS);
+      while (isActive(item.status) && Date.now() < deadline && alive.current) {
+        await sleep(isLong ? 3500 : MEDIA_POLL_MS);
         try {
-          item = (await sophiaAgentApi.mediaItem(cookie, id)).media;
+          item = await fetchOne();
           upsertMedia(item);
         } catch {
           // A dropped poll is not a failure; try again on the next tick.

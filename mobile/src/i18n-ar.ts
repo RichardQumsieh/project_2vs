@@ -15,6 +15,7 @@ import { rtlAr } from "./i18n-rtl";
 import { capabilitiesAr } from "./i18n-capabilities";
 import { musicProfileAr } from "./i18n-music-profile";
 import { tasteMatchAr } from "./i18n-taste-match";
+import { longVideoAr } from "./i18n-long-video";
 
 export const ar: Record<CopyKey, string> = {
   ...chatExtrasAr,
@@ -31,6 +32,7 @@ export const ar: Record<CopyKey, string> = {
   ...rtlAr,
   ...capabilitiesAr,
   ...savedAr,
+  ...longVideoAr,
   // Journeys
   "journeys.title": "الرحلات",
   "journeys.entrySubtitle": "شارك رحلتك كخطٍّ زمني حيّ",

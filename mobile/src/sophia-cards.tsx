@@ -7,10 +7,12 @@
 import { Ionicons } from "@expo/vector-icons";
 import { Image } from "expo-image";
 import { useVideoPlayer, VideoView } from "expo-video";
-import React, { useMemo } from "react";
+import { BlurView } from "expo-blur";
+import React, { useEffect, useMemo } from "react";
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
-import Animated, { FadeIn, FadeOut, LinearTransition, ReduceMotion } from "react-native-reanimated";
+import Animated, { Easing, FadeIn, FadeOut, LinearTransition, ReduceMotion, useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
 import { API_URL, authHeaders } from "./api";
+import { chatGlassTokens, GlassOrbs } from "./chat-glass";
 import { withAlpha } from "./color";
 import type { SearchResults, SophiaMedia } from "./sophia-agent-api";
 import { relativeTime } from "./sophia-cards-time";
@@ -195,7 +197,40 @@ function hostLabel(url: string) {
 }
 
 function mediaSource(media: SophiaMedia, cookie: string) {
-  return media.fileUrl ? { uri: `${API_URL}${media.fileUrl}`, headers: authHeaders(cookie) } : null;
+  const raw = media.streamUrl || media.fileUrl;
+  if (!raw) return null;
+  if (/^https?:\/\//i.test(raw)) return { uri: raw, headers: {} as Record<string, string> };
+  return { uri: `${API_URL}${raw}`, headers: authHeaders(cookie) };
+}
+
+function isMediaActive(status: SophiaMedia["status"]): boolean {
+  return status === "pending" || status === "queued" || status === "planning" || status === "rendering" || status === "stitching" || status === "uploading";
+}
+
+function longVideoStageLabel(media: SophiaMedia): string {
+  if (media.status === "ready") return t("longVideo.stageReady");
+  if (media.status === "canceled") return t("longVideo.stageCanceled");
+  if (media.status === "failed") return t("longVideo.stageFailed");
+  if (media.status === "uploading") return t("longVideo.stageUploading");
+  if (media.status === "stitching") return t("longVideo.stageStitching");
+  if (media.status === "planning") return t("longVideo.stagePlanning");
+  if (media.status === "rendering" && media.clipCount) {
+    return t("longVideo.stageRendering", {
+      done: Math.min(media.clipCount, (media.completedClips ?? 0) + 1),
+      total: media.clipCount,
+    });
+  }
+  return t("longVideo.stageQueued");
+}
+
+function formatVideoDuration(seconds: number | null | undefined): string {
+  if (!seconds || seconds <= 0) return "";
+  if (seconds >= 60) {
+    const mins = Math.floor(seconds / 60);
+    const secs = Math.round(seconds % 60);
+    return secs > 0 ? `${mins}m ${secs}s` : `${mins}m`;
+  }
+  return `${Math.round(seconds)}s`;
 }
 
 function MediaThumb({ media, cookie }: { media: SophiaMedia; cookie: string }) {
@@ -226,6 +261,7 @@ export function MediaCard({
   onSave,
   onRegenerate,
   onSend,
+  onCancel,
   onDismiss,
 }: {
   media: SophiaMedia;
@@ -237,32 +273,61 @@ export function MediaCard({
   onSave?: () => void;
   onRegenerate?: () => void;
   onSend?: () => void;
+  onCancel?: () => void;
   onDismiss?: () => void;
 }) {
   const colors = useColors();
+  const glass = chatGlassTokens(colors.scheme);
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const source = mediaSource(media, cookie);
+  const active = isMediaActive(media.status);
   const progress = media.status === "ready" ? 100 : Math.max(3, Math.min(99, media.progress));
   const label = media.kind === "video" ? "video" : "image";
-  return (
-    <Animated.View entering={ENTER} exiting={EXIT} layout={LinearTransition.reduceMotion(ReduceMotion.System)} style={[styles.card, compact && styles.compactCard]}>
+  const animProgress = useSharedValue(progress);
+  useEffect(() => {
+    animProgress.value = withTiming(progress, { duration: 420, easing: Easing.out(Easing.cubic) });
+  }, [progress, animProgress]);
+  const fillStyle = useAnimatedStyle(() => ({
+    width: `${Math.round(animProgress.value)}%`,
+  }));
+  const durationLabel = formatVideoDuration(media.actualSeconds ?? media.requestedSeconds ?? media.durationSeconds);
+
+  const cardInner = (
+    <>
       <View style={styles.cardHeader}>
         <Ionicons name={media.kind === "video" ? "film-outline" : "image-outline"} size={16} color={colors.purple} />
         <Text style={styles.cardTitle} numberOfLines={compact ? 1 : 2}>
-          {media.status === "pending" ? `Making your ${label}…` : media.status === "failed" ? `The ${label} didn't work` : media.prompt}
+          {active
+            ? (media.longVideo ? t("longVideo.renderingBackground") : `Making your ${label}…`)
+            : media.status === "failed"
+              ? `The ${label} didn't work`
+              : media.status === "canceled"
+                ? t("longVideo.stageCanceled")
+                : media.prompt}
         </Text>
+        {durationLabel ? (
+          <View style={{ paddingHorizontal: 7, paddingVertical: 2, borderRadius: 999, backgroundColor: withAlpha(colors.purple, 0.14) }}>
+            <Text style={{ color: colors.purple, fontSize: 11, fontWeight: "700" }}>{durationLabel}</Text>
+          </View>
+        ) : null}
         {onDismiss ? (
           <Pressable accessibilityRole="button" accessibilityLabel={t("sophiaCards.hide")} hitSlop={8} onPress={onDismiss}>
             <Ionicons name="close" size={16} color={colors.muted} />
           </Pressable>
         ) : null}
       </View>
-      {media.status === "pending" ? (
+      {active ? (
         <View accessibilityRole="progressbar" accessibilityValue={{ min: 0, max: 100, now: progress }} style={styles.track}>
-          <View style={[styles.fill, { width: `${progress}%` }]} />
+          <Animated.View style={[styles.fill, fillStyle]} />
         </View>
       ) : null}
-      {media.status === "pending" && !compact ? <Text style={styles.meta}>{progress}% · {media.kind === "video" ? t("sophiaCards.videosTakeAMinute") : t("sophiaCards.aFewSeconds")}</Text> : null}
+      {active && !compact ? (
+        <Text style={styles.meta}>
+          {media.longVideo
+            ? `${progress}% · ${longVideoStageLabel(media)}${media.estimatedCredits ? ` · ${t("longVideo.creditsReserved", { credits: media.estimatedCredits })}` : ""}`
+            : `${progress}% · ${media.kind === "video" ? t("sophiaCards.videosTakeAMinute") : t("sophiaCards.aFewSeconds")}`}
+        </Text>
+      ) : null}
       {media.status === "failed" ? <Text style={styles.error}>{media.error ?? t("sophiaCards.theGeneratorRefusedOr")}</Text> : null}
       {media.status === "ready" && source && !compact ? (
         media.kind === "video"
@@ -271,13 +336,21 @@ export function MediaCard({
       ) : null}
       {media.status === "ready" && !compact ? (
         <Text style={styles.meta}>
-          {media.saved ? t("sophiaCards.savedToYourSophia") : `Kept until ${new Date(media.expiresAt).toLocaleString()}`}
-          {!media.sendable ? t("sophiaCards.tooLargeToSend") : ""}
+          {media.longVideo
+            ? `${t("longVideo.streamable")}${media.settledCredits ? ` · ${t("longVideo.creditsSettled", { credits: media.settledCredits })}` : ""}`
+            : (media.saved ? t("sophiaCards.savedToYourSophia") : `Kept until ${new Date(media.expiresAt).toLocaleString()}`)}
+          {!media.longVideo && media.sendable === false ? t("sophiaCards.tooLargeToSend") : ""}
         </Text>
       ) : null}
       {!compact ? (
         <View style={styles.actions}>
-          {onRegenerate && media.status !== "pending" ? (
+          {onCancel && media.longVideo && active ? (
+            <Pressable accessibilityRole="button" onPress={onCancel} style={({ pressed }) => [styles.ghost, pressed && styles.pressed]}>
+              <Ionicons name="stop-circle-outline" size={14} color={colors.muted} />
+              <Text style={styles.ghostText}>{t("longVideo.cancelRender")}</Text>
+            </Pressable>
+          ) : null}
+          {onRegenerate && !active ? (
             <Pressable accessibilityRole="button" onPress={onRegenerate} style={({ pressed }) => [styles.ghost, pressed && styles.pressed]}>
               <Ionicons name="refresh" size={14} color={colors.muted} />
               <Text style={styles.ghostText}>{t("sophiaCards.regenerate")}</Text>
@@ -302,6 +375,28 @@ export function MediaCard({
           ) : null}
         </View>
       ) : null}
+    </>
+  );
+
+  if (media.longVideo) {
+    return (
+      <Animated.View
+        entering={ENTER}
+        exiting={EXIT}
+        layout={LinearTransition.reduceMotion(ReduceMotion.System)}
+        style={[styles.card, compact && styles.compactCard, { padding: 0, overflow: "hidden", backgroundColor: glass.tint, borderColor: glass.border }]}
+      >
+        <GlassOrbs variant={1} />
+        <BlurView intensity={glass.intensity} tint={glass.dark ? "dark" : "light"} style={{ padding: compact ? 10 : 12, gap: 8 }}>
+          {cardInner}
+        </BlurView>
+      </Animated.View>
+    );
+  }
+
+  return (
+    <Animated.View entering={ENTER} exiting={EXIT} layout={LinearTransition.reduceMotion(ReduceMotion.System)} style={[styles.card, compact && styles.compactCard]}>
+      {cardInner}
     </Animated.View>
   );
 }

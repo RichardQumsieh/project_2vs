@@ -17,6 +17,7 @@ import { rtlEn } from "./i18n-rtl";
 import { musicProfileEn } from "./i18n-music-profile";
 import { tasteMatchEn } from "./i18n-taste-match";
 import { capabilitiesEn } from "./i18n-capabilities";
+import { longVideoEn } from "./i18n-long-video";
 
 export const en = {
   ...chatExtrasEn,
@@ -33,6 +34,7 @@ export const en = {
   ...rtlEn,
   ...capabilitiesEn,
   ...savedEn,
+  ...longVideoEn,
   // Journeys
   "journeys.title": "Journeys",
   "journeys.entrySubtitle": "Share a trip as a living timeline",

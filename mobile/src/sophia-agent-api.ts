@@ -32,19 +32,31 @@ export type PendingClientCall = { id: string; name: ClientToolName; args: Record
 export type SophiaMedia = {
   id: string;
   kind: "image" | "video";
-  status: "pending" | "ready" | "failed";
+  status: "pending" | "ready" | "failed" | "queued" | "planning" | "rendering" | "stitching" | "uploading" | "canceled";
   progress: number;
   prompt: string;
   mime: string | null;
   bytes: number | null;
-  durationSeconds: number | null;
+  durationSeconds?: number | null;
   error: string | null;
   saved: boolean;
-  sendable: boolean;
-  fileUrl: string | null;
+  sendable?: boolean;
+  fileUrl?: string | null;
   expiresAt: string;
   createdAt: string;
   savedAt?: string | null;
+  /** Present for background multi-clip long video jobs stored in the cloud vault. */
+  longVideo?: boolean;
+  stage?: string;
+  requestedSeconds?: number;
+  actualSeconds?: number | null;
+  clipCount?: number;
+  completedClips?: number;
+  estimatedCredits?: number;
+  settledCredits?: number | null;
+  storageBackend?: string | null;
+  streamUrl?: string | null;
+  completedAt?: string | null;
 };
 
 export type ClientEffect =
@@ -136,6 +148,11 @@ export const sophiaAgentApi = {
   saveMedia: (cookie: string, id: string, saved: boolean) => request<{ media: SophiaMedia }>(`/sophia/media/${id}/save`, { method: "POST", body: JSON.stringify({ saved }) }, cookie),
   deleteMedia: (cookie: string, id: string) => request<{ deleted: number }>(`/sophia/media/${id}`, { method: "DELETE" }, cookie),
   mediaBytes: (cookie: string, id: string) => requestBytes(`/sophia/media/${id}/file`, cookie),
+  videos: (cookie: string) => request<{ videos: SophiaMedia[]; storageBackend: string }>("/sophia/videos", {}, cookie),
+  videoItem: (cookie: string, id: string) => request<{ video: SophiaMedia }>(`/sophia/videos/${id}`, {}, cookie),
+  saveVideo: (cookie: string, id: string, saved: boolean) => request<{ video: SophiaMedia }>(`/sophia/videos/${id}/save`, { method: "POST", body: JSON.stringify({ saved }) }, cookie),
+  cancelVideo: (cookie: string, id: string) => request<{ video: SophiaMedia }>(`/sophia/videos/${id}/cancel`, { method: "POST", body: "{}" }, cookie),
+  deleteVideo: (cookie: string, id: string) => request<{ deleted: number }>(`/sophia/videos/${id}`, { method: "DELETE" }, cookie),
   connections: (cookie: string) => request<{ enabled: boolean; schemaReady?: boolean; redirectUri?: string | null; providers: ConnectionProvider[] }>("/sophia/connections", {}, cookie),
   startConnection: (cookie: string, provider: string) => request<{ url: string; returnUrl: string }>(`/sophia/connections/${provider}/start`, { method: "POST", body: "{}" }, cookie),
   disconnect: (cookie: string, provider: string) => request<{ removed: boolean; revoked: boolean }>(`/sophia/connections/${provider}`, { method: "DELETE" }, cookie),
