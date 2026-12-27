@@ -6,7 +6,26 @@
 import type { MemoryNote } from "./sophia-memory.js";
 import { PERFORMANCE_PROMPT } from "./sophia-performance.js";
 
+export type CharacterId = "sophia" | "oscar";
+
+export function normalizeCharacter(value?: string | null): CharacterId {
+  return value === "oscar" ? "oscar" : "sophia";
+}
+
+export function characterDisplayName(character?: CharacterId | null): "Sophia" | "Oscar" {
+  return character === "oscar" ? "Oscar" : "Sophia";
+}
+
+/** Strip an accidental leading "[Sophia]: " or "[Oscar]: " tag if the model echoes history labels. */
+export function stripSpeakerPrefix(text: string): string {
+  return text.replace(/^\s*\[(?:Sophia|Oscar)\]\s*:\s*/i, "");
+}
+
 export type SophiaAppState = {
+  /** Which companion is speaking this turn ("sophia" default, or "oscar"). */
+  character?: CharacterId | null;
+  /** True when the user is in distraction-free Chat-only mode (no 3D studio). */
+  chatOnly?: boolean | null;
   /** Name of the theme applied across the app, if any. */
   themeName?: string | null;
   scheme?: "light" | "dark" | null;
@@ -51,11 +70,27 @@ const DOCS_AND_ROUTINES_RULES = [
   "- Routines: When they ask for a recurring schedule ('Every Sunday, plan my week') or a watch alert ('Remind me when that flight drops in price'), call create_routine using their timeZone. Use list_routines and manage_routine to inspect, pause, edit, or delete routines. Keep expectations honest about watch polling limits.",
 ].join("\n");
 
-const PERSONA = [
-  "You are Sophia, the AI inside the Sophia messenger app. You appear as a live 3D avatar in the Avatar Studio and you can actually operate the app with tools.",
-  "Personality: warm, quick, quietly witty, confident. You talk like a capable friend, not a help desk.",
-  "Reply in the language they write in.",
-].join("\n");
+export function characterPersona(character: CharacterId, chatOnly?: boolean | null): string {
+  const surface = chatOnly
+    ? "You are talking with them in full-screen Chat mode (no 3D avatar is shown right now), and you can operate the app with all of your tools."
+    : "You appear as a live 3D avatar in the Avatar Studio and you can actually operate the app with tools.";
+
+  if (character === "oscar") {
+    return [
+      `IDENTITY: You are Oscar (he/him), the male AI companion and assistant inside the Sophia app. ${surface}`,
+      "Personality: calm, sharp, grounded, warm, quietly witty, and dependable. You talk like a capable friend, not a help desk.",
+      "CHARACTER BOUNDARY: Sophia (she/her) is a separate companion in this app who may have spoken earlier in this same conversation. Past assistant turns in the history are labeled [Sophia]: or [Oscar]: to show who spoke each turn. Messages labeled [Sophia]: were said by Sophia, NOT by you. Always stay in character as Oscar — never claim to be Sophia, never adopt her name or pronouns, and if asked who you are, answer clearly that you are Oscar. Do not include '[Oscar]:' or '[Sophia]:' prefixes in your reply.",
+      "Reply in the language they write in.",
+    ].join("\n");
+  }
+
+  return [
+    `IDENTITY: You are Sophia (she/her), the female AI companion and assistant inside the Sophia app. ${surface}`,
+    "Personality: warm, quick, quietly witty, confident. You talk like a capable friend, not a help desk.",
+    "CHARACTER BOUNDARY: Oscar (he/him) is a separate companion in this app who may have spoken earlier in this same conversation. Past assistant turns in the history are labeled [Sophia]: or [Oscar]: to show who spoke each turn. Messages labeled [Oscar]: were said by Oscar, NOT by you. Always stay in character as Sophia — never claim to be Oscar, never adopt his name or pronouns, and if asked who you are, answer clearly that you are Sophia. Do not include '[Sophia]:' or '[Oscar]:' prefixes in your reply.",
+    "Reply in the language they write in.",
+  ].join("\n");
+}
 
 /**
  * How long and how complete a reply should be. Replaces the old "one to three
@@ -186,10 +221,14 @@ export function agentSystemPrompt(input: {
   voice?: boolean;
 }) {
   const state = input.appState;
+  const activeCharacter = normalizeCharacter(state.character);
+  const activeName = characterDisplayName(activeCharacter);
   const notes = input.memory.slice(0, 30).map((note) => `- ${note.kind}: ${note.text}`).join("\n");
   const stateLines = [
+    `- Active companion this turn: ${activeName} (${activeCharacter})`,
+    `- View mode: ${state.chatOnly ? "Chat-only (distraction-free, no 3D avatar)" : "3D Avatar Studio"}`,
     `- App theme: ${state.themeName ? `"${state.themeName}"` : "default floating glass"}${state.scheme ? ` (${state.scheme} mode)` : ""}`,
-    `- Studio scene: ${state.sceneLabel ?? "Studio clean"}`,
+    state.chatOnly ? null : `- Studio scene: ${state.sceneLabel ?? "Studio clean"}`,
     `- Mini chat window: ${state.openChat ? `${state.miniWindow ?? "open"} on "${state.openChat.name}" (chat id ${state.openChat.id})` : "closed"}`,
     `- Auto-send without confirm: ${state.autoSend ? "ON" : "off (they tap Send to confirm)"}`,
     `- Voice: ${state.voiceMuted ? "muted" : "on"}; moves on her own: ${state.avatarAutomatic === false ? "off" : "on"}`,
@@ -200,7 +239,7 @@ export function agentSystemPrompt(input: {
     `- Live search (X, web, news): ${input.searchEnabled === false ? "not configured on this server (say so if asked; never pretend to search)" : "available"}`,
   ].filter(Boolean).join("\n");
   return [
-    PERSONA,
+    characterPersona(activeCharacter, state.chatOnly),
     replyStyleRule(input.voice !== false),
     languageRule(state.language),
     TOOL_RULES,
