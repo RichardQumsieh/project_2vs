@@ -100,6 +100,7 @@ import { TimeCapsulesScreen } from "./src/time-capsules-screen";
 import { SavedScreen } from "./src/saved-screen";
 import { MyFilesScreen } from "./src/my-files-screen";
 import { onOpenMyFilesRequest } from "./src/sophia-library-nav";
+import { importLocalSongsOnce } from "./src/sophia-library-import";
 import { SavedFeedbackHost } from "./src/saved-feedback-ui";
 import { HorizonScreen } from "./src/horizon-screen";
 import { WelcomeTourHost } from "./src/welcome-tour";
@@ -220,6 +221,12 @@ function AppContent() {
   const openMyFilesRef = useRef<(focusId: string | null) => void>(() => undefined);
   openMyFilesRef.current = (focusId) => { setLibraryFocus(focusId); setChatOpen(false); setDeck("app"); navigate("my-files"); };
   useEffect(() => onOpenMyFilesRequest((request) => openMyFilesRef.current(request.focusId)), []);
+  // Once per person: copy songs that were only kept on this phone into My files in the cloud.
+  const libraryImportUser = cookie && profile ? profile.id : null;
+  useEffect(() => {
+    if (!cookie || !libraryImportUser) return;
+    void importLocalSongsOnce(cookie, libraryImportUser);
+  }, [cookie, libraryImportUser]);
   const dive = useDiveProgress();
   const diveBackdrop = useDiveBackdropStyle(dive);
   const insets = useSafeAreaInsets();
