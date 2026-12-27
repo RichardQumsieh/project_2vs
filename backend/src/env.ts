@@ -285,6 +285,19 @@ const envSchema = z.object({
   B2_BUCKET: optionalEnvironmentValue,
   B2_KEY_ID: optionalEnvironmentValue,
   B2_APPLICATION_KEY: optionalEnvironmentValue,
+  /** S3-compatible media vault (Backblaze B2, Cloudflare R2, AWS S3) for long videos. Falls back to local disk when unset. */
+  MEDIA_S3_ENDPOINT: z.preprocess(
+    (value) => value === "" ? undefined : value,
+    z.string().url().optional(),
+  ),
+  MEDIA_S3_REGION: optionalEnvironmentValue,
+  MEDIA_S3_BUCKET: optionalEnvironmentValue,
+  MEDIA_S3_KEY_ID: optionalEnvironmentValue,
+  MEDIA_S3_SECRET: optionalEnvironmentValue,
+  MEDIA_PUBLIC_BASE: z.preprocess(
+    (value) => value === "" ? undefined : value,
+    z.string().url().optional(),
+  ),
   /** Optional Google Places API (New) key. When unset, Places search uses OpenStreetMap (Overpass + Photon/Nominatim). */
   GOOGLE_PLACES_API_KEY: cleanedOptionalEnvironmentValue,
   /** Horizon daily events & activities feed. On unless explicitly "false". */
@@ -514,6 +527,14 @@ export const b2Configured = Boolean(
   env.B2_BUCKET &&
   env.B2_KEY_ID &&
   env.B2_APPLICATION_KEY,
+);
+
+export const mediaS3Configured = Boolean(
+  env.MEDIA_S3_ENDPOINT &&
+  env.MEDIA_S3_REGION &&
+  env.MEDIA_S3_BUCKET &&
+  env.MEDIA_S3_KEY_ID &&
+  env.MEDIA_S3_SECRET,
 );
 
 export const googleCalendarOAuthConfigured = Boolean(

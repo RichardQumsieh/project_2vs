@@ -33,7 +33,9 @@ import {
   Text,
   TextInput,
   View,
+  I18nManager,
 } from "react-native";
+import { directionStyle } from "./bidi";
 import Animated, { ZoomIn, ZoomOut } from "react-native-reanimated";
 import {
   encodeLocationPayload,
@@ -799,7 +801,7 @@ export function NativeMediaComposer({
             multiline
             editable={!sending && joined && !recording}
             textAlignVertical="center"
-            style={[styles.input, compact && styles.inputCompact, glass && { color: "#F4F7FF" }]}
+            style={[styles.input, compact && styles.inputCompact, glass && { color: "#F4F7FF" }, directionStyle(draft || placeholder || "", I18nManager.isRTL)]}
             accessibilityLabel={t("mediaComposer.message")}
           />
         )}

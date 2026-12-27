@@ -15,6 +15,7 @@ import {
   type MediaProvider,
   type MediaStore,
 } from "./sophia-media.js";
+import { SAVED_FOREVER, b2SavedArchive, savedObjectKey, type SavedArchive } from "./saved-media-archive.js";
 
 type Db = typeof prisma;
 
@@ -36,6 +37,9 @@ export type MediaRow = {
   expiresAt: Date;
   createdAt: Date;
   updatedAt: Date;
+  savedObjectKey?: string | null;
+  savedData?: Uint8Array | null;
+  savedAt?: Date | null;
 };
 
 export type MediaView = {
@@ -54,6 +58,10 @@ export type MediaView = {
   fileUrl: string | null;
   expiresAt: string;
   createdAt: string;
+  /** When the item was saved; null for items that aren't saved. */
+  savedAt: string | null;
+  /** True when a saved item has a durable copy (B2 or the database). */
+  durable: boolean;
 };
 
 export type MediaDeps = {
@@ -63,6 +71,8 @@ export type MediaDeps = {
   key: string;
   buckets: Map<string, RateBucket>;
   now?: () => number;
+  /** Durable storage for saved items. Defaults to Backblaze B2 when configured, else the database. */
+  archive?: SavedArchive;
 };
 
 const HOUR = 60 * 60 * 1000;
@@ -92,7 +102,67 @@ export function mediaView(row: MediaRow, key: string): MediaView {
     fileUrl: status === "ready" ? `/sophia/media/${row.id}/file` : null,
     expiresAt: row.expiresAt.toISOString(),
     createdAt: row.createdAt.toISOString(),
+    savedAt: row.saved && row.savedAt ? row.savedAt.toISOString() : null,
+    durable: Boolean(row.saved && (row.savedObjectKey || row.savedAt)),
   };
+}
+
+function archiveOf(deps: MediaDeps): SavedArchive {
+  return deps.archive ?? b2SavedArchive;
+}
+
+function hasDurableCopy(row: MediaRow) {
+  return Boolean(row.savedObjectKey || row.savedData);
+}
+
+/**
+ * Copy a saved item's bytes to durable storage. Returns the columns to store.
+ * B2 first when configured; the database if B2 is off or the upload fails.
+ */
+async function makeDurable(deps: MediaDeps, row: MediaRow, bytes: Uint8Array) {
+  const archive = archiveOf(deps);
+  if (archive.remote) {
+    const key = savedObjectKey(row.userId, row.id);
+    try {
+      await archive.put(key, bytes, row.mime ?? "application/octet-stream");
+      return { savedObjectKey: key, savedData: null };
+    } catch {
+      // Fall back to the database so the saved item is still kept.
+    }
+  }
+  return { savedObjectKey: null, savedData: Buffer.from(bytes) };
+}
+
+async function dropDurable(deps: MediaDeps, row: MediaRow) {
+  if (row.savedObjectKey) await archiveOf(deps).delete(row.savedObjectKey).catch(() => undefined);
+}
+
+/** Bytes of a media item: temporary disk first, then the durable saved copy. */
+export async function readMediaBytes(deps: MediaDeps, row: MediaRow): Promise<Uint8Array | null> {
+  const disk = await deps.store.get(row.id).catch(() => null);
+  if (disk) return disk;
+  if (row.savedObjectKey) {
+    const remote = await archiveOf(deps).get(row.savedObjectKey).catch(() => null);
+    if (remote) return remote;
+  }
+  if (row.savedData && row.savedData.byteLength > 0) return new Uint8Array(row.savedData);
+  return null;
+}
+
+/**
+ * Saved items from before durable copies existed: copy them now if the file is still on disk,
+ * and make sure they never expire.
+ */
+async function ensureDurable(deps: MediaDeps, row: MediaRow): Promise<MediaRow> {
+  if (!row.saved) return row;
+  const data: Record<string, unknown> = {};
+  if (!hasDurableCopy(row)) {
+    const bytes = await deps.store.get(row.id).catch(() => null);
+    if (bytes) Object.assign(data, await makeDurable(deps, row, bytes), { savedAt: row.savedAt ?? row.updatedAt });
+  }
+  if (row.expiresAt.getTime() !== SAVED_FOREVER.getTime()) data.expiresAt = SAVED_FOREVER;
+  if (Object.keys(data).length === 0) return row;
+  return await deps.db.sophiaMedia.update({ where: { id: row.id }, data }) as MediaRow;
 }
 
 function requireProvider(deps: MediaDeps, kind: MediaKind): MediaProvider {
@@ -225,7 +295,7 @@ export async function getMedia(deps: MediaDeps, userId: string, id: string): Pro
 
 export async function listMedia(deps: MediaDeps, userId: string, take = 30): Promise<MediaView[]> {
   const now = new Date(deps.now?.() ?? Date.now());
-  const expired = await deps.db.sophiaMedia.findMany({ where: { userId, expiresAt: { lt: now } }, select: { id: true } });
+  const expired = await deps.db.sophiaMedia.findMany({ where: { userId, saved: false, expiresAt: { lt: now } }, select: { id: true } });
   if (expired.length > 0) {
     for (const item of expired) await deps.store.delete(item.id).catch(() => undefined);
     await deps.db.sophiaMedia.deleteMany({ where: { id: { in: expired.map((item) => item.id) } } });
@@ -234,17 +304,73 @@ export async function listMedia(deps: MediaDeps, userId: string, take = 30): Pro
   return rows.map((row) => mediaView(row, deps.key));
 }
 
-export async function saveMedia(deps: MediaDeps, userId: string, id: string, saved: boolean) {
-  const row = await deps.db.sophiaMedia.findFirst({ where: { id, userId } });
+/** Everything the person saved, newest save first. Saved items never expire. */
+export async function listSavedMedia(deps: MediaDeps, userId: string, take = 200): Promise<MediaView[]> {
+  const rows = await deps.db.sophiaMedia.findMany({ where: { userId, saved: true }, orderBy: { createdAt: "desc" }, take }) as MediaRow[];
+  const out: MediaRow[] = [];
+  for (const row of rows) out.push(await ensureDurable(deps, row));
+  out.sort((a, b) => (b.savedAt ?? b.createdAt).getTime() - (a.savedAt ?? a.createdAt).getTime());
+  return out.map((row) => mediaView(row, deps.key));
+}
+
+/** The row for the file route, promoting older saved items to durable storage on the way. */
+export async function mediaForFile(deps: MediaDeps, userId: string, id: string): Promise<MediaRow | null> {
+  const row = await deps.db.sophiaMedia.findFirst({ where: { id, userId } }) as MediaRow | null;
   if (!row) return null;
-  const updated = await deps.db.sophiaMedia.update({ where: { id }, data: { saved, expiresAt: expiry(deps, saved) } });
+  return ensureDurable(deps, row);
+}
+
+export async function saveMedia(deps: MediaDeps, userId: string, id: string, saved: boolean) {
+  const row = await deps.db.sophiaMedia.findFirst({ where: { id, userId } }) as MediaRow | null;
+  if (!row) return null;
+  if (saved) {
+    if (row.saved && hasDurableCopy(row)) {
+      const kept = await ensureDurable(deps, row);
+      return mediaView(kept, deps.key);
+    }
+    const bytes = await readMediaBytes(deps, row);
+    if (!bytes) throw new MediaError("media_not_found", "That file is no longer on the server, so it can't be saved.");
+    const durable = await makeDurable(deps, row, bytes);
+    const updated = await deps.db.sophiaMedia.update({
+      where: { id },
+      data: { saved: true, expiresAt: SAVED_FOREVER, savedAt: new Date(deps.now?.() ?? Date.now()), ...durable },
+    });
+    return mediaView(updated as MediaRow, deps.key);
+  }
+  // Unsave: restore normal expiry. Put the bytes back on disk if a redeploy or sweep removed them.
+  if (row.saved) {
+    const onDisk = await deps.store.get(id).catch(() => null);
+    if (!onDisk) {
+      const bytes = await readMediaBytes(deps, row);
+      if (bytes) await deps.store.put(id, bytes).catch(() => undefined);
+    }
+    await dropDurable(deps, row);
+  }
+  const updated = await deps.db.sophiaMedia.update({
+    where: { id },
+    data: { saved: false, expiresAt: expiry(deps, false), savedObjectKey: null, savedData: null, savedAt: null },
+  });
   return mediaView(updated as MediaRow, deps.key);
 }
 
 export async function deleteMedia(deps: MediaDeps, userId: string, id: string) {
-  const deleted = await deps.db.sophiaMedia.deleteMany({ where: { id, userId } });
-  if (deleted.count > 0) await deps.store.delete(id).catch(() => undefined);
-  return deleted.count > 0;
+  const row = await deps.db.sophiaMedia.findFirst({ where: { id, userId } }) as MediaRow | null;
+  if (!row) return false;
+  await deps.db.sophiaMedia.deleteMany({ where: { id, userId } });
+  await deps.store.delete(id).catch(() => undefined);
+  await dropDurable(deps, row);
+  return true;
+}
+
+/**
+ * Hourly cleanup. Temporary files older than the saved window are removed, except files that
+ * belong to saved items (those also have a durable copy). Older saved rows are promoted to
+ * durable storage while their files still exist.
+ */
+export async function sweepMedia(deps: MediaDeps, olderThanMs: number): Promise<number> {
+  const saved = await deps.db.sophiaMedia.findMany({ where: { saved: true } }) as MediaRow[];
+  for (const row of saved) await ensureDurable(deps, row).catch(() => undefined);
+  return deps.store.sweep(olderThanMs, new Set(saved.map((row) => row.id)));
 }
 
 /** A compact, model-facing description of a media item. */

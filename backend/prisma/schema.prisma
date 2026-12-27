@@ -181,6 +181,7 @@ model User {
   archivedSentMessages AccountArchiveMessage[] @relation("ArchiveSender")
   messageDeletions     MessageDeletion[]        @relation("MessageDeletionActor")
   messagePins          MessagePin[]             @relation("MessagePinActor")
+  savedBookmarks       SavedBookmark[]
   projects             Project[]
   tasks                Task[]
   reminders            Reminder[]
@@ -227,6 +228,10 @@ model User {
   musicPlayEvents        MusicPlayEvent[]
   listenTogetherMessages ListenTogetherMessage[]
   musicProfile           UserMusicProfile?
+  usageAccount           UserUsageAccount?
+  usageReservations      UsageReservation[]
+  usageLedgerEntries     UsageLedgerEntry[]
+  longVideoJobs          LongVideoJob[]
 
   @@index([interests], type: Gin)
 }
@@ -458,6 +463,7 @@ model Conversation {
   chatPlaylists          ChatPlaylist[]
   listenTogetherMessages ListenTogetherMessage[]
   messagePins          MessagePin[]
+  savedBookmarks       SavedBookmark[]
 }
 
 /// Opaque MLS (RFC 9420) wire bytes for a small group.
@@ -707,6 +713,11 @@ model SophiaMedia {
   expiresAt         DateTime
   createdAt         DateTime @default(now())
   updatedAt         DateTime @updatedAt
+  /// Durable copy of a saved item: Backblaze B2 object key when B2 is configured.
+  savedObjectKey    String?
+  /// Durable copy of a saved item kept in the database when B2 isn't configured.
+  savedData         Bytes?
+  savedAt           DateTime?
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
@@ -1852,6 +1863,144 @@ model MessagePin {
 
   @@unique([conversationId, messageKey])
   @@index([conversationId, createdAt])
+}
+
+/// A message the person starred, synced across their devices. Ids only: the chat id and the
+/// logical message key. Message text never leaves the phone (chats are end-to-end encrypted).
+model SavedBookmark {
+  id             String   @id @default(uuid())
+  userId         String
+  conversationId String
+  messageKey     String   @db.VarChar(120)
+  createdAt      DateTime @default(now())
+
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, conversationId, messageKey])
+  @@index([userId, createdAt])
+}
+
+/// Per-user usage entitlement and credit balance for reserve-then-settle metering.
+/// Free users get short clips and a monthly chat allowance; paid users unlock up to 60 min videos.
+model UserUsageAccount {
+  id                  String   @id @default(uuid())
+  userId              String   @unique
+  /// "free" | "pro" | "studio"
+  tier                String   @default("free")
+  /// Available credits (100 credits = $1.00 display unit; configurable when billing goes live).
+  balanceCredits      Int      @default(500)
+  /// Credits currently held by in-flight video jobs or chat turns so they always finish.
+  reservedCredits     Int      @default(0)
+  monthlyGrantCredits Int      @default(500)
+  /// Optional per-user override for max video duration in seconds (null uses tier default).
+  maxVideoSeconds     Int?
+  periodStart         DateTime @default(now())
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+/// Up-front budget hold for a long video job or chat turn. Settled on completion; unused reserve is refunded.
+model UsageReservation {
+  id               String    @id @default(uuid())
+  userId           String
+  /// "video" | "chat"
+  kind             String
+  referenceId      String
+  /// "reserved" | "settled" | "refunded"
+  status           String    @default("reserved")
+  estimatedCredits Int
+  settledCredits   Int?
+  refundedCredits  Int?
+  metaJson         String?
+  createdAt        DateTime  @default(now())
+  settledAt        DateTime?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+  @@index([referenceId])
+}
+
+/// Append-only credit ledger for grants, reserves, settlements, refunds and future top-ups.
+model UsageLedgerEntry {
+  id            String   @id @default(uuid())
+  userId        String
+  reservationId String?
+  /// "grant" | "reserve" | "settle" | "refund" | "topup"
+  kind          String
+  deltaCredits  Int
+  balanceAfter  Int
+  summary       String
+  createdAt     DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+}
+
+/// Multi-clip background video render job (up to 60 minutes), stitched with ffmpeg and stored in the vault.
+model LongVideoJob {
+  id               String    @id @default(uuid())
+  userId           String
+  conversationId   String?
+  /// "queued" | "planning" | "rendering" | "stitching" | "uploading" | "ready" | "failed" | "canceled"
+  status           String    @default("queued")
+  stage            String    @default("queued")
+  promptCiphertext String
+  styleGuide       String?
+  requestedSeconds Int
+  actualSeconds    Int?
+  aspectRatio      String    @default("16:9")
+  resolution       String    @default("480p")
+  clipCount        Int
+  completedClips   Int       @default(0)
+  progress         Int       @default(0)
+  reservationId    String?
+  estimatedCredits Int       @default(0)
+  settledCredits   Int?
+  storageKey       String?
+  /// "s3" | "disk"
+  storageBackend   String?
+  mime             String?
+  bytes            BigInt?
+  error            String?
+  saved            Boolean   @default(false)
+  expiresAt        DateTime
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+  completedAt      DateTime?
+
+  user  User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  clips LongVideoClip[]
+
+  @@index([userId, createdAt])
+  @@index([status, updatedAt])
+}
+
+/// One scene/clip within a LongVideoJob. Persisted so the job can resume after a server restart.
+model LongVideoClip {
+  id                String   @id @default(uuid())
+  jobId             String
+  index             Int
+  durationSeconds   Int
+  promptCiphertext  String
+  /// "pending" | "submitted" | "ready" | "failed"
+  status            String   @default("pending")
+  providerRequestId String?
+  attempts          Int      @default(0)
+  localPath         String?
+  bytes             Int?
+  error             String?
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  job LongVideoJob @relation(fields: [jobId], references: [id], onDelete: Cascade)
+
+  @@unique([jobId, index])
+  @@index([jobId, status])
 }
 
 /// Concierge booking proposals and user-approved confirmations (flights, restaurants, hotels, rides).

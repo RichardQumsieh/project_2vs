@@ -1,7 +1,8 @@
 import { Ionicons } from "@expo/vector-icons";
 import React, { useEffect, useRef, useState } from "react";
-import { Pressable, StyleSheet, Text, View, type LayoutChangeEvent, type StyleProp, type TextLayoutEvent, type TextStyle } from "react-native";
+import { I18nManager, Pressable, StyleSheet, Text, View, type LayoutChangeEvent, type StyleProp, type TextLayoutEvent, type TextStyle } from "react-native";
 import Animated, { Easing, useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
+import { bidiText, contentDirection, directionStyle } from "./bidi";
 import { COLLAPSED_LINES, collapsedHeight, collapsePlan, mightCollapse } from "./collapsible-text-model";
 import { t } from "./i18n";
 import { useReduceMotion } from "./motion";
@@ -23,8 +24,16 @@ const EASE = Easing.bezier(0.22, 1, 0.36, 1);
  * Short messages render a plain Text and never pay for measuring.
  */
 export function CollapsibleText(props: Props) {
-  if (!mightCollapse(props.text)) return <>{props.children ?? <Text selectable={props.selectable} style={props.style}>{props.text}</Text>}</>;
+  if (!mightCollapse(props.text)) {
+    if (props.children) return <>{props.children}</>;
+    return <PlainBody text={props.text} selectable={props.selectable} style={props.style} />;
+  }
   return <Folding {...props} />;
+}
+
+/** Plain message text with Arabic direction marks and content-based alignment. */
+function PlainBody({ text, selectable, style }: { text: string; selectable?: boolean; style?: StyleProp<TextStyle> }) {
+  return <Text selectable={selectable} style={[style, directionStyle(text, I18nManager.isRTL)]}>{bidiText(text)}</Text>;
 }
 
 type Measure = { collapsible: boolean; collapsed: number; full: number };
@@ -69,7 +78,7 @@ function Folding({ text, style, toggleColor, selectable, children }: Props) {
   }
 
   const clipStyle = useAnimatedStyle(() => ({ height: height.value }));
-  const content = children ?? <Text selectable={selectable} style={style}>{text}</Text>;
+  const content = children ?? <PlainBody text={text} selectable={selectable} style={style} />;
   const measurer = <Text
     style={[style, styles.measure]}
     onTextLayout={onTextLayout}
@@ -77,7 +86,7 @@ function Folding({ text, style, toggleColor, selectable, children }: Props) {
     accessibilityElementsHidden
     importantForAccessibility="no-hide-descendants"
     pointerEvents="none"
-  >{text}</Text>;
+  >{bidiText(text)}</Text>;
 
   return <View>
     {measure ? <Animated.View style={[styles.clip, clipStyle]}>{content}</Animated.View>
@@ -90,7 +99,7 @@ function Folding({ text, style, toggleColor, selectable, children }: Props) {
       accessibilityHint={expanded ? t("message.seeLessHint") : t("message.seeMoreHint")}
       hitSlop={8}
       onPress={toggle}
-      style={({ pressed }) => [styles.toggle, pressed && { opacity: 0.6 }]}
+      style={({ pressed }) => [styles.toggle, (contentDirection(text, I18nManager.isRTL) === "rtl") !== I18nManager.isRTL && styles.toggleEnd, pressed && { opacity: 0.6 }]}
     >
       <Text style={[styles.toggleText, { color: toggleColor }]}>{expanded ? t("message.seeLess") : t("message.seeMore")}</Text>
       <Ionicons name={expanded ? "chevron-up" : "chevron-down"} size={14} color={toggleColor} />
@@ -103,5 +112,6 @@ const styles = StyleSheet.create({
   // Same width as the visible text, laid out off to the side so it never shows or takes space.
   measure: { position: "absolute", left: 0, right: 0, top: 0, opacity: 0 },
   toggle: { flexDirection: "row", alignItems: "center", alignSelf: "flex-start", gap: 3, marginTop: 6, minHeight: 24 },
+  toggleEnd: { alignSelf: "flex-end" },
   toggleText: { fontSize: 13.5, fontWeight: "700" },
 });
