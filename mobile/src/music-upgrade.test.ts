@@ -78,5 +78,8 @@ describe("top-bar and Sophia music dispatch", () => {
     expect(parseMusicAction("play softer music for sleep")?.action).toBe("create");
     expect(parseMusicAction("pause the music")?.action).toBe("pause");
     expect(parseMusicAction("stop the music")?.action).toBe("stop");
+    expect(parseMusicAction("Create an animated presentation on Petra's Nabataean engineering with charts and a timeline.")).toBeNull();
+    expect(parseMusicAction("Create a document about Mozart's flute music")).toBeNull();
+    expect(parseMusicAction("Compose an email to my team")).toBeNull();
   });
 });

@@ -15,9 +15,11 @@ type Props = {
   doc: SophiaDocSummary;
   cookie: string;
   onOpen: (doc: SophiaDocSummary, presentMode?: boolean) => void;
+  onDismiss?: () => void;
 };
 
-export function DocResultCard({ doc, cookie, onOpen }: Props) {
+export function DocResultCard({ doc, cookie, onOpen, onDismiss }: Props) {
+  const [minimized, setMinimized] = useState(false);
   const colors = useColors();
   const rtl = isRTL();
   const [busyFmt, setBusyFmt] = useState<DocFileFormat | null>(null);
@@ -37,6 +39,52 @@ export function DocResultCard({ doc, cookie, onOpen }: Props) {
     } finally {
       setBusyFmt(null);
     }
+  }
+
+  if (minimized) {
+    return (
+      <View
+        style={[
+          styles.minBar,
+          { backgroundColor: colors.paper, borderColor: colors.line },
+          rtl && styles.rowReverse,
+        ]}
+      >
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={doc.kind === "presentation" ? t("sophiaDocs.present") : t("sophiaDocs.openDoc")}
+          onPress={() => onOpen(doc, false)}
+          style={[styles.minTitleBtn, rtl && styles.rowReverse]}
+        >
+          <Ionicons
+            name={doc.kind === "presentation" ? "easel-outline" : "document-text-outline"}
+            size={15}
+            color={palette.accent}
+          />
+          <Text numberOfLines={1} style={[styles.minTitle, { color: colors.ink }]}>
+            {bidiDocText(doc.title, doc.language === "ar")}
+          </Text>
+        </Pressable>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={t("sophiaDocs.openDoc")}
+          onPress={() => setMinimized(false)}
+          style={styles.ctrlIconBtn}
+        >
+          <Ionicons name="chevron-up-outline" size={18} color={colors.muted} />
+        </Pressable>
+        {onDismiss ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={t("app.close")}
+            onPress={onDismiss}
+            style={styles.ctrlIconBtn}
+          >
+            <Ionicons name="close" size={18} color={colors.muted} />
+          </Pressable>
+        ) : null}
+      </View>
+    );
   }
 
   return (
@@ -77,6 +125,28 @@ export function DocResultCard({ doc, cookie, onOpen }: Props) {
                 ? t("sophiaDocs.slidesCount", { count: doc.itemCount })
                 : t("sophiaDocs.sectionsCount", { count: doc.itemCount })}
             </Text>
+            <View style={[styles.cardControls, docRtl && styles.rowReverse]}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Minimize"
+                onPress={() => setMinimized(true)}
+                hitSlop={8}
+                style={styles.ctrlIconBtn}
+              >
+                <Ionicons name="chevron-down-outline" size={17} color={palette.muted} />
+              </Pressable>
+              {onDismiss ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={t("app.close")}
+                  onPress={onDismiss}
+                  hitSlop={8}
+                  style={styles.ctrlIconBtn}
+                >
+                  <Ionicons name="close" size={17} color={palette.muted} />
+                </Pressable>
+              ) : null}
+            </View>
           </View>
 
           <Text
@@ -170,6 +240,37 @@ export function DocResultCard({ doc, cookie, onOpen }: Props) {
 }
 
 const styles = StyleSheet.create({
+  minBar: {
+    flexDirection: "row",
+    alignItems: "center",
+    borderRadius: 14,
+    borderWidth: 1,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    marginVertical: 4,
+    gap: 6,
+  },
+  minTitleBtn: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
+  minTitle: {
+    flex: 1,
+    fontSize: 13,
+    fontWeight: "600",
+  },
+  cardControls: {
+    marginLeft: "auto",
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+  },
+  ctrlIconBtn: {
+    padding: 4,
+    borderRadius: 10,
+  },
   card: {
     borderRadius: 20,
     borderWidth: 1,

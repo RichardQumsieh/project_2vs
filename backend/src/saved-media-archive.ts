@@ -1,17 +1,15 @@
 /**
- * Durable copies of Sophia media the person saved (bookmarked).
+ * Durable copies of Sophia media (images and videos).
  *
- * Generated files normally live in temporary disk storage that a redeploy can wipe and
- * that the hourly sweep clears. When someone saves an item, its bytes are copied here:
- * to Backblaze B2 when the bucket is configured, otherwise into the database row.
- * Saved items never expire.
+ * Uses Backblaze B2 / S3 via MEDIA_S3_* (falling back to B2_*) when configured,
+ * otherwise falls back gracefully to the database / local disk.
  */
 
-import { b2Configured } from "./env.js";
-import { deleteMediaObject, getMediaObject, putMediaObject } from "./media-storage.js";
+import { b2Configured, mediaS3Configured } from "./env.js";
+import { createLiveMediaVault } from "./media-vault.js";
 
 export type SavedArchive = {
-  /** True when Backblaze B2 is configured on this server. */
+  /** True when S3/Backblaze (MEDIA_S3_* or B2_*) is configured on this server. */
   remote: boolean;
   put(key: string, bytes: Uint8Array, mime: string): Promise<void>;
   get(key: string): Promise<Uint8Array | null>;
@@ -20,14 +18,26 @@ export type SavedArchive = {
 
 export const b2SavedArchive: SavedArchive = {
   get remote() {
-    return b2Configured;
+    return mediaS3Configured || b2Configured;
   },
-  put: (key, bytes, mime) => putMediaObject(key, bytes, mime),
-  get: (key) => getMediaObject(key),
-  delete: (key) => deleteMediaObject(key),
+  async put(key, bytes, mime) {
+    const vault = createLiveMediaVault();
+    if (vault.backend !== "s3") throw new Error("Remote media storage is not configured.");
+    await vault.uploadBuffer(key, bytes, mime);
+  },
+  async get(key) {
+    const vault = createLiveMediaVault();
+    if (vault.backend !== "s3" || !vault.readBuffer) return null;
+    return vault.readBuffer(key);
+  },
+  async delete(key) {
+    const vault = createLiveMediaVault();
+    if (vault.backend !== "s3") return;
+    await vault.deleteObject(key);
+  },
 };
 
-/** Archive that never uses remote storage (tests, or servers without B2). */
+/** Archive that never uses remote storage (tests, or servers without B2/S3). */
 export const databaseOnlyArchive: SavedArchive = {
   remote: false,
   async put() {

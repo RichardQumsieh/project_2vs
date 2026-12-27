@@ -9,15 +9,18 @@ import { Ionicons } from "@expo/vector-icons";
 import React, { useEffect, useMemo, useState } from "react";
 import {
   ActivityIndicator,
+  Image,
   Modal,
   PanResponder,
+  Platform,
   Pressable,
-  SafeAreaView,
   ScrollView,
+  StatusBar,
   StyleSheet,
   Text,
   View,
 } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Animated, {
   Easing,
   useAnimatedStyle,
@@ -32,6 +35,7 @@ import {
   bidiDocText,
   formatLatexReadable,
   getDocPalette,
+  resolveDocImageSource,
   sampleMathCurve,
   sophiaDocsApi,
   type ChartSpec,
@@ -267,15 +271,18 @@ function SlideCanvas({
   total,
   palette,
   rtl,
+  cookie,
 }: {
   slide: SlideSpec;
   index: number;
   total: number;
   palette: DocThemePalette;
   rtl: boolean;
+  cookie?: string;
 }) {
   const align = rtl ? "right" : "left";
   const rk = `slide-${index}`;
+  const imageSource = resolveDocImageSource(slide.imageUrl, cookie);
 
   return (
     <ScrollView
@@ -305,6 +312,19 @@ function SlideCanvas({
           </Text>
         ) : null}
       </RevealBlock>
+
+      {imageSource ? (
+        <RevealBlock delayMs={90} resetKey={rk}>
+          <View style={[styles.photoFrame, { backgroundColor: palette.surface, borderColor: palette.border }]}>
+            <Image source={imageSource} style={styles.photoImage} resizeMode="cover" />
+            {slide.imageCaption ? (
+              <Text style={[styles.photoCaption, { color: palette.muted, textAlign: align }]}>
+                {bidiDocText(slide.imageCaption, rtl)}
+              </Text>
+            ) : null}
+          </View>
+        </RevealBlock>
+      ) : null}
 
       {slide.layout === "two_column" ? (
         <RevealBlock delayMs={110} resetKey={rk}>
@@ -466,6 +486,37 @@ function SlideCanvas({
         </RevealBlock>
       ) : null}
 
+      {slide.metrics && slide.metrics.length > 0 && slide.layout !== "two_column" ? (
+        <RevealBlock delayMs={180} resetKey={rk}>
+          <View style={[styles.metricsRow, rtl && styles.rowReverse]}>
+            {slide.metrics.map((m, i) => (
+              <View key={i} style={[styles.metricCard, { backgroundColor: palette.surfaceAlt, borderColor: palette.border }]}>
+                <Text style={[styles.metricVal, { color: palette.accent }]}>{m.value}</Text>
+                <Text style={[styles.metricLbl, { color: palette.muted, textAlign: "center" }]}>
+                  {bidiDocText(m.label, rtl)}
+                </Text>
+              </View>
+            ))}
+          </View>
+        </RevealBlock>
+      ) : null}
+
+      {slide.callout && slide.layout !== "chart" && slide.layout !== "table" ? (
+        <RevealBlock delayMs={190} resetKey={rk}>
+          <View style={[styles.calloutBox, { backgroundColor: palette.surfaceAlt, borderColor: palette.accent }]}>
+            <Text style={[styles.calloutText, { color: palette.text, textAlign: align }]}>
+              {bidiDocText(slide.callout, rtl)}
+            </Text>
+          </View>
+        </RevealBlock>
+      ) : null}
+
+      {slide.source ? (
+        <Text style={[styles.sourceFoot, { color: palette.muted, textAlign: align }]}>
+          {bidiDocText((rtl ? "المصدر: " : "Source: ") + slide.source, rtl)}
+        </Text>
+      ) : null}
+
       <Text style={[styles.slideFoot, { color: palette.muted }]}>
         {index + 1} / {total}
       </Text>
@@ -484,6 +535,9 @@ type ViewerProps = {
 export function SophiaDocViewer({ visible, summary, cookie, initialPresent = false, onClose }: ViewerProps) {
   const colors = useColors();
   const rtl = isRTL();
+  const insets = useSafeAreaInsets();
+  const topInset = Math.max(insets.top, Platform.OS === "android" ? (StatusBar.currentHeight ?? 24) : 0);
+  const bottomInset = Math.max(insets.bottom, 8);
   const [detail, setDetail] = useState<SophiaDocDetail | null>(null);
   const [loading, setLoading] = useState(false);
   const [slideIndex, setSlideIndex] = useState(0);
@@ -497,7 +551,11 @@ export function SophiaDocViewer({ visible, summary, cookie, initialPresent = fal
     setSlideIndex(0);
     setShowNotes(false);
     setShowAnswers(false);
-    if (!visible || !summary) return;
+    if (!visible || !summary) {
+      setDetail(null);
+      setLoading(false);
+      return;
+    }
     let active = true;
     setLoading(true);
     sophiaDocsApi
@@ -549,8 +607,23 @@ export function SophiaDocViewer({ visible, summary, cookie, initialPresent = fal
   }
 
   return (
-    <Modal visible={visible} animationType="fade" presentationStyle="fullScreen" onRequestClose={onClose}>
-      <SafeAreaView style={[styles.modalRoot, { backgroundColor: presentMode ? palette.bg : colors.bg }]}>
+    <Modal
+      visible={visible}
+      animationType="fade"
+      presentationStyle="fullScreen"
+      statusBarTranslucent
+      onRequestClose={onClose}
+    >
+      <View
+        style={[
+          styles.modalRoot,
+          {
+            backgroundColor: presentMode ? palette.bg : colors.bg,
+            paddingTop: topInset,
+            paddingBottom: bottomInset,
+          },
+        ]}
+      >
         {!presentMode ? (
           <GlassOrbs variant={1} />
         ) : null}
@@ -689,7 +762,16 @@ export function SophiaDocViewer({ visible, summary, cookie, initialPresent = fal
                   <Text style={[styles.heroTitle, { color: palette.text, textAlign: docRtl ? "right" : "left" }]}>
                     {bidiDocText(docSpec.title, docRtl)}
                   </Text>
-                  {docSpec.abstract ? (
+                              {docSpec.coverImageUrl && resolveDocImageSource(docSpec.coverImageUrl, cookie) ? (
+              <View style={[styles.photoFrame, { backgroundColor: palette.surface, borderColor: palette.border }]}>
+                <Image
+                  source={resolveDocImageSource(docSpec.coverImageUrl, cookie)!}
+                  style={styles.photoImage}
+                  resizeMode="cover"
+                />
+              </View>
+            ) : null}
+            {docSpec.abstract ? (
                     <Text style={[styles.slideSubtitle, { color: palette.muted, textAlign: docRtl ? "right" : "left" }]}>
                       {bidiDocText(docSpec.abstract, docRtl)}
                     </Text>
@@ -834,7 +916,7 @@ export function SophiaDocViewer({ visible, summary, cookie, initialPresent = fal
             </View>
           </View>
         ) : null}
-      </SafeAreaView>
+      </View>
     </Modal>
   );
 }
@@ -892,6 +974,27 @@ const styles = StyleSheet.create({
   formulaText: { fontSize: 15, fontWeight: "700", textAlign: "center" },
   stepCard: { borderRadius: 12, borderWidth: 1, padding: 10, gap: 4 },
   stepTitle: { fontSize: 13, fontWeight: "700" },
+  photoFrame: {
+    borderRadius: 14,
+    borderWidth: 1,
+    overflow: "hidden",
+    marginVertical: 10,
+  },
+  photoImage: {
+    width: "100%",
+    aspectRatio: 16 / 9,
+  },
+  photoCaption: {
+    fontSize: 12,
+    fontStyle: "italic",
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+  },
+  sourceFoot: {
+    fontSize: 11,
+    fontStyle: "italic",
+    marginTop: 10,
+  },
   slideFoot: { fontSize: 11, textAlign: "center", marginTop: 8 },
   notesBox: { marginHorizontal: 14, marginBottom: 8, borderRadius: 12, borderWidth: 1, padding: 10, gap: 4 },
   notesLabel: { fontSize: 11, fontWeight: "700", letterSpacing: 0.6 },

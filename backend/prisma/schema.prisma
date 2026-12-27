@@ -235,6 +235,7 @@ model User {
   sophiaDocuments        SophiaDocument[]
   sophiaRoutines         SophiaRoutine[]
   sophiaRoutineRuns      SophiaRoutineRun[]
+  sophiaArtifacts        SophiaArtifact[]
 
   @@index([interests], type: Gin)
 }
@@ -2276,4 +2277,37 @@ model SophiaRoutinePendingAction {
 
   @@index([userId, status, expiresAt])
   @@index([routineId, createdAt])
+}
+
+
+/// Durable registry of AI-generated artifacts (presentations, documents, slide images,
+/// generated music/audio, images, videos) persisted to Backblaze B2 / S3 (MEDIA_S3_* or B2_*)
+/// with graceful local fallback when cloud object storage is not configured.
+model SophiaArtifact {
+  id        String    @id @default(uuid())
+  userId    String
+  /// "presentation" | "document" | "doc_image" | "music" | "image" | "video"
+  kind      String
+  /// Logical parent group (e.g. doc_... id for pptx/docx/pdf/slide-images, or song id)
+  groupId   String?
+  /// Format or slot (e.g. "pptx", "docx", "pdf", "slide-0", "cover", "mp3")
+  slot      String?
+  title     String?
+  filename  String
+  mimeType  String
+  bytes     Int
+  /// Durable S3 / Backblaze B2 object key when uploaded to cloud storage
+  objectKey String?
+  /// "s3" | "disk" | "memory"
+  backend   String    @default("disk")
+  /// Optional JSON metadata (e.g. serialized StoredDocMeta or music arrangement metadata)
+  metaJson  String?
+  createdAt DateTime  @default(now())
+  expiresAt DateTime?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, kind, createdAt])
+  @@index([groupId])
+  @@unique([groupId, slot])
 }

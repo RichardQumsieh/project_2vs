@@ -1,3 +1,9 @@
+process.env.DATABASE_URL ??= "postgresql://user:pass@localhost:5432/test";
+process.env.REDIS_URL ??= "redis://localhost:6379";
+process.env.JWT_SECRET ??= "test-jwt-secret-that-is-long-enough-123456";
+process.env.TOTP_ENCRYPTION_KEY ??= "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+process.env.FRONTEND_ORIGIN ??= "http://localhost:3000";
+
 import test from "node:test";
 import assert from "node:assert/strict";
 import { inferMusicIntent, parseEnsemble, parseMusicAction, pitchAutoForMood } from "../src/music-intent.js";
@@ -83,4 +89,70 @@ test("music action directives cover play, create, twist, and preferences", () =>
   assert.notEqual(parseMusicAction("hear me hum a melody")?.action, "hum");
   assert.equal(parseMusicAction("I love sleep music with flutes")?.action, "save_pref");
   assert.equal(parseMusicAction("turn off the fireplace")?.ambience, "off");
+});
+
+
+test("presentation, document, and non-music prompts never trigger music generation", () => {
+  const petraPrompt = "Create an animated presentation on Petra's Nabataean engineering with charts and a timeline.";
+  assert.equal(parseMusicAction(petraPrompt), null);
+  assert.equal(parseMusicAction("Create a slide deck about renewable energy"), null);
+  assert.equal(parseMusicAction("Write a report on jazz history"), null);
+  assert.equal(parseMusicAction("Compose an email to my boss"), null);
+  assert.equal(parseMusicAction("Create a sleep presentation with charts"), null);
+  assert.equal(parseMusicAction("Create a worksheet on sound waves"), null);
+  // Explicit song/music requests still work
+  assert.equal(parseMusicAction("Create a calm piano song for studying")?.action, "create");
+  assert.equal(parseMusicAction("Compose a cinematic orchestral track")?.action, "create");
+});
+
+test("POST /companion/music/coproduce blocks non-music prompts without spending ElevenLabs credits and persists valid audio to MediaVault", async () => {
+  const Fastify = (await import("fastify")).default;
+  const { presenceRoutes } = await import("../src/routes/presence.js");
+  const { MemoryMediaVault } = await import("../src/media-vault.js");
+
+  let neuralCalls = 0;
+  const vault = new MemoryMediaVault();
+  const app = Fastify();
+  await app.register(presenceRoutes, {
+    authenticate: async () => ({ sub: "user-petra" }),
+    model: null,
+    mediaVault: vault,
+    renderNeural: async () => {
+      neuralCalls += 1;
+      return {
+        engine: "neural",
+        provider: "elevenlabs",
+        modelId: "music_v2_5",
+        mimeType: "audio/mpeg",
+        audioBase64: Buffer.from("fake-mp3-audio-bytes").toString("base64"),
+      } as never;
+    },
+  });
+
+  // Exact Petra prompt -> 400 and ZERO ElevenLabs calls
+  const blocked = await app.inject({
+    method: "POST",
+    url: "/companion/music/coproduce",
+    payload: {
+      message: "Create an animated presentation on Petra's Nabataean engineering with charts and a timeline.",
+      lang: "en",
+    },
+  });
+  assert.equal(blocked.statusCode, 400);
+  assert.equal(neuralCalls, 0, "must not spend ElevenLabs credits on a presentation prompt");
+
+  // Explicit music prompt -> 200 and persisted in MediaVault
+  const allowed = await app.inject({
+    method: "POST",
+    url: "/companion/music/coproduce",
+    payload: { message: "Create a calm cinematic ambient song", lang: "en" },
+  });
+  assert.equal(allowed.statusCode, 200);
+  assert.equal(neuralCalls, 1);
+  const body = allowed.json();
+  assert.ok(body.audioKey, "should persist generated audio to MediaVault and return audioKey");
+  assert.ok(body.audioUrl, "should return durable audioUrl");
+  assert.equal(vault.objects.size, 1);
+
+  await app.close();
 });

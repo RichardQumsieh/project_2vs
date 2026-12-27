@@ -4,7 +4,7 @@
  */
 
 import { stopAmbient, stopAmbientAll, stopMusic } from "./ambient-audio";
-import { inferMusicIntent, parseMusicAction, type MusicAction } from "./music-intent";
+import { inferMusicIntent, isNonMusicArtifactPrompt, parseMusicAction, type MusicAction } from "./music-intent";
 import { type MusicArrangement } from "./music-model";
 import { rememberMusicPreference, startupAudioState } from "./music-prefs";
 import { currentMusicPrefs, loadMusicPrefs, saveMusicPrefs } from "./music-prefs-store";
@@ -164,6 +164,7 @@ export async function playArrangementNow(next: MusicArrangement, _prompt = "") {
 }
 
 export async function createMusicFromPrompt(prompt: string, lang: "en" | "ar" = "en") {
+  if (isNonMusicArtifactPrompt(prompt)) return null;
   const prefs = currentMusicPrefs();
   const result = await presenceApi.coproduce({
     message: prompt,

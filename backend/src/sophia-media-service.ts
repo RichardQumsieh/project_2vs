@@ -203,7 +203,21 @@ export async function generateImageMedia(deps: MediaDeps, userId: string, input:
     },
   });
   await deps.store.put(row.id, result.bytes);
-  return mediaView(row as MediaRow, deps.key);
+  let finalRow = row as MediaRow;
+  const archive = archiveOf(deps);
+  if (archive.remote) {
+    const autoArchiveKey = savedObjectKey(userId, row.id);
+    try {
+      await archive.put(autoArchiveKey, result.bytes, result.mime);
+      finalRow = await deps.db.sophiaMedia.update({
+        where: { id: row.id },
+        data: { savedObjectKey: autoArchiveKey },
+      }) as MediaRow;
+    } catch {
+      // Graceful fallback: local MediaStore copy remains available
+    }
+  }
+  return mediaView(finalRow, deps.key);
 }
 
 export async function startVideoMedia(
@@ -268,15 +282,28 @@ export async function refreshMedia(deps: MediaDeps, row: MediaRow): Promise<Medi
   try {
     const file = await deps.provider.download(poll.url);
     await deps.store.put(row.id, file.bytes);
+    const mime = file.mime.startsWith("video/") ? file.mime : "video/mp4";
+    let autoArchiveKey: string | undefined;
+    const archive = archiveOf(deps);
+    if (archive.remote) {
+      const candidateKey = savedObjectKey(row.userId, row.id);
+      try {
+        await archive.put(candidateKey, file.bytes, mime);
+        autoArchiveKey = candidateKey;
+      } catch {
+        // Graceful fallback: local MediaStore copy remains available
+      }
+    }
     lastPoll.delete(row.id);
     return await deps.db.sophiaMedia.update({
       where: { id: row.id },
       data: {
         status: "ready",
         progress: 100,
-        mime: file.mime.startsWith("video/") ? file.mime : "video/mp4",
+        mime,
         bytes: file.bytes.byteLength,
         durationSeconds: poll.durationSeconds ?? row.durationSeconds,
+        ...(autoArchiveKey ? { savedObjectKey: autoArchiveKey } : {}),
       },
     }) as MediaRow;
   } catch (error) {

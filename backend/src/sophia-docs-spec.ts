@@ -129,12 +129,14 @@ export function getDocTheme(id?: string | null): DocThemePalette {
 export const SLIDE_LAYOUTS = [
   "title",
   "section",
+  "bullets",
   "two_column",
   "chart",
   "table",
   "quote",
   "image",
   "timeline",
+  "summary",
   "math",
 ] as const;
 
@@ -253,7 +255,9 @@ export const slideSpecSchema = z.object({
   math: mathBlockSchema.optional(),
   imagePrompt: z.string().trim().max(400).optional(),
   imageCaption: z.string().trim().max(180).optional(),
+  imageUrl: z.string().trim().max(2048).optional(),
   callout: z.string().trim().max(280).optional(),
+  source: z.string().trim().max(220).optional(),
   speakerNotes: z.string().trim().max(1200).optional(),
   transition: z.enum(SLIDE_TRANSITIONS).default("fade"),
   animation: z.enum(ELEMENT_ANIMATIONS).default("fly_up"),
@@ -329,6 +333,7 @@ export const documentSpecSchema = z.object({
   includeToc: z.boolean().default(true),
   abstract: z.string().trim().max(800).default(""),
   coverImagePrompt: z.string().trim().max(400).optional(),
+  coverImageUrl: z.string().trim().max(2048).optional(),
   sections: z.array(documentSectionSchema).min(1).max(18),
   answerKey: z.array(answerKeyItemSchema).max(30).optional(),
 });
@@ -346,7 +351,7 @@ export type SophiaDocSummary = {
   theme: DocThemeId;
   itemCount: number;
   formats: DocFileFormat[];
-  files: Partial<Record<DocFileFormat, { url: string; bytes: number; filename: string }>>;
+  files: Partial<Record<DocFileFormat, { url: string; signedUrl?: string; bytes: number; filename: string }>>;
   createdAt: string;
   expiresAt: string;
   /** Compact inline preview so chat cards render immediately without an extra round-trip. */

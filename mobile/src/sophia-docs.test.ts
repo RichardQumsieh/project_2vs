@@ -1,10 +1,10 @@
 import { vi } from "vitest";
 vi.mock("expo-file-system/legacy", () => ({ cacheDirectory: "/tmp/", EncodingType: { Base64: "base64" }, writeAsStringAsync: vi.fn() }));
 vi.mock("expo-sharing", () => ({ isAvailableAsync: vi.fn(async () => false), shareAsync: vi.fn() }));
-vi.mock("./api", () => ({ request: vi.fn(), requestBytes: vi.fn() }));
+vi.mock("./api", () => ({ API_URL: "https://api.example.com", request: vi.fn(), requestBytes: vi.fn() }));
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { bidiDocText, DOC_THEME_PALETTES, formatLatexReadable, getDocPalette, sampleMathCurve } from "./sophia-docs-api";
+import { bidiDocText, DOC_THEME_PALETTES, formatLatexReadable, getDocPalette, resolveDocImageSource, sampleMathCurve } from "./sophia-docs-api";
 import { en } from "./i18n-en";
 import { ar } from "./i18n-ar";
 
@@ -43,6 +43,27 @@ describe("Sophia Presentations & Documents Studio (mobile)", () => {
     expect(viewer).toContain("withTiming");
     expect(viewer).not.toMatch(/withSpring|withDecay/);
     expect(card).not.toMatch(/withSpring|withDecay/);
+  });
+
+  it("resolves presigned https, data URIs, and authenticated backend image paths", () => {
+    expect(resolveDocImageSource("https://s3.example.com/signed.png", "sid=1")).toEqual({ uri: "https://s3.example.com/signed.png" });
+    expect(resolveDocImageSource("data:image/png;base64,abc", "sid=1")).toEqual({ uri: "data:image/png;base64,abc" });
+    expect(resolveDocImageSource("/sophia/docs/doc_1/image/slide-0", "sid=1")).toEqual({
+      uri: "https://api.example.com/sophia/docs/doc_1/image/slide-0",
+      headers: { Cookie: "sid=1" },
+    });
+  });
+
+  it("uses react-native-safe-area-context insets, renders slide photos, and exposes dismiss/minimize controls", () => {
+    const viewer = read("./sophia-doc-viewer.tsx");
+    const card = read("./sophia-doc-card.tsx");
+    expect(viewer).toContain("useSafeAreaInsets");
+    expect(viewer).toContain("react-native-safe-area-context");
+    expect(viewer).not.toContain("SafeAreaView");
+    expect(viewer).toContain("resolveDocImageSource");
+    expect(viewer).toContain("<Image");
+    expect(card).toContain("onDismiss");
+    expect(card).toContain("setMinimized");
   });
 
   it("has matching English and Arabic strings for sophiaDocs", () => {
