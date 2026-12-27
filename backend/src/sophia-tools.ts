@@ -72,10 +72,10 @@ export const TOOL_SPECS = {
   },
   generate_video: {
     where: "server",
-    description: "Start generating a short video (async). Returns a media_id with status 'pending'. Call wait_for_media before sending or describing the finished video. Optionally animate an image you generated earlier (from_media_id).",
+    description: "Generate a video from 2 seconds up to 60 minutes (3600s). Short clips (2–10s) render quickly; call wait_for_media for short clips. Longer videos (11–3600s, paid plans) render in the background as stitched scenes stored in the cloud vault and stream directly in chat — never claim a video is too big for chat. Optionally animate an image you generated earlier (from_media_id, short clips only).",
     schema: z.object({
       prompt: z.string().trim().min(3).max(900),
-      duration_seconds: z.number().int().min(2).max(10).optional().describe("Default 6. Short clips fit chat attachment limits."),
+      duration_seconds: z.number().int().min(2).max(3600).optional().describe("Length in seconds (2–10s for quick clips, 11–3600s for background long videos). Default 6."),
       aspect_ratio: z.enum(ASPECTS).optional(),
       from_media_id: z.string().uuid().optional(),
     }).strict(),

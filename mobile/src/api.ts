@@ -1,3 +1,23 @@
+export type UsageMeterSnapshot = {
+  tier: "free" | "pro" | "studio";
+  tierLabel: string;
+  balanceCredits: number;
+  reservedCredits: number;
+  availableCredits: number;
+  monthlyGrantCredits: number;
+  maxVideoSeconds: number;
+  recentReservations: Array<{
+    id: string;
+    kind: "video" | "chat";
+    status: "reserved" | "settled" | "refunded";
+    estimatedCredits: number;
+    settledCredits: number | null;
+    refundedCredits: number | null;
+    createdAt: string;
+    settledAt: string | null;
+  }>;
+};
+
 import CookieManager from "@preeternal/react-native-cookie-manager";
 import * as SecureStore from "expo-secure-store";
 import { Platform } from "react-native";
@@ -435,6 +455,7 @@ export const api = {
   setEmailPreferences: (body: { emailPrefs?: "off" | "essential" | "all"; timezone?: string }, cookie?: string | null) => request<{ ok: true }>("/me/email/preferences", { method: "PUT", body: JSON.stringify(body) }, cookie),
   regenerateRecoveryCodes: (body: { password: string; code: string }, cookie?: string | null) => request<{ ok: true; recoveryCodes: string[] }>("/me/recovery-codes/regenerate", { method: "POST", body: JSON.stringify(body) }, cookie),
   usageMe: (cookie?: string | null) => request<import("./usage-format").MyUsage>("/usage/me", {}, cookie),
+  usageMeter: (cookie?: string | null) => request<UsageMeterSnapshot>("/usage/meter", {}, cookie),
   adminUsage: (cookie?: string | null) => request<{ asOf: string; users: import("./usage-format").RankedUser[] }>("/admin/usage", {}, cookie),
   adminUserUsage: (userId: string, cookie?: string | null) => request<import("./usage-format").UsageSummary & { userId: string; username: string | null }>("/admin/usage/" + encodeURIComponent(userId), {}, cookie),
   aiDesignTheme: (

@@ -59,6 +59,7 @@ import { NativeThread } from "./src/native-thread";
 import { useDrafts } from "./src/draft-store";
 import { draftPreview } from "./src/draft-model";
 import { NotificationSettings } from "./src/notification-settings";
+import { UsageMeterCard } from "./src/usage-meter-card";
 import { UsageScreen } from "./src/usage-screen";
 import { EmailSecurityRow } from "./src/account-recovery";
 import { AuthStory } from "./src/auth-story";
