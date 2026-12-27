@@ -15,6 +15,11 @@ export const conciergeEn = {
   "concierge.booking.ref": "Confirmation ref: {code}",
   "concierge.booking.liveApi": "Live API",
   "concierge.booking.handoffBadge": "Provider handoff",
+  "concierge.booking.book": "Book",
+  "concierge.booking.recentPrice": "Recent price",
+  "concierge.booking.aviasalesSubtitle": "Recent Aviasales prices. Tap Book to see live fares and book on Aviasales.",
+  "concierge.booking.aviasalesNote": "Prices are recent, not live. The final price is shown on Aviasales, where you book and pay. Nothing is charged in Sophia.",
+  "concierge.booking.aviasalesOpen": "Open Aviasales",
 
   // Payment confirmation sheet & receipt
   "concierge.pay.eyebrow": "PAYMENT CONFIRMATION",
@@ -100,6 +105,11 @@ export const conciergeAr: Record<keyof typeof conciergeEn, string> = {
   "concierge.booking.ref": "رقم التأكيد: {code}",
   "concierge.booking.liveApi": "اتصال مباشر",
   "concierge.booking.handoffBadge": "تحويل للمزوّد",
+  "concierge.booking.book": "احجز",
+  "concierge.booking.recentPrice": "سعر حديث",
+  "concierge.booking.aviasalesSubtitle": "أسعار حديثة من Aviasales. اضغط احجز لرؤية الأسعار المباشرة والحجز على Aviasales.",
+  "concierge.booking.aviasalesNote": "الأسعار حديثة وليست مباشرة. يظهر السعر النهائي على Aviasales حيث يتم الحجز والدفع. لا يتم خصم أي مبلغ داخل Sophia.",
+  "concierge.booking.aviasalesOpen": "فتح Aviasales",
 
   // Payment confirmation sheet & receipt
   "concierge.pay.eyebrow": "تأكيد الدفع",

@@ -38,4 +38,19 @@ describe("concierge UI, copy & guardrails", () => {
     expect(room).toContain("MoneyOverviewPanel");
     expect(room).toContain("confirmConciergePayment");
   });
+
+  it("shows Aviasales cached-price flights with a Book button that opens the affiliate link", () => {
+    expect(cards).toContain('t("concierge.booking.book")');
+    expect(cards).toContain('t("concierge.booking.recentPrice")');
+    expect(cards).toContain('t("concierge.booking.aviasalesNote")');
+    expect(cards).toContain("if (bookUrl) void openExternalUrl(bookUrl);");
+    expect(conciergeEn["concierge.booking.book"]).toBe("Book");
+  });
+
+  it("only opens https Aviasales links from flight cards", () => {
+    expect(cards).toContain('if (parsed.protocol !== "https:") return null;');
+    expect(cards).toContain("aviasales");
+    expect(cards).toContain("safeAviasalesUrl(opt.handoffUrl)");
+    expect(cards).toContain("const bookUrl = aviasalesOption ? safeAviasalesUrl(opt.handoffUrl) : null;");
+  });
 });

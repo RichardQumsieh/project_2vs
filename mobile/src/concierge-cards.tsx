@@ -29,6 +29,25 @@ import { useColors, type Palette } from "./theme";
 
 const EASE = Easing.bezier(0.22, 1, 0.36, 1);
 
+/** Travelpayouts (Aviasales) affiliate flights: cached prices, booking happens on Aviasales. */
+export const TRAVELPAYOUTS_PROVIDER = "travelpayouts";
+export function isAviasalesOption(opt: Pick<BookingOption, "provider">): boolean {
+  return opt.provider === TRAVELPAYOUTS_PROVIDER;
+}
+
+/** Only https Aviasales links are opened from a flight card. */
+export function safeAviasalesUrl(url: string | null | undefined): string | null {
+  if (!url) return null;
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol !== "https:") return null;
+    if (!/(^|\.)aviasales\.[a-z.]+$/.test(parsed.hostname)) return null;
+    return parsed.toString();
+  } catch {
+    return null;
+  }
+}
+
 async function openExternalUrl(url: string) {
   try {
     await WebBrowser.openBrowserAsync(url);
@@ -52,6 +71,9 @@ export function BookingOptionsCard({
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const tint = colors.scheme === "dark" ? "dark" : "light";
   const done = booking.status === "confirmed" || booking.status === "handoff";
+  const aviasales = booking.category === "flight"
+    && (booking.provider === TRAVELPAYOUTS_PROVIDER || booking.options.some(isAviasalesOption));
+  const aviasalesHandoff = booking.provider === TRAVELPAYOUTS_PROVIDER ? safeAviasalesUrl(booking.handoffUrl) : null;
 
   return (
     <Animated.View entering={FadeIn.duration(220).easing(EASE)} exiting={FadeOut.duration(160)} style={styles.card}>
@@ -66,10 +88,14 @@ export function BookingOptionsCard({
             {done
               ? (booking.status === "confirmed"
                 ? t("concierge.booking.confirmed")
-                : t("concierge.booking.handoff", { provider: booking.provider }))
+                : t("concierge.booking.handoff", { provider: booking.provider === TRAVELPAYOUTS_PROVIDER ? "Aviasales" : booking.provider }))
               : booking.title}
           </Text>
-          {!done ? <Text style={styles.subtitle}>{t("concierge.booking.subtitle")}</Text> : null}
+          {!done ? (
+            <Text style={styles.subtitle}>
+              {aviasales ? t("concierge.booking.aviasalesSubtitle") : t("concierge.booking.subtitle")}
+            </Text>
+          ) : null}
         </View>
         <Pressable accessibilityRole="button" accessibilityLabel={t("concierge.booking.cancel")} onPress={onDismiss} style={styles.closeBtn}>
           <Ionicons name="close" size={16} color={colors.muted} />
@@ -85,8 +111,19 @@ export function BookingOptionsCard({
           {booking.confirmationCode ? (
             <Text style={styles.refText}>{t("concierge.booking.ref", { code: booking.confirmationCode })}</Text>
           ) : null}
-          {booking.terms ? <Text style={styles.termsText}>{booking.terms}</Text> : null}
-          {booking.handoffUrl ? (
+          {booking.provider === TRAVELPAYOUTS_PROVIDER ? (
+            <Text style={styles.termsText}>{t("concierge.booking.aviasalesNote")}</Text>
+          ) : booking.terms ? <Text style={styles.termsText}>{booking.terms}</Text> : null}
+          {booking.provider === TRAVELPAYOUTS_PROVIDER ? (aviasalesHandoff ? (
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => { void openExternalUrl(aviasalesHandoff); }}
+              style={({ pressed }) => [styles.primaryBtn, pressed && styles.pressed]}
+            >
+              <Ionicons name="open-outline" size={14} color={(colors.scheme === "dark" ? "#0B1020" : "#FFFFFF")} />
+              <Text style={styles.primaryBtnText}>{t("concierge.booking.aviasalesOpen")}</Text>
+            </Pressable>
+          ) : null) : booking.handoffUrl ? (
             <Pressable
               accessibilityRole="button"
               onPress={() => { void openExternalUrl(booking.handoffUrl!); }}
@@ -101,16 +138,20 @@ export function BookingOptionsCard({
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.optionsRow}>
           {booking.options.map((opt) => {
             const loading = busyOptionId === opt.id;
+            const aviasalesOption = isAviasalesOption(opt);
+            const bookUrl = aviasalesOption ? safeAviasalesUrl(opt.handoffUrl) : null;
             return (
               <View key={opt.id} style={styles.optionCard}>
                 <View style={styles.optionTop}>
                   <Text style={styles.providerPill} numberOfLines={1}>{opt.providerLabel}</Text>
                   <Text style={styles.modeTag}>
-                    {opt.mode === "api" ? t("concierge.booking.liveApi") : t("concierge.booking.handoffBadge")}
+                    {aviasalesOption
+                      ? t("concierge.booking.recentPrice")
+                      : opt.mode === "api" ? t("concierge.booking.liveApi") : t("concierge.booking.handoffBadge")}
                   </Text>
                 </View>
                 <Text style={styles.optionTitle} numberOfLines={2}>{opt.title}</Text>
-                <Text style={styles.optionSub} numberOfLines={1}>{opt.subtitle}</Text>
+                <Text style={styles.optionSub} numberOfLines={aviasalesOption ? 2 : 1}>{opt.subtitle}</Text>
                 <View style={styles.metaRow}>
                   <Text style={styles.priceText}>{opt.priceLabel}</Text>
                   <Text style={styles.metaDot}>·</Text>
@@ -123,15 +164,27 @@ export function BookingOptionsCard({
                     </>
                   ) : null}
                 </View>
-                <Text style={styles.termsText} numberOfLines={2}>{opt.terms}</Text>
+                <Text style={styles.termsText} numberOfLines={aviasalesOption ? 3 : 2}>
+                  {aviasalesOption ? t("concierge.booking.aviasalesNote") : opt.terms}
+                </Text>
                 <Pressable
                   accessibilityRole="button"
                   disabled={busyOptionId !== null}
-                  onPress={() => onApprove(opt)}
+                  onPress={() => {
+                    onApprove(opt);
+                    // Affiliate handoff: open the Aviasales search straight away so the
+                    // user sees live prices and books there. No in-app payment.
+                    if (bookUrl) void openExternalUrl(bookUrl);
+                  }}
                   style={({ pressed }) => [styles.primaryBtn, pressed && styles.pressed, busyOptionId !== null && styles.disabled]}
                 >
                   {loading ? (
                     <ActivityIndicator size="small" color={(colors.scheme === "dark" ? "#0B1020" : "#FFFFFF")} />
+                  ) : aviasalesOption ? (
+                    <>
+                      <Text style={styles.primaryBtnText} numberOfLines={1}>{t("concierge.booking.book")}</Text>
+                      <Ionicons name="open-outline" size={13} color={(colors.scheme === "dark" ? "#0B1020" : "#FFFFFF")} />
+                    </>
                   ) : (
                     <>
                       <Text style={styles.primaryBtnText} numberOfLines={1}>
