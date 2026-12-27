@@ -66,7 +66,6 @@ import { decryptMemoryText, encryptMemoryText, extractMemory, mergeMemory, type 
 import { callSophiaCompletion, consoleLogger, type ChatMessage, type ChatTool, type SophiaLogger } from "../sophia-model.js";
 import { agentSystemPrompt, type SophiaAppState } from "../sophia-prompt.js";
 import { isSpokenReply, MAX_REPLY_CONTINUATIONS, replyTokenBudget } from "../sophia-reply-limits.js";
-import { billingEnabled } from "../env.js";
 import { createLiveMediaVault, type MediaVault } from "../media-vault.js";
 import {
   cancelLongVideoJob,
@@ -960,7 +959,7 @@ export async function sophiaChatRoutes(app: FastifyInstance, opts: SophiaChatRou
       });
       if (reserved.ok) {
         chatReservationId = reserved.reservation.id;
-      } else if (opts.enforceChatBudget || billingEnabled) {
+      } else if (opts.enforceChatBudget) {
         return respond(
           conversationId,
           conversationView(conversation).title,
