@@ -1,17 +1,18 @@
 {
   "android": {
     "version": "1.0.0",
-    "build": 80,
+    "build": 81,
     "notes": [
-      "Smoother 90/120 Hz scrolling and quieter inbox reloads",
-      "Working chat video controls and replay, tappable full-width reply quotes, star badges, and message pinning (24h / 7d / 30d / Forever)",
-      "Fresher Listen Together YouTube search, Studio song search, keyboard-safe picker, and steadier playback",
-      "Floating music bar keeps your queue on close, remove or clear listening history, and Glow music replay and duration fixes",
-      "Keyboard-safe song creation inputs and Add to home screen shortcut for AI app icons featuring Sophia"
+      "Saved screen & durable bookmarks",
+      "Long videos up to 60 min with cloud vault",
+      "Presentations & Documents Studio (animated PPTX, DOCX, PDF, math & physics)",
+      "Booking with approval, guarded payments & Money Overview",
+      "Document reading, PDF forms, memory & routines",
+      "Arabic RTL chat fixes, YouTube playback & theme polish"
     ],
-    "downloadUrl": "https://github.com/RichardQumsieh/project_2vs/releases/download/build-75/Sophia-build-75.apk",
+    "downloadUrl": "https://github.com/RichardQumsieh/project_2vs/releases/download/build-76/Sophia-build-76.apk",
     "minSupportedBuild": 0,
-    "publishedAt": "2026-12-26T16:34:21.050Z"
+    "publishedAt": "2026-12-27T01:27:51.299Z"
   },
   "ios": {
     "version": "1.0.0",
