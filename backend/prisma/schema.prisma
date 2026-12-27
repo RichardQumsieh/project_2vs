@@ -232,6 +232,9 @@ model User {
   usageReservations      UsageReservation[]
   usageLedgerEntries     UsageLedgerEntry[]
   longVideoJobs          LongVideoJob[]
+  sophiaDocuments        SophiaDocument[]
+  sophiaRoutines         SophiaRoutine[]
+  sophiaRoutineRuns      SophiaRoutineRun[]
 
   @@index([interests], type: Gin)
 }
@@ -2144,4 +2147,95 @@ model BillReminderLog {
 
   @@unique([userId, reminderKey])
   @@index([userId, sentAt])
+}
+
+/// Ephemeral document (PDF, photo of an invoice/contract/form) uploaded to a 3D character chat.
+/// Extracted text and structured analysis are AES-256-GCM encrypted at rest.
+/// Unsaved documents are automatically purged once expiresAt passes.
+model SophiaDocument {
+  id                 String   @id @default(uuid())
+  userId             String
+  conversationId     String?
+  fileName           String
+  mime               String
+  byteSize           Int
+  pageCount          Int?
+  docType            String   @default("other")
+  language           String   @default("en")
+  hasFormFields      Boolean  @default(false)
+  /// Encrypted extracted plain text (AES-256-GCM).
+  textCiphertext     String
+  /// Encrypted structured analysis JSON (summary, keyDates, amounts, parties, obligations, riskyClauses, formFields).
+  analysisCiphertext String
+  /// Local temporary file key for the original PDF (only kept for fillable PDFs or saved docs).
+  storageKey         String?
+  /// Local temporary file key for the filled PDF when the user fills an AcroForm.
+  filledStorageKey   String?
+  saved              Boolean  @default(false)
+  expiresAt          DateTime
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+  @@index([saved, expiresAt])
+}
+
+/// Recurring natural-language schedule or price/condition watch routine run by the backend scheduler.
+/// Prompt and last result are AES-256-GCM encrypted at rest; survives server restarts via nextRunAt.
+model SophiaRoutine {
+  id                   String    @id @default(uuid())
+  userId               String
+  conversationId       String?
+  title                String
+  /// "schedule" | "watch"
+  kind                 String    @default("schedule")
+  /// Human-readable schedule description, e.g. "Every Sunday at 9:00 AM".
+  scheduleText         String
+  /// Standard 5-field cron expression evaluated in `timeZone`.
+  cronExpr             String
+  /// IANA timezone, e.g. "Asia/Amman".
+  timeZone             String    @default("UTC")
+  /// Encrypted routine prompt/instruction (AES-256-GCM).
+  promptCiphertext     String
+  /// Optional watch configuration JSON (query, targetPrice, currency, lastValue, minIntervalMinutes).
+  watchConfig          Json?
+  /// "active" | "paused"
+  status               String    @default("active")
+  nextRunAt            DateTime
+  lastRunAt            DateTime?
+  lastStatus           String?
+  /// Encrypted summary of the most recent run (AES-256-GCM).
+  lastResultCiphertext String?
+  runCount             Int       @default(0)
+  maxRunsPerDay        Int       @default(4)
+  runsToday            Int       @default(0)
+  runsTodayDate        String?
+  createdAt            DateTime  @default(now())
+  updatedAt            DateTime  @updatedAt
+
+  user User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  runs SophiaRoutineRun[]
+
+  @@index([userId, status, nextRunAt])
+  @@index([status, nextRunAt])
+}
+
+/// Execution history row for a SophiaRoutine run.
+model SophiaRoutineRun {
+  id                String   @id @default(uuid())
+  routineId         String
+  userId            String
+  /// "ok" | "skipped" | "error"
+  status            String
+  summaryCiphertext String
+  notified          Boolean  @default(false)
+  ranAt             DateTime @default(now())
+
+  routine SophiaRoutine @relation(fields: [routineId], references: [id], onDelete: Cascade)
+  user    User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([routineId, ranAt])
+  @@index([userId, ranAt])
 }

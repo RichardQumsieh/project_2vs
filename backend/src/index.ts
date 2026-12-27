@@ -37,6 +37,9 @@ import { chatAssistRoutes } from "./routes/chat-assist.js";
 import { sophiaAgentRoutes } from "./routes/sophia-agent.js";
 import { sophiaAvatarRoutes } from "./routes/sophia-avatar.js";
 import { sophiaChatRoutes } from "./routes/sophia-chat.js";
+import { sophiaDocumentRoutes, startDocumentCleanupScheduler } from "./routes/sophia-documents.js";
+import { sophiaRoutineRoutes } from "./routes/sophia-routines.js";
+import { startRoutineScheduler } from "./sophia-routines.js";
 import { sophiaConnectionsRoutes } from "./routes/sophia-connections.js";
 import { conciergeRoutes } from "./routes/concierge.js";
 import { integrationCalendarRoutes } from "./routes/integrations-calendar.js";
@@ -287,6 +290,8 @@ await app.register(chatAssistRoutes);
 await app.register(sophiaAgentRoutes);
 await app.register(sophiaAvatarRoutes);
 await app.register(sophiaChatRoutes);
+await app.register(sophiaDocumentRoutes());
+await app.register(sophiaRoutineRoutes());
 await app.register(sophiaInterviewRoutes);
 await app.register(sophiaConnectionsRoutes);
 await app.register(conciergeRoutes);
@@ -337,6 +342,11 @@ await app.register(presenceRoutes);
   startWeeklyRecapScheduler((fields) => {
     app.log.info(fields, "weekly music recap scheduler");
   });
+startDocumentCleanupScheduler();
+startRoutineScheduler({
+  modelConfig: () => liveModelConfig(),
+  log: app.log,
+});
 startHorizonScheduler((fields) => {
   app.log.info(fields, "horizon scheduler");
 });

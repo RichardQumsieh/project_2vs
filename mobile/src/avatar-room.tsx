@@ -91,6 +91,14 @@ import {
 } from "./concierge-api";
 import { BookingOptionsCard, MoneySummaryCard, PaymentConfirmSheet, PaymentReceiptCard } from "./concierge-cards";
 import { MoneyOverviewPanel } from "./money-overview-screen";
+import * as DocumentPicker from "expo-document-picker";
+import * as FileSystem from "expo-file-system/legacy";
+import * as ImagePicker from "expo-image-picker";
+import { Alert } from "react-native";
+import { SophiaDocumentCard } from "./sophia-document-card";
+import { sophiaDocsApi, type SophiaDocumentItem } from "./sophia-docs-routines-api";
+import { SophiaMemoryModal } from "./sophia-memory-screen";
+import { SophiaRoutinesModal } from "./sophia-routines-screen";
 
 type Line = { id: string; role: "user" | "sophia" | "event"; text: string; performanceId?: number; ok?: boolean };
 type MiniChat = { conversation: Conversation; state: MiniWindowState };
@@ -204,6 +212,10 @@ export function AvatarRoom({
   // "What I can do" showcase, first-run intro and empty-chat suggestions.
   const [capabilitiesOpen, setCapabilitiesOpen] = useState(false);
   const [capabilityIntro, setCapabilityIntro] = useState(false);
+  const [activeDoc, setActiveDoc] = useState<SophiaDocumentItem | null>(null);
+  const [docUploading, setDocUploading] = useState(false);
+  const [memoryOpen, setMemoryOpen] = useState(false);
+  const [routinesOpen, setRoutinesOpen] = useState(false);
   const composerRef = useRef<React.ComponentRef<typeof TextInput>>(null);
   const [autoHint, setAutoHint] = useState("");
   const autoHintTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -347,6 +359,57 @@ export function AvatarRoom({
   }
 
   /** An example prompt lands in the composer, ready to edit or send. */
+  async function uploadDocumentFromUri(uri: string, fileName: string, mime: string) {
+    setDocUploading(true);
+    setNotice(t("docsRoutines.analyzing"));
+    try {
+      const dataBase64 = await FileSystem.readAsStringAsync(uri, { encoding: FileSystem.EncodingType.Base64 });
+      const res = await sophiaDocsApi.upload(cookie, {
+        fileName,
+        mime,
+        dataBase64,
+        conversationId: conversationId ?? undefined,
+        language: appLocale() === "ar" ? "ar" : "en",
+      });
+      setActiveDoc(res.document);
+      setNotice("");
+    } catch (cause) {
+      setNotice(cause instanceof Error ? cause.message : t("docsRoutines.uploadFailed"));
+    } finally {
+      setDocUploading(false);
+    }
+  }
+
+  function pickDocumentOrPhoto() {
+    Alert.alert(t("docsRoutines.attachDoc"), undefined, [
+      {
+        text: t("docsRoutines.pickPdf"),
+        onPress: () => {
+          void DocumentPicker.getDocumentAsync({ type: ["application/pdf", "image/*"], copyToCacheDirectory: true })
+            .then((picked) => {
+              if (picked.canceled || !picked.assets?.[0]) return;
+              const asset = picked.assets[0];
+              void uploadDocumentFromUri(asset.uri, asset.name || "document.pdf", asset.mimeType || "application/pdf");
+            })
+            .catch(() => undefined);
+        },
+      },
+      {
+        text: t("docsRoutines.pickPhoto"),
+        onPress: () => {
+          void ImagePicker.launchImageLibraryAsync({ mediaTypes: ["images"], quality: 0.85 })
+            .then((picked) => {
+              if (picked.canceled || !picked.assets?.[0]) return;
+              const asset = picked.assets[0];
+              void uploadDocumentFromUri(asset.uri, asset.fileName || "document.jpg", asset.mimeType || "image/jpeg");
+            })
+            .catch(() => undefined);
+        },
+      },
+      { text: t("app.cancel"), style: "cancel" },
+    ]);
+  }
+
   function useCapabilityPrompt(capability: Capability) {
     tap();
     setDraft((current) => composePromptDraft(current, t(capability.prompt)));
@@ -771,6 +834,8 @@ export function AvatarRoom({
         upsertMedia(effect.media);
         showMedia(effect.media.id);
         if (effect.media.status === "pending") void trackMedia(effect.media.id).catch(() => undefined);
+      } else if (effect.type === "document") {
+        setActiveDoc(effect.document as unknown as SophiaDocumentItem);
       } else if (effect.type === "memory") {
         setNotice(`Sophia will remember: ${effect.text}`);
       } else if (effect.type === "results") {
@@ -1114,6 +1179,15 @@ export function AvatarRoom({
       </ScrollView>
       {!cardsInWindow ? confirmCard : null}
       {!miniOpen ? draftCard : null}
+      {activeDoc ? (
+        <SophiaDocumentCard
+          doc={activeDoc}
+          cookie={cookie}
+          conversationId={conversationId}
+          onUpdated={setActiveDoc}
+          onDismiss={() => setActiveDoc(null)}
+        />
+      ) : null}
       {activeMedia ? (
         <MediaCard
           media={activeMedia}
@@ -1170,6 +1244,15 @@ export function AvatarRoom({
         </Pressable>
       ) : null}
       <View style={styles.composer}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={t("docsRoutines.attachDoc")}
+          disabled={docUploading}
+          onPress={() => { tap(); pickDocumentOrPhoto(); }}
+          style={({ pressed }) => [{ width: 34, height: 34, borderRadius: 17, alignItems: "center", justifyContent: "center", opacity: docUploading ? 0.45 : pressed ? 0.7 : 1 }]}
+        >
+          <Ionicons name="document-attach-outline" size={19} color={colors.purple} />
+        </Pressable>
         <TextInput
           ref={composerRef}
           value={draft}
@@ -1396,9 +1479,49 @@ export function AvatarRoom({
               </View>
               <Ionicons name={dirIcon("chevron-forward")} size={16} color={colors.muted} />
             </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => { tap(); setCharacterPickerOpen(false); setMemoryOpen(true); }}
+              style={({ pressed }) => [styles.capabilityEntry, pressed && styles.pressed]}
+            >
+              <View style={[styles.characterAvatar, { backgroundColor: withAlpha(colors.purple, 0.16), borderColor: withAlpha(colors.purple, 0.45) }]}>
+                <Ionicons name="bookmark-outline" size={17} color={colors.purple} />
+              </View>
+              <View style={styles.characterOptionBody}>
+                <Text numberOfLines={1} style={styles.characterOptionName}>{t("docsRoutines.openMemory")}</Text>
+                <Text numberOfLines={1} style={styles.characterOptionSub}>{t("docsRoutines.openMemorySub", { name: copy.name })}</Text>
+              </View>
+              <Ionicons name={dirIcon("chevron-forward")} size={16} color={colors.muted} />
+            </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => { tap(); setCharacterPickerOpen(false); setRoutinesOpen(true); }}
+              style={({ pressed }) => [styles.capabilityEntry, pressed && styles.pressed]}
+            >
+              <View style={[styles.characterAvatar, { backgroundColor: withAlpha(colors.purple, 0.16), borderColor: withAlpha(colors.purple, 0.45) }]}>
+                <Ionicons name="repeat-outline" size={17} color={colors.purple} />
+              </View>
+              <View style={styles.characterOptionBody}>
+                <Text numberOfLines={1} style={styles.characterOptionName}>{t("docsRoutines.openRoutines")}</Text>
+                <Text numberOfLines={1} style={styles.characterOptionSub}>{t("docsRoutines.openRoutinesSub")}</Text>
+              </View>
+              <Ionicons name={dirIcon("chevron-forward")} size={16} color={colors.muted} />
+            </Pressable>
           </Animated.View>
         </View>
       ) : null}
+      <SophiaMemoryModal
+        visible={memoryOpen}
+        cookie={cookie}
+        characterName={copy.name}
+        onClose={() => { tap(); setMemoryOpen(false); }}
+      />
+      <SophiaRoutinesModal
+        visible={routinesOpen}
+        cookie={cookie}
+        conversationId={conversationId}
+        onClose={() => { tap(); setRoutinesOpen(false); }}
+      />
       {capabilitiesOpen ? (
         <CapabilityPanel
           character={copy}

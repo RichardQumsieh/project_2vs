@@ -1,0 +1,151 @@
+/** Client for Sophia's Document Reading, PDF Form Filling, and Routines APIs. */
+
+import { request, requestBytes } from "./api";
+
+export type DocumentParty = { name: string; role?: string };
+export type DocumentAmount = { label: string; amount: string; currency?: string; dueDate?: string };
+export type DocumentKeyDate = { date: string; label: string; urgency: "high" | "medium" | "low"; reminderPrompt: string };
+export type DocumentObligation = { party: string; obligation: string; deadline?: string };
+export type DocumentRiskyClause = { clause: string; risk: string; severity: "high" | "medium" | "low"; suggestion: string };
+export type PdfFormField = {
+  name: string;
+  type: "text" | "checkbox" | "dropdown" | "radio" | "option_list" | "unknown";
+  value: string | boolean;
+  options?: string[];
+  readOnly?: boolean;
+};
+
+export type DocumentAnalysis = {
+  title: string;
+  docType: "contract" | "invoice" | "form" | "receipt" | "letter" | "other";
+  language: "en" | "ar" | "mixed";
+  summary: string;
+  parties: DocumentParty[];
+  amounts: DocumentAmount[];
+  keyDates: DocumentKeyDate[];
+  obligations: DocumentObligation[];
+  riskyClauses: DocumentRiskyClause[];
+  formFields: PdfFormField[];
+  ocrUsed: boolean;
+  pageCount: number | null;
+};
+
+export type SophiaDocumentItem = {
+  id: string;
+  fileName: string;
+  mime: string;
+  byteSize: number;
+  pageCount: number | null;
+  docType: string;
+  language: string;
+  hasFormFields: boolean;
+  saved: boolean;
+  expiresAt: string;
+  createdAt: string;
+  analysis: DocumentAnalysis | null;
+  filledUrl: string | null;
+};
+
+export type FillPdfResponse = {
+  documentId: string;
+  filledFields: Array<{ name: string; type: PdfFormField["type"]; value: string | boolean }>;
+  skippedFields: Array<{ name: string; reason: string }>;
+  allFields: PdfFormField[];
+  filledUrl: string;
+  byteSize: number;
+};
+
+export type SophiaRoutineItem = {
+  id: string;
+  title: string;
+  kind: "schedule" | "watch";
+  scheduleText: string;
+  cronExpr: string;
+  timeZone: string;
+  prompt: string;
+  status: "active" | "paused";
+  nextRunAt: string;
+  lastRunAt: string | null;
+  lastStatus: string | null;
+  lastResult: string | null;
+  runCount: number;
+  maxRunsPerDay: number;
+  runsToday: number;
+  createdAt: string;
+};
+
+export type RoutineLimits = {
+  count: number;
+  maxRoutines: number;
+  watchCount: number;
+  maxWatchRoutines: number;
+};
+
+export const sophiaDocsApi = {
+  upload: (
+    cookie: string,
+    body: { fileName: string; mime: string; dataBase64: string; conversationId?: string; language?: "en" | "ar"; save?: boolean },
+  ) =>
+    request<{ document: SophiaDocumentItem }>("/sophia/documents/upload", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }, cookie),
+
+  list: (cookie: string) =>
+    request<{ documents: SophiaDocumentItem[] }>("/sophia/documents", {}, cookie),
+
+  ask: (cookie: string, id: string, question: string, language?: "en" | "ar") =>
+    request<{ answer: string; documentId: string }>(`/sophia/documents/${id}/ask`, {
+      method: "POST",
+      body: JSON.stringify({ question, language }),
+    }, cookie),
+
+  fill: (cookie: string, id: string, fields: Record<string, string | boolean | number>, flatten = false) =>
+    request<FillPdfResponse>(`/sophia/documents/${id}/fill`, {
+      method: "POST",
+      body: JSON.stringify({ fields, flatten }),
+    }, cookie),
+
+  downloadFilledBytes: (cookie: string, id: string) =>
+    requestBytes(`/sophia/documents/${id}/filled`, cookie),
+
+  save: (cookie: string, id: string) =>
+    request<{ ok: boolean; saved: boolean }>(`/sophia/documents/${id}/save`, {
+      method: "POST",
+      body: JSON.stringify({}),
+    }, cookie),
+
+  remove: (cookie: string, id: string) =>
+    request<{ deleted: number }>(`/sophia/documents/${id}`, {
+      method: "DELETE",
+    }, cookie),
+};
+
+export const sophiaRoutinesApi = {
+  list: (cookie: string) =>
+    request<{ routines: SophiaRoutineItem[]; limits: RoutineLimits }>("/sophia/routines", {}, cookie),
+
+  create: (
+    cookie: string,
+    body: { text: string; title?: string; timeZone?: string; kind?: "schedule" | "watch"; conversationId?: string },
+  ) =>
+    request<{ routine: SophiaRoutineItem }>("/sophia/routines", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }, cookie),
+
+  update: (
+    cookie: string,
+    id: string,
+    body: { status?: "active" | "paused"; title?: string; text?: string; timeZone?: string },
+  ) =>
+    request<{ routine: SophiaRoutineItem }>(`/sophia/routines/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify(body),
+    }, cookie),
+
+  remove: (cookie: string, id: string) =>
+    request<{ deleted: number }>(`/sophia/routines/${id}`, {
+      method: "DELETE",
+    }, cookie),
+};

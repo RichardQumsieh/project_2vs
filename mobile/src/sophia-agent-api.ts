@@ -68,7 +68,9 @@ export type ClientEffect =
   | { type: "results"; results: SearchResults }
   | { type: "booking_options"; booking: ConciergeBookingView }
   | { type: "payment_proposal"; proposal: PaymentLedgerView; guardrails: PaymentGuardrailView }
-  | { type: "money_summary"; summary: MoneySummaryEffect };
+  | { type: "money_summary"; summary: MoneySummaryEffect }
+  | { type: "document"; document: Record<string, unknown> }
+  | { type: "routine"; routine: Record<string, unknown> };
 
 export type SearchResultItem = {
   title: string;

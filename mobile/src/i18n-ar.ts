@@ -14,6 +14,7 @@ import { pinsAr } from "./i18n-pins";
 import { rtlAr } from "./i18n-rtl";
 import { capabilitiesAr } from "./i18n-capabilities";
 import { conciergeAr } from "./i18n-concierge";
+import { docsRoutinesAr } from "./i18n-docs-routines";
 import { musicProfileAr } from "./i18n-music-profile";
 import { tasteMatchAr } from "./i18n-taste-match";
 import { longVideoAr } from "./i18n-long-video";
@@ -35,6 +36,7 @@ export const ar: Record<CopyKey, string> = {
   ...savedAr,
   ...longVideoAr,
   ...conciergeAr,
+  ...docsRoutinesAr,
   // Journeys
   "journeys.title": "الرحلات",
   "journeys.entrySubtitle": "شارك رحلتك كخطٍّ زمني حيّ",

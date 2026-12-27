@@ -27,7 +27,9 @@ export type ClientEffect =
   | { type: "results"; results: Record<string, unknown> }
   | { type: "booking_options"; booking: Record<string, unknown> }
   | { type: "payment_proposal"; proposal: Record<string, unknown>; guardrails: Record<string, unknown> }
-  | { type: "money_summary"; summary: Record<string, unknown> };
+  | { type: "money_summary"; summary: Record<string, unknown> }
+  | { type: "document"; document: Record<string, unknown> }
+  | { type: "routine"; routine: Record<string, unknown> };
 
 export type ToolOutcome = {
   ok: boolean;

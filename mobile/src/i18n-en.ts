@@ -19,6 +19,7 @@ import { tasteMatchEn } from "./i18n-taste-match";
 import { capabilitiesEn } from "./i18n-capabilities";
 import { longVideoEn } from "./i18n-long-video";
 import { conciergeEn } from "./i18n-concierge";
+import { docsRoutinesEn } from "./i18n-docs-routines";
 
 export const en = {
   ...chatExtrasEn,
@@ -37,6 +38,7 @@ export const en = {
   ...savedEn,
   ...longVideoEn,
   ...conciergeEn,
+  ...docsRoutinesEn,
   // Journeys
   "journeys.title": "Journeys",
   "journeys.entrySubtitle": "Share a trip as a living timeline",
