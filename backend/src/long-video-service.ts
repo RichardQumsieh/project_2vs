@@ -16,6 +16,7 @@ import { env } from "./env.js";
 import { stitchClipsWithFfmpeg, type StitchResult } from "./long-video-ffmpeg.js";
 import { LONG_VIDEO_LIMITS, planLongVideo } from "./long-video-planner.js";
 import { userVideoObjectKey, type MediaVault } from "./media-vault.js";
+import { recordLongVideoInLibrary } from "./sophia-library.js";
 import { decryptMemoryText, encryptMemoryText } from "./sophia-memory.js";
 import { MEDIA_ERROR_COPY, MediaError, type AspectRatio, type MediaProvider } from "./sophia-media.js";
 import {
@@ -512,6 +513,8 @@ export async function processLongVideoJob(deps: LongVideoDeps, jobId: string): P
         completedAt: now(),
       },
     });
+    const finished = await deps.db.longVideoJob.findFirst({ where: { id: job.id } }).catch(() => null);
+    if (finished) await recordLongVideoInLibrary(finished, { memoryKey: deps.key });
   } catch (error) {
     const msg = error instanceof Error ? error.message : "Failed to stitch or upload video.";
     await failJob(deps, job, msg, completedCount, now());

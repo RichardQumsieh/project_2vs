@@ -2304,6 +2304,8 @@ model SophiaArtifact {
   metaJson  String?
   createdAt DateTime  @default(now())
   expiresAt DateTime?
+  /// Starred by the person in "My files".
+  bookmarked Boolean @default(false)
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 

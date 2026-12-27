@@ -16,6 +16,7 @@ import {
   type MediaStore,
 } from "./sophia-media.js";
 import { SAVED_FOREVER, b2SavedArchive, savedObjectKey, type SavedArchive } from "./saved-media-archive.js";
+import { recordMediaInLibrary } from "./sophia-library.js";
 
 type Db = typeof prisma;
 
@@ -217,6 +218,7 @@ export async function generateImageMedia(deps: MediaDeps, userId: string, input:
       // Graceful fallback: local MediaStore copy remains available
     }
   }
+  await recordMediaInLibrary(finalRow, { db: deps.db, memoryKey: deps.key });
   return mediaView(finalRow, deps.key);
 }
 
@@ -295,7 +297,7 @@ export async function refreshMedia(deps: MediaDeps, row: MediaRow): Promise<Medi
       }
     }
     lastPoll.delete(row.id);
-    return await deps.db.sophiaMedia.update({
+    const ready = await deps.db.sophiaMedia.update({
       where: { id: row.id },
       data: {
         status: "ready",
@@ -306,6 +308,8 @@ export async function refreshMedia(deps: MediaDeps, row: MediaRow): Promise<Medi
         ...(autoArchiveKey ? { savedObjectKey: autoArchiveKey } : {}),
       },
     }) as MediaRow;
+    await recordMediaInLibrary(ready, { db: deps.db, memoryKey: deps.key });
+    return ready;
   } catch (error) {
     return await deps.db.sophiaMedia.update({
       where: { id: row.id },
@@ -322,7 +326,12 @@ export async function getMedia(deps: MediaDeps, userId: string, id: string): Pro
 
 export async function listMedia(deps: MediaDeps, userId: string, take = 30): Promise<MediaView[]> {
   const now = new Date(deps.now?.() ?? Date.now());
-  const expired = await deps.db.sophiaMedia.findMany({ where: { userId, saved: false, expiresAt: { lt: now } }, select: { id: true } });
+  // Only drop expired items that have no lasting copy. Items with a cloud (B2) or database copy
+  // stay, so they remain reachable from "My files" after the temporary window ends.
+  const expired = await deps.db.sophiaMedia.findMany({
+    where: { userId, saved: false, expiresAt: { lt: now }, savedObjectKey: null, savedData: null },
+    select: { id: true },
+  });
   if (expired.length > 0) {
     for (const item of expired) await deps.store.delete(item.id).catch(() => undefined);
     await deps.db.sophiaMedia.deleteMany({ where: { id: { in: expired.map((item) => item.id) } } });
