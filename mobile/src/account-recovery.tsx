@@ -8,6 +8,7 @@ import { useColors } from "./theme";
 import { useScreenColors } from "./screen-colors";
 import { ActionButton, C, Card, Input, Notice } from "./ui";
 import { t, dirIcon } from "./i18n";
+import { linkColor } from "./theme-controls";
 
 /** Email-send failures from the server, by code: "not set up" vs "set up wrong" vs "try again later". */
 export function mailErrorText(caught: unknown): string | null {
@@ -22,7 +23,6 @@ function errorText(error: unknown, fallback: string) {
   return error instanceof ApiError || error instanceof Error ? error.message : fallback;
 }
 
-const HISTORY_WARNING = "Heads up: after a reset, older encrypted history can only be reopened with your history recovery code (the one shown when you created the account). Without it, that history cannot be recovered by anyone.";
 
 /** Forgot password: emailed 6-digit code, or an offline recovery code when there is no email. */
 export function ForgotPasswordModal({ visible, onClose }: { visible: boolean; onClose: () => void }) {
@@ -65,7 +65,7 @@ export function ForgotPasswordModal({ visible, onClose }: { visible: boolean; on
   });
 
   const link = (label: string, next: "request" | "code" | "recovery") => (
-    <Pressable onPress={() => { setStep(next); setError(""); }} style={styles.link}><Text style={styles.linkText}>{label}</Text></Pressable>
+    <Pressable onPress={() => { setStep(next); setError(""); }} style={styles.link}><Text style={[styles.linkText, { color: linkColor(colors) }]}>{label}</Text></Pressable>
   );
 
   return <Modal visible={visible} animationType="slide" onRequestClose={close}>
@@ -80,8 +80,8 @@ export function ForgotPasswordModal({ visible, onClose }: { visible: boolean; on
           <Input label={t("accountRecovery.emailOrUsername")} value={identifier} onChangeText={setIdentifier} autoCapitalize="none" autoCorrect={false} editable={!busy} />
           {!!error && <Notice text={error} />}
           <ActionButton title={t("accountRecovery.sendResetCode")} icon="mail-outline" onPress={request} busy={busy} disabled={identifier.trim().length < 3} />
-          {link("I already have a code", "code")}
-          {link("Use a recovery code instead", "recovery")}
+          {link(t("accountRecovery.alreadyHaveCode"), "code")}
+          {link(t("accountRecovery.useRecoveryCodeInstead"), "recovery")}
         </>}
         {(step === "code" || step === "recovery") && <>
           {!!info && step === "code" && <Notice tone="info" text={info} />}
@@ -93,10 +93,10 @@ export function ForgotPasswordModal({ visible, onClose }: { visible: boolean; on
           <Input label={t("accountRecovery.authenticatorOrRecoveryCode")} value={code} onChangeText={setCode} autoCapitalize="characters" autoCorrect={false} maxLength={40} editable={!busy} />
           <Input label={t("accountRecovery.newPassword")} value={password} onChangeText={setPassword} secureTextEntry autoComplete="new-password" editable={!busy} />
           <Input label={t("accountRecovery.confirmNewPassword")} value={confirm} onChangeText={setConfirm} secureTextEntry autoComplete="new-password" editable={!busy} />
-          <Notice tone="info" text={HISTORY_WARNING} />
+          <Notice tone="info" text={t("accountRecovery.historyWarning")} />
           {!!error && <Notice text={error} />}
           <ActionButton title={t("accountRecovery.resetPassword")} icon="key-outline" onPress={step === "code" ? resetWithEmailCode : resetWithRecovery} busy={busy} disabled={!identifier || !password || !code} />
-          {step === "code" ? link("Use a recovery code instead", "recovery") : link("Use an emailed code instead", "request")}
+          {step === "code" ? link(t("accountRecovery.useRecoveryCodeInstead"), "recovery") : link(t("accountRecovery.useEmailedCodeInstead"), "request")}
         </>}
         {step === "done" && <>
           <Notice tone="success" text={t("accountRecovery.yourPasswordWasChanged")} />
@@ -150,7 +150,7 @@ function EmailSecurityScreen({ cookie, onClose }: { cookie: string; onClose: () 
         <Text style={[styles.copy, { color: colors.muted }]}>{t("accountRecovery.aVerifiedEmailLets")}</Text>
         <Card style={{ gap: 12 }}>
           <Text style={[styles.label, { color: colors.ink }]}>{info.pendingEmail ?? info.email}</Text>
-          <Text style={{ color: verified ? C.green : C.red, fontWeight: "700" }}>{verified ? t("accountRecovery.verified") : t("accountRecovery.notVerified")}</Text>
+          <Text style={{ color: verified ? (colors.scheme === "dark" ? colors.green : C.green) : (colors.scheme === "dark" ? colors.red : C.red), fontWeight: "700" }}>{verified ? t("accountRecovery.verified") : t("accountRecovery.notVerified")}</Text>
           {!info.mailAvailable && <Notice tone="info" text={t("accountRecovery.emailIsnTSet")} />}
           {info.mailAvailable && (!verified || changing) && <>
             {changing && <Input label={t("accountRecovery.newEmail")} value={newEmail} onChangeText={setNewEmail} autoCapitalize="none" keyboardType="email-address" editable={!busy} />}
@@ -168,15 +168,15 @@ function EmailSecurityScreen({ cookie, onClose }: { cookie: string; onClose: () 
               })} />
             </>}
           </>}
-          {info.mailAvailable && verified && !changing && <Pressable onPress={() => setChanging(true)} style={styles.link}><Text style={styles.linkText}>{t("accountRecovery.useADifferentEmail")}</Text></Pressable>}
+          {info.mailAvailable && verified && !changing && <Pressable onPress={() => setChanging(true)} style={styles.link}><Text style={[styles.linkText, { color: linkColor(colors) }]}>{t("accountRecovery.useADifferentEmail")}</Text></Pressable>}
         </Card>
 
         <Text style={[styles.label, { color: colors.ink }]}>{t("accountRecovery.emailsFromSophia")}</Text>
         {PREFS.map((option) => {
           const selected = info.emailPrefs === option.value;
           return <Pressable key={option.value} accessibilityRole="radio" accessibilityState={{ selected }} disabled={busy} onPress={() => run(async () => { await api.setEmailPreferences({ emailPrefs: option.value }, cookie); await load(); })}
-            style={[styles.option, { borderColor: selected ? C.purple : "rgba(128,128,160,0.3)" }]}>
-            <Ionicons name={selected ? "radio-button-on" : "radio-button-off"} size={20} color={selected ? C.purple : colors.muted} />
+            style={[styles.option, { borderColor: selected ? linkColor(colors) : "rgba(128,128,160,0.3)" }]}>
+            <Ionicons name={selected ? "radio-button-on" : "radio-button-off"} size={20} color={selected ? linkColor(colors) : colors.muted} />
             <View style={{ flex: 1 }}><Text style={{ color: colors.ink, fontWeight: "600" }}>{option.label}</Text><Text style={{ color: colors.muted, fontSize: 12 }}>{option.hint}</Text></View>
           </Pressable>;
         })}
