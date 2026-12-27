@@ -95,3 +95,26 @@ export function directionStyle(text: string, layoutRtl: boolean): { textAlign: "
   const wantRight = dir === "rtl";
   return { writingDirection: dir, textAlign: wantRight !== layoutRtl ? "right" : "left" };
 }
+
+/** Display strings for smart-text parts (plain runs, links, mentions) of one paragraph. Parts concatenate to the original text. */
+export function bidiParts<T extends { kind: string; text: string }>(original: string, parts: readonly T[]): T[] {
+  if (!original || !hasRtl(original) || parts.length === 0) return parts.slice();
+  const dir = firstStrongDirection(original) ?? "rtl";
+  const out = parts.map((part) => {
+    if (dir === "ltr") return { ...part, text: part.kind === "text" ? wrapUnits(part.text, ARABIC_RUN, RLI) : part.text };
+    if (part.kind !== "text") return { ...part, text: LRI + part.text + PDI };
+    // Same isolation as bidiText: protect links/emails/phones, then Latin words.
+    const protectedParts: string[] = [];
+    let text = part.text.replace(LTR_UNIT, (match) => {
+      const trimmed = match.replace(/[.,;:!?،؛؟)\]]+$/u, "");
+      const tail = match.slice(trimmed.length);
+      protectedParts.push(LRI + trimmed + PDI);
+      return "\u0000" + (protectedParts.length - 1) + "\u0000" + tail;
+    });
+    text = wrapUnits(text, LATIN_RUN, LRI);
+    text = text.replace(/\u0000(\d+)\u0000/g, (_, index: string) => protectedParts[Number(index)] ?? "");
+    return { ...part, text };
+  });
+  out[0] = { ...out[0]!, text: (dir === "rtl" ? RLM : LRM) + out[0]!.text };
+  return out;
+}

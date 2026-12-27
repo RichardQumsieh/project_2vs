@@ -98,3 +98,27 @@ describe("theme contrast on email, recovery and notifications", () => {
     expect(contrastRatio("#6D55A5", darkPalette.bg)).toBeLessThan(4.5);
   });
 });
+
+describe("bidi parts for smart text", () => {
+  it("joins back to the bidi display string and keeps links intact", async () => {
+    const { bidiParts } = await import("./bidi");
+    const text = "راسلني على sophia.app.team@gmail.com أو افتح https://sophia.app اليوم";
+    const parts = [
+      { kind: "text", text: "راسلني على " },
+      { kind: "link", text: "sophia.app.team@gmail.com", url: "mailto:x" },
+      { kind: "text", text: " أو افتح " },
+      { kind: "link", text: "https://sophia.app", url: "https://sophia.app" },
+      { kind: "text", text: " اليوم" },
+    ];
+    const out = bidiParts(text, parts);
+    expect(stripBidiMarks(out.map((p) => p.text).join(""))).toBe(text);
+    expect(out[0]!.text.startsWith(RLM)).toBe(true);
+    expect(out[1]!.text).toBe(LRI + "sophia.app.team@gmail.com" + PDI);
+    expect(out[3]!.text).toBe(LRI + "https://sophia.app" + PDI);
+  });
+  it("leaves English parts unchanged", async () => {
+    const { bidiParts } = await import("./bidi");
+    const parts = [{ kind: "text", text: "see " }, { kind: "link", text: "sophia.app", url: "https://sophia.app" }];
+    expect(bidiParts("see sophia.app", parts)).toEqual(parts);
+  });
+});

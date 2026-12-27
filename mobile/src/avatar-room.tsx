@@ -17,7 +17,9 @@ import {
   TextInput,
   View,
   useWindowDimensions,
+  I18nManager,
 } from "react-native";
+import { bidiText, directionStyle } from "./bidi";
 import { useKeyboardState } from "react-native-keyboard-controller";
 import Animated, {
   Easing as MotionEasing,
@@ -998,13 +1000,13 @@ export function AvatarRoom({
         onContentSizeChange={() => messagesRef.current?.scrollToEnd({ animated: true })}
       >
         {lines.length === 0 ? (
-          <Text style={styles.empty}>{copy.emptyPrompt}</Text>
+          <Text style={[styles.empty, directionStyle(copy.emptyPrompt, I18nManager.isRTL)]}>{bidiText(copy.emptyPrompt)}</Text>
         ) : null}
         {lines.map((line) => (
           line.role === "event" ? (
             <Animated.View key={line.id} entering={SOPHIA_ENTER} style={styles.event}>
               <Ionicons name={line.ok === false ? "alert-circle-outline" : "checkmark-circle-outline"} size={13} color={line.ok === false ? colors.amber : colors.green} />
-              <Text style={styles.eventText} numberOfLines={2}>{line.text}</Text>
+              <Text style={[styles.eventText, directionStyle(line.text, I18nManager.isRTL)]} numberOfLines={2}>{bidiText(line.text)}</Text>
             </Animated.View>
           ) : (
             <Animated.View
@@ -1096,7 +1098,7 @@ export function AvatarRoom({
           placeholder={busy ? t("avatarRoom.typeToChangeCourse") : copy.talkPlaceholder}
           placeholderTextColor={colors.muted}
           selectionColor={colors.purple}
-          style={styles.input}
+          style={[styles.input, directionStyle(draft, I18nManager.isRTL)]}
           maxLength={4000}
           returnKeyType="send"
           onSubmitEditing={send}
@@ -1159,7 +1161,7 @@ export function AvatarRoom({
           <Text accessibilityRole="header" numberOfLines={1} ellipsizeMode="tail" style={styles.title}>{copy.name}</Text>
           <View style={styles.statusRow}>
             <View style={[styles.statusDot, busy && { backgroundColor: colors.amber }]} />
-            <Text numberOfLines={1} ellipsizeMode="tail" style={styles.statusText} accessibilityLiveRegion="polite">{status}</Text>
+            <Text numberOfLines={1} ellipsizeMode="tail" style={[styles.statusText, directionStyle(status, I18nManager.isRTL)]} accessibilityLiveRegion="polite">{bidiText(status)}</Text>
           </View>
         </View>
         <Pressable
