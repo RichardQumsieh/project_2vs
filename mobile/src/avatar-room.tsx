@@ -541,6 +541,13 @@ export function AvatarRoom({
     () => ({ width, height, top: chrome.topBarBottom + 8, bottom: height - insets.bottom - 8 }),
     [chrome.topBarBottom, height, insets.bottom, width],
   );
+  // Room between the top bar and the chat composer (and keyboard), shared by the results stacks.
+  const stackMaxHeight = travelPanelMaxHeight({
+    screenHeight: height,
+    top: chrome.topBarTop + 56,
+    composerHeight: panelHeight,
+    bottomInset: chrome.bottom,
+  });
 
   // ------------------------------------------------------------ scene panel --
 
@@ -1608,18 +1615,13 @@ export function AvatarRoom({
         />
       ) : null}
       {travelPanelVisible ? (
-        <View pointerEvents="box-none" style={[styles.linkChrome, styles.travelChrome, { top: chrome.topBarTop + 56 }]}>
+        <View pointerEvents="box-none" style={[styles.linkChrome, styles.travelChrome, { top: chrome.topBarTop + 56, maxHeight: stackMaxHeight }]}>
           <TravelResultsPanel
             booking={travelBooking}
             results={results}
             loading={travelPending}
             busyOptionId={bookingBusyOptionId}
-            maxHeight={travelPanelMaxHeight({
-              screenHeight: height,
-              top: chrome.topBarTop + 56,
-              composerHeight: panelHeight,
-              bottomInset: chrome.bottom,
-            })}
+            maxHeight={stackMaxHeight}
             onApprove={(opt: BookingOption) => {
               tap();
               setBookingBusyOptionId(opt.id);
@@ -1637,7 +1639,7 @@ export function AvatarRoom({
         </View>
       ) : (
         /* Non-travel cards share one column so they stack instead of overlapping. */
-        <View pointerEvents="box-none" style={[styles.linkChrome, styles.cardStack, { top: chrome.topBarTop + 56 }]}>
+        <View pointerEvents="box-none" style={[styles.linkChrome, styles.cardStack, { top: chrome.topBarTop + 56, maxHeight: stackMaxHeight }]}>
           {bookingCard && !isTravelBooking(bookingCard) ? (
             <BookingOptionsCard
               booking={bookingCard}
@@ -1753,8 +1755,10 @@ function makeStyles(colors: Palette) {
   return StyleSheet.create({
     topBar: { position: "absolute", left: 16, right: 16, height: 48, flexDirection: "row", alignItems: "center", gap: 12 },
     linkChrome: { position: "absolute", left: 12, right: 12, zIndex: 4, maxHeight: 168 },
-    travelChrome: { maxHeight: undefined },
-    cardStack: { maxHeight: undefined, gap: 8 },
+    // Explicit values: linkChrome caps height at 168, and these lift that cap.
+    // The real cap is the available room, applied inline from stackMaxHeight.
+    travelChrome: { maxHeight: "100%" },
+    cardStack: { maxHeight: "100%", gap: 8 },
     iconButton: {
       width: 44,
       height: 44,

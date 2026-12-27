@@ -48,8 +48,11 @@ describe("concierge UI, copy & guardrails", () => {
   });
 
   it("only opens https Aviasales links from flight cards", () => {
-    expect(cards).toContain('if (parsed.protocol !== "https:") return null;');
-    expect(cards).toContain("aviasales");
+    // The link allow-list lives in the pure travel-links module (shared with the travel panel).
+    const links = readFileSync(new URL("./travel-links.ts", import.meta.url), "utf8");
+    expect(links).toContain('if (parsed.protocol !== "https:") return null;');
+    expect(links).toContain("aviasales");
+    expect(cards).toContain('from "./travel-links"');
     expect(cards).toContain("safeAviasalesUrl(opt.handoffUrl)");
     expect(cards).toContain("const bookUrl = affiliateOption ? safeAviasalesUrl(opt.handoffUrl) : null;");
   });

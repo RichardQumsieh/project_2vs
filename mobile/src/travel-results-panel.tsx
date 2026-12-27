@@ -28,7 +28,7 @@ import Animated, {
 import { GlassOrbs } from "./chat-glass";
 import { withAlpha } from "./color";
 import type { BookingOption, ConciergeBookingView } from "./concierge-api";
-import { isAviasalesOption, isHotelAffiliateOption, safeAviasalesUrl } from "./concierge-cards";
+import { isAviasalesOption, isHotelAffiliateOption, safeAviasalesUrl } from "./travel-links";
 import { appLocale, dirIcon, t } from "./i18n";
 import type { SearchResults } from "./sophia-agent-api";
 import { useColors, type Palette } from "./theme";
@@ -106,12 +106,16 @@ export function TravelResultsPanel({
   const offers = useMemo(() => dedupeOffers(booking?.options ?? []), [booking]);
   const web = useMemo(() => dedupeWebResults(results?.items ?? [], offers), [results, offers]);
   const [tab, setTab] = useState<TravelTab>(() => initialTravelTab(offers.length, web.length));
+  // Once the user picks a tab, stop auto-switching for this result set.
+  const [tabChosen, setTabChosen] = useState(false);
   const bookingId = booking?.id ?? null;
+  const resultKey = `${bookingId ?? ""}|${offers.length > 0 ? 1 : 0}|${web.length > 0 ? 1 : 0}`;
   useEffect(() => {
     setTab(initialTravelTab(offers.length, web.length));
-    // Reset the tab when a new booking arrives, not on every render.
+    setTabChosen(false);
+    // Re-pick the starting tab when a new booking or the first offers / web results arrive.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [bookingId]);
+  }, [resultKey]);
 
   useEffect(() => {
     const sub = BackHandler.addEventListener("hardwareBackPress", () => {
@@ -124,7 +128,8 @@ export function TravelResultsPanel({
   const category = booking?.category === "flight" ? "flight" : booking?.category === "hotel" ? "hotel" : null;
   const done = booking ? booking.status === "confirmed" || booking.status === "handoff" : false;
   const showSkeleton = loading && !booking && !results;
-  const activeTab: TravelTab = tab === "offers" && offers.length === 0 && web.length > 0 && !booking ? "web" : tab;
+  // A hotel / flight booking with no offers but with web results opens on Web insights.
+  const activeTab: TravelTab = !tabChosen && offers.length === 0 && web.length > 0 ? "web" : tab;
 
   const hotelAffiliate = booking?.category === "hotel" && booking.provider === "travelpayouts";
   const flightAffiliate = booking?.category === "flight"
@@ -184,7 +189,7 @@ export function TravelResultsPanel({
                   key={key}
                   accessibilityRole="tab"
                   accessibilityState={{ selected }}
-                  onPress={() => setTab(key)}
+                  onPress={() => { setTab(key); setTabChosen(true); }}
                   style={[styles.tab, selected && styles.tabSelected]}
                 >
                   <Text style={[styles.tabText, selected && styles.tabTextSelected]} numberOfLines={1}>

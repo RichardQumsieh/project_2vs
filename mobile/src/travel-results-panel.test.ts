@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { conciergeAr, conciergeEn } from "./i18n-concierge";
-import { safeAviasalesUrl } from "./concierge-cards";
+import { safeAviasalesUrl } from "./travel-links";
 
 const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
 const panel = read("./travel-results-panel.tsx");
@@ -15,6 +15,11 @@ describe("unified travel results panel", () => {
     expect(room).toContain("{travelPanelVisible ? (");
     expect(room).toContain("travelChrome");
     expect(room).toContain("cardStack");
+    // The shared chrome caps height at 168; both stacks must lift that cap explicitly.
+    expect(room.match(/maxHeight: stackMaxHeight/g)?.length).toBe(2);
+    expect(room).not.toMatch(/maxHeight: undefined/);
+    // Non-travel web results still render in the stacked column.
+    expect(room).toContain("<SearchResultCards");
   });
 
   it("has Book first and Web insights tabs with de-duplication", () => {
