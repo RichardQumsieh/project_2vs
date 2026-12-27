@@ -71,7 +71,7 @@ import { useColors, type Palette } from "./theme";
 import { markQuest } from "./quest-store";
 import { useMobileTheme } from "./theme-provider";
 import { threadHandle, waitForThread } from "./thread-bridge";
-import { appLocale, t } from "./i18n";
+import { appLocale, t, type CopyKey } from "./i18n";
 import { CHARACTER_LIST, characterCopy, useAvatarCharacter, type CharacterId } from "./avatar-characters";
 import { createGreetingDebouncer, pickGreeting } from "./character-greetings";
 
@@ -94,26 +94,26 @@ const USER_ENTER = new Keyframe({
   100: { opacity: 1, transform: [{ translateX: 0 }], easing: MotionEasing.out(MotionEasing.exp) },
 }).duration(300).reduceMotion(ReduceMotion.System);
 
-const WORKING: Record<string, string> = {
-  list_chats: "Looking through your chats…",
-  open_chat: "Opening the chat…",
-  close_chat: "Closing the chat…",
-  read_chat: "Reading the chat on your phone…",
-  draft_message: "Writing a draft…",
-  send_message: "Sending…",
-  send_media: "Encrypting and sending…",
-  wait_for_media: "Rendering your media…",
-  change_setting: "Changing that setting…",
-  start_call: "Getting the call ready…",
-  open_link: "Opening the page…",
-  open_app: "Opening the app…",
-  send_email: "Getting the email ready…",
-  control_music: "Updating the music…",
-  list_events: "Checking your calendar…",
-  find_free_time: "Finding a free slot…",
-  create_event: "Adding it to your calendar…",
-  update_event: "Updating the event…",
-};
+const WORKING_KEYS = {
+  list_chats: "character.work.list_chats",
+  open_chat: "character.work.open_chat",
+  close_chat: "character.work.close_chat",
+  read_chat: "character.work.read_chat",
+  draft_message: "character.work.draft_message",
+  send_message: "character.work.send_message",
+  send_media: "character.work.send_media",
+  wait_for_media: "character.work.wait_for_media",
+  change_setting: "character.work.change_setting",
+  start_call: "character.work.start_call",
+  open_link: "character.work.open_link",
+  open_app: "character.work.open_app",
+  send_email: "character.work.send_email",
+  control_music: "character.work.control_music",
+  list_events: "character.work.list_events",
+  find_free_time: "character.work.find_free_time",
+  create_event: "character.work.create_event",
+  update_event: "character.work.update_event",
+} as const satisfies Record<string, CopyKey>;
 
 const tap = () => void Haptics.selectionAsync().catch(() => undefined);
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
@@ -724,7 +724,8 @@ export function AvatarRoom({
   }
 
   function describeCalls(pending: PendingClientCall[]) {
-    return WORKING[pending[0]?.name ?? ""] ?? "Working on it…";
+    const key = (WORKING_KEYS as Record<string, CopyKey>)[pending[0]?.name ?? ""];
+    return key ? t(key) : t("character.statusWorking");
   }
 
   async function runTurn(text: string) {
@@ -753,7 +754,7 @@ export function AvatarRoom({
           return runClientTools(pending, buildToolHandlers(toolDeps));
         },
         submit: (conversation, results) => {
-          setWorking("Thinking…");
+          setWorking(t("character.statusThinking"));
           return sophiaAgentApi.toolResults(cookie, { conversationId: conversation, appState: appState(), results });
         },
         onStep: (response) => {
@@ -913,7 +914,7 @@ export function AvatarRoom({
     tap();
     const next = !automatic;
     onAutomaticChange(next);
-    setAutoHint(next ? `Auto motion on — ${copy.movingOnOwn.toLowerCase()}` : "Auto motion off — stays still");
+    setAutoHint(next ? t(characterId === "oscar" ? "character.autoOnOscar" : "character.autoOnSophia") : t("character.autoOff"));
     if (autoHintTimer.current) clearTimeout(autoHintTimer.current);
     autoHintTimer.current = setTimeout(() => setAutoHint(""), 2200);
   }
@@ -944,8 +945,8 @@ export function AvatarRoom({
   const confirmMedia = confirm?.mediaId ? media[confirm.mediaId] ?? null : null;
   const miniOpen = mini?.state === "open";
   const status = busy
-    ? working || "Thinking…"
-    : speaking ? (muted ? "Speaking (muted)" : "Speaking") : confirm || chatDraft ? "Waiting for you" : automatic ? copy.movingOnOwn : "Listening";
+    ? working || t("character.statusThinking")
+    : speaking ? (muted ? t("character.statusSpeakingMuted") : t("character.statusSpeaking")) : confirm || chatDraft ? t("character.statusWaiting") : automatic ? copy.movingOnOwn : t("character.statusListening");
 
   const confirmCard = confirm ? (
     <DraftCard
@@ -1163,7 +1164,7 @@ export function AvatarRoom({
         </View>
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={`Switch character, currently ${copy.name}`}
+          accessibilityLabel={t("character.switchCharacter", { name: copy.name })}
           accessibilityState={{ expanded: characterPickerOpen }}
           hitSlop={6}
           onPress={() => { tap(); setCharacterPickerOpen((open) => !open); }}
