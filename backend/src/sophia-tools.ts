@@ -59,7 +59,63 @@ export const TOOL_SPECS = {
     description: "Save a durable fact about the person (name they like, preferences, interests, people in their life). Never store secrets, passwords or card numbers.",
     schema: z.object({
       kind: z.enum(["fact", "preference", "tone", "interest"]),
-      text: z.string().trim().min(2).max(80),
+      text: z.string().trim().min(2).max(200),
+    }).strict(),
+  },
+  forget_memory: {
+    where: "server",
+    description: "Forget a saved memory note that matches the given text or id when the person asks you to forget something.",
+    schema: z.object({
+      query: z.string().trim().min(2).max(160).describe("Words from the memory note to forget, or its id."),
+    }).strict(),
+  },
+  analyze_document: {
+    where: "server",
+    description: "Read and summarize a PDF, contract, invoice, receipt, or form the person attached (returns summary, key dates, amounts, parties, obligations, risky clauses, and fillable PDF form fields). Use document_id if provided, or omit to inspect their latest attached document.",
+    schema: z.object({
+      document_id: z.string().uuid().optional(),
+    }).strict(),
+  },
+  ask_document: {
+    where: "server",
+    description: "Answer a specific question grounded in the extracted text of an attached document (Arabic or English). Use document_id or omit for their latest document.",
+    schema: z.object({
+      document_id: z.string().uuid().optional(),
+      question: z.string().trim().min(2).max(1000),
+    }).strict(),
+  },
+  fill_pdf_form: {
+    where: "server",
+    description: "Fill AcroForm fields on an attached fillable PDF using pdf-lib. Returns the filled values for the person to review plus a download link for the filled PDF.",
+    schema: z.object({
+      document_id: z.string().uuid().optional(),
+      fields: z.record(z.string(), z.union([z.string(), z.boolean(), z.number()])).describe("Map of PDF field name to value."),
+      flatten: z.boolean().optional(),
+    }).strict(),
+  },
+  create_routine: {
+    where: "server",
+    description: "Create a recurring scheduled routine or price-drop watch in natural language (e.g. 'Every Sunday, plan my week', 'Remind me when that flight drops in price under $450'). Stored in their timezone and delivered as both a chat message and a push notification.",
+    schema: z.object({
+      text: z.string().trim().min(3).max(500).describe("Natural-language routine instruction and schedule."),
+      title: z.string().trim().min(1).max(80).optional(),
+      kind: z.enum(["schedule", "watch"]).optional(),
+      time_zone: z.string().trim().max(64).optional(),
+    }).strict(),
+  },
+  list_routines: {
+    where: "server",
+    description: "List the person's active and paused routines and watch alerts.",
+    schema: z.object({}).strict(),
+  },
+  manage_routine: {
+    where: "server",
+    description: "Pause, resume, edit, or delete one of the person's routines by id.",
+    schema: z.object({
+      id: z.string().uuid(),
+      action: z.enum(["pause", "resume", "delete", "edit"]),
+      text: z.string().trim().min(3).max(500).optional(),
+      title: z.string().trim().min(1).max(80).optional(),
     }).strict(),
   },
   generate_image: {

@@ -74,7 +74,7 @@ export function mergeMemory(existing: MemoryNote[], additions: MemoryNote[]) {
 
 function cleanNote(value: string) {
   const text = value.replace(/\s+/g, " ").replace(/[^\p{L}\p{N}\s'.-]/gu, "").trim();
-  if (text.length < 2 || text.length > 80) return "";
+  if (text.length < 2 || text.length > 200) return "";
   return text;
 }
 

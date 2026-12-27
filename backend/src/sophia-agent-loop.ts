@@ -24,7 +24,9 @@ export type ClientEffect =
   | { type: "scene"; scene: Record<string, unknown> }
   | { type: "media"; media: Record<string, unknown> }
   | { type: "memory"; kind: string; text: string }
-  | { type: "results"; results: Record<string, unknown> };
+  | { type: "results"; results: Record<string, unknown> }
+  | { type: "document"; document: Record<string, unknown> }
+  | { type: "routine"; routine: Record<string, unknown> };
 
 export type ToolOutcome = {
   ok: boolean;

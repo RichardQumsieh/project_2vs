@@ -16,7 +16,7 @@ import type { CopyKey } from "./i18n-en";
 
 type IconName = ComponentProps<typeof Ionicons>["name"];
 
-export type CapabilityId = "email" | "day" | "research" | "music" | "media" | "messages" | "look" | "apps";
+export type CapabilityId = "email" | "day" | "research" | "music" | "media" | "messages" | "look" | "apps" | "documents" | "routines";
 
 export type Capability = {
   id: CapabilityId;
@@ -37,6 +37,8 @@ export const CAPABILITIES: readonly Capability[] = [
   { id: "messages", icon: "chatbubble-ellipses-outline", title: "capabilities.messages.title", body: "capabilities.messages.body", prompt: "capabilities.messages.prompt", chip: false },
   { id: "look", icon: "color-palette-outline", title: "capabilities.look.title", body: "capabilities.look.body", prompt: "capabilities.look.prompt", chip: false },
   { id: "apps", icon: "apps-outline", title: "capabilities.apps.title", body: "capabilities.apps.body", prompt: "capabilities.apps.prompt", chip: false },
+  { id: "documents", icon: "document-text-outline", title: "capabilities.documents.title", body: "capabilities.documents.body", prompt: "capabilities.documents.prompt", chip: false },
+  { id: "routines", icon: "repeat-outline", title: "capabilities.routines.title", body: "capabilities.routines.body", prompt: "capabilities.routines.prompt", chip: false },
 ];
 
 export const CHIP_CAPABILITIES: readonly Capability[] = CAPABILITIES.filter((item) => item.chip);
@@ -51,6 +53,8 @@ export const CAPABILITY_TOOLS: Record<CapabilityId, readonly string[]> = {
   messages: ["list_chats", "draft_message", "send_message", "start_call"],
   look: ["set_studio_scene", "apply_theme"],
   apps: ["open_app"],
+  documents: ["analyze_document", "ask_document", "fill_pdf_form"],
+  routines: ["remember", "create_routine", "list_routines", "manage_routine"],
 };
 
 const INTRO_KEY = "sophia_character_capabilities_intro_v1";
