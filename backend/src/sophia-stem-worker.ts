@@ -71,6 +71,30 @@ const ALLOWED_NAMES = new Set([
 
 const ALLOWED_CHARS = /^[0-9a-zA-Z_+\-*/^().,=!<>\s]*$/;
 
+/**
+ * Variable names: one letter (x, t, X, v0, x_1) or a Greek letter name
+ * (alpha ... omega), optionally followed by up to 3 digits or underscores
+ * (theta1, omega_0). Function and constant names stay reserved.
+ */
+export const GREEK_NAMES = [
+  "alpha", "beta", "gamma", "delta", "epsilon", "zeta", "eta", "theta", "iota", "kappa", "lambda",
+  "mu", "nu", "xi", "omicron", "rho", "sigma", "tau", "upsilon", "phi", "chi", "psi", "omega",
+] as const;
+const GREEK_ALT = GREEK_NAMES.join("|");
+export const VARIABLE_NAME = new RegExp("^(?:(?:" + GREEK_ALT + ")(?:[0-9_]{0,3})|[a-zA-Z][0-9_]{0,3})$");
+
+/** True when an identifier may be used as a variable (and is not a reserved function/constant). */
+export function isAllowedVariableName(id: string): boolean {
+  if (ALLOWED_NAMES.has(id.toLowerCase()) && id === id.toLowerCase()) return false;
+  return VARIABLE_NAME.test(id);
+}
+
+/** Every identifier in an expression that is a variable rather than a function or constant. */
+export function variablesIn(text: string): string[] {
+  const ids = text.match(/[a-zA-Z_][a-zA-Z_0-9]*/g) ?? [];
+  return [...new Set(ids.filter((id) => isAllowedVariableName(id)))];
+}
+
 export function checkExpression(expr: unknown, label = "expression"): string | null {
   if (typeof expr !== "string") return label + " must be text.";
   const text = expr.trim();
@@ -82,8 +106,8 @@ export function checkExpression(expr: unknown, label = "expression"): string | n
   for (const id of ids) {
     const lower = id.toLowerCase();
     if (ALLOWED_NAMES.has(lower) && id === lower) continue;
-    if (/^[a-zA-Z][0-9_]{0,3}$/.test(id)) continue;
-    return 'Unknown name "' + id + '" in ' + label + ". Use short variable names (x, y, t, n, x1) and standard functions.";
+    if (VARIABLE_NAME.test(id)) continue;
+    return 'Unknown name "' + id + '" in ' + label + ". Use variable names such as x, y, t, n, x1, v0 or Greek names (alpha ... omega, theta1) and standard functions.";
   }
   let depth = 0;
   for (const ch of text) {
@@ -97,13 +121,11 @@ export function checkExpression(expr: unknown, label = "expression"): string | n
 
 function checkVar(v: string | undefined, fallback = "x"): string {
   const name = (v ?? fallback).trim();
-  if (!/^[a-zA-Z][0-9]?$/.test(name)) throw new Error('"' + name + '" is not a valid variable name.');
+  if (!VARIABLE_NAME.test(name)) throw new Error('"' + name + '" is not a valid variable name.');
   return name;
 }
 
-function isVariable(id: string) {
-  return !ALLOWED_NAMES.has(id.toLowerCase()) || (id.length > 1 && !ALLOWED_NAMES.has(id));
-}
+
 
 function tex(expr: string): string | null {
   try {
@@ -138,7 +160,7 @@ function need(req: SymbolicRequest, key: "expression" | "lower" | "upper" | "poi
 
 /** Numerically test whether two expressions agree at many sample points. */
 function numericallyEqual(a: string, b: string, samples = 60): { equal: boolean; checked: number; worst: number } {
-  const vars = [...new Set(((a + " " + b).match(/[a-zA-Z][0-9]?/g) ?? []).filter((id) => isVariable(id)))];
+  const vars = variablesIn(a + " " + b);
   let seed = 12345;
   const rand = () => {
     seed = (seed * 1103515245 + 12345) % 2147483648;
@@ -218,7 +240,7 @@ export function runSymbolic(req: SymbolicRequest): SymbolicResult {
         const sols = nerdamer.solveEquations(eqs.map((e) => e.trim())) as unknown;
         const text = String(sols);
         const pairs: string[] = [];
-        const re = /([a-zA-Z][0-9]?)\s*=>\s*([^,}]+)/g;
+        const re = /([a-zA-Z][a-zA-Z_0-9]*)\s*=>\s*([^,}]+)/g;
         let m: RegExpExecArray | null;
         while ((m = re.exec(text))) pairs.push(m[1] + " = " + m[2]!.trim());
         if (pairs.length === 0) return { ok: false, error: "The system could not be solved symbolically." };

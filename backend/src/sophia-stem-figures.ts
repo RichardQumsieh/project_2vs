@@ -66,6 +66,8 @@ export type FigureSpec = {
 };
 
 const W = 960;
+/** Optics rays are clipped here so they never run into the caption strip. */
+const OPTICS_RAY_MAX_Y = 540;
 const H = 640;
 const FONT = "DejaVu Sans, Noto Sans, Arial, sans-serif";
 
@@ -81,6 +83,59 @@ const C = {
   accent: "#F5B971",
   force: "#FF8A65",
 };
+
+const SUPERSCRIPT: Record<string, string> = { "0": "\u2070", "1": "\u00b9", "2": "\u00b2", "3": "\u00b3", "4": "\u2074", "5": "\u2075", "6": "\u2076", "7": "\u2077", "8": "\u2078", "9": "\u2079", "+": "\u207a", "-": "\u207b", "n": "\u207f", "i": "\u2071" };
+const SUBSCRIPT: Record<string, string> = { "0": "\u2080", "1": "\u2081", "2": "\u2082", "3": "\u2083", "4": "\u2084", "5": "\u2085", "6": "\u2086", "7": "\u2087", "8": "\u2088", "9": "\u2089", "+": "\u208a", "-": "\u208b" };
+const GREEK_GLYPH: Record<string, string> = {
+  alpha: "\u03b1", beta: "\u03b2", gamma: "\u03b3", delta: "\u03b4", epsilon: "\u03b5", zeta: "\u03b6", eta: "\u03b7", theta: "\u03b8",
+  iota: "\u03b9", kappa: "\u03ba", lambda: "\u03bb", mu: "\u03bc", nu: "\u03bd", xi: "\u03be", omicron: "\u03bf", rho: "\u03c1",
+  sigma: "\u03c3", tau: "\u03c4", upsilon: "\u03c5", phi: "\u03c6", chi: "\u03c7", psi: "\u03c8", omega: "\u03c9", pi: "\u03c0",
+};
+
+function mapChars(text: string, table: Record<string, string>): string | null {
+  let out = "";
+  for (const ch of text) {
+    const mapped = table[ch];
+    if (!mapped) return null;
+    out += mapped;
+  }
+  return out;
+}
+
+/**
+ * Turn plain math text into readable notation for titles, legends and labels:
+ * x^2 -> x\u00b2, e^(-x) -> e\u207b\u02e3, x_0 -> x\u2080, theta -> \u03b8, sqrt(x) -> \u221a(x), a*b -> a\u00b7b, <= -> \u2264.
+ * Anything that cannot be mapped cleanly is left as written.
+ */
+export function prettyMath(input: string | undefined): string {
+  if (!input) return "";
+  let s = String(input);
+  // Powers, innermost first: ^2, ^-1, ^(n+1), ^(-x^2).
+  const power = /\^\s*(?:\(([-+0-9a-zA-Z\u2070-\u207f\u00b9\u00b2\u00b3\u207a\u207b]+)\)|([-+]?[0-9]+|[a-zA-Z]))/g;
+  for (let pass = 0; pass < 4; pass += 1) {
+    const before = s;
+    s = s.replace(power, (whole, paren: string | undefined, plain: string | undefined) => {
+      const body = paren ?? plain ?? "";
+      let out = "";
+      for (const ch of body) {
+        if (/[\u2070-\u207f\u00b9\u00b2\u00b3]/.test(ch)) { out += ch; continue; }
+        const mapped = SUPERSCRIPT[ch];
+        if (!mapped) return whole;
+        out += mapped;
+      }
+      return out;
+    });
+    if (s === before) break;
+  }
+  // Subscripts: x_0, v_1, d_o is left alone unless digits
+  s = s.replace(/_\{?([0-9]+)\}?/g, (whole, digits: string) => mapChars(digits, SUBSCRIPT) ?? whole);
+  s = s.replace(/\b(alpha|beta|gamma|delta|epsilon|zeta|eta|theta|iota|kappa|lambda|mu|nu|xi|omicron|rho|sigma|tau|upsilon|phi|chi|psi|omega|pi)\b(?!\s*\()/g, (name) => GREEK_GLYPH[name] ?? name);
+  s = s.replace(/\bsqrt\(/g, "\u221a(");
+  s = s.replace(/<=/g, "\u2264").replace(/>=/g, "\u2265").replace(/!=/g, "\u2260");
+  s = s.replace(/([\p{L}\p{N}_)\u2070-\u207f\u00b9\u00b2\u00b3])\s*\*\s*(?=[\p{L}\p{N}_(\u221a])/gu, "$1\u00b7");
+  s = s.replace(/(^|[\s(=,])-(?=\d)/g, "$1\u2212");
+  return s;
+}
 
 export function escapeXml(text: string): string {
   return String(text).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -122,11 +177,11 @@ type Frame = { left: number; right: number; top: number; bottom: number };
 function header(title: string | undefined, parts: string[]) {
   parts.push('<svg xmlns="http://www.w3.org/2000/svg" width="' + W + '" height="' + H + '" viewBox="0 0 ' + W + ' ' + H + '">');
   parts.push('<rect width="' + W + '" height="' + H + '" rx="22" fill="' + C.bg + '"/>');
-  if (title) parts.push('<text x="' + W / 2 + '" y="44" text-anchor="middle" font-family="' + FONT + '" font-size="26" font-weight="700" fill="' + C.text + '">' + escapeXml(title) + "</text>");
+  if (title) parts.push('<text x="' + W / 2 + '" y="44" text-anchor="middle" font-family="' + FONT + '" font-size="26" font-weight="700" fill="' + C.text + '">' + escapeXml(prettyMath(title)) + "</text>");
 }
 
 function footer(caption: string | undefined, parts: string[]) {
-  if (caption) parts.push('<text x="' + W / 2 + '" y="' + (H - 14) + '" text-anchor="middle" font-family="' + FONT + '" font-size="16" fill="' + C.muted + '">' + escapeXml(caption) + "</text>");
+  if (caption) parts.push('<text x="' + W / 2 + '" y="' + (H - 14) + '" text-anchor="middle" font-family="' + FONT + '" font-size="16" fill="' + C.muted + '">' + escapeXml(prettyMath(caption)) + "</text>");
   parts.push("</svg>");
 }
 
@@ -173,19 +228,20 @@ function drawAxes(s: Scale, parts: string[], opts: { xLabel?: string; yLabel?: s
   if (!opts.logX && s.xmin < 0 && s.xmax > 0) parts.push('<line x1="' + s.x(0) + '" y1="' + frame.top + '" x2="' + s.x(0) + '" y2="' + frame.bottom + '" stroke="' + C.axis + '" stroke-width="1.6"/>');
   if (!opts.logY && s.ymin < 0 && s.ymax > 0) parts.push('<line x1="' + frame.left + '" y1="' + s.y(0) + '" x2="' + frame.right + '" y2="' + s.y(0) + '" stroke="' + C.axis + '" stroke-width="1.6"/>');
   parts.push('<rect x="' + frame.left + '" y="' + frame.top + '" width="' + (frame.right - frame.left) + '" height="' + (frame.bottom - frame.top) + '" fill="none" stroke="' + C.axis + '" stroke-width="1.4" rx="8"/>');
-  if (opts.xLabel) parts.push('<text x="' + ((frame.left + frame.right) / 2) + '" y="' + (frame.bottom + 56) + '" text-anchor="middle" font-family="' + FONT + '" font-size="19" fill="' + C.text + '">' + escapeXml(opts.xLabel) + "</text>");
-  if (opts.yLabel) parts.push('<text transform="translate(' + (frame.left - 62) + ' ' + ((frame.top + frame.bottom) / 2) + ') rotate(-90)" text-anchor="middle" font-family="' + FONT + '" font-size="19" fill="' + C.text + '">' + escapeXml(opts.yLabel) + "</text>");
+  if (opts.xLabel) parts.push('<text x="' + ((frame.left + frame.right) / 2) + '" y="' + (frame.bottom + 56) + '" text-anchor="middle" font-family="' + FONT + '" font-size="19" fill="' + C.text + '">' + escapeXml(prettyMath(opts.xLabel)) + "</text>");
+  if (opts.yLabel) parts.push('<text transform="translate(' + (frame.left - 62) + ' ' + ((frame.top + frame.bottom) / 2) + ') rotate(-90)" text-anchor="middle" font-family="' + FONT + '" font-size="19" fill="' + C.text + '">' + escapeXml(prettyMath(opts.yLabel)) + "</text>");
 }
 
 function legend(items: Array<{ label: string; color: string; dashed?: boolean }>, frame: Frame, parts: string[]) {
   const shown = items.filter((i) => i.label);
   if (shown.length === 0) return;
-  const width = Math.max(...shown.map((i) => i.label.length)) * 9 + 58;
+  const pretty = shown.map((i) => ({ ...i, label: prettyMath(i.label) }));
+  const width = Math.max(...pretty.map((i) => i.label.length)) * 9 + 58;
   const height = shown.length * 26 + 14;
   const x = frame.right - width - 14;
   const y = frame.top + 14;
   parts.push('<rect x="' + x + '" y="' + y + '" width="' + width + '" height="' + height + '" rx="10" fill="' + C.bg + '" fill-opacity="0.82" stroke="' + C.grid + '"/>');
-  shown.forEach((item, i) => {
+  pretty.forEach((item, i) => {
     const yy = y + 24 + i * 26;
     parts.push('<line x1="' + (x + 12) + '" y1="' + yy + '" x2="' + (x + 42) + '" y2="' + yy + '" stroke="' + item.color + '" stroke-width="3.5"' + (item.dashed ? ' stroke-dasharray="7 5"' : "") + ' stroke-linecap="round"/>');
     parts.push('<text x="' + (x + 50) + '" y="' + (yy + 5) + '" font-family="' + FONT + '" font-size="16" fill="' + C.text + '">' + escapeXml(item.label) + "</text>");
@@ -272,7 +328,7 @@ function renderFunction(spec: FigureSpec): string {
   });
   for (const p of spec.points ?? []) {
     parts.push('<circle cx="' + s.x(p.x) + '" cy="' + s.y(p.y) + '" r="6" fill="' + C.accent + '" stroke="' + C.bg + '" stroke-width="2" clip-path="url(#clipF)"/>');
-    if (p.label) parts.push('<text x="' + (s.x(p.x) + 10) + '" y="' + (s.y(p.y) - 10) + '" font-family="' + FONT + '" font-size="16" fill="' + C.text + '" clip-path="url(#clipF)">' + escapeXml(p.label) + "</text>");
+    if (p.label) parts.push('<text x="' + (s.x(p.x) + 10) + '" y="' + (s.y(p.y) - 10) + '" font-family="' + FONT + '" font-size="16" fill="' + C.text + '" clip-path="url(#clipF)">' + escapeXml(prettyMath(p.label)) + "</text>");
   }
   legend(curves.map((c, i) => ({ label: c.label ?? (curves.length > 1 || c.expression ? "y = " + (c.expression ?? "") : ""), color: C.series[i % C.series.length]!, dashed: c.dashed })), PLOT_FRAME, parts);
   footer(spec.caption, parts);
@@ -829,7 +885,7 @@ function drawForces(forces: Array<{ label: string; angleDeg: number; magnitude?:
     const lx = cx + (len + 26) * Math.cos(a);
     const ly = cy - (len + 26) * Math.sin(a);
     const anchor = Math.cos(a) > 0.3 ? "start" : Math.cos(a) < -0.3 ? "end" : "middle";
-    parts.push('<text x="' + lx + '" y="' + (ly + 6) + '" text-anchor="' + anchor + '" font-family="' + FONT + '" font-size="22" font-style="italic" fill="' + C.text + '">' + escapeXml(f.label) + "</text>");
+    parts.push('<text x="' + lx + '" y="' + (ly + 6) + '" text-anchor="' + anchor + '" font-family="' + FONT + '" font-size="22" font-style="italic" fill="' + C.text + '">' + escapeXml(prettyMath(f.label)) + "</text>");
   });
   parts.push('<circle cx="' + cx + '" cy="' + cy + '" r="5" fill="' + C.text + '"/>');
 }
@@ -865,7 +921,7 @@ function circuitSymbol(type: string, cx: number, cy: number, horizontal: boolean
   if (label) {
     const lx = horizontal ? cx : cx + 34;
     const ly = horizontal ? cy - 30 : cy + 7;
-    parts.push('<text x="' + lx + '" y="' + ly + '" text-anchor="middle" font-family="' + FONT + '" font-size="20" fill="' + C.accent + '">' + escapeXml(label) + "</text>");
+    parts.push('<text x="' + lx + '" y="' + ly + '" text-anchor="middle" font-family="' + FONT + '" font-size="20" fill="' + C.accent + '">' + escapeXml(prettyMath(label)) + "</text>");
   }
 }
 
@@ -946,7 +1002,7 @@ function renderOptics(spec: FigureSpec): string {
   const Y = (h: number) => cy - h * hScale;
   const parts: string[] = [];
   header(spec.title ?? "Ray diagram", parts);
-  clip("clipO", { left: 8, right: W - 8, top: 64, bottom: 560 }, parts);
+  clip("clipO", { left: 8, right: W - 8, top: 64, bottom: OPTICS_RAY_MAX_Y }, parts);
   parts.push('<g clip-path="url(#clipO)">');
   parts.push('<line x1="' + frame.left + '" y1="' + cy + '" x2="' + frame.right + '" y2="' + cy + '" stroke="' + C.axis + '" stroke-width="1.6"/>');
   // Element
@@ -1011,7 +1067,7 @@ function renderOptics(spec: FigureSpec): string {
 
 /** Axis ranges for 3D figures, written on one line above the caption. */
 function axisRangeStrip(axes: Array<[string, number, number]>, parts: string[]) {
-  const text = axes.map(([name, a, b]) => name + " from " + fmt(a) + " to " + fmt(b)).join("      ");
+  const text = axes.map(([name, a, b]) => prettyMath(name) + " from " + fmt(a) + " to " + fmt(b)).join("      ");
   parts.push('<text x="' + W / 2 + '" y="68" text-anchor="middle" font-family="' + FONT + '" font-size="16" fill="' + C.muted + '">' + escapeXml(text) + "</text>");
 }
 
