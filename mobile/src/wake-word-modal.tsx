@@ -15,6 +15,7 @@ import * as Notifications from "expo-notifications";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { Modal, Platform, Pressable, ScrollView, StyleSheet, Switch, Text, View } from "react-native";
 import { GlassOrbs } from "./chat-glass";
+import { appLocale } from "./i18n";
 import { withAlpha } from "./color";
 import { useColors, type Palette } from "./theme";
 import {
@@ -78,7 +79,9 @@ export function WakeWordModal({ visible, onClose, onStartHandsFree }: Props) {
       if (!res.ok) {
         setMessage(res.error ?? "Could not start the wake-word listener.");
       } else {
-        setMessage("Listening for 'Sophia' or 'Oscar'. A persistent notification stays visible with a one-tap Stop button.");
+        setMessage(ar
+          ? "يستمع الآن إلى «صوفيا» أو «أوسكار» على هاتفك. يبقى إشعار دائم ظاهرًا مع زر إيقاف."
+          : "Listening on this phone for 'Sophia' or 'Oscar'. A persistent notification stays visible with a Stop button.");
       }
       await refresh();
     } finally {
@@ -93,6 +96,8 @@ export function WakeWordModal({ visible, onClose, onStartHandsFree }: Props) {
   };
 
   const isIos = Platform.OS === "ios";
+  const ar = appLocale() === "ar";
+  const rtlText = ar ? ({ textAlign: "right", writingDirection: "rtl" } as const) : null;
   const running = status?.running ?? false;
 
   return (
@@ -122,9 +127,11 @@ export function WakeWordModal({ visible, onClose, onStartHandsFree }: Props) {
               <View style={styles.card}>
                 <View style={styles.rowBetween}>
                   <View style={{ flex: 1, paddingRight: 12 }}>
-                    <Text style={styles.cardTitle}>Always-on background wake word</Text>
-                    <Text style={styles.cardSub}>
-                      Say “Sophia” or “Oscar” to open directly into hands-free voice chat, even when the app is closed.
+                    <Text style={[styles.cardTitle, rtlText]}>{ar ? "كلمة التنبيه في الخلفية" : "Background wake word"}</Text>
+                    <Text style={[styles.cardSub, rtlText]}>
+                      {ar
+                        ? "قل «صوفيا» أو «أوسكار» لبدء محادثة صوتية. عندما يكون التطبيق مفتوحًا ينتقل مباشرة إلى الاستماع. وعندما يكون مغلقًا قد يعرض أندرويد إشعار «اضغط للتحدث» بدل فتح التطبيق."
+                        : "Say “Sophia” or “Oscar” to start a voice conversation. While the app is open it goes straight into listening. When the app is closed, Android may show a “tap to talk” notification instead of opening the app."}
                     </Text>
                   </View>
                   <Switch
@@ -137,9 +144,10 @@ export function WakeWordModal({ visible, onClose, onStartHandsFree }: Props) {
                 </View>
 
                 <View style={styles.metaList}>
-                  <Text style={styles.metaItem}>• Free & on-device: uses Android’s built-in speech recognizer (on-device on Android 13+, zero cloud cost).</Text>
-                  <Text style={styles.metaItem}>• Transparent: shows a persistent notification while active with a one-tap Stop button.</Text>
-                  <Text style={styles.metaItem}>• Battery-aware: automatically pauses below 15% battery or when Battery Saver is enabled.</Text>
+                  <Text style={[styles.metaItem, rtlText]}>{ar ? "• على الجهاز فقط: يتم التعرّف على الاسم داخل هاتفك، ولا يُرسل أي صوت إلى السحابة ولا تُستهلك أي أرصدة." : "• On-device only: the name is recognized on your phone. No audio goes to the cloud and no credits are used."}</Text>
+                  <Text style={[styles.metaItem, rtlText]}>{ar ? "• يعرض إشعارًا دائمًا طوال مدة الاستماع، مع زر إيقاف بضغطة واحدة." : "• Needs a persistent notification, which stays visible while it listens and has a one-tap Stop button."}</Text>
+                  <Text style={[styles.metaItem, rtlText]}>{ar ? "• بعد إعادة تشغيل الهاتف يبقى متوقفًا حتى تفتح التطبيق مرة أخرى." : "• After a reboot it stays off until you open the app again."}</Text>
+                  <Text style={[styles.metaItem, rtlText]}>{ar ? "• موفّر للبطارية: يتوقف مؤقتًا تلقائيًا عندما تكون البطارية أقل من 15% أو عند تفعيل وضع توفير الطاقة." : "• Battery-aware: automatically pauses below 15% battery or when Battery Saver is enabled."}</Text>
                   {status && !status.nativeAvailable ? (
                     <Text style={[styles.metaItem, { color: colors.amber }]}>
                       • Native wake-word module is not bundled in this build yet — rebuild the Android APK to activate background listening.
