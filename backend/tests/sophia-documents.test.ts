@@ -218,3 +218,102 @@ test("sophiaDocumentRoutes upload, fill, download filled PDF, ask, and delete wo
   assert.equal(rows.size, 0);
   await app.close();
 });
+
+test("PDF parsers never detach or alter the uploaded bytes, and form fields are always found (Node 22 regression)", async () => {
+  const formPdf = await makeFillableFormPdf();
+  const b64 = Buffer.from(formPdf).toString("base64");
+  const expected = Buffer.from(formPdf);
+  const iterations = 40;
+
+  for (let i = 0; i < iterations; i++) {
+    // Same decode path as POST /sophia/documents/upload.
+    const buffer = Buffer.from(b64, "base64");
+
+    // Upload-style parallel extraction.
+    const [extracted, fields] = await Promise.all([
+      extractPdfText(buffer),
+      inspectPdfFormFields(buffer),
+    ]);
+    assert.equal(fields.length, 4, `parallel run ${i}: expected 4 form fields, got ${fields.length}`);
+    assert.equal(extracted.pageCount, 1, `parallel run ${i}: page count`);
+    assert.ok(expected.equals(buffer), `parallel run ${i}: upload bytes were modified`);
+
+    // Text extraction first, then inspection and filling on the same bytes.
+    const sequential = Buffer.from(b64, "base64");
+    await extractPdfText(sequential);
+    assert.ok(expected.equals(sequential), `sequential run ${i}: bytes detached or modified by text extraction`);
+    const after = await inspectPdfFormFields(sequential);
+    assert.equal(after.length, 4, `sequential run ${i}: expected 4 form fields, got ${after.length}`);
+    const filled = await fillPdfForm(sequential, { full_name: "Richard Qumsieh" });
+    assert.equal(filled.filledFields.length, 1, `sequential run ${i}: fill`);
+    assert.ok(expected.equals(sequential), `sequential run ${i}: bytes modified by filling`);
+  }
+});
+
+test("uploading the same fillable PDF repeatedly always detects its fields and keeps the stored original intact", async () => {
+  const rows = new Map<string, Record<string, unknown>>();
+  let seq = 0;
+  const fakeDb = {
+    sophiaDocument: {
+      count: async () => rows.size,
+      findFirst: async ({ where }: { where: { id?: string; userId?: string } }) =>
+        [...rows.values()].find((r) => (!where.id || r.id === where.id) && (!where.userId || r.userId === where.userId)) ?? null,
+      findMany: async () => [...rows.values()],
+      create: async ({ data }: { data: Record<string, unknown> }) => {
+        const id = `00000000-0000-4000-8000-${String(++seq).padStart(12, "0")}`;
+        const row = { id, createdAt: new Date(), updatedAt: new Date(), filledStorageKey: null, ...data };
+        rows.set(id, row);
+        return row;
+      },
+      update: async ({ where, data }: { where: { id: string }; data: Record<string, unknown> }) => {
+        const next = { ...rows.get(where.id)!, ...data, updatedAt: new Date() };
+        rows.set(where.id, next);
+        return next;
+      },
+      updateMany: async () => ({ count: 0 }),
+      delete: async ({ where }: { where: { id: string } }) => {
+        rows.delete(where.id);
+        return {};
+      },
+    },
+  };
+  const store = new MemoryDocumentStore();
+  const app = Fastify();
+  await app.register(
+    sophiaDocumentRoutes({
+      requireUser: async () => ({ sub: "user-1", username: "richard", email: "r@example.com", sessionId: "s1" }) as never,
+      db: fakeDb as never,
+      store,
+      encryptionKey: TEST_KEY,
+      modelConfig: () => null,
+    }),
+  );
+
+  const formPdf = await makeFillableFormPdf();
+  const dataBase64 = Buffer.from(formPdf).toString("base64");
+  for (let i = 0; i < 15; i++) {
+    const uploadRes = await app.inject({
+      method: "POST",
+      url: "/sophia/documents/upload",
+      payload: { fileName: "visa-form.pdf", mime: "application/pdf", dataBase64 },
+    });
+    assert.equal(uploadRes.statusCode, 200, `upload ${i}`);
+    const uploaded = uploadRes.json().document;
+    assert.equal(uploaded.hasFormFields, true, `upload ${i}: hasFormFields`);
+    assert.equal(uploaded.analysis.formFields.length, 4, `upload ${i}: form field count`);
+
+    const row = rows.get(uploaded.id)!;
+    assert.ok(row.storageKey, `upload ${i}: original PDF was not stored`);
+    const stored = await store.read(row.storageKey as string);
+    assert.ok(stored && Buffer.from(formPdf).equals(stored), `upload ${i}: stored original differs from the upload`);
+
+    const fillRes = await app.inject({
+      method: "POST",
+      url: `/sophia/documents/${uploaded.id}/fill`,
+      payload: { fields: { full_name: "Richard Qumsieh", agree_terms: true, country: "Jordan" } },
+    });
+    assert.equal(fillRes.statusCode, 200, `upload ${i}: fill failed`);
+    assert.equal(fillRes.json().filledFields.length, 3, `upload ${i}: filled field count`);
+  }
+  await app.close();
+});

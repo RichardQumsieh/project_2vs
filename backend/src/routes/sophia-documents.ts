@@ -112,6 +112,8 @@ export function sophiaDocumentRoutes(options: SophiaDocumentRouteOptions = {}) {
 
         try {
           if (mime === "application/pdf") {
+            // Each parser works on its own copy of the bytes (see copyPdfBytes), so running
+            // them together can never corrupt the upload or hide the form fields.
             const [extracted, fields] = await Promise.all([
               extractPdfText(buffer),
               inspectPdfFormFields(buffer),
@@ -145,7 +147,8 @@ export function sophiaDocumentRoutes(options: SophiaDocumentRouteOptions = {}) {
         // Only keep raw file bytes on disk if the PDF has fillable form fields or the user asked to save it.
         let storageKey: string | null = null;
         if (mime === "application/pdf" && (formFields.length > 0 || parsed.data.save)) {
-          storageKey = await store.write(buffer, "pdf");
+          // Store a clean copy of the upload so the saved original is exactly what was sent.
+          storageKey = await store.write(Buffer.from(buffer), "pdf");
         }
 
         const saved = parsed.data.save === true;

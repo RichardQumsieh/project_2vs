@@ -131,11 +131,29 @@ export function detectLanguage(text: string): "en" | "ar" | "mixed" {
   return "mixed";
 }
 
+/**
+ * Copy PDF bytes into a fresh, standalone Uint8Array.
+ *
+ * Never hand a caller's Buffer straight to pdf.js or pdf-lib:
+ * - unpdf/pdf.js may transfer the underlying ArrayBuffer to its worker, which detaches it.
+ *   When a base64-decoded Buffer owns its whole ArrayBuffer (byteOffset 0, as Node 22 does
+ *   for uploads of a few KB), the caller's Buffer is detached and every later read sees 0 bytes.
+ * - A view made with `new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength)` shares memory
+ *   with the caller, so anything the parser does to it reaches the original bytes.
+ * Each library therefore gets its own private copy, and the uploaded bytes stay untouched
+ * for form inspection, filling, and storage on every Node version.
+ */
+export function copyPdfBytes(buffer: Buffer | Uint8Array): Uint8Array {
+  const copy = new Uint8Array(buffer.byteLength);
+  copy.set(buffer);
+  return copy;
+}
+
 /** Extract plain text and page count from a PDF buffer using unpdf (pure JS, Node ESM). */
 export async function extractPdfText(buffer: Buffer | Uint8Array): Promise<{ text: string; pageCount: number }> {
   try {
-    const data = new Uint8Array(buffer.buffer, buffer.byteOffset, buffer.byteLength);
-    const pdf = await getDocumentProxy(data);
+    // pdf.js gets a private copy so it can never detach or alter the caller's bytes.
+    const pdf = await getDocumentProxy(copyPdfBytes(buffer));
     try {
       const { totalPages, text } = await extractText(pdf, { mergePages: true });
       const rawText: unknown = text;
@@ -162,7 +180,7 @@ export async function extractPdfText(buffer: Buffer | Uint8Array): Promise<{ tex
 export async function inspectPdfFormFields(buffer: Buffer | Uint8Array): Promise<PdfFormFieldInfo[]> {
   let doc: PDFDocument;
   try {
-    doc = await PDFDocument.load(buffer, { ignoreEncryption: true });
+    doc = await PDFDocument.load(copyPdfBytes(buffer), { ignoreEncryption: true });
   } catch {
     return [];
   }
@@ -226,7 +244,7 @@ export async function fillPdfForm(
 ): Promise<FillFormResult> {
   let doc: PDFDocument;
   try {
-    doc = await PDFDocument.load(buffer, { ignoreEncryption: true });
+    doc = await PDFDocument.load(copyPdfBytes(buffer), { ignoreEncryption: true });
   } catch (error) {
     throw new DocumentError(
       "invalid_pdf",
