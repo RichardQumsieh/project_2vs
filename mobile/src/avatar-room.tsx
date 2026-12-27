@@ -1629,7 +1629,64 @@ export function AvatarRoom({
             <View style={styles.workingPill}>
               <ActivityIndicator size="small" color={colors.purple} />
               <Text numberOfLines={1} style={[styles.workingPillText, { color: colors.ink }]}>{working}</Text>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={t("app.close")}
+                onPress={() => {
+                  // Stop waiting for this reply (same as the Studio panel's dismiss).
+                  turnToken.current += 1;
+                  setBusy(false);
+                  setWorking("");
+                }}
+                hitSlop={8}
+                style={styles.workingDismissBtn}
+              >
+                <Ionicons name="close" size={16} color={colors.muted} />
+              </Pressable>
             </View>
+          ) : null}
+          {suggestConnect && onOpenConnectedApps ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={t("avatarRoom.openConnectedApps")}
+              onPress={() => { tap(); setSuggestConnect(false); onOpenConnectedApps(); }}
+              style={({ pressed }) => [styles.cloudButton, pressed && styles.pressed]}
+            >
+              <Ionicons name="apps-outline" size={14} color={colors.mineInk} />
+              <Text style={styles.cloudButtonText}>{t("avatarRoom.connectEmailAndCalendar")}</Text>
+            </Pressable>
+          ) : null}
+          {pickingChat ? (
+            <View style={styles.picker}>
+              <Text style={styles.pickerTitle}>{t("avatarRoom.sendItTo")}</Text>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips} keyboardShouldPersistTaps="handled">
+                {pickingChat.map((conversation) => (
+                  <Pressable
+                    key={conversation.id}
+                    accessibilityRole="button"
+                    onPress={() => { tap(); void sendMediaTo(conversation); }}
+                    style={({ pressed }) => [styles.chip, pressed && styles.chipPressed]}
+                  >
+                    <Ionicons name={conversation.type === "GROUP" ? "people-outline" : "person-outline"} size={14} color={colors.purple} />
+                    <Text style={styles.chipText}>{chatLabel(conversation)}</Text>
+                  </Pressable>
+                ))}
+                <Pressable accessibilityRole="button" onPress={() => setPickingChat(null)} style={({ pressed }) => [styles.chip, pressed && styles.chipPressed]}>
+                  <Text style={styles.chipText}>{t("app.cancel")}</Text>
+                </Pressable>
+              </ScrollView>
+            </View>
+          ) : null}
+          {offerCloud ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={t("avatarRoom.turnOnCloudSophia")}
+              onPress={() => void enableCloud()}
+              style={({ pressed }) => [styles.cloudButton, pressed && styles.pressed]}
+            >
+              <Ionicons name="sparkles" size={14} color={colors.mineInk} />
+              <Text style={styles.cloudButtonText}>{t("avatarRoom.turnOnCloudSophia")}</Text>
+            </Pressable>
           ) : null}
           {notice ? <Text style={styles.notice}>{notice}</Text> : null}
           <View style={styles.composer}>
@@ -1801,6 +1858,15 @@ export function AvatarRoom({
               setPaymentError(null);
               void cancelConciergePayment(cookie, id).catch(() => undefined);
             }}
+          />
+        ) : null}
+        {capabilitiesOpen ? (
+          <CapabilityPanel
+            character={copy}
+            top={insets.top + 64}
+            bottom={Math.max(insets.bottom, 12) + keyboardHeight}
+            onPick={useCapabilityPrompt}
+            onClose={() => { tap(); setCapabilitiesOpen(false); }}
           />
         ) : null}
         {moneyOpen ? (
