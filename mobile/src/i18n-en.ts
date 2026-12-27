@@ -1,3 +1,4 @@
+import { savedEn } from "./i18n-saved";
 /**
  * English copy for the mobile app. Every key here has an Arabic twin in i18n-ar.ts
  * (a test checks the key sets match). Use {name} placeholders for values.
@@ -12,6 +13,7 @@ import { build51En } from "./i18n-build51";
 import { exploreEn } from "./i18n-explore";
 import { presenceEn } from "./i18n-presence";
 import { pinsEn } from "./i18n-pins";
+import { rtlEn } from "./i18n-rtl";
 import { musicProfileEn } from "./i18n-music-profile";
 import { tasteMatchEn } from "./i18n-taste-match";
 import { capabilitiesEn } from "./i18n-capabilities";
@@ -29,7 +31,9 @@ export const en = {
   ...musicProfileEn,
   ...tasteMatchEn,
   ...pinsEn,
+  ...rtlEn,
   ...capabilitiesEn,
+  ...savedEn,
   ...longVideoEn,
   // Journeys
   "journeys.title": "Journeys",

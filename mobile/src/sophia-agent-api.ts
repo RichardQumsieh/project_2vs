@@ -44,6 +44,7 @@ export type SophiaMedia = {
   fileUrl?: string | null;
   expiresAt: string;
   createdAt: string;
+  savedAt?: string | null;
   /** Present for background multi-clip long video jobs stored in the cloud vault. */
   longVideo?: boolean;
   stage?: string;
@@ -141,6 +142,8 @@ export const sophiaAgentApi = {
   studio: (cookie: string) => request<{ scene: StudioScene }>("/sophia/studio", {}, cookie),
   saveStudio: (cookie: string, scene: StudioScene) => request<{ scene: StudioScene }>("/sophia/studio", { method: "PUT", body: JSON.stringify({ scene }) }, cookie),
   media: (cookie: string) => request<{ media: SophiaMedia[]; enabled: boolean }>("/sophia/media", {}, cookie),
+  /** Only the media the person saved. */
+  savedMedia: (cookie: string) => request<{ media: SophiaMedia[]; enabled: boolean }>("/sophia/media?saved=1", {}, cookie),
   mediaItem: (cookie: string, id: string) => request<{ media: SophiaMedia }>(`/sophia/media/${id}`, {}, cookie),
   saveMedia: (cookie: string, id: string, saved: boolean) => request<{ media: SophiaMedia }>(`/sophia/media/${id}/save`, { method: "POST", body: JSON.stringify({ saved }) }, cookie),
   deleteMedia: (cookie: string, id: string) => request<{ deleted: number }>(`/sophia/media/${id}`, { method: "DELETE" }, cookie),

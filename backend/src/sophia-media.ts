@@ -253,7 +253,7 @@ export interface MediaStore {
   put(id: string, bytes: Uint8Array): Promise<void>;
   get(id: string): Promise<Uint8Array | null>;
   delete(id: string): Promise<void>;
-  sweep(olderThanMs: number): Promise<number>;
+  sweep(olderThanMs: number, keepIds?: ReadonlySet<string>): Promise<number>;
 }
 
 const SAFE_ID = /^[0-9a-f-]{36}$/i;
@@ -278,7 +278,7 @@ export class DiskMediaStore implements MediaStore {
   async delete(id: string) {
     await rm(this.file(id), { force: true });
   }
-  async sweep(olderThanMs: number) {
+  async sweep(olderThanMs: number, keepIds?: ReadonlySet<string>) {
     let removed = 0;
     let names: string[] = [];
     try {
@@ -290,6 +290,7 @@ export class DiskMediaStore implements MediaStore {
     for (const name of names) {
       const full = path.join(this.dir, name);
       const info = await stat(full).catch(() => null);
+      if (keepIds?.has(name.replace(/\.bin$/, ""))) continue;
       if (info && info.mtimeMs < cutoff) {
         await rm(full, { force: true });
         removed += 1;

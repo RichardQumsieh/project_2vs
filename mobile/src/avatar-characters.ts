@@ -7,12 +7,14 @@
 import * as SecureStore from "expo-secure-store";
 import { useEffect, useState } from "react";
 import type { VoicePersona } from "./voice-select";
+import { resolveLanguage, translate, type CopyKey, type TranslateVars } from "./i18n-core";
 
 export type CharacterId = "sophia" | "oscar";
 
 export const DEFAULT_CHARACTER_ID: CharacterId = "sophia";
 
 const CHARACTER_STORAGE_KEY = "sophia_avatar_character_v1";
+const CHARACTER_LANGUAGE_KEY = "sophia_app_language";
 
 export type CharacterPronouns = {
   subject: string;
@@ -92,33 +94,46 @@ export type CharacterCopy = {
   };
 };
 
-/** Character-specific UI copy using the active character's name and pronouns. */
+/**
+ * Same language choice as i18n.ts, read without importing it: i18n.ts and expo-localization pull in expo modules,
+ * which this module's unit tests cannot load. The device locale comes from Intl.
+ */
+function t(key: CopyKey, vars?: TranslateVars): string {
+  let stored: string | null = null;
+  let device: string | null = null;
+  try { stored = SecureStore.getItem(CHARACTER_LANGUAGE_KEY); } catch { stored = null; }
+  try { device = Intl.DateTimeFormat().resolvedOptions().locale ?? null; } catch { device = null; }
+  return translate(resolveLanguage(stored, device), key, vars);
+}
+
+/** Character-specific UI copy using the active character's name and pronouns, in the app language. */
 export function characterCopy(id: CharacterId): CharacterCopy {
   const c = getCharacter(id);
-  const { name, pronouns: p } = c;
-  const capPossessive = p.possessive.charAt(0).toUpperCase() + p.possessive.slice(1);
+  const { pronouns: p } = c;
+  const oscar = c.id === "oscar";
+  const name = oscar ? t("character.oscar") : t("character.sophia");
   return {
     name,
     pronouns: p,
-    talkPlaceholder: `Talk to ${name}`,
-    emptyPrompt: `Say hello, ask ${p.object} to change the studio to a rainy night, make an image, or send a message to a friend.`,
-    movingOnOwn: `Moving on ${p.possessive} own`,
-    arriving: `${name} is arriving`,
-    couldntAppear: `${name} couldn't appear`,
-    modelDidntLoad: `${capPossessive} 3D model didn't load on this phone. You can still talk to ${p.object} below.`,
-    tryLoadingAgain: `Try loading ${name} again`,
-    recenterLabel: `Recenter ${name}`,
-    dragToTurnLabel: `${name}. Drag to turn ${p.object} around, pinch to zoom, double-tap to recenter.`,
-    autoToggleLabel: `Let ${name} move on ${p.possessive} own`,
-    pastChatsLabel: `Past chats with ${name}`,
-    muteVoiceLabel: `Mute ${name}'s voice`,
-    unmuteVoiceLabel: `Unmute ${name}'s voice`,
-    stopSpeakingLabel: `Stop ${name} speaking`,
-    sendToLabel: `Send to ${name}`,
+    talkPlaceholder: t("character.talkTo", { name }),
+    emptyPrompt: oscar ? t("character.emptyOscar") : t("character.emptySophia"),
+    movingOnOwn: oscar ? t("character.movingOnOwnOscar") : t("character.movingOnOwnSophia"),
+    arriving: t("character.arriving", { name }),
+    couldntAppear: t("character.couldntAppear", { name }),
+    modelDidntLoad: oscar ? t("character.modelDidntLoadOscar") : t("character.modelDidntLoadSophia"),
+    tryLoadingAgain: t("character.tryLoadingAgain", { name }),
+    recenterLabel: t("character.recenter", { name }),
+    dragToTurnLabel: oscar ? t("character.dragToTurnOscar") : t("character.dragToTurnSophia"),
+    autoToggleLabel: oscar ? t("character.autoToggleOscar") : t("character.autoToggleSophia"),
+    pastChatsLabel: t("character.pastChats", { name }),
+    muteVoiceLabel: oscar ? t("character.muteVoiceOscar") : t("character.muteVoiceSophia"),
+    unmuteVoiceLabel: oscar ? t("character.unmuteVoiceOscar") : t("character.unmuteVoiceSophia"),
+    stopSpeakingLabel: t("character.stopSpeaking", { name }),
+    sendToLabel: t("character.sendTo", { name }),
     phaseCopy: {
-      model: `Unpacking ${p.possessive} 3D model`,
-      skin: `Painting ${p.possessive} true colours`,
-      stage: "Setting the stage",
+      model: oscar ? t("character.phaseModelOscar") : t("character.phaseModelSophia"),
+      skin: oscar ? t("character.phaseSkinOscar") : t("character.phaseSkinSophia"),
+      stage: t("character.phaseStage"),
     },
   };
 }

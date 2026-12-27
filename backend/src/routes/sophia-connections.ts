@@ -3,7 +3,7 @@
  *
  *   GET    /sophia/connections                         providers and connected accounts
  *   POST   /sophia/connections/:provider/start         { url } to open in the in-app auth session
- *   GET    /sophia/connections/callback                OAuth redirect; deep-links back to the app
+ *   GET    /sophia/connections/callback                OAuth redirect; shows a finish page that returns to the app
  *   DELETE /sophia/connections/:provider               disconnect (and revoke at Google)
  *   GET    /sophia/connections/calendar/events         ?from&to, every connected calendar
  *   POST   /sophia/connections/calendar/events         create (the phone confirmed first)
@@ -17,6 +17,7 @@ import { tryRecordAccountActivity } from "../account-activity-store.js";
 import { requireUser } from "../auth.js";
 import { prisma } from "../db.js";
 import { isSchemaMissing } from "../sophia-errors.js";
+import { appReturnLink, renderConnectFinishPage } from "../integrations/connect-finish-page.js";
 import { env } from "../env.js";
 import {
   APP_RETURN_URL,
@@ -149,11 +150,22 @@ export async function sophiaConnectionsRoutes(app: FastifyInstance, opts: Sophia
 
   app.get("/sophia/connections/callback", { config: { rateLimit: { max: 30, timeWindow: "10 minutes" } } }, async (request, reply) => {
     const query = request.query as { code?: string; state?: string; error?: string };
+    // Finish on an HTML page instead of a bare 302 to the custom scheme: Chrome
+    // Custom Tabs can refuse a server redirect to an app scheme without a user
+    // gesture, which left the tab stuck even though the connection succeeded.
     const back = (params: Record<string, string>) => {
-      const url = new URL(returnUrl);
-      for (const [key, value] of Object.entries(params)) url.searchParams.set(key, value);
+      const link = appReturnLink(returnUrl, params);
+      const { html, csp } = renderConnectFinishPage({
+        link,
+        ok: params.status === "connected",
+        provider: params.provider ?? null,
+        reason: params.reason ?? null,
+        acceptLanguage: typeof request.headers["accept-language"] === "string" ? request.headers["accept-language"] : undefined,
+      });
       reply.header("Cache-Control", "no-store");
-      return reply.redirect(url.toString(), 302);
+      reply.header("Content-Security-Policy", csp);
+      reply.header("Referrer-Policy", "no-referrer");
+      return reply.type("text/html; charset=utf-8").code(200).send(html);
     };
     const state = typeof query.state === "string" ? parseConnectState(query.state, deps().key) : null;
     if (!state) return back({ status: "error", reason: "expired" });

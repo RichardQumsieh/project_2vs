@@ -17,7 +17,9 @@ import {
   TextInput,
   View,
   useWindowDimensions,
+  I18nManager,
 } from "react-native";
+import { bidiText, directionStyle } from "./bidi";
 import { useKeyboardState } from "react-native-keyboard-controller";
 import Animated, {
   Easing as MotionEasing,
@@ -71,7 +73,8 @@ import { useColors, type Palette } from "./theme";
 import { markQuest } from "./quest-store";
 import { useMobileTheme } from "./theme-provider";
 import { threadHandle, waitForThread } from "./thread-bridge";
-import { appLocale, dirIcon, t } from "./i18n";
+import { appLocale, dirIcon, t, type CopyKey } from "./i18n";
+import { showSavedFeedback } from "./saved-feedback";
 import { CHARACTER_LIST, characterCopy, useAvatarCharacter, type CharacterId } from "./avatar-characters";
 import { createGreetingDebouncer, pickGreeting } from "./character-greetings";
 import { composePromptDraft, markCapabilityIntroSeen, shouldShowCapabilityIntro, type Capability } from "./character-capabilities";
@@ -96,26 +99,26 @@ const USER_ENTER = new Keyframe({
   100: { opacity: 1, transform: [{ translateX: 0 }], easing: MotionEasing.out(MotionEasing.exp) },
 }).duration(300).reduceMotion(ReduceMotion.System);
 
-const WORKING: Record<string, string> = {
-  list_chats: "Looking through your chats…",
-  open_chat: "Opening the chat…",
-  close_chat: "Closing the chat…",
-  read_chat: "Reading the chat on your phone…",
-  draft_message: "Writing a draft…",
-  send_message: "Sending…",
-  send_media: "Encrypting and sending…",
-  wait_for_media: "Rendering your media…",
-  change_setting: "Changing that setting…",
-  start_call: "Getting the call ready…",
-  open_link: "Opening the page…",
-  open_app: "Opening the app…",
-  send_email: "Getting the email ready…",
-  control_music: "Updating the music…",
-  list_events: "Checking your calendar…",
-  find_free_time: "Finding a free slot…",
-  create_event: "Adding it to your calendar…",
-  update_event: "Updating the event…",
-};
+const WORKING_KEYS = {
+  list_chats: "character.work.list_chats",
+  open_chat: "character.work.open_chat",
+  close_chat: "character.work.close_chat",
+  read_chat: "character.work.read_chat",
+  draft_message: "character.work.draft_message",
+  send_message: "character.work.send_message",
+  send_media: "character.work.send_media",
+  wait_for_media: "character.work.wait_for_media",
+  change_setting: "character.work.change_setting",
+  start_call: "character.work.start_call",
+  open_link: "character.work.open_link",
+  open_app: "character.work.open_app",
+  send_email: "character.work.send_email",
+  control_music: "character.work.control_music",
+  list_events: "character.work.list_events",
+  find_free_time: "character.work.find_free_time",
+  create_event: "character.work.create_event",
+  update_event: "character.work.update_event",
+} as const satisfies Record<string, CopyKey>;
 
 const tap = () => void Haptics.selectionAsync().catch(() => undefined);
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
@@ -143,9 +146,12 @@ export function AvatarRoom({
   scene,
   onSceneChange,
   onOpenConnectedApps,
+  onOpenSaved,
 }: {
   /** Opens Settings > Connected apps (after a not-connected tool result). */
   onOpenConnectedApps?: () => void;
+  /** Opens the Saved screen (saved creations and starred messages). */
+  onOpenSaved?: () => void;
   /** Reports the band left for her face between the top bar and the panel. */
   onFrame?: (frame: AvatarFrame) => void;
   cookie: string;
@@ -589,7 +595,9 @@ export function AvatarRoom({
     if (!item) return;
     tap();
     try {
-      upsertMedia((await sophiaAgentApi.saveMedia(cookie, item.id, !item.saved)).media);
+      const next = (await sophiaAgentApi.saveMedia(cookie, item.id, !item.saved)).media;
+      upsertMedia(next);
+      showSavedFeedback(next.saved ? t("saved.mediaSaved") : t("saved.mediaUnsaved"));
     } catch (error) {
       setNotice(friendlySophiaError(error));
     }
@@ -765,7 +773,8 @@ export function AvatarRoom({
   }
 
   function describeCalls(pending: PendingClientCall[]) {
-    return WORKING[pending[0]?.name ?? ""] ?? "Working on it…";
+    const key = (WORKING_KEYS as Record<string, CopyKey>)[pending[0]?.name ?? ""];
+    return key ? t(key) : t("character.statusWorking");
   }
 
   async function runTurn(text: string) {
@@ -794,7 +803,7 @@ export function AvatarRoom({
           return runClientTools(pending, buildToolHandlers(toolDeps));
         },
         submit: (conversation, results) => {
-          setWorking("Thinking…");
+          setWorking(t("character.statusThinking"));
           return sophiaAgentApi.toolResults(cookie, { conversationId: conversation, appState: appState(), results });
         },
         onStep: (response) => {
@@ -954,7 +963,7 @@ export function AvatarRoom({
     tap();
     const next = !automatic;
     onAutomaticChange(next);
-    setAutoHint(next ? `Auto motion on — ${copy.movingOnOwn.toLowerCase()}` : "Auto motion off — stays still");
+    setAutoHint(next ? t(characterId === "oscar" ? "character.autoOnOscar" : "character.autoOnSophia") : t("character.autoOff"));
     if (autoHintTimer.current) clearTimeout(autoHintTimer.current);
     autoHintTimer.current = setTimeout(() => setAutoHint(""), 2200);
   }
@@ -985,8 +994,8 @@ export function AvatarRoom({
   const confirmMedia = confirm?.mediaId ? media[confirm.mediaId] ?? null : null;
   const miniOpen = mini?.state === "open";
   const status = busy
-    ? working || "Thinking…"
-    : speaking ? (muted ? "Speaking (muted)" : "Speaking") : confirm || chatDraft ? "Waiting for you" : automatic ? copy.movingOnOwn : "Listening";
+    ? working || t("character.statusThinking")
+    : speaking ? (muted ? t("character.statusSpeakingMuted") : t("character.statusSpeaking")) : confirm || chatDraft ? t("character.statusWaiting") : automatic ? copy.movingOnOwn : t("character.statusListening");
 
   const confirmCard = confirm ? (
     <DraftCard
@@ -1042,7 +1051,7 @@ export function AvatarRoom({
         ) : null}
         {lines.length === 0 ? (
           <>
-            <Text style={styles.empty}>{copy.emptyPrompt}</Text>
+            <Text style={[styles.empty, directionStyle(copy.emptyPrompt, I18nManager.isRTL)]}>{bidiText(copy.emptyPrompt)}</Text>
             <CapabilityChips onPick={useCapabilityPrompt} onMore={openCapabilities} />
           </>
         ) : null}
@@ -1050,7 +1059,7 @@ export function AvatarRoom({
           line.role === "event" ? (
             <Animated.View key={line.id} entering={SOPHIA_ENTER} style={styles.event}>
               <Ionicons name={line.ok === false ? "alert-circle-outline" : "checkmark-circle-outline"} size={13} color={line.ok === false ? colors.amber : colors.green} />
-              <Text style={styles.eventText} numberOfLines={2}>{line.text}</Text>
+              <Text style={[styles.eventText, directionStyle(line.text, I18nManager.isRTL)]} numberOfLines={2}>{bidiText(line.text)}</Text>
             </Animated.View>
           ) : (
             <Animated.View
@@ -1143,7 +1152,7 @@ export function AvatarRoom({
           placeholder={busy ? t("avatarRoom.typeToChangeCourse") : copy.talkPlaceholder}
           placeholderTextColor={colors.muted}
           selectionColor={colors.purple}
-          style={styles.input}
+          style={[styles.input, directionStyle(draft, I18nManager.isRTL)]}
           maxLength={4000}
           returnKeyType="send"
           onSubmitEditing={send}
@@ -1206,12 +1215,12 @@ export function AvatarRoom({
           <Text accessibilityRole="header" numberOfLines={1} ellipsizeMode="tail" style={styles.title}>{copy.name}</Text>
           <View style={styles.statusRow}>
             <View style={[styles.statusDot, busy && { backgroundColor: colors.amber }]} />
-            <Text numberOfLines={1} ellipsizeMode="tail" style={styles.statusText} accessibilityLiveRegion="polite">{status}</Text>
+            <Text numberOfLines={1} ellipsizeMode="tail" style={[styles.statusText, directionStyle(status, I18nManager.isRTL)]} accessibilityLiveRegion="polite">{bidiText(status)}</Text>
           </View>
         </View>
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={`Switch character, currently ${copy.name}`}
+          accessibilityLabel={t("character.switchCharacter", { name: copy.name })}
           accessibilityState={{ expanded: characterPickerOpen }}
           hitSlop={6}
           onPress={() => { tap(); setCharacterPickerOpen((open) => !open); }}
@@ -1257,6 +1266,18 @@ export function AvatarRoom({
           <BlurView pointerEvents="none" intensity={42} tint={tint} style={StyleSheet.absoluteFill} />
           <Ionicons name="partly-sunny-outline" size={19} color={colors.purple} />
         </Pressable>
+        {onOpenSaved ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={t("saved.openSaved")}
+            hitSlop={4}
+            onPress={() => { tap(); onOpenSaved(); }}
+            style={({ pressed }) => [styles.railButton, pressed && styles.pressed]}
+          >
+            <BlurView pointerEvents="none" intensity={42} tint={tint} style={StyleSheet.absoluteFill} />
+            <Ionicons name="bookmark-outline" size={19} color={colors.purple} />
+          </Pressable>
+        ) : null}
         <Pressable
           accessibilityRole="switch"
           accessibilityLabel={copy.autoToggleLabel}

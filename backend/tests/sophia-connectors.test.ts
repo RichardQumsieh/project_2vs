@@ -212,14 +212,21 @@ describe("connections routes", () => {
     const state = authorize.searchParams.get("state")!;
     const challenge = authorize.searchParams.get("code_challenge")!;
     const callback = await app.inject({ method: "GET", url: `/sophia/connections/callback?code=abc&state=${encodeURIComponent(state)}` });
-    assert.equal(callback.statusCode, 302);
-    assert.equal(callback.headers.location, "com.sophia.messenger://connected-apps?provider=google&status=connected");
+    assert.equal(callback.statusCode, 200);
+    assert.match(String(callback.headers["content-type"]), /text\/html/);
+    assert.equal(callback.headers.location, undefined);
+    assert.ok(callback.body.includes('href="com.sophia.messenger://connected-apps?provider=google&amp;status=connected"'));
+    assert.ok(callback.body.includes("Connected"));
+    assert.equal(callback.body.includes("refresh_token"), false);
+    assert.equal(callback.body.includes(state), false);
     const verifier = new URLSearchParams(tokenBodies[0]!).get("code_verifier")!;
     assert.equal(pkceChallenge(verifier), challenge);
     assert.equal(table.rows[0]!.accountEmail, "me@gmail.com");
     assert.equal(JSON.stringify(table.rows).includes("\"ref\""), false);
     const bad = await app.inject({ method: "GET", url: "/sophia/connections/callback?code=abc&state=forged" });
-    assert.equal(bad.headers.location, "com.sophia.messenger://connected-apps?status=error&reason=expired");
+    assert.equal(bad.statusCode, 200);
+    assert.ok(bad.body.includes('href="com.sophia.messenger://connected-apps?status=error&amp;reason=expired"'));
+    assert.ok(bad.body.includes("Not connected"));
     const off = (await app.inject({ method: "DELETE", url: "/sophia/connections/google" })).json();
     assert.deepEqual(off, { removed: true, revoked: true });
     assert.equal(table.rows.length, 0);
@@ -302,8 +309,10 @@ describe("Connected apps diagnostics and resilience", () => {
       method: "GET",
       url: `/sophia/connections/callback?code=abc&state=${encodeURIComponent(state)}`,
     });
-    assert.equal(res.statusCode, 302);
-    const location = new URL(String(res.headers.location));
+    assert.equal(res.statusCode, 200);
+    const href = /href="([^"]+)"/.exec(res.body)![1]!.replace(/&amp;/g, "&");
+    const location = new URL(href);
+    assert.equal(location.protocol, "com.sophia.messenger:");
     assert.equal(location.searchParams.get("status"), "error");
     assert.equal(location.searchParams.get("reason"), "provider_error");
     assert.equal(location.searchParams.get("detail"), "invalid_client");
