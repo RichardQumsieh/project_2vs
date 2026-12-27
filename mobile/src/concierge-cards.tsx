@@ -24,7 +24,8 @@ import {
   type PaymentGuardrailView,
   type PaymentLedgerView,
 } from "./concierge-api";
-import { dirIcon, t } from "./i18n";
+import { appLocale, dirIcon, t } from "./i18n";
+import { formatOfferPrice } from "./travel-results-model";
 import { useColors, type Palette } from "./theme";
 
 const EASE = Easing.bezier(0.22, 1, 0.36, 1);
@@ -35,17 +36,28 @@ export function isAviasalesOption(opt: Pick<BookingOption, "provider">): boolean
   return opt.provider === TRAVELPAYOUTS_PROVIDER;
 }
 
-/** Only https Aviasales links are opened from a flight card. */
+/**
+ * Only https Aviasales links and tracked Travelpayouts partner links (tp.st,
+ * used when TRAVELPAYOUTS_PROJECT_ID is set) are opened from a flight or hotel card.
+ */
 export function safeAviasalesUrl(url: string | null | undefined): string | null {
   if (!url) return null;
   try {
     const parsed = new URL(url);
     if (parsed.protocol !== "https:") return null;
-    if (!/(^|\.)aviasales\.[a-z.]+$/.test(parsed.hostname)) return null;
+    const host = parsed.hostname.toLowerCase();
+    const aviasales = /(^|\.)aviasales\.[a-z.]+$/.test(host);
+    const partner = host === "tp.st" || host.endsWith(".tp.st");
+    if (!aviasales && !partner) return null;
     return parsed.toString();
   } catch {
     return null;
   }
+}
+
+/** Travelpayouts hotel search offers (Aviasales Hotels). */
+export function isHotelAffiliateOption(opt: Pick<BookingOption, "provider" | "category">): boolean {
+  return opt.provider === TRAVELPAYOUTS_PROVIDER && opt.category === "hotel";
 }
 
 async function openExternalUrl(url: string) {
@@ -73,7 +85,9 @@ export function BookingOptionsCard({
   const done = booking.status === "confirmed" || booking.status === "handoff";
   const aviasales = booking.category === "flight"
     && (booking.provider === TRAVELPAYOUTS_PROVIDER || booking.options.some(isAviasalesOption));
-  const aviasalesHandoff = booking.provider === TRAVELPAYOUTS_PROVIDER ? safeAviasalesUrl(booking.handoffUrl) : null;
+  const hotelAffiliate = booking.category === "hotel" && booking.provider === TRAVELPAYOUTS_PROVIDER;
+  const affiliate = aviasales || hotelAffiliate;
+  const aviasalesHandoff = affiliate ? safeAviasalesUrl(booking.handoffUrl) : null;
 
   return (
     <Animated.View entering={FadeIn.duration(220).easing(EASE)} exiting={FadeOut.duration(160)} style={styles.card}>
@@ -88,13 +102,15 @@ export function BookingOptionsCard({
             {done
               ? (booking.status === "confirmed"
                 ? t("concierge.booking.confirmed")
-                : t("concierge.booking.handoff", { provider: booking.provider === TRAVELPAYOUTS_PROVIDER ? "Aviasales" : booking.provider }))
+                : t("concierge.booking.handoff", { provider: hotelAffiliate ? "Aviasales Hotels" : booking.provider === TRAVELPAYOUTS_PROVIDER ? "Aviasales" : booking.provider }))
               : booking.title}
           </Text>
           {!done ? (
             <Text style={styles.subtitle}>
-              {aviasales ? t("concierge.booking.aviasalesSubtitle") : t("concierge.booking.subtitle")}
-            </Text>
+              {hotelAffiliate
+                ? t("concierge.travel.hotelSubtitle")
+                : aviasales ? t("concierge.booking.aviasalesSubtitle") : t("concierge.booking.subtitle")}
+                          </Text>
           ) : null}
         </View>
         <Pressable accessibilityRole="button" accessibilityLabel={t("concierge.booking.cancel")} onPress={onDismiss} style={styles.closeBtn}>
@@ -111,17 +127,21 @@ export function BookingOptionsCard({
           {booking.confirmationCode ? (
             <Text style={styles.refText}>{t("concierge.booking.ref", { code: booking.confirmationCode })}</Text>
           ) : null}
-          {booking.provider === TRAVELPAYOUTS_PROVIDER ? (
+          {hotelAffiliate ? (
+            <Text style={styles.termsText}>{t("concierge.travel.hotelHandoffNote")}</Text>
+          ) : booking.provider === TRAVELPAYOUTS_PROVIDER ? (
             <Text style={styles.termsText}>{t("concierge.booking.aviasalesNote")}</Text>
+          ) : booking.status === "handoff" ? (
+            <Text style={styles.termsText}>{t("concierge.travel.handoffNote", { provider: booking.provider })}</Text>
           ) : booking.terms ? <Text style={styles.termsText}>{booking.terms}</Text> : null}
-          {booking.provider === TRAVELPAYOUTS_PROVIDER ? (aviasalesHandoff ? (
+          {affiliate ? (aviasalesHandoff ? (
             <Pressable
               accessibilityRole="button"
               onPress={() => { void openExternalUrl(aviasalesHandoff); }}
               style={({ pressed }) => [styles.primaryBtn, pressed && styles.pressed]}
             >
               <Ionicons name="open-outline" size={14} color={(colors.scheme === "dark" ? "#0B1020" : "#FFFFFF")} />
-              <Text style={styles.primaryBtnText}>{t("concierge.booking.aviasalesOpen")}</Text>
+              <Text style={styles.primaryBtnText}>{hotelAffiliate ? t("concierge.travel.hotelOpen") : t("concierge.booking.aviasalesOpen")}</Text>
             </Pressable>
           ) : null) : booking.handoffUrl ? (
             <Pressable
@@ -138,22 +158,26 @@ export function BookingOptionsCard({
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.optionsRow}>
           {booking.options.map((opt) => {
             const loading = busyOptionId === opt.id;
-            const aviasalesOption = isAviasalesOption(opt);
-            const bookUrl = aviasalesOption ? safeAviasalesUrl(opt.handoffUrl) : null;
+            const hotelOption = isHotelAffiliateOption(opt);
+            const aviasalesOption = isAviasalesOption(opt) && !hotelOption;
+            const affiliateOption = aviasalesOption || hotelOption;
+            const bookUrl = affiliateOption ? safeAviasalesUrl(opt.handoffUrl) : null;
             return (
               <View key={opt.id} style={styles.optionCard}>
                 <View style={styles.optionTop}>
                   <Text style={styles.providerPill} numberOfLines={1}>{opt.providerLabel}</Text>
                   <Text style={styles.modeTag}>
-                    {aviasalesOption
+                    {hotelOption
+                      ? t("concierge.travel.hotelSearchBadge")
+                      : aviasalesOption
                       ? t("concierge.booking.recentPrice")
                       : opt.mode === "api" ? t("concierge.booking.liveApi") : t("concierge.booking.handoffBadge")}
                   </Text>
                 </View>
                 <Text style={styles.optionTitle} numberOfLines={2}>{opt.title}</Text>
-                <Text style={styles.optionSub} numberOfLines={aviasalesOption ? 2 : 1}>{opt.subtitle}</Text>
+                <Text style={styles.optionSub} numberOfLines={affiliateOption ? 2 : 1}>{opt.subtitle}</Text>
                 <View style={styles.metaRow}>
-                  <Text style={styles.priceText}>{opt.priceLabel}</Text>
+                  <Text style={styles.priceText}>{formatOfferPrice(opt, appLocale())}</Text>
                   <Text style={styles.metaDot}>·</Text>
                   <Text style={styles.metaText} numberOfLines={1}>{opt.timeLabel}</Text>
                   {opt.rating ? (
@@ -164,8 +188,8 @@ export function BookingOptionsCard({
                     </>
                   ) : null}
                 </View>
-                <Text style={styles.termsText} numberOfLines={aviasalesOption ? 3 : 2}>
-                  {aviasalesOption ? t("concierge.booking.aviasalesNote") : opt.terms}
+                <Text style={styles.termsText} numberOfLines={affiliateOption ? 3 : 2}>
+                  {hotelOption ? t("concierge.travel.hotelNote") : aviasalesOption ? t("concierge.booking.aviasalesNote") : opt.terms}
                 </Text>
                 <Pressable
                   accessibilityRole="button"
@@ -180,6 +204,11 @@ export function BookingOptionsCard({
                 >
                   {loading ? (
                     <ActivityIndicator size="small" color={(colors.scheme === "dark" ? "#0B1020" : "#FFFFFF")} />
+                  ) : hotelOption ? (
+                    <>
+                      <Text style={styles.primaryBtnText} numberOfLines={1}>{t("concierge.travel.hotelSearch")}</Text>
+                      <Ionicons name="open-outline" size={13} color={(colors.scheme === "dark" ? "#0B1020" : "#FFFFFF")} />
+                    </>
                   ) : aviasalesOption ? (
                     <>
                       <Text style={styles.primaryBtnText} numberOfLines={1}>{t("concierge.booking.book")}</Text>

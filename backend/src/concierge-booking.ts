@@ -17,6 +17,7 @@ import crypto from "node:crypto";
 import { prisma } from "./db.js";
 import { env } from "./env.js";
 import { TravelpayoutsFlightAdapter, TRAVELPAYOUTS_PROVIDER } from "./concierge-travelpayouts.js";
+import { TravelpayoutsHotelAdapter } from "./concierge-hotels.js";
 
 export type BookingCategory = "restaurant" | "flight" | "hotel" | "ride";
 export type BookingMode = "api" | "deeplink";
@@ -261,8 +262,9 @@ export class FlightHandoffAdapter implements BookingProviderAdapter {
   }
 
   async search(input: BookingSearchInput): Promise<BookingOption[]> {
-    const origin = (input.origin || "Amman").trim();
-    const dest = (input.destination || input.location || input.query || "Dubai").trim();
+    const origin = (input.origin || "").trim();
+    const dest = (input.destination || input.location || input.query || "").trim();
+    if (!origin || !dest) return [];
     const date = input.date || defaultFutureDate(14);
     const currency = (input.currency || "USD").toUpperCase();
     const q = encodeURIComponent(`Flights from ${origin} to ${dest} on ${date}`);
@@ -277,13 +279,13 @@ export class FlightHandoffAdapter implements BookingProviderAdapter {
         provider: "flight_handoff",
         providerLabel: "Google Flights",
         mode: "deeplink",
-        title: `${origin} → ${dest} (Best Direct)`,
+        title: `${origin} → ${dest} · Google Flights`,
         subtitle: `${date} · Compare live airline fares`,
         priceCents: null,
         currency,
         priceLabel: "Live fare",
         timeLabel: date,
-        rating: 4.8,
+        rating: null,
         terms: "Opens Google Flights to pick your seat and complete checkout directly with the airline.",
         handoffUrl: googleUrl,
       },
@@ -293,13 +295,13 @@ export class FlightHandoffAdapter implements BookingProviderAdapter {
         provider: "flight_handoff",
         providerLabel: "Booking.com Flights",
         mode: "deeplink",
-        title: `${origin} → ${dest} (Flexible Ticket)`,
-        subtitle: `${date} · Free date change options`,
+        title: `${origin} → ${dest} · Booking.com Flights`,
+        subtitle: `${date} · Compare live fares`,
         priceCents: null,
         currency,
         priceLabel: "Live fare",
         timeLabel: date,
-        rating: 4.6,
+        rating: null,
         terms: "Opens Booking.com Flights handoff. Review baggage and refund policy before paying.",
         handoffUrl: bookingUrl,
       },
@@ -309,13 +311,13 @@ export class FlightHandoffAdapter implements BookingProviderAdapter {
         provider: "flight_handoff",
         providerLabel: "Skyscanner",
         mode: "deeplink",
-        title: `${origin} → ${dest} (Lowest Price Search)`,
+        title: `${origin} → ${dest} · Skyscanner`,
         subtitle: `${date} · Multi-carrier comparison`,
         priceCents: null,
         currency,
         priceLabel: "Live fare",
         timeLabel: date,
-        rating: 4.7,
+        rating: null,
         terms: "Opens Skyscanner to compare regional and international carriers.",
         handoffUrl: skyUrl,
       },
@@ -326,9 +328,9 @@ export class FlightHandoffAdapter implements BookingProviderAdapter {
     return {
       status: "handoff",
       providerRef: option.id,
-      confirmationCode: `HANDOFF-${crypto.randomBytes(3).toString("hex").toUpperCase()}`,
+      confirmationCode: null,
       handoffUrl: option.handoffUrl,
-      message: `Approved. Continue in ${option.providerLabel} to finalize your flight.`,
+      message: `Opened ${option.providerLabel} to see live fares and book there. Nothing is booked or charged in Sophia.`,
     };
   }
 }
@@ -423,96 +425,12 @@ export class OpenTableAdapter implements BookingProviderAdapter {
   }
 }
 
-/** Hotel booking handoff via Booking.com. */
-export class BookingComAdapter implements BookingProviderAdapter {
-  readonly name = "booking_com";
-  readonly category: BookingCategory = "hotel";
-  readonly mode: BookingMode = "deeplink";
-
-  isConfigured(): boolean {
-    return true;
-  }
-
-  async search(input: BookingSearchInput): Promise<BookingOption[]> {
-    const dest = (input.destination || input.location || input.query || "Amman").trim();
-    const checkin = input.date || defaultFutureDate(7);
-    const checkout = input.returnDate || defaultFutureDate(10);
-    const guests = Math.min(Math.max(input.partySize ?? 2, 1), 8);
-    const currency = (input.currency || "USD").toUpperCase();
-
-    const makeUrl = (order: string) => {
-      const params = new URLSearchParams({
-        ss: dest,
-        checkin,
-        checkout,
-        group_adults: String(guests),
-        order,
-      });
-      return `https://www.booking.com/searchresults.html?${params.toString()}`;
-    };
-
-    return [
-      {
-        id: "bcom_top_rated",
-        category: "hotel",
-        provider: "booking_com",
-        providerLabel: "Booking.com",
-        mode: "deeplink",
-        title: `Top-Rated Stays in ${dest}`,
-        subtitle: `${checkin} → ${checkout} · ${guests} guest${guests > 1 ? "s" : ""}`,
-        priceCents: null,
-        currency,
-        priceLabel: "Live nightly rate",
-        timeLabel: `${checkin} – ${checkout}`,
-        rating: 4.9,
-        terms: "Filter for Free Cancellation & Pay at Property on Booking.com.",
-        handoffUrl: makeUrl("review_score_and_price"),
-      },
-      {
-        id: "bcom_luxury",
-        category: "hotel",
-        provider: "booking_com",
-        providerLabel: "Booking.com",
-        mode: "deeplink",
-        title: `5-Star & Boutique Hotels in ${dest}`,
-        subtitle: `${checkin} → ${checkout} · Premium tier`,
-        priceCents: null,
-        currency,
-        priceLabel: "Live nightly rate",
-        timeLabel: `${checkin} – ${checkout}`,
-        rating: 4.8,
-        terms: "Breakfast and flexible cancellation options shown on Booking.com.",
-        handoffUrl: makeUrl("class"),
-      },
-      {
-        id: "bcom_best_value",
-        category: "hotel",
-        provider: "booking_com",
-        providerLabel: "Booking.com",
-        mode: "deeplink",
-        title: `Best Value Stays in ${dest}`,
-        subtitle: `${checkin} → ${checkout} · Lowest verified prices`,
-        priceCents: null,
-        currency,
-        priceLabel: "Live nightly rate",
-        timeLabel: `${checkin} – ${checkout}`,
-        rating: 4.5,
-        terms: "Verify non-refundable vs flexible rate before booking on Booking.com.",
-        handoffUrl: makeUrl("price"),
-      },
-    ];
-  }
-
-  async confirm(option: BookingOption): Promise<BookingConfirmResult> {
-    return {
-      status: "handoff",
-      providerRef: option.id,
-      confirmationCode: `BCOM-${crypto.randomBytes(3).toString("hex").toUpperCase()}`,
-      handoffUrl: option.handoffUrl,
-      message: "Approved. Continue on Booking.com to confirm your room.",
-    };
-  }
-}
+/**
+ * Hotel search via Travelpayouts / Aviasales. Kept as an alias of the real
+ * hotel-search adapter; the old version returned invented hotel cards with fake
+ * ratings and fabricated BCOM confirmation codes, which are gone.
+ */
+export { TravelpayoutsHotelAdapter as BookingComAdapter } from "./concierge-hotels.js";
 
 /** Ride hailing handoff via Careem (MENA/Jordan primary) and Uber. */
 export class RideHandoffAdapter implements BookingProviderAdapter {
@@ -610,7 +528,7 @@ export function createDefaultBookingRegistry(fetchImpl: typeof fetch = fetch): B
     flightAffiliate: new TravelpayoutsFlightAdapter(env.TRAVELPAYOUTS_TOKEN, env.TRAVELPAYOUTS_MARKER, fetchImpl, env.TRAVELPAYOUTS_PROJECT_ID),
     flightFallback: new FlightHandoffAdapter(),
     restaurant: new OpenTableAdapter(),
-    hotel: new BookingComAdapter(),
+    hotel: new TravelpayoutsHotelAdapter(env.TRAVELPAYOUTS_TOKEN, env.TRAVELPAYOUTS_MARKER, fetchImpl, env.TRAVELPAYOUTS_PROJECT_ID),
     ride: new RideHandoffAdapter(),
   };
 }
@@ -721,8 +639,9 @@ export class ConciergeBookingService {
     } else {
       try {
         options = await adapter.search(input.search);
-      } catch {
-        throw new Error("Booking search failed");
+      } catch (error) {
+        // Keep the adapter's honest reason (e.g. destination not found).
+        throw error instanceof Error && error.message ? error : new Error("Booking search failed");
       }
     }
     const capped = options.slice(0, 4);
@@ -786,11 +705,15 @@ export class ConciergeBookingService {
 
     const adapter = selected.mode === "api" && selected.provider === "duffel"
       ? this.registry.flight
-      : selected.provider === TRAVELPAYOUTS_PROVIDER && this.registry.flightAffiliate
-        ? this.registry.flightAffiliate
+      : selected.provider === TRAVELPAYOUTS_PROVIDER && selected.category === "hotel"
+        ? this.registry.hotel
+        : selected.provider === TRAVELPAYOUTS_PROVIDER && this.registry.flightAffiliate
+          ? this.registry.flightAffiliate
         : selected.provider === "flight_handoff"
           ? this.registry.flightFallback
-          : this.adapterFor(selected.category);
+          : selected.category === "hotel"
+            ? this.registry.hotel
+            : this.adapterFor(selected.category);
 
     const now = new Date();
     const result = await adapter.confirm(selected, {
