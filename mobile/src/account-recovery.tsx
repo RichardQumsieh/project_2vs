@@ -8,6 +8,7 @@ import { useColors } from "./theme";
 import { useScreenColors } from "./screen-colors";
 import { ActionButton, C, Card, Input, Notice } from "./ui";
 import { t, dirIcon } from "./i18n";
+import { linkColor } from "./theme-controls";
 
 /** Email-send failures from the server, by code: "not set up" vs "set up wrong" vs "try again later". */
 export function mailErrorText(caught: unknown): string | null {
@@ -65,7 +66,7 @@ export function ForgotPasswordModal({ visible, onClose }: { visible: boolean; on
   });
 
   const link = (label: string, next: "request" | "code" | "recovery") => (
-    <Pressable onPress={() => { setStep(next); setError(""); }} style={styles.link}><Text style={styles.linkText}>{label}</Text></Pressable>
+    <Pressable onPress={() => { setStep(next); setError(""); }} style={styles.link}><Text style={[styles.linkText, { color: linkColor(colors) }]}>{label}</Text></Pressable>
   );
 
   return <Modal visible={visible} animationType="slide" onRequestClose={close}>
@@ -150,7 +151,7 @@ function EmailSecurityScreen({ cookie, onClose }: { cookie: string; onClose: () 
         <Text style={[styles.copy, { color: colors.muted }]}>{t("accountRecovery.aVerifiedEmailLets")}</Text>
         <Card style={{ gap: 12 }}>
           <Text style={[styles.label, { color: colors.ink }]}>{info.pendingEmail ?? info.email}</Text>
-          <Text style={{ color: verified ? C.green : C.red, fontWeight: "700" }}>{verified ? t("accountRecovery.verified") : t("accountRecovery.notVerified")}</Text>
+          <Text style={{ color: verified ? (colors.scheme === "dark" ? colors.green : C.green) : (colors.scheme === "dark" ? colors.red : C.red), fontWeight: "700" }}>{verified ? t("accountRecovery.verified") : t("accountRecovery.notVerified")}</Text>
           {!info.mailAvailable && <Notice tone="info" text={t("accountRecovery.emailIsnTSet")} />}
           {info.mailAvailable && (!verified || changing) && <>
             {changing && <Input label={t("accountRecovery.newEmail")} value={newEmail} onChangeText={setNewEmail} autoCapitalize="none" keyboardType="email-address" editable={!busy} />}
@@ -168,15 +169,15 @@ function EmailSecurityScreen({ cookie, onClose }: { cookie: string; onClose: () 
               })} />
             </>}
           </>}
-          {info.mailAvailable && verified && !changing && <Pressable onPress={() => setChanging(true)} style={styles.link}><Text style={styles.linkText}>{t("accountRecovery.useADifferentEmail")}</Text></Pressable>}
+          {info.mailAvailable && verified && !changing && <Pressable onPress={() => setChanging(true)} style={styles.link}><Text style={[styles.linkText, { color: linkColor(colors) }]}>{t("accountRecovery.useADifferentEmail")}</Text></Pressable>}
         </Card>
 
         <Text style={[styles.label, { color: colors.ink }]}>{t("accountRecovery.emailsFromSophia")}</Text>
         {PREFS.map((option) => {
           const selected = info.emailPrefs === option.value;
           return <Pressable key={option.value} accessibilityRole="radio" accessibilityState={{ selected }} disabled={busy} onPress={() => run(async () => { await api.setEmailPreferences({ emailPrefs: option.value }, cookie); await load(); })}
-            style={[styles.option, { borderColor: selected ? C.purple : "rgba(128,128,160,0.3)" }]}>
-            <Ionicons name={selected ? "radio-button-on" : "radio-button-off"} size={20} color={selected ? C.purple : colors.muted} />
+            style={[styles.option, { borderColor: selected ? linkColor(colors) : "rgba(128,128,160,0.3)" }]}>
+            <Ionicons name={selected ? "radio-button-on" : "radio-button-off"} size={20} color={selected ? linkColor(colors) : colors.muted} />
             <View style={{ flex: 1 }}><Text style={{ color: colors.ink, fontWeight: "600" }}>{option.label}</Text><Text style={{ color: colors.muted, fontSize: 12 }}>{option.hint}</Text></View>
           </Pressable>;
         })}

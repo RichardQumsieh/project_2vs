@@ -9,6 +9,7 @@ import { PressableScale } from "./motion";
 import { connectedMeanwhile, connectOutcome } from "./connected-apps-outcome";
 import { sophiaAgentApi, type ConnectionProvider } from "./sophia-agent-api";
 import { useColors } from "./theme";
+import { accentLabelColor } from "./theme-controls";
 
 WebBrowser.maybeCompleteAuthSession();
 
@@ -268,7 +269,7 @@ export function ConnectedAppsScreen({ cookie }: { cookie: string }) {
                     : { backgroundColor: "transparent", borderColor: colors.line },
                 ]}
               >
-                <Text style={[styles.pillBtnText, { color: ready ? "#FFFFFF" : colors.muted }]}>
+                <Text style={[styles.pillBtnText, { color: ready ? (colors.scheme === "dark" ? accentLabelColor(colors.purple, colors.bg) : "#FFFFFF") : colors.muted }]}>
                   {!provider.configured
                     ? "Setup info"
                     : needsReconnect
