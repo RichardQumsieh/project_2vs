@@ -86,7 +86,7 @@ import { AvatarStage, avatarBackdropFor, preloadAvatar } from "./src/avatar-stag
 import { getCharacter, useAvatarCharacter } from "./src/avatar-characters";
 import { DEFAULT_FILL_FRAME, type AvatarFrame } from "./src/avatar-framing";
 import { AvatarRoom } from "./src/avatar-room";
-import { useSophiaViewMode } from "./src/chat-mode";
+import { sophiaViewModeStore, useSophiaViewMode } from "./src/chat-mode";
 import { parseWakeDeepLink } from "./src/voice-conversation";
 import { avatarCharacterStore, type CharacterId } from "./src/avatar-characters";
 import type { StudioScene } from "../frontend/lib/sophia/studio-scene";
@@ -307,11 +307,6 @@ function AppContent() {
   useEffect(() => subscribeMyProfile((next) => setProfile((current) => current && current.id === next.id ? { ...current, ...next } : current)), []);
   useEffect(() => { if (profile) publishMyProfile(profile); else resetMyProfile(); }, [profile?.id]);
 
-  useEffect(() => {
-    // Warm Sophia's model and colours during boot so the Avatar Room opens straight to her.
-    preloadAvatar();
-  }, []);
-
   const signOut = useCallback(async () => {
     const session = cookie;
 const token = currentPushToken();
@@ -467,6 +462,14 @@ const token = currentPushToken();
   }), []);
 
   const [viewMode, setViewMode] = useSophiaViewMode(profile?.id);
+
+  useEffect(() => {
+    // Warm Sophia's model and colours once we know who is signed in, so the Avatar Room opens
+    // straight to her. Chat-only users never see the 3D studio, so skip loading it for them.
+    if (!profile?.id) return;
+    if (sophiaViewModeStore.loadForUser(profile.id) === "chat") return;
+    preloadAvatar();
+  }, [profile?.id, viewMode]);
   const [wakeSignal, setWakeSignal] = useState<{ character: CharacterId; nonce: number } | null>(null);
   const [contactLinkCode, setContactLinkCode] = useState<string | null>(null);
   useEffect(() => {

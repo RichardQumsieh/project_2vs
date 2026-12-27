@@ -155,6 +155,16 @@ export function AgentVoiceControls({
       // non-fatal
     }
 
+    if (shouldSend && !uri) {
+      // Honest failure: the recording produced no audio file, so nothing is sent.
+      if (!handsFreeRef.current || mountedRef.current) onError("The recording couldn't be saved, so nothing was sent. Please try again.");
+      if (handsFreeRef.current) {
+        handsFreeRef.current = false;
+        if (mountedRef.current) setHandsFree(false);
+      }
+      return;
+    }
+
     if (!shouldSend || !uri) {
       if (uri) void deleteAsync(uri, { idempotent: true }).catch(() => undefined);
       if (silentRestart && handsFreeRef.current && mountedRef.current && !busyRef.current && !speakingRef.current) {
