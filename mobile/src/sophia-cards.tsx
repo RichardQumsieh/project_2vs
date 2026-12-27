@@ -15,6 +15,7 @@ import { API_URL, authHeaders } from "./api";
 import { chatGlassTokens, GlassOrbs } from "./chat-glass";
 import { withAlpha } from "./color";
 import type { SearchResults, SophiaMedia } from "./sophia-agent-api";
+import { requestOpenMyFiles } from "./sophia-library-nav";
 import { relativeTime } from "./sophia-cards-time";
 export { relativeTime };
 import type { ConfirmRequest } from "./sophia-client-tools";
@@ -360,6 +361,12 @@ export function MediaCard({
             <Pressable accessibilityRole="button" accessibilityState={{ selected: media.saved }} onPress={onSave} style={({ pressed }) => [styles.ghost, pressed && styles.pressed]}>
               <Ionicons name={media.saved ? "bookmark" : "bookmark-outline"} size={14} color={media.saved ? colors.purple : colors.muted} />
               <Text style={styles.ghostText}>{media.saved ? t("agentScreens.saved") : t("contactQrUi.save")}</Text>
+            </Pressable>
+          ) : null}
+          {media.status === "ready" ? (
+            <Pressable accessibilityRole="button" accessibilityLabel={t("myFiles.openInMyFiles")} onPress={() => requestOpenMyFiles(media.id)} style={({ pressed }) => [styles.ghost, pressed && styles.pressed]}>
+              <Ionicons name="folder-open-outline" size={14} color={colors.purple} />
+              <Text style={[styles.ghostText, { color: colors.purple }]}>{t("myFiles.openInMyFiles")}</Text>
             </Pressable>
           ) : null}
           {onSend && media.status === "ready" ? (

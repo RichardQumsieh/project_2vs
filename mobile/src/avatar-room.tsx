@@ -48,6 +48,12 @@ import { MiniChatWindow, type MiniWindowState } from "./mini-chat-window";
 import { prepareNativeChatMediaPlaintext } from "./prepare-chat-media";
 import { RevealText } from "./reveal-text";
 import { CollapsibleText } from "./collapsible-text";
+import { MathText } from "./math-text-view";
+import { hasMath } from "./math-text";
+import { FigureCards } from "./sophia-figure-cards";
+import { historyToLines, MAX_LINES as HISTORY_MAX_LINES } from "./avatar-room-history";
+import { figuresOf } from "./sophia-figures";
+import { type SophiaFigure } from "./sophia-figures";
 import { ScenePanel } from "./scene-panel";
 import {
   sophiaAgentApi,
@@ -109,11 +115,11 @@ import type { SophiaViewMode } from "./chat-mode";
 import { WakeWordModal } from "./wake-word-modal";
 import { restoreBackgroundWakeWord, setWakeWordConversationActive, subscribeWakeWordEvents } from "./wake-word";
 
-type Line = { id: string; role: "user" | "sophia" | "event"; text: string; character?: CharacterId; performanceId?: number; ok?: boolean };
+type Line = { id: string; role: "user" | "sophia" | "event"; text: string; character?: CharacterId; performanceId?: number; ok?: boolean; figures?: SophiaFigure[] };
 type MiniChat = { conversation: Conversation; state: MiniWindowState };
 type ChatDraft = { conversation: Conversation; text: string };
 
-const MAX_LINES = 40;
+const MAX_LINES = HISTORY_MAX_LINES;
 const CHAT_CACHE_MS = 30_000;
 const MEDIA_POLL_MS = 2500;
 const MEDIA_WAIT_MS = 6 * 60_000;
@@ -152,18 +158,6 @@ const WORKING_KEYS = {
 const tap = () => void Haptics.selectionAsync().catch(() => undefined);
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
-export function historyToLines(messages: Array<{ seq: number; role: "user" | "sophia" | "tool"; text: string; ok?: boolean; character?: CharacterId }>): Line[] {
-  return messages
-    .filter((message) => message.text.trim())
-    .map((message) => ({
-      id: `h-${message.seq}`,
-      role: message.role === "tool" ? "event" as const : message.role,
-      text: message.text,
-      ...(message.role === "sophia" ? { character: message.character === "oscar" ? "oscar" as const : "sophia" as const } : {}),
-      ...(message.role === "tool" ? { ok: message.ok !== false } : {}),
-    }))
-    .slice(-MAX_LINES);
-}
 
 export function AvatarRoom({
   onFrame,
@@ -180,6 +174,7 @@ export function AvatarRoom({
   viewMode = "studio",
   onViewModeChange,
   wakeSignal,
+  onOpenMyFiles,
 }: {
   /** Opens Settings > Connected apps (after a not-connected tool result). */
   onOpenConnectedApps?: () => void;
@@ -190,6 +185,8 @@ export function AvatarRoom({
   onViewModeChange?: (mode: SophiaViewMode) => void;
   /** Deep-link wake trigger (e.g. sophia://wake?character=oscar&listen=1). */
   wakeSignal?: { character: CharacterId; nonce: number } | null;
+  /** Opens "My files" (every presentation, document, image, video and song Sophia made). */
+  onOpenMyFiles?: () => void;
   /** Reports the band left for her face between the top bar and the panel. */
   onFrame?: (frame: AvatarFrame) => void;
   cookie: string;
@@ -988,7 +985,8 @@ export function AvatarRoom({
       onDirectives(actions.length > 0 ? actions : [directiveFromSentiment(text)]);
       const performanceId = perform(reply, actions[0]?.emotion, parsePerformance(final));
       const speakerChar: CharacterId = final.character === "oscar" ? "oscar" : characterRef.current;
-      setLines((current) => [...current, { id: `${id}-sophia`, role: "sophia", text: reply, character: speakerChar, performanceId } satisfies Line].slice(-MAX_LINES));
+      const figures = figuresOf(final);
+      setLines((current) => [...current, { id: `${id}-sophia`, role: "sophia", text: reply, character: speakerChar, performanceId, ...(figures.length > 0 ? { figures } : {}) } satisfies Line].slice(-MAX_LINES));
       setOfferCloud(final.reason === "consent");
       if (final.mode === "rules") {
         setNotice(final.reason === "consent"
@@ -1230,10 +1228,10 @@ export function AvatarRoom({
               <Text style={[styles.eventText, directionStyle(line.text, I18nManager.isRTL)]} numberOfLines={2}>{bidiText(line.text)}</Text>
             </Animated.View>
           ) : (
-            <Animated.View
-              key={line.id}
+            <React.Fragment key={line.id}>
+            {line.text.trim() || line.role === "user" ? <Animated.View
               entering={line.role === "user" ? USER_ENTER : SOPHIA_ENTER}
-              style={[styles.bubble, line.role === "user" ? styles.mine : styles.hers]}
+              style={[styles.bubble, line.role === "user" ? styles.mine : styles.hers, line.role === "sophia" && hasMath(line.text) && styles.mathBubble]}
             >
               {line.role === "sophia" && (isChatOnly || line.character === "oscar") ? (
                 <View style={styles.speakerBadge}>
@@ -1241,21 +1239,27 @@ export function AvatarRoom({
                   <Text style={styles.speakerName}>{line.character === "oscar" ? "Oscar" : "Sophia"}</Text>
                 </View>
               ) : null}
-              {line.role === "sophia" && line.performanceId !== undefined ? (
-                <CollapsibleText text={line.text} style={styles.bubbleText} toggleColor={colors.purple}>
-                  <RevealText
-                    text={line.text}
-                    conductor={conductor}
-                    performanceId={line.performanceId}
-                    reduceMotion={reduceMotion}
-                    style={styles.bubbleText}
-                    glow={withAlpha(colors.purple, 0.55)}
-                  />
-                </CollapsibleText>
+              {line.role === "sophia" ? (
+                <MathText text={line.text} style={styles.bubbleText} toggleColor={colors.purple}>
+                  {line.performanceId !== undefined ? (
+                    <CollapsibleText text={line.text} style={styles.bubbleText} toggleColor={colors.purple}>
+                      <RevealText
+                        text={line.text}
+                        conductor={conductor}
+                        performanceId={line.performanceId}
+                        reduceMotion={reduceMotion}
+                        style={styles.bubbleText}
+                        glow={withAlpha(colors.purple, 0.55)}
+                      />
+                    </CollapsibleText>
+                  ) : undefined}
+                </MathText>
               ) : (
-                <CollapsibleText text={line.text} style={[styles.bubbleText, line.role === "user" && styles.mineText]} toggleColor={line.role === "user" ? "#FFFFFF" : colors.purple} />
+                <CollapsibleText text={line.text} style={[styles.bubbleText, styles.mineText]} toggleColor="#FFFFFF" />
               )}
-            </Animated.View>
+            </Animated.View> : null}
+            {line.role === "sophia" && line.figures?.length ? <FigureCards figures={line.figures} cookie={cookie} /> : null}
+            </React.Fragment>
           )
         ))}
       </ScrollView>
@@ -1535,10 +1539,10 @@ export function AvatarRoom({
                 <Text style={[styles.eventText, directionStyle(line.text, I18nManager.isRTL)]} numberOfLines={2}>{bidiText(line.text)}</Text>
               </Animated.View>
             ) : (
-              <Animated.View
-                key={line.id}
+              <React.Fragment key={line.id}>
+              {line.text.trim() || line.role === "user" ? <Animated.View
                 entering={line.role === "user" ? USER_ENTER : SOPHIA_ENTER}
-                style={[styles.bubble, line.role === "user" ? styles.mine : styles.hers, styles.chatOnlyBubble]}
+                style={[styles.bubble, line.role === "user" ? styles.mine : styles.hers, styles.chatOnlyBubble, line.role === "sophia" && hasMath(line.text) && styles.mathBubble]}
               >
                 {line.role === "sophia" ? (
                   <View style={styles.speakerBadge}>
@@ -1546,12 +1550,18 @@ export function AvatarRoom({
                     <Text style={styles.speakerName}>{line.character === "oscar" ? "Oscar" : "Sophia"}</Text>
                   </View>
                 ) : null}
-                <CollapsibleText
-                  text={line.text}
-                  style={[styles.bubbleText, line.role === "user" && styles.mineText]}
-                  toggleColor={line.role === "user" ? "#FFFFFF" : colors.purple}
-                />
-              </Animated.View>
+                {line.role === "sophia" ? (
+                  <MathText text={line.text} style={styles.bubbleText} toggleColor={colors.purple} />
+                ) : (
+                  <CollapsibleText
+                    text={line.text}
+                    style={[styles.bubbleText, styles.mineText]}
+                    toggleColor="#FFFFFF"
+                  />
+                )}
+              </Animated.View> : null}
+              {line.role === "sophia" && line.figures?.length ? <FigureCards figures={line.figures} cookie={cookie} /> : null}
+              </React.Fragment>
             )
           ))}
 
@@ -1972,6 +1982,18 @@ export function AvatarRoom({
           >
             <BlurView pointerEvents="none" intensity={42} tint={tint} style={StyleSheet.absoluteFill} />
             <Ionicons name="bookmark-outline" size={19} color={colors.purple} />
+          </Pressable>
+        ) : null}
+        {onOpenMyFiles ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={t("myFiles.open")}
+            hitSlop={4}
+            onPress={() => { tap(); onOpenMyFiles(); }}
+            style={({ pressed }) => [styles.railButton, pressed && styles.pressed]}
+          >
+            <BlurView pointerEvents="none" intensity={42} tint={tint} style={StyleSheet.absoluteFill} />
+            <Ionicons name="folder-open-outline" size={19} color={colors.purple} />
           </Pressable>
         ) : null}
         <Pressable
@@ -2412,6 +2434,7 @@ function makeStyles(colors: Palette) {
     messages: { flexGrow: 0, flexShrink: 1 },
     messageContent: { gap: 8, paddingBottom: 4 },
     empty: { color: colors.muted, fontSize: 13, lineHeight: 18 },
+    mathBubble: { width: "86%" },
     bubble: { maxWidth: "86%", borderRadius: 16, paddingHorizontal: 12, paddingVertical: 8 },
     hers: { alignSelf: "flex-start", backgroundColor: field },
     mine: { alignSelf: "flex-end", backgroundColor: colors.mine },

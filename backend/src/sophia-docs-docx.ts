@@ -25,6 +25,7 @@ import {
 import { getDocTheme, type DocumentSpec } from "./sophia-docs-spec.js";
 import { renderDataChartPng } from "./sophia-docs-charts.js";
 import { renderLatexToPng, renderMathGraphSvg, svgToPng } from "./sophia-docs-math.js";
+import { applyDocxRtlFixes } from "./sophia-docs-rtl.js";
 
 export type DocImageBundle = {
   cover?: Uint8Array;
@@ -755,5 +756,7 @@ export async function renderDocumentDocx(
   });
 
   const buf = await Packer.toBuffer(doc);
-  return new Uint8Array(buf);
+  const bytes = new Uint8Array(buf);
+  // Arabic documents: keep numeric ranges such as "100-150" in reading order.
+  return rtl ? applyDocxRtlFixes(bytes) : bytes;
 }

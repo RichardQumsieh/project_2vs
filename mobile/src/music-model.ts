@@ -147,6 +147,8 @@ export type CoproduceResponse = {
   tokenCost: number;
   engine?: "studio" | "neural";
   neural?: { engine: "studio" | "neural"; provider: string; audioBase64: string | null; mimeType: string | null; detail: string; modelId?: string | null };
+  /** My files artifact that holds the rendered song in the cloud. */
+  audioArtifactId?: string | null;
 };
 
 export type HumMelodyNote = {
@@ -177,6 +179,8 @@ export type SavedSong = {
   engine?: "studio" | "neural";
   modelId?: string | null;
   favorite?: boolean;
+  /** My files artifact that holds this song in the cloud (set when saved or after the one-time import). */
+  audioArtifactId?: string | null;
 };
 
 const SCALE_STEPS: Record<MusicScale, number[]> = {
