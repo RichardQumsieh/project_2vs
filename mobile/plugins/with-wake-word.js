@@ -18,10 +18,13 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.app.ActivityManager
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
+import android.Manifest
 import android.net.Uri
 import android.os.BatteryManager
 import android.os.Build
@@ -34,6 +37,7 @@ import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
 import java.util.Locale
 
 class WakeWordService : Service() {
@@ -44,6 +48,29 @@ class WakeWordService : Service() {
     const val WAKE_ALERT_ID = 42082
     const val ACTION_START = "com.sophia.messenger.wakeword.START"
     const val ACTION_STOP = "com.sophia.messenger.wakeword.STOP"
+    private const val PREFS = "sophia_wake_word"
+    private const val PREF_ENABLED = "enabled"
+    /** How long the listener stays paused for a conversation before checking again. */
+    private const val CONVERSATION_PAUSE_MS = 20_000L
+
+    @Volatile
+    private var instance: WakeWordService? = null
+
+    fun isEnabledPref(context: Context): Boolean =
+      context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(PREF_ENABLED, false)
+
+    fun setEnabledPref(context: Context, enabled: Boolean) {
+      context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(PREF_ENABLED, enabled).apply()
+    }
+
+    /** Pause wake listening while the app records the user's voice (the mic can't be shared reliably). */
+    fun setConversationActive(active: Boolean) {
+      val svc = instance ?: return
+      svc.mainHandler.post { svc.applyConversationActive(active) }
+    }
+
+    fun onDeviceAvailable(context: Context): Boolean =
+      Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && SpeechRecognizer.isOnDeviceRecognitionAvailable(context)
 
     @Volatile
     var isRunning: Boolean = false
@@ -68,22 +95,36 @@ class WakeWordService : Service() {
   private var lastTriggerMs: Long = 0L
   private var backoffMs: Long = 500L
   private var destroyed = false
+  private var conversationActive = false
+  private var pausedForConversation = false
 
   override fun onBind(intent: Intent?): IBinder? = null
 
   override fun onCreate() {
     super.onCreate()
+    instance = this
     createNotificationChannel()
   }
 
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
     if (intent?.action == ACTION_STOP) {
+      setEnabledPref(this, false)
+      stopSelf()
+      return START_NOT_STICKY
+    }
+    if (!isEnabledPref(this)) {
+      // Restarted by the system after the user turned it off: stay off.
+      stopSelf()
+      return START_NOT_STICKY
+    }
+    if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+      setEnabledPref(this, false)
       stopSelf()
       return START_NOT_STICKY
     }
     if (!isRunning) {
       isRunning = true
-      val notification = buildPersistentNotification("Listening for 'Sophia' or 'Oscar'")
+      val notification = buildPersistentNotification("Listening on this phone for 'Sophia' or 'Oscar'")
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
         startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
       } else {
@@ -96,6 +137,7 @@ class WakeWordService : Service() {
 
   override fun onDestroy() {
     destroyed = true
+    if (instance === this) instance = null
     isRunning = false
     mainHandler.removeCallbacksAndMessages(null)
     destroyRecognizer()
@@ -118,8 +160,56 @@ class WakeWordService : Service() {
     return false
   }
 
-  private fun scheduleListening(delayMs: Long) {
+  private fun appInForeground(): Boolean {
+    return try {
+      val am = getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager ?: return false
+      val procs = am.runningAppProcesses ?: return false
+      procs.any {
+        it.processName == packageName &&
+          it.importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND
+      }
+    } catch (_: Throwable) {
+      false
+    }
+  }
+
+  private fun applyConversationActive(active: Boolean) {
+    conversationActive = active
     if (destroyed || !isRunning) return
+    if (active) {
+      pausedForConversation = true
+      mainHandler.removeCallbacksAndMessages(null)
+      destroyRecognizer()
+      updateNotification("Paused while you talk · resumes when the conversation ends")
+    } else if (pausedForConversation) {
+      pausedForConversation = false
+      updateNotification("Listening on this phone for 'Sophia' or 'Oscar'")
+      scheduleListening(600L)
+    }
+  }
+
+  /** After a wake, free the microphone for the conversation, then resume when it is over. */
+  private fun pauseForConversation() {
+    pausedForConversation = true
+    mainHandler.removeCallbacksAndMessages(null)
+    destroyRecognizer()
+    updateNotification("Paused while you talk · resumes when the conversation ends")
+    mainHandler.postDelayed({ checkConversationOver() }, CONVERSATION_PAUSE_MS)
+  }
+
+  private fun checkConversationOver() {
+    if (destroyed || !isRunning || !pausedForConversation) return
+    if (conversationActive || appInForeground()) {
+      mainHandler.postDelayed({ checkConversationOver() }, 10_000L)
+      return
+    }
+    pausedForConversation = false
+    updateNotification("Listening on this phone for 'Sophia' or 'Oscar'")
+    scheduleListening(300L)
+  }
+
+  private fun scheduleListening(delayMs: Long) {
+    if (destroyed || !isRunning || pausedForConversation) return
     mainHandler.removeCallbacksAndMessages(null)
     mainHandler.postDelayed({ startListeningSession() }, delayMs)
   }
@@ -135,7 +225,7 @@ class WakeWordService : Service() {
   }
 
   private fun startListeningSession() {
-    if (destroyed || !isRunning) return
+    if (destroyed || !isRunning || pausedForConversation) return
     if (isBatteryConstrained()) {
       updateNotification("Paused to save battery · Tap to open")
       scheduleListening(60_000L)
@@ -143,17 +233,14 @@ class WakeWordService : Service() {
     }
     destroyRecognizer()
     try {
-      val sr = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-        SpeechRecognizer.isOnDeviceRecognitionAvailable(this)
-      ) {
-        SpeechRecognizer.createOnDeviceSpeechRecognizer(this)
-      } else if (SpeechRecognizer.isRecognitionAvailable(this)) {
-        SpeechRecognizer.createSpeechRecognizer(this)
-      } else {
-        updateNotification("Speech recognizer unavailable on this device")
+      // On-device only: never fall back to the default recognizer, which may send audio to the cloud.
+      if (!onDeviceAvailable(this)) {
+        updateNotification("Stopped: on-device speech recognition isn't available on this phone")
+        setEnabledPref(this, false)
         stopSelf()
         return
       }
+      val sr = SpeechRecognizer.createOnDeviceSpeechRecognizer(this)
       recognizer = sr
       sr.setRecognitionListener(object : RecognitionListener {
         override fun onReadyForSpeech(params: Bundle?) {
@@ -217,11 +304,16 @@ class WakeWordService : Service() {
     if (now - lastTriggerMs < 3500L) return
     lastTriggerMs = now
 
-    // Notify JS if app is alive
-    try {
-      onWakeCallback?.invoke(character)
-    } catch (_: Throwable) {
-      // ignore
+    val foreground = appInForeground()
+    pauseForConversation()
+
+    // Notify JS if the app is open in front of the user.
+    if (foreground) {
+      try {
+        onWakeCallback?.invoke(character)
+      } catch (_: Throwable) {
+        // ignore
+      }
     }
 
     val uri = Uri.parse("sophia://wake?character=$character&listen=1")
@@ -229,10 +321,18 @@ class WakeWordService : Service() {
       setPackage(packageName)
       addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
     }
+    // Android blocks apps from opening screens from the background, and startActivity does not
+    // throw when that happens. So whenever Sophia isn't already in front, also post a tap notification.
+    if (!foreground) showWakeAlert(character, launchIntent)
     try {
       startActivity(launchIntent)
     } catch (_: Throwable) {
-      // Android 14+ background activity launch restriction fallback: high-priority tap notification
+      if (foreground) showWakeAlert(character, launchIntent)
+    }
+  }
+
+  private fun showWakeAlert(character: String, launchIntent: Intent) {
+    try {
       val pending = PendingIntent.getActivity(
         this,
         WAKE_ALERT_ID,
@@ -250,6 +350,8 @@ class WakeWordService : Service() {
         .build()
       val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
       nm.notify(WAKE_ALERT_ID, alert)
+    } catch (_: Throwable) {
+      // ignore
     }
   }
 
@@ -340,16 +442,23 @@ class WakeWordModule(private val reactContext: ReactApplicationContext) :
 
   @ReactMethod
   fun isSupported(promise: Promise) {
-    val supported = SpeechRecognizer.isRecognitionAvailable(reactContext) ||
-      (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && SpeechRecognizer.isOnDeviceRecognitionAvailable(reactContext))
-    promise.resolve(supported)
+    promise.resolve(WakeWordService.onDeviceAvailable(reactContext))
   }
 
   @ReactMethod
   fun isOnDeviceAvailable(promise: Promise) {
-    val onDevice = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-      SpeechRecognizer.isOnDeviceRecognitionAvailable(reactContext)
-    promise.resolve(onDevice)
+    promise.resolve(WakeWordService.onDeviceAvailable(reactContext))
+  }
+
+  @ReactMethod
+  fun isEnabledPref(promise: Promise) {
+    promise.resolve(WakeWordService.isEnabledPref(reactContext))
+  }
+
+  @ReactMethod
+  fun setConversationActive(active: Boolean, promise: Promise) {
+    WakeWordService.setConversationActive(active)
+    promise.resolve(true)
   }
 
   @ReactMethod
@@ -359,7 +468,12 @@ class WakeWordModule(private val reactContext: ReactApplicationContext) :
 
   @ReactMethod
   fun start(promise: Promise) {
+    if (!WakeWordService.onDeviceAvailable(reactContext)) {
+      promise.reject("WAKE_WORD_ON_DEVICE_UNAVAILABLE", "On-device speech recognition isn't available on this phone (needs Android 13 or newer with an on-device speech model).")
+      return
+    }
     try {
+      WakeWordService.setEnabledPref(reactContext, true)
       val intent = Intent(reactContext, WakeWordService::class.java).apply {
         action = WakeWordService.ACTION_START
       }
@@ -377,6 +491,7 @@ class WakeWordModule(private val reactContext: ReactApplicationContext) :
   @ReactMethod
   fun stop(promise: Promise) {
     try {
+      WakeWordService.setEnabledPref(reactContext, false)
       val intent = Intent(reactContext, WakeWordService::class.java)
       reactContext.stopService(intent)
       promise.resolve(true)

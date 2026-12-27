@@ -3,7 +3,7 @@ import { BlurView } from "expo-blur";
 import * as Haptics from "expo-haptics";
 import { playUi } from "./sounds";
 import * as WebBrowser from "expo-web-browser";
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AccessibilityInfo,
   ActivityIndicator,
@@ -107,7 +107,7 @@ import { GlassOrbs } from "./chat-glass";
 import { AgentVoiceControls, type AgentVoiceBarHandle } from "./agent-voice-bar";
 import type { SophiaViewMode } from "./chat-mode";
 import { WakeWordModal } from "./wake-word-modal";
-import { subscribeWakeWordEvents } from "./wake-word";
+import { restoreBackgroundWakeWord, setWakeWordConversationActive, subscribeWakeWordEvents } from "./wake-word";
 
 type Line = { id: string; role: "user" | "sophia" | "event"; text: string; character?: CharacterId; performanceId?: number; ok?: boolean };
 type MiniChat = { conversation: Conversation; state: MiniWindowState };
@@ -152,13 +152,14 @@ const WORKING_KEYS = {
 const tap = () => void Haptics.selectionAsync().catch(() => undefined);
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
-function historyToLines(messages: Array<{ seq: number; role: "user" | "sophia" | "tool"; text: string; ok?: boolean }>): Line[] {
+export function historyToLines(messages: Array<{ seq: number; role: "user" | "sophia" | "tool"; text: string; ok?: boolean; character?: CharacterId }>): Line[] {
   return messages
     .filter((message) => message.text.trim())
     .map((message) => ({
       id: `h-${message.seq}`,
       role: message.role === "tool" ? "event" as const : message.role,
       text: message.text,
+      ...(message.role === "sophia" ? { character: message.character === "oscar" ? "oscar" as const : "sophia" as const } : {}),
       ...(message.role === "tool" ? { ok: message.ok !== false } : {}),
     }))
     .slice(-MAX_LINES);
@@ -446,11 +447,41 @@ export function AvatarRoom({
 
   /** Starts the spoken performance for a reply and returns its id for the text reveal. */
   useEffect(() => {
+    // Bring the opt-in listener back if the phone restarted or the system stopped it.
+    void restoreBackgroundWakeWord();
     return subscribeWakeWordEvents((char) => {
       setCharacterId(char);
       voiceRef.current?.startListening({ handsFree: true });
     });
   }, [setCharacterId]);
+
+  // While the user is recording, the reply is being transcribed, hands-free mode is on,
+  // or the companion is thinking/speaking, the wake-word service releases the microphone.
+  const [voiceActivity, setVoiceActivity] = useState({ recording: false, transcribing: false, handsFree: false });
+  const onVoiceStateChange = useCallback((state: { recording: boolean; transcribing: boolean; handsFree: boolean }) => {
+    setVoiceActivity((current) =>
+      current.recording === state.recording && current.transcribing === state.transcribing && current.handsFree === state.handsFree
+        ? current
+        : state);
+  }, []);
+  const wakeConversationActive = voiceActivity.recording || voiceActivity.transcribing || voiceActivity.handsFree || busy || speaking;
+  useEffect(() => {
+    void setWakeWordConversationActive(wakeConversationActive);
+  }, [wakeConversationActive]);
+  useEffect(() => {
+    const sub = AppState.addEventListener("change", (state) => {
+      if (state === "active") void restoreBackgroundWakeWord();
+      else {
+        // Leaving the app ends an in-app voice conversation's hold on the mic.
+        voiceRef.current?.stopListening({ send: false });
+        void setWakeWordConversationActive(false);
+      }
+    });
+    return () => {
+      sub.remove();
+      void setWakeWordConversationActive(false);
+    };
+  }, []);
 
   useEffect(() => {
     if (!wakeSignal) return;
@@ -1065,7 +1096,7 @@ export function AvatarRoom({
       const result = await sophiaAgentApi.history(cookie, id);
       rememberConversation(id);
       setLines(historyToLines(result.messages));
-      setNotice(`Back in "${result.conversation.title}". Sophia remembers this conversation.`);
+      setNotice(`Back in "${result.conversation.title}". This conversation is remembered.`);
     } catch (error) {
       setNotice(friendlySophiaError(error));
     }
@@ -1362,6 +1393,7 @@ export function AvatarRoom({
           onInterrupt={interrupt}
           onTranscript={(spokenText) => { void runTurn(spokenText); }}
           onError={(errMsg) => setNotice(errMsg)}
+          onStateChange={onVoiceStateChange}
         />
         {speaking && !draft.trim() && !busy ? (
           <Pressable
@@ -1633,6 +1665,7 @@ export function AvatarRoom({
               onInterrupt={interrupt}
               onTranscript={(spokenText) => { void runTurn(spokenText); }}
               onError={(errMsg) => setNotice(errMsg)}
+          onStateChange={onVoiceStateChange}
             />
             {speaking && !draft.trim() && !busy ? (
               <Pressable

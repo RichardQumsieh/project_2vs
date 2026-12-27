@@ -3,7 +3,7 @@
  *
  * - Android: talks to the native SophiaWakeWord module (injected by plugins/with-wake-word.js),
  *   which runs an opt-in Foreground Service (foregroundServiceType="microphone") with a persistent
- *   notification, battery-aware auto-pause, and Android's free on-device SpeechRecognizer (API 33+).
+ *   notification, battery-aware auto-pause, and Android's on-device SpeechRecognizer only (no cloud).
  * - iOS: iOS forbids third-party always-on background microphone wake words when closed.
  *   We report this honestly and provide Siri Shortcut deep-link URLs + in-app hands-free mode.
  */
@@ -19,6 +19,8 @@ type NativeWakeWordModule = {
   isRunning(): Promise<boolean>;
   isSupported(): Promise<boolean>;
   isOnDeviceAvailable(): Promise<boolean>;
+  isEnabledPref?(): Promise<boolean>;
+  setConversationActive?(active: boolean): Promise<boolean>;
 };
 
 function nativeModule(): NativeWakeWordModule | null {
@@ -110,4 +112,36 @@ export function subscribeWakeWordEvents(onWake: (character: WakeCharacter) => vo
     onWake(char);
   });
   return () => sub.remove();
+}
+
+/**
+ * Tell the native listener that the app is recording / holding a voice conversation,
+ * so it releases the microphone. When false, wake listening resumes.
+ */
+export async function setWakeWordConversationActive(active: boolean): Promise<void> {
+  const mod = nativeModule();
+  if (!mod || typeof mod.setConversationActive !== "function") return;
+  try {
+    await mod.setConversationActive(active);
+  } catch {
+    // The listener isn't running or the build predates this method.
+  }
+}
+
+/**
+ * If the user turned wake words on earlier but the service is no longer running
+ * (phone restarted, system stopped it), start it again while the app is open.
+ */
+export async function restoreBackgroundWakeWord(): Promise<"running" | "restarted" | "off" | "failed"> {
+  const mod = nativeModule();
+  if (!mod) return "off";
+  try {
+    const enabled = typeof mod.isEnabledPref === "function" ? await mod.isEnabledPref() : loadWakeWordPref();
+    if (!enabled) return "off";
+    if (await mod.isRunning()) return "running";
+    const started = await mod.start();
+    return started ? "restarted" : "failed";
+  } catch {
+    return "failed";
+  }
 }
