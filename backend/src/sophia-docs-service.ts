@@ -1,9 +1,11 @@
 /**
  * Sophia Presentations & Documents Studio service:
  *  - Orchestrates LLM planning -> modest image generation -> .pptx / .docx / .pdf rendering
- *  - Stores generated files on disk (under SOPHIA_MEDIA_DIR/docs) with optional B2 mirror
- *  - Strictly owner-scoped metadata and file downloads
- *  - Meters all generation via usage-meter
+ *  - Persists every generated artifact (.pptx, .docx, .pdf, and slide/cover images)
+ *    to Backblaze B2 / S3 via MediaVault (MEDIA_S3_* -> B2_* -> local disk fallback)
+ *    and records durable metadata in SophiaArtifact DB when configured
+ *  - Strictly owner-scoped metadata, images, and file downloads
+ *  - Meters all generation via usage-meter (only after generation succeeds)
  */
 
 import { randomUUID } from "node:crypto";
@@ -12,6 +14,20 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import type { ModelClientConfig } from "./model-provider.js";
 import type { MediaProvider } from "./sophia-media.js";
+import {
+  createLiveMediaVault,
+  userDocArtifactKey,
+  userDocImageKey,
+  type MediaVault,
+} from "./media-vault.js";
+import {
+  deleteGroupArtifacts,
+  findDocMetaArtifact,
+  listDocMetaArtifacts,
+  persistArtifact,
+  readArtifactBuffer,
+  resolveArtifactSignedUrl,
+} from "./artifact-storage.js";
 import { meterUsage } from "./usage-meter.js";
 import {
   planDocumentSpec,
@@ -32,8 +48,16 @@ import type {
 
 const DOC_TTL_MS = 14 * 24 * 60 * 60 * 1000; // 14 days
 const SAFE_ID = /^doc_[a-f0-9-]{8,64}$/;
+const SAFE_SLOT = /^[a-zA-Z0-9_-]{1,40}$/;
 
-type StoredDocMeta = {
+export type StoredImageMeta = {
+  mime: string;
+  bytes: number;
+  objectKey?: string;
+  backend?: string;
+};
+
+export type StoredDocMeta = {
   id: string;
   userId: string;
   kind: "presentation" | "document";
@@ -42,7 +66,8 @@ type StoredDocMeta = {
   language: "en" | "ar";
   theme: PresentationSpec["theme"];
   itemCount: number;
-  files: Partial<Record<DocFileFormat, { bytes: number; filename: string; b2Key?: string }>>;
+  files: Partial<Record<DocFileFormat, { bytes: number; filename: string; b2Key?: string; backend?: string }>>;
+  images?: Record<string, StoredImageMeta>;
   createdAt: string;
   expiresAt: string;
   spec: PresentationSpec | DocumentSpec;
@@ -50,6 +75,7 @@ type StoredDocMeta = {
 
 export type DocsServiceDeps = {
   dir?: string;
+  vault?: MediaVault;
   modelConfig: ModelClientConfig | null;
   mediaProvider: MediaProvider | null;
   enablePdf?: boolean;
@@ -69,6 +95,14 @@ function slugFilename(title: string, ext: DocFileFormat): string {
     .slice(0, 56);
   const base = cleaned || "sophia-studio";
   return `${base}.${ext}`;
+}
+
+function mimeForFormat(fmt: DocFileFormat): string {
+  return fmt === "pptx"
+    ? "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+    : fmt === "docx"
+      ? "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+      : "application/pdf";
 }
 
 function toSummary(meta: StoredDocMeta): SophiaDocSummary {
@@ -112,8 +146,11 @@ function toSummary(meta: StoredDocMeta): SophiaDocSummary {
 
 export class SophiaDocsStore {
   readonly dir: string;
-  constructor(dir?: string) {
+  readonly vault: MediaVault;
+
+  constructor(dir?: string, vault?: MediaVault) {
     this.dir = dir ?? defaultDocsDir();
+    this.vault = vault ?? createLiveMediaVault();
   }
 
   private itemDir(id: string): string {
@@ -121,29 +158,71 @@ export class SophiaDocsStore {
     return path.join(this.dir, id);
   }
 
-  async save(meta: StoredDocMeta, artifacts: Partial<Record<DocFileFormat, Uint8Array>>): Promise<void> {
+  async save(
+    meta: StoredDocMeta,
+    artifacts: Partial<Record<DocFileFormat, Uint8Array>>,
+    images?: Record<string, { bytes: Uint8Array; mime: string }>,
+  ): Promise<void> {
     const folder = this.itemDir(meta.id);
     await mkdir(folder, { recursive: true });
-    for (const [fmt, bytes] of Object.entries(artifacts) as Array<[DocFileFormat, Uint8Array | undefined]>) {
-      if (!bytes) continue;
-      await writeFile(path.join(folder, `artifact.${fmt}`), bytes);
-      if (process.env.B2_BUCKET && process.env.B2_ENDPOINT) {
-        const { putMediaObject } = await import("./media-storage.js");
-        const key = `sophia-docs/${meta.userId}/${meta.id}/artifact.${fmt}`;
-        const mime =
-          fmt === "pptx"
-            ? "application/vnd.openxmlformats-officedocument.presentationml.presentation"
-            : fmt === "docx"
-              ? "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-              : "application/pdf";
-        try {
-          await putMediaObject(key, bytes, mime);
-          if (meta.files[fmt]) meta.files[fmt]!.b2Key = key;
-        } catch {
-          // Local disk copy remains authoritative
-        }
+
+    // Persist slide / cover images first so meta.images is populated before metaJson is saved
+    if (images && Object.keys(images).length > 0) {
+      const imgDir = path.join(folder, "images");
+      await mkdir(imgDir, { recursive: true });
+      meta.images = meta.images ?? {};
+      for (const [slot, img] of Object.entries(images)) {
+        if (!SAFE_SLOT.test(slot) || !img.bytes || img.bytes.byteLength === 0) continue;
+        await writeFile(path.join(imgDir, `${slot}.bin`), img.bytes);
+        const key = userDocImageKey(meta.userId, meta.id, slot);
+        const persisted = await persistArtifact({
+          userId: meta.userId,
+          kind: "doc_image",
+          groupId: meta.id,
+          slot: `img:${slot}`,
+          title: meta.title,
+          filename: `${slot}.png`,
+          mimeType: img.mime || "image/png",
+          bytes: img.bytes,
+          objectKey: key,
+          expiresAt: new Date(meta.expiresAt),
+          vault: this.vault,
+        });
+        meta.images[slot] = {
+          mime: img.mime || "image/png",
+          bytes: img.bytes.byteLength,
+          objectKey: persisted.objectKey ?? undefined,
+          backend: persisted.backend,
+        };
       }
     }
+
+    const entries = Object.entries(artifacts) as Array<[DocFileFormat, Uint8Array | undefined]>;
+    for (let i = 0; i < entries.length; i++) {
+      const [fmt, bytes] = entries[i]!;
+      if (!bytes) continue;
+      await writeFile(path.join(folder, `artifact.${fmt}`), bytes);
+      const key = userDocArtifactKey(meta.userId, meta.id, fmt);
+      const persisted = await persistArtifact({
+        userId: meta.userId,
+        kind: meta.kind,
+        groupId: meta.id,
+        slot: fmt,
+        title: meta.title,
+        filename: meta.files[fmt]?.filename ?? `artifact.${fmt}`,
+        mimeType: mimeForFormat(fmt),
+        bytes,
+        objectKey: key,
+        metaJson: i === 0 ? JSON.stringify(meta) : null,
+        expiresAt: new Date(meta.expiresAt),
+        vault: this.vault,
+      });
+      if (meta.files[fmt]) {
+        meta.files[fmt]!.b2Key = persisted.objectKey ?? undefined;
+        meta.files[fmt]!.backend = persisted.backend;
+      }
+    }
+
     await writeFile(path.join(folder, "meta.json"), JSON.stringify(meta), "utf8");
   }
 
@@ -155,41 +234,122 @@ export class SophiaDocsStore {
       if (meta.userId !== userId) return null;
       return meta;
     } catch {
-      return null;
+      // Fallback to durable DB metadata if local disk was wiped on redeploy
+      const row = await findDocMetaArtifact(id, userId);
+      if (!row?.metaJson) return null;
+      try {
+        const meta = JSON.parse(row.metaJson) as StoredDocMeta;
+        return meta.userId === userId ? meta : null;
+      } catch {
+        return null;
+      }
     }
   }
 
-  async readFileBytes(id: string, userId: string, format: DocFileFormat): Promise<{ bytes: Uint8Array; filename: string } | null> {
+  async readFileBytes(
+    id: string,
+    userId: string,
+    format: DocFileFormat,
+  ): Promise<{ bytes: Uint8Array; filename: string } | null> {
     const meta = await this.getMeta(id, userId);
     if (!meta || !meta.files[format]) return null;
+    const filename = meta.files[format]!.filename;
     try {
-      const bytes = await readFile(path.join(this.itemDir(id), `artifact.${format}`));
-      return { bytes: new Uint8Array(bytes), filename: meta.files[format]!.filename };
+      const buf = await readFile(path.join(this.itemDir(id), `artifact.${format}`));
+      return { bytes: new Uint8Array(buf), filename };
     } catch {
+      // Fallback to Backblaze / S3 vault
+      const remoteKey = meta.files[format]!.b2Key;
+      const remoteBytes = await readArtifactBuffer(remoteKey, this.vault);
+      if (remoteBytes) return { bytes: remoteBytes, filename };
       return null;
     }
   }
 
-  async listForUser(userId: string, limit = 30): Promise<SophiaDocSummary[]> {
+  async readImageBytes(
+    id: string,
+    userId: string,
+    slot: string,
+  ): Promise<{ bytes: Uint8Array; mime: string } | null> {
+    if (!SAFE_SLOT.test(slot)) return null;
+    const meta = await this.getMeta(id, userId);
+    const imgMeta = meta?.images?.[slot];
+    if (!meta || !imgMeta) return null;
     try {
-      const entries = await readdir(this.dir);
-      const items: StoredDocMeta[] = [];
-      for (const name of entries) {
-        if (!SAFE_ID.test(name)) continue;
-        const meta = await this.getMeta(name, userId);
-        if (meta) items.push(meta);
-      }
-      items.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-      return items.slice(0, limit).map(toSummary);
+      const buf = await readFile(path.join(this.itemDir(id), "images", `${slot}.bin`));
+      return { bytes: new Uint8Array(buf), mime: imgMeta.mime };
     } catch {
-      return [];
+      const remoteBytes = await readArtifactBuffer(imgMeta.objectKey, this.vault);
+      if (remoteBytes) return { bytes: remoteBytes, mime: imgMeta.mime };
+      return null;
     }
+  }
+
+  async resolveSignedFileUrl(meta: StoredDocMeta, format: DocFileFormat): Promise<string | null> {
+    const key = meta.files[format]?.b2Key;
+    return resolveArtifactSignedUrl(key, this.vault, 60 * 60);
+  }
+
+  async resolveSpecWithImageUrls(meta: StoredDocMeta): Promise<PresentationSpec | DocumentSpec> {
+    const images = meta.images;
+    if (!images || Object.keys(images).length === 0) return meta.spec;
+
+    const resolveSlotUrl = async (slot: string): Promise<string | undefined> => {
+      const entry = images[slot];
+      if (!entry) return undefined;
+      const signed = await resolveArtifactSignedUrl(entry.objectKey, this.vault, 60 * 60);
+      return signed ?? `/sophia/docs/${meta.id}/image/${slot}`;
+    };
+
+    if (meta.kind === "presentation") {
+      const p = meta.spec as PresentationSpec;
+      const slides = await Promise.all(
+        p.slides.map(async (s, idx) => {
+          const url = await resolveSlotUrl(`slide-${idx}`);
+          return url ? { ...s, imageUrl: url } : s;
+        }),
+      );
+      return { ...p, slides };
+    } else {
+      const d = meta.spec as DocumentSpec;
+      const coverUrl = await resolveSlotUrl("cover");
+      return coverUrl ? { ...d, coverImageUrl: coverUrl } : d;
+    }
+  }
+
+  async listForUser(userId: string): Promise<SophiaDocSummary[]> {
+    const byId = new Map<string, SophiaDocSummary>();
+    try {
+      const entries = await readdir(this.dir, { withFileTypes: true });
+      for (const e of entries) {
+        if (!e.isDirectory() || !SAFE_ID.test(e.name)) continue;
+        const meta = await this.getMeta(e.name, userId);
+        if (meta) byId.set(meta.id, toSummary(meta));
+      }
+    } catch {
+      // Directory may not exist yet
+    }
+
+    // Merge durable DB records so history survives server redeploys
+    const dbRows = await listDocMetaArtifacts(userId);
+    for (const row of dbRows) {
+      if (!row.groupId || byId.has(row.groupId) || !row.metaJson) continue;
+      try {
+        const meta = JSON.parse(row.metaJson) as StoredDocMeta;
+        if (meta.userId === userId) byId.set(meta.id, toSummary(meta));
+      } catch {
+        // ignore malformed json
+      }
+    }
+
+    return [...byId.values()].sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1));
   }
 
   async remove(id: string, userId: string): Promise<boolean> {
     const meta = await this.getMeta(id, userId);
     if (!meta) return false;
-    await rm(this.itemDir(id), { recursive: true, force: true });
+    await rm(this.itemDir(id), { recursive: true, force: true }).catch(() => undefined);
+    await deleteGroupArtifacts(id, userId, this.vault);
     return true;
   }
 }
@@ -199,9 +359,10 @@ async function generateModestSlideImages(
   provider: MediaProvider | null,
   userId: string,
   includeImages: boolean,
-): Promise<SlideImageMap> {
+): Promise<{ map: SlideImageMap; raw: Record<string, { bytes: Uint8Array; mime: string }> }> {
   const map: SlideImageMap = new Map();
-  if (!includeImages || !provider || !provider.supports("image")) return map;
+  const raw: Record<string, { bytes: Uint8Array; mime: string }> = {};
+  if (!includeImages || !provider || !provider.supports("image")) return { map, raw };
 
   // Keep credit use modest: at most 2 images (title cover + first image slide)
   const candidates: number[] = [];
@@ -218,11 +379,12 @@ async function generateModestSlideImages(
       const img = await provider.generateImage({ prompt, aspectRatio: "16:9", user: userId });
       const dataUri = `data:${img.mime};base64,${Buffer.from(img.bytes).toString("base64")}`;
       map.set(idx, { dataUri, mime: img.mime });
+      raw[`slide-${idx}`] = { bytes: img.bytes, mime: img.mime };
     } catch {
       // Never fail a presentation because an optional image failed
     }
   }
-  return map;
+  return { map, raw };
 }
 
 export async function createPresentationArtifact(
@@ -231,7 +393,12 @@ export async function createPresentationArtifact(
   input: PlanPresentationInput & { includeImages?: boolean },
 ): Promise<SophiaDocDetail> {
   const spec = await planPresentationSpec(input, deps.modelConfig, userId);
-  const images = await generateModestSlideImages(spec, deps.mediaProvider, userId, input.includeImages !== false);
+  const { map: images, raw: rawImages } = await generateModestSlideImages(
+    spec,
+    deps.mediaProvider,
+    userId,
+    input.includeImages !== false,
+  );
   const pptxBytes = await renderPresentationPptx(spec, images);
 
   let pdfBytes: Uint8Array | null = null;
@@ -261,8 +428,8 @@ export async function createPresentationArtifact(
     spec,
   };
 
-  const store = new SophiaDocsStore(deps.dir);
-  await store.save(meta, { pptx: pptxBytes, ...(pdfBytes ? { pdf: pdfBytes } : {}) });
+  const store = new SophiaDocsStore(deps.dir, deps.vault);
+  await store.save(meta, { pptx: pptxBytes, ...(pdfBytes ? { pdf: pdfBytes } : {}) }, rawImages);
 
   meterUsage({
     feature: "sophia:docs:pptx",
@@ -271,7 +438,8 @@ export async function createPresentationArtifact(
     bytes: pptxBytes.byteLength + (pdfBytes?.byteLength ?? 0),
   });
 
-  return { ...toSummary(meta), spec };
+  const resolvedSpec = await store.resolveSpecWithImageUrls(meta);
+  return { ...toSummary(meta), spec: resolvedSpec };
 }
 
 export async function createDocumentArtifact(
@@ -281,12 +449,17 @@ export async function createDocumentArtifact(
 ): Promise<SophiaDocDetail> {
   const spec = await planDocumentSpec(input, deps.modelConfig, userId);
   const imageBundle: DocImageBundle = {};
+  const rawImages: Record<string, { bytes: Uint8Array; mime: string }> = {};
 
-  // Modest credit use: at most 1 cover image if provider is configured
   if (input.includeImages !== false && deps.mediaProvider?.supports("image") && spec.coverImagePrompt) {
     try {
-      const img = await deps.mediaProvider.generateImage({ prompt: spec.coverImagePrompt, aspectRatio: "16:9", user: userId });
+      const img = await deps.mediaProvider.generateImage({
+        prompt: spec.coverImagePrompt,
+        aspectRatio: "16:9",
+        user: userId,
+      });
       imageBundle.cover = img.bytes;
+      rawImages.cover = { bytes: img.bytes, mime: img.mime };
     } catch {
       // Optional cover image
     }
@@ -321,8 +494,8 @@ export async function createDocumentArtifact(
     spec,
   };
 
-  const store = new SophiaDocsStore(deps.dir);
-  await store.save(meta, { docx: docxBytes, ...(pdfBytes ? { pdf: pdfBytes } : {}) });
+  const store = new SophiaDocsStore(deps.dir, deps.vault);
+  await store.save(meta, { docx: docxBytes, ...(pdfBytes ? { pdf: pdfBytes } : {}) }, rawImages);
 
   meterUsage({
     feature: "sophia:docs:docx",
@@ -331,7 +504,8 @@ export async function createDocumentArtifact(
     bytes: docxBytes.byteLength + (pdfBytes?.byteLength ?? 0),
   });
 
-  return { ...toSummary(meta), spec };
+  const resolvedSpec = await store.resolveSpecWithImageUrls(meta);
+  return { ...toSummary(meta), spec: resolvedSpec };
 }
 
 export function docToolData(detail: SophiaDocDetail) {

@@ -260,12 +260,29 @@ export function pitchAutoForMood(mood: MusicMood): PitchAutoParams {
   return { retuneMs: 36, flexTune: 0.45, formant: 0.5, harmonySpread: 0.55, vibrato: 0.26, space: 0.36, vowel: "ooh", keyLock: true };
 }
 
+const EXPLICIT_MUSIC_NOUN_RE = /\b(music|song|songs|melody|melodies|lullaby|beat|beats|track|soundtrack|instrumental|tune|jingle|symphony|ballad|lo-?fi|score)\b|موسيقى|أغنية|اغنية|لحن|معزوفة/u;
+const NON_MUSIC_ARTIFACT_RE = /\b(presentation|presentations|slide\s*deck|slides|powerpoint|pptx|document|docx|pdf|report|essay|worksheet|study\s*guide|lesson\s*plan|spreadsheet|excel|xlsx|email|letter|memo|timeline|chart|charts|diagram|infographic|poster|flyer|resume|cv|proposal|pitch\s*deck|blog\s*post|article|calendar|meeting|reminder|routine|flight|hotel|video|image|photo|picture)\b|عرض\s*تقديمي|شرائح|مستند|تقرير|ورقة\s*عمل|بريد|تذكير/u;
+const EXPLICIT_MUSIC_CREATION_RE = /\b(create|make|compose|produce|generate|write|play)\s+(?:me\s+)?(?:a\s+|an\s+|some\s+|the\s+)?(?:(?!presentation|slide|document|report|essay|worksheet|email|chart|timeline|pdf|docx|pptx)[a-z0-9-]+\s+){0,3}(music|song|songs|melody|melodies|lullaby|beat|beats|track|soundtrack|instrumental|tune|jingle|symphony|ballad|score)\b|(?:اصنع|أنشئ|انشئ|ألّف|الف|شغّل|شغل)\s+(?:لي\s+)?(?:[\p{L}]+\s+){0,2}(?:موسيقى|أغنية|اغنية|لحن|معزوفة)/u;
+
+/**
+ * Returns true when the prompt is asking for a non-music deliverable
+ * (presentation, document, chart, timeline, email, etc.) without an explicit
+ * request to create/compose music or a song.
+ */
+export function isNonMusicArtifactPrompt(prompt: string): boolean {
+  const lower = prompt.trim().toLowerCase();
+  if (!lower) return false;
+  return NON_MUSIC_ARTIFACT_RE.test(lower) && !EXPLICIT_MUSIC_CREATION_RE.test(lower);
+}
+
 export function parseMusicAction(prompt: string): MusicAction | null {
   const text = prompt.trim();
   if (!text) return null;
   const lower = text.toLowerCase();
   if (/\b(stop|silence)\b.{0,12}\b(music|song|track)\b/u.test(lower) || /\bstop the music\b/u.test(lower)) return { action: "stop" };
   if (/\b(pause|mute)\b.{0,12}\b(music|song)\b/u.test(lower) || /\bpause the music\b/u.test(lower)) return { action: lower.includes("mute") ? "mute" : "pause" };
+  // Never hijack presentation, document, chart, timeline, or other non-music requests.
+  if (isNonMusicArtifactPrompt(text)) return null;
   if (/\b(fireplace|rain|cafe|lounge|observatory|room ambience|turn off (the )?(room|ambience|fireplace))\b/u.test(lower)) {
     if (/\b(off|stop|disable|no)\b/u.test(lower)) return { action: "ambience", ambience: "off" };
     if (/\brain|loft\b/u.test(lower)) return { action: "ambience", ambience: "rain" };
@@ -276,8 +293,13 @@ export function parseMusicAction(prompt: string): MusicAction | null {
   if (/\b(i (like|love|prefer|hate|don't like)|remember).{0,40}\b(music|flute|violin|sleep|song)\b/u.test(lower)) {
     return { action: "save_pref", preference: text.slice(0, 160) };
   }
-  const creating = /\b(create|compose|produce|write)\b/u.test(lower) || parseEnsemble(text).length > 0 || (moodFrom(text) !== "default" && /\b(music|song|melody|lullaby)\b/u.test(lower));
-  if (creating && (/\b(music|song|melody|flute|violin|sleep|lullaby|compose|produce|create)\b/u.test(lower) || parseEnsemble(text).length > 0)) {
+  const hasExplicitMusicNoun = EXPLICIT_MUSIC_NOUN_RE.test(lower);
+  const hasEnsemble = parseEnsemble(text).length > 0;
+  const isTwistPhrase = /\b(slower|softer|warmer|remix|twist|remove |change (the )?key)\b/u.test(lower) && !/\bplay\b/u.test(lower);
+  const hasCreateVerb = /\b(create|compose|produce|generate|write)\b|اصنع|أنشئ|انشئ|ألّف|الف/u.test(lower)
+    || (/\bmake\b/u.test(lower) && !isTwistPhrase);
+  const creating = hasCreateVerb || hasEnsemble || (moodFrom(text) !== "default" && hasExplicitMusicNoun);
+  if (creating && (hasExplicitMusicNoun || hasEnsemble)) {
     return { action: "create", prompt: text };
   }
   if (/\b(slower|softer|warmer|remix|twist|remove |change (the )?key)\b/u.test(lower) && /\b(music|song|track|it)\b/u.test(lower)) {

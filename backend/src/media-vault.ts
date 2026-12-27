@@ -68,6 +68,18 @@ export function userVideoObjectKey(userId: string, jobId: string): string {
   return `users/${safeVaultSegment(userId)}/videos/${safeVaultSegment(jobId)}.mp4`;
 }
 
+export function userDocArtifactKey(userId: string, docId: string, format: string): string {
+  return `users/${safeVaultSegment(userId)}/docs/${safeVaultSegment(docId)}/artifact.${safeVaultSegment(format)}`;
+}
+
+export function userDocImageKey(userId: string, docId: string, slot: string): string {
+  return `users/${safeVaultSegment(userId)}/docs/${safeVaultSegment(docId)}/images/${safeVaultSegment(slot)}.png`;
+}
+
+export function userMusicAudioKey(userId: string, artifactId: string, ext = "mp3"): string {
+  return `users/${safeVaultSegment(userId)}/music/${safeVaultSegment(artifactId)}.${safeVaultSegment(ext)}`;
+}
+
 export class S3MediaVault implements MediaVault {
   readonly backend: VaultBackendKind = "s3";
   private readonly client: S3Client;
@@ -191,6 +203,21 @@ export class S3MediaVault implements MediaVault {
         Key: key,
       }),
     );
+  }
+
+  async readBuffer(key: string): Promise<Uint8Array | null> {
+    try {
+      const result = await this.client.send(
+        new GetObjectCommand({
+          Bucket: this.config.bucket,
+          Key: key,
+        }),
+      );
+      if (!result.Body) return null;
+      return new Uint8Array(await result.Body.transformToByteArray());
+    } catch {
+      return null;
+    }
   }
 }
 

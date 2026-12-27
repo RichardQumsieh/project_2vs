@@ -49,6 +49,9 @@ import {
   type MusicArrangement,
   type MusicGenre,
 } from "../music-coproduce.js";
+import { isNonMusicArtifactPrompt } from "../music-intent.js";
+import { findUserArtifactById, persistArtifact, readArtifactBuffer, resolveArtifactSignedUrl } from "../artifact-storage.js";
+import { userMusicAudioKey, type MediaVault } from "../media-vault.js";
 import { parseMusicAction, serializeMusicPreferences, type MusicPreferenceHint } from "../music-intent.js";
 import { renderNeuralMusic, resolveMusicStudioConfig, type MusicRenderMode } from "../music-neural.js";
 import { searchItunesReference } from "../music-reference.js";
@@ -60,6 +63,7 @@ import { resolveMusicApiKey, resolveElevenLabsModelId } from "../music-neural.js
 export type PresenceRouteOptions = {
   authenticate?: (request: FastifyRequest, reply: FastifyReply) => Promise<{ sub: string } | null>;
   store?: PresenceStore;
+  mediaVault?: MediaVault;
   model?: CompanionModelFn | null;
   loadPlaces?: (input: { city?: string; lat?: number; lng?: number; lang: "en" | "ar" }) => Promise<{ places: RealPlace[]; needsLocation: boolean }>;
   loadMemory?: (userId: string) => Promise<string | null>;
@@ -397,6 +401,9 @@ export async function presenceRoutes(app: FastifyInstance, options: PresenceRout
     const parsed = coproduceBody.safeParse(request.body ?? {});
     if (!parsed.success) return reply.code(400).send({ error: "Tell Sophia what you want to make together." });
     const prompt = (parsed.data.message ?? parsed.data.prompt ?? "").trim();
+    if (prompt && isNonMusicArtifactPrompt(prompt)) {
+      return reply.code(400).send({ error: "This prompt is not an explicit music or song request, so no audio credits were spent." });
+    }
     const current = isMusicArrangement(parsed.data.arrangement) ? parsed.data.arrangement as MusicArrangement : null;
     const genre: MusicGenre | undefined = parsed.data.genre;
     const durationMs = parsed.data.durationMs ?? 30000;
@@ -433,18 +440,52 @@ export async function presenceRoutes(app: FastifyInstance, options: PresenceRout
     const neural = options.renderNeural
       ? await options.renderNeural(neuralRequest)
       : await renderNeuralMusic(neuralRequest, { env, provider: studio.provider, apiKey: studio.apiKey, modelId: studio.modelId });
-    const payload = { ...result, neural };
+    let audioArtifactId: string | undefined;
+    let audioKey: string | undefined;
+    let audioUrl: string | undefined;
+    const neuralRec = neural as { audioBase64?: string | null; mimeType?: string | null } | null;
+    if (neuralRec && typeof neuralRec.audioBase64 === "string" && neuralRec.audioBase64.length > 0) {
+      try {
+        const audioBytes = new Uint8Array(Buffer.from(neuralRec.audioBase64, "base64"));
+        const mime = neuralRec.mimeType || "audio/mpeg";
+        const ext = mime.includes("wav") ? "wav" : "mp3";
+        const songKeyId = `song_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+        const persisted = await persistArtifact({
+          userId: session.sub,
+          kind: "music",
+          groupId: songKeyId,
+          slot: ext,
+          title: result.arrangement.title,
+          filename: `${result.arrangement.title.replace(/[^a-zA-Z0-9_-]+/g, "-").slice(0, 48) || "song"}.${ext}`,
+          mimeType: mime,
+          bytes: audioBytes,
+          objectKey: userMusicAudioKey(session.sub, songKeyId, ext),
+          metaJson: JSON.stringify({ title: result.arrangement.title, genre: result.arrangement.genre, bpm: result.arrangement.bpm }),
+          vault: options.mediaVault,
+        });
+        audioArtifactId = persisted.id;
+        audioKey = persisted.objectKey ?? undefined;
+        audioUrl = persisted.signedUrl ?? `/companion/music/audio/${persisted.id}`;
+      } catch {
+        // Graceful fallback: inline audioBase64 still works
+      }
+    }
+    const payload = { ...result, neural, audioArtifactId, audioKey, audioUrl };
     coproduceCache.set(cacheKey, payload, 30 * 60 * 1000, now().getTime());
+    const generatedAudio = Boolean(neuralRec && typeof neuralRec.audioBase64 === "string" && neuralRec.audioBase64.length > 0);
     return {
       reply: result.reply,
       arrangement: result.arrangement,
       neural,
+      audioArtifactId,
+      audioKey,
+      audioUrl,
       engine: "neural",
       cached: false,
       remainingToday: quota.allowed ? quota.remaining : 0,
       dailyLimit: quota.limit,
       capped: !quota.allowed,
-      tokenCost: result.arrangement.source === "model" ? 1 : 0,
+      tokenCost: generatedAudio && result.arrangement.source === "model" ? 1 : 0,
     };
   });
 
@@ -528,6 +569,24 @@ export async function presenceRoutes(app: FastifyInstance, options: PresenceRout
     const songs = (await loadMusicSongs(session.sub)).filter((row) => !(row && typeof row === "object" && (row as { id?: string }).id === id));
     await saveMusicSongs(session.sub, songs);
     return { ok: true, songs, tokenCost: 0 };
+  });
+
+  app.get<{ Params: { id: string }; Querystring: { signed?: string } }>("/companion/music/audio/:id", async (request, reply) => {
+    const session = await auth(request, reply);
+    if (!session) return;
+    const row = await findUserArtifactById(request.params.id, session.sub);
+    if (!row || row.kind !== "music" || !row.objectKey) {
+      return reply.code(404).send({ error: "Audio artifact not found." });
+    }
+    if (request.query?.signed === "1") {
+      const signed = await resolveArtifactSignedUrl(row.objectKey, options.mediaVault, 60 * 60);
+      if (signed) return reply.redirect(signed);
+    }
+    const bytes = await readArtifactBuffer(row.objectKey, options.mediaVault);
+    if (!bytes) return reply.code(404).send({ error: "Audio bytes not found." });
+    reply.header("Cache-Control", "private, max-age=3600");
+    reply.header("Content-Type", row.mimeType || "audio/mpeg");
+    return reply.send(Buffer.from(bytes));
   });
 
   app.post("/companion/voice-turn", { bodyLimit: 8 * 1024, config: { rateLimit: { max: 30, timeWindow: "1 minute" } } }, async (request, reply) => {

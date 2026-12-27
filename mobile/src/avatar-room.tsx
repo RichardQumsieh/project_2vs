@@ -6,6 +6,7 @@ import * as WebBrowser from "expo-web-browser";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   AccessibilityInfo,
+  ActivityIndicator,
   AppState,
   type LayoutChangeEvent,
   Linking,
@@ -1195,11 +1196,32 @@ export function AvatarRoom({
           onDismiss={() => setActiveDoc(null)}
         />
       ) : null}
+      {busy && working ? (
+        <View style={styles.workingPill}>
+          <ActivityIndicator size="small" color={colors.purple} />
+          <Text numberOfLines={1} style={[styles.workingPillText, { color: colors.ink }]}>{working}</Text>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={t("app.close")}
+            onPress={() => {
+              // cancelActiveTurn: non-blocking dismiss during generation
+              turnToken.current += 1;
+              setBusy(false);
+              setWorking("");
+            }}
+            hitSlop={8}
+            style={styles.workingDismissBtn}
+          >
+            <Ionicons name="close" size={16} color={colors.muted} />
+          </Pressable>
+        </View>
+      ) : null}
       {activeStudioDoc ? (
         <DocResultCard
           doc={activeStudioDoc}
           cookie={cookie}
           onOpen={(doc, present) => setViewerDoc({ doc, present: Boolean(present) })}
+          onDismiss={() => setActiveStudioDoc(null)}
         />
       ) : null}
       <SophiaDocViewer
@@ -1900,7 +1922,26 @@ function makeStyles(colors: Palette) {
     },
     event: { flexDirection: "row", alignItems: "center", gap: 6, alignSelf: "flex-start", maxWidth: "92%", paddingHorizontal: 4 },
     eventText: { flexShrink: 1, color: colors.muted, fontSize: 12, lineHeight: 16 },
-    picker: { gap: 6, marginTop: 8 },
+    workingPill: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 14,
+    marginVertical: 4,
+    backgroundColor: "rgba(128,128,160,0.14)",
+  },
+  workingPillText: {
+    flex: 1,
+    fontSize: 12.5,
+    fontWeight: "600",
+  },
+  workingDismissBtn: {
+    padding: 4,
+    borderRadius: 10,
+  },
+  picker: { gap: 6, marginTop: 8 },
     pickerTitle: { color: colors.muted, fontSize: 12, fontWeight: "700" },
     pressed: { opacity: 0.75 },
   });

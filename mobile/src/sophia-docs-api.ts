@@ -5,7 +5,7 @@
 
 import { cacheDirectory, EncodingType, writeAsStringAsync } from "expo-file-system/legacy";
 import * as Sharing from "expo-sharing";
-import { request, requestBytes } from "./api";
+import { API_URL, request, requestBytes } from "./api";
 
 export type DocThemeId =
   | "obsidian_gold"
@@ -20,12 +20,14 @@ export type DocFileFormat = "pptx" | "docx" | "pdf";
 export type SlideLayout =
   | "title"
   | "section"
+  | "bullets"
   | "two_column"
   | "chart"
   | "table"
   | "quote"
   | "image"
   | "timeline"
+  | "summary"
   | "math";
 
 export type DocThemePalette = {
@@ -191,7 +193,9 @@ export type SlideSpec = {
   math?: MathBlockSpec;
   imagePrompt?: string;
   imageCaption?: string;
+  imageUrl?: string;
   callout?: string;
+  source?: string;
   speakerNotes?: string;
   transition?: "fade" | "push" | "wipe" | "morph";
   animation?: "fade" | "fly_up" | "fly_in" | "none";
@@ -229,6 +233,7 @@ export type DocumentSpec = {
   theme: DocThemeId;
   includeToc: boolean;
   abstract: string;
+  coverImageUrl?: string;
   sections: DocumentSection[];
   answerKey?: Array<{ number: number; answer: string; answerLatex?: string; steps: string[] }>;
 };
@@ -242,7 +247,7 @@ export type SophiaDocSummary = {
   theme: DocThemeId;
   itemCount: number;
   formats: DocFileFormat[];
-  files: Partial<Record<DocFileFormat, { url: string; bytes: number; filename: string }>>;
+  files: Partial<Record<DocFileFormat, { url: string; signedUrl?: string; bytes: number; filename: string }>>;
   createdAt: string;
   expiresAt: string;
   previewSlides?: Array<{ layout: SlideLayout; title: string; subtitle?: string; kicker?: string }>;
@@ -412,3 +417,20 @@ export const sophiaDocsApi = {
     return targetUri;
   },
 };
+
+
+/**
+ * Resolves a slide/cover image URL to a React Native <Image> source.
+ * Handles presigned https:// B2/S3 URLs, inline data: URIs, and authenticated
+ * backend paths (/sophia/docs/:id/image/:slot) with the session Cookie header.
+ */
+export function resolveDocImageSource(url: string | undefined | null, cookie?: string): { uri: string; headers?: Record<string, string> } | null {
+  if (!url) return null;
+  const trimmed = url.trim();
+  if (!trimmed) return null;
+  if (/^(https?:|data:)/i.test(trimmed)) {
+    return { uri: trimmed };
+  }
+  const fullUri = trimmed.startsWith("/") ? `${API_URL}${trimmed}` : `${API_URL}/${trimmed}`;
+  return cookie ? { uri: fullUri, headers: { Cookie: cookie } } : { uri: fullUri };
+}

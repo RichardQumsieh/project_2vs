@@ -118,8 +118,9 @@ export function injectSlideAnimations(slideXml: string, config: SlideAnimationCo
   const timingXml = buildTimingXml(shapeIds, config.animation);
   const payload = transitionXml + timingXml;
 
-  if (cleaned.includes("<p:extLst>")) {
-    return cleaned.replace("<p:extLst>", payload + "<p:extLst>");
+  const tailExt = /(<p:extLst>[\s\S]*?<\/p:extLst>\s*<\/p:sld>)$/;
+  if (tailExt.test(cleaned)) {
+    return cleaned.replace(tailExt, payload + "$1");
   }
   if (cleaned.includes("</p:sld>")) {
     return cleaned.replace("</p:sld>", payload + "</p:sld>");

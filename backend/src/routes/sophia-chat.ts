@@ -21,6 +21,7 @@ import { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { tryRecordAccountActivity } from "../account-activity-store.js";
 import { requireUser } from "../auth.js";
+import { DocGenerationError } from "../sophia-docs-planner.js";
 import { consentIsActive } from "../cloud-sophia-policy.js";
 import { prisma } from "../db.js";
 import { env } from "../env.js";
@@ -538,6 +539,7 @@ export async function sophiaChatRoutes(app: FastifyInstance, opts: SophiaChatRou
           }
         }
         case "create_presentation": {
+          try {
           const detail = await createPresentationArtifact(
             { modelConfig: isSophiaModelConfigured(config()) ? config() : null, mediaProvider },
             session.sub,
@@ -561,8 +563,14 @@ export async function sophiaChatRoutes(app: FastifyInstance, opts: SophiaChatRou
             data: docToolData(detail),
             effect: { type: "doc", doc: summary as unknown as Record<string, unknown> },
           };
+          } catch (error) {
+            const msg = error instanceof Error ? error.message : "Presentation generation failed. Please retry.";
+            const code = error instanceof DocGenerationError ? error.code : "GENERATION_FAILED";
+            return { ok: false, summary: msg, error: msg, data: { retryable: true, code } };
+          }
         }
         case "create_document": {
+          try {
           const detail = await createDocumentArtifact(
             { modelConfig: isSophiaModelConfigured(config()) ? config() : null, mediaProvider },
             session.sub,
@@ -585,6 +593,11 @@ export async function sophiaChatRoutes(app: FastifyInstance, opts: SophiaChatRou
             data: docToolData(detail),
             effect: { type: "doc", doc: summary as unknown as Record<string, unknown> },
           };
+          } catch (error) {
+            const msg = error instanceof Error ? error.message : "Document generation failed. Please retry.";
+            const code = error instanceof DocGenerationError ? error.code : "GENERATION_FAILED";
+            return { ok: false, summary: msg, error: msg, data: { retryable: true, code } };
+          }
         }
         case "check_media": {
           const row = await getMedia(media, session.sub, String(args.media_id));
