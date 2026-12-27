@@ -74,6 +74,7 @@ import { describeScene, normalizeScene, SCENE_PRESETS, type StudioScene } from "
 import { liveModelConfig } from "./sophia-avatar.js";
 import { checkInHint, fallbackQuestion, interviewDue, profilePromptBlock } from "../sophia-interview.js";
 import { liveProfileStore } from "../sophia-profile-store.js";
+import { createDocumentArtifact, createPresentationArtifact, docToolData } from "../sophia-docs-service.js";
 
 const MEMORY_CAP = 80;
 const CONVERSATIONS_MAX = 200;
@@ -469,6 +470,55 @@ export async function sophiaChatRoutes(app: FastifyInstance, opts: SophiaChatRou
           } catch (error) {
             return mediaFailure(error, "Video generation");
           }
+        }
+        case "create_presentation": {
+          const detail = await createPresentationArtifact(
+            { modelConfig: isSophiaModelConfigured(config()) ? config() : null, mediaProvider },
+            session.sub,
+            {
+              topic: String(args.topic),
+              title: typeof args.title === "string" ? args.title : undefined,
+              slidesCount: typeof args.slides_count === "number" ? args.slides_count : undefined,
+              theme: typeof args.theme === "string" ? (args.theme as never) : undefined,
+              language: args.language === "ar" || args.language === "en" ? args.language : (appState.language === "ar" ? "ar" : undefined),
+              audience: typeof args.audience === "string" ? args.audience : undefined,
+              style: typeof args.style === "string" ? (args.style as never) : undefined,
+              includeImages: typeof args.include_images === "boolean" ? args.include_images : true,
+              includeMath: typeof args.include_math === "boolean" ? args.include_math : undefined,
+              dataNotes: typeof args.data_notes === "string" ? args.data_notes : undefined,
+            },
+          );
+          const { spec: _spec, ...summary } = detail;
+          return {
+            ok: true,
+            summary: `Created presentation "${detail.title}" (${detail.itemCount} slides, ${detail.formats.join("/").toUpperCase()})`,
+            data: docToolData(detail),
+            effect: { type: "doc", doc: summary as unknown as Record<string, unknown> },
+          };
+        }
+        case "create_document": {
+          const detail = await createDocumentArtifact(
+            { modelConfig: isSophiaModelConfigured(config()) ? config() : null, mediaProvider },
+            session.sub,
+            {
+              topic: String(args.topic),
+              title: typeof args.title === "string" ? args.title : undefined,
+              docType: typeof args.doc_type === "string" ? (args.doc_type as never) : undefined,
+              theme: typeof args.theme === "string" ? (args.theme as never) : undefined,
+              language: args.language === "ar" || args.language === "en" ? args.language : (appState.language === "ar" ? "ar" : undefined),
+              includeToc: typeof args.include_toc === "boolean" ? args.include_toc : true,
+              includeImages: typeof args.include_images === "boolean" ? args.include_images : true,
+              includeAnswerKey: typeof args.include_answer_key === "boolean" ? args.include_answer_key : undefined,
+              dataNotes: typeof args.data_notes === "string" ? args.data_notes : undefined,
+            },
+          );
+          const { spec: _spec, ...summary } = detail;
+          return {
+            ok: true,
+            summary: `Created document "${detail.title}" (${detail.itemCount} sections, ${detail.formats.join("/").toUpperCase()})`,
+            data: docToolData(detail),
+            effect: { type: "doc", doc: summary as unknown as Record<string, unknown> },
+          };
         }
         case "check_media": {
           const row = await getMedia(media, session.sub, String(args.media_id));

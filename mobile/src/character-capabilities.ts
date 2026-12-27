@@ -16,7 +16,7 @@ import type { CopyKey } from "./i18n-en";
 
 type IconName = ComponentProps<typeof Ionicons>["name"];
 
-export type CapabilityId = "email" | "day" | "research" | "music" | "media" | "messages" | "look" | "apps";
+export type CapabilityId = "email" | "day" | "research" | "music" | "docs" | "media" | "messages" | "look" | "apps";
 
 export type Capability = {
   id: CapabilityId;
@@ -33,6 +33,7 @@ export const CAPABILITIES: readonly Capability[] = [
   { id: "day", icon: "calendar-outline", title: "capabilities.day.title", body: "capabilities.day.body", prompt: "capabilities.day.prompt", chip: true },
   { id: "research", icon: "globe-outline", title: "capabilities.research.title", body: "capabilities.research.body", prompt: "capabilities.research.prompt", chip: true },
   { id: "music", icon: "musical-notes-outline", title: "capabilities.music.title", body: "capabilities.music.body", prompt: "capabilities.music.prompt", chip: true },
+  { id: "docs", icon: "easel-outline", title: "capabilities.docs.title", body: "capabilities.docs.body", prompt: "capabilities.docs.prompt", chip: true },
   { id: "media", icon: "image-outline", title: "capabilities.media.title", body: "capabilities.media.body", prompt: "capabilities.media.prompt", chip: false },
   { id: "messages", icon: "chatbubble-ellipses-outline", title: "capabilities.messages.title", body: "capabilities.messages.body", prompt: "capabilities.messages.prompt", chip: false },
   { id: "look", icon: "color-palette-outline", title: "capabilities.look.title", body: "capabilities.look.body", prompt: "capabilities.look.prompt", chip: false },
@@ -47,6 +48,7 @@ export const CAPABILITY_TOOLS: Record<CapabilityId, readonly string[]> = {
   day: ["list_events", "find_free_time", "create_event"],
   research: ["search_web", "search_x", "fetch_url"],
   music: ["control_music"],
+  docs: ["create_presentation", "create_document"],
   media: ["generate_image", "generate_video"],
   messages: ["list_chats", "draft_message", "send_message", "start_call"],
   look: ["set_studio_scene", "apply_theme"],

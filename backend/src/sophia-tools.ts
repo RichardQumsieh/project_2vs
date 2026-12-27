@@ -85,6 +85,37 @@ export const TOOL_SPECS = {
     description: "Look up the current status of a generated image or video without waiting.",
     schema: z.object({ media_id: z.string().uuid() }).strict(),
   },
+  create_presentation: {
+    where: "server",
+    description: "Create a sophisticated, animated PowerPoint (.pptx) presentation (plus optional PDF and an animated in-app slide deck preview). Supports executive, keynote, pitch, academic, and lesson decks, native editable charts, tables, timelines, quotes, modest cover/section imagery, teacher-grade math & physics formulas with step-by-step working and function graphs, speaker notes, and Arabic RTL layouts.",
+    schema: z.object({
+      topic: z.string().trim().min(3).max(800).describe("What the presentation is about and what it should cover."),
+      title: z.string().trim().max(140).optional(),
+      slides_count: z.number().int().min(4).max(18).optional().describe("Default 8."),
+      theme: z.enum(["obsidian_gold", "ivory_editorial", "midnight_cobalt", "emerald_scholar", "petra_sand", "arctic_minimal"]).optional(),
+      language: z.enum(["en", "ar"]).optional().describe("Language of the slides ('ar' builds a full RTL Arabic deck)."),
+      audience: z.string().trim().max(120).optional(),
+      style: z.enum(["executive", "keynote", "academic", "pitch", "lesson"]).optional(),
+      include_images: z.boolean().optional().describe("Default true (uses at most 1-2 modest images)."),
+      include_math: z.boolean().optional().describe("True for math/physics formulas, derivations, and function graphs."),
+      data_notes: z.string().trim().max(2000).optional().describe("Specific facts, numbers, or equations to weave in."),
+    }).strict(),
+  },
+  create_document: {
+    where: "server",
+    description: "Create a sophisticated Word (.docx) document (plus optional PDF and an animated in-app living document). Supports reports, briefs, proposals, research papers, study guides, lesson plans, and teacher-grade math/physics worksheets with proper LaTeX formulas, function graphs, tables, charts, table of contents, and an Answer Key.",
+    schema: z.object({
+      topic: z.string().trim().min(3).max(800).describe("What the document should cover."),
+      title: z.string().trim().max(140).optional(),
+      doc_type: z.enum(["report", "brief", "proposal", "worksheet", "lesson_plan", "study_guide", "research_paper"]).optional(),
+      theme: z.enum(["obsidian_gold", "ivory_editorial", "midnight_cobalt", "emerald_scholar", "petra_sand", "arctic_minimal"]).optional(),
+      language: z.enum(["en", "ar"]).optional().describe("Language of the document ('ar' builds a full RTL Arabic document)."),
+      include_toc: z.boolean().optional().describe("Include a Table of Contents (default true)."),
+      include_images: z.boolean().optional().describe("Default true (at most 1 cover image)."),
+      include_answer_key: z.boolean().optional().describe("Include worked solutions & Answer Key for worksheets/lessons."),
+      data_notes: z.string().trim().max(2000).optional(),
+    }).strict(),
+  },
 
   search_x: {
     where: "server",

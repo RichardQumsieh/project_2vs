@@ -25,7 +25,7 @@ describe("character capabilities showcase", () => {
     expect(tools.size).toBeGreaterThan(20);
     const block = capabilities.slice(capabilities.indexOf("CAPABILITY_TOOLS"), capabilities.indexOf("const INTRO_KEY"));
     const entries = [...block.matchAll(/(\w+): \[([^\]]*)\]/g)];
-    expect(entries.length).toBe(8);
+    expect(entries.length).toBe(9);
     for (const [, id, list] of entries) {
       const names = [...list!.matchAll(/"([a-z_]+)"/g)].map((match) => match[1]!);
       expect(names.length, id).toBeGreaterThan(0);
@@ -35,7 +35,7 @@ describe("character capabilities showcase", () => {
 
   it("lists a tool mapping for every capability card", () => {
     const ids = [...capabilities.matchAll(/\{ id: "(\w+)"/g)].map((match) => match[1]!);
-    expect(ids).toEqual(["email", "day", "research", "music", "media", "messages", "look", "apps"]);
+    expect(ids).toEqual(["email", "day", "research", "music", "docs", "media", "messages", "look", "apps"]);
     for (const id of ids) expect(capabilities).toContain(`  ${id}: [`);
   });
 

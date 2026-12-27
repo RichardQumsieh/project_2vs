@@ -38,6 +38,9 @@ export const capabilitiesEn = {
   "capabilities.apps.title": "Other apps on your phone",
   "capabilities.apps.body": "Opens WhatsApp, Maps, YouTube and more, prefilled. You finish the last tap there.",
   "capabilities.apps.prompt": "Open directions in Maps to the nearest pharmacy.",
+  "capabilities.docs.title": "Presentations & Documents",
+  "capabilities.docs.body": "Builds animated PowerPoint decks, Word reports, PDFs, and math or physics worksheets with formulas, graphs and answer keys.",
+  "capabilities.docs.prompt": "Create an animated presentation on Petra's Nabataean engineering with charts and a timeline.",
 } as const;
 
 export const capabilitiesAr: Record<keyof typeof capabilitiesEn, string> = {
@@ -79,4 +82,7 @@ export const capabilitiesAr: Record<keyof typeof capabilitiesEn, string> = {
   "capabilities.apps.title": "تطبيقات أخرى على هاتفك",
   "capabilities.apps.body": "يفتح واتساب والخرائط ويوتيوب وغيرها معبّأة مسبقًا. أنت تُكمل اللمسة الأخيرة هناك.",
   "capabilities.apps.prompt": "افتح الاتجاهات في الخرائط إلى أقرب صيدلية.",
+  "capabilities.docs.title": "العروض التقديمية والمستندات",
+  "capabilities.docs.body": "يصمّم عروض PowerPoint متحركة وتقارير Word وملفات PDF وأوراق عمل للرياضيات والفيزياء بالمعادلات والرسوم ومفتاح الإجابات.",
+  "capabilities.docs.prompt": "اصنع عرضًا تقديميًا متحركًا عن هندسة الأنباط في البتراء مع رسوم بيانية وخط زمني.",
 };

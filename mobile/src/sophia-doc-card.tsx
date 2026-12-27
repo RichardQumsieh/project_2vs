@@ -1,0 +1,284 @@
+/**
+ * Calm, premium glassmorphic result card rendered in the Avatar Studio chat
+ * when Sophia or Oscar creates a presentation (.pptx) or living document (.docx/.pdf).
+ */
+
+import { Ionicons } from "@expo/vector-icons";
+import React, { useState } from "react";
+import { ActivityIndicator, Pressable, StyleSheet, Text, View } from "react-native";
+import { GlassOrbs } from "./chat-glass";
+import { isRTL, t } from "./i18n";
+import { bidiDocText, getDocPalette, sophiaDocsApi, type DocFileFormat, type SophiaDocSummary } from "./sophia-docs-api";
+import { useColors } from "./theme";
+
+type Props = {
+  doc: SophiaDocSummary;
+  cookie: string;
+  onOpen: (doc: SophiaDocSummary, presentMode?: boolean) => void;
+};
+
+export function DocResultCard({ doc, cookie, onOpen }: Props) {
+  const colors = useColors();
+  const rtl = isRTL();
+  const [busyFmt, setBusyFmt] = useState<DocFileFormat | null>(null);
+  const [error, setError] = useState("");
+  const palette = getDocPalette(doc.theme);
+  const docRtl = doc.language === "ar" || rtl;
+  const primaryFmt: DocFileFormat = doc.kind === "presentation" ? "pptx" : "docx";
+
+  async function handleShare(fmt: DocFileFormat) {
+    if (busyFmt) return;
+    setError("");
+    setBusyFmt(fmt);
+    try {
+      await sophiaDocsApi.downloadAndShare(cookie, doc, fmt);
+    } catch {
+      setError(t("sophiaDocs.shareError"));
+    } finally {
+      setBusyFmt(null);
+    }
+  }
+
+  return (
+    <View
+      style={[
+        styles.card,
+        {
+          backgroundColor: colors.paper,
+          borderColor: colors.line,
+        },
+      ]}
+    >
+      <GlassOrbs variant={0} />
+
+      {/* Miniature themed cover preview strip */}
+      <Pressable
+        onPress={() => onOpen(doc, false)}
+        style={[
+          styles.previewBanner,
+          { backgroundColor: palette.bg, borderColor: palette.border },
+        ]}
+      >
+        <View style={[styles.accentRail, { backgroundColor: palette.accent }]} />
+        <View style={styles.previewBody}>
+          <View style={[styles.badgeRow, docRtl && styles.rowReverse]}>
+            <View style={[styles.kindPill, { backgroundColor: palette.surfaceAlt, borderColor: palette.border }]}>
+              <Ionicons
+                name={doc.kind === "presentation" ? "easel-outline" : "document-text-outline"}
+                size={13}
+                color={palette.accent}
+              />
+              <Text style={[styles.kindText, { color: palette.accent }]}>
+                {doc.kind === "presentation" ? t("sophiaDocs.presentation") : t("sophiaDocs.document")}
+              </Text>
+            </View>
+            <Text style={[styles.countText, { color: palette.muted }]}>
+              {doc.kind === "presentation"
+                ? t("sophiaDocs.slidesCount", { count: doc.itemCount })
+                : t("sophiaDocs.sectionsCount", { count: doc.itemCount })}
+            </Text>
+          </View>
+
+          <Text
+            numberOfLines={2}
+            style={[
+              styles.title,
+              { color: palette.text, textAlign: docRtl ? "right" : "left" },
+            ]}
+          >
+            {bidiDocText(doc.title, doc.language === "ar")}
+          </Text>
+
+          {doc.subtitle ? (
+            <Text
+              numberOfLines={2}
+              style={[
+                styles.subtitle,
+                { color: palette.muted, textAlign: docRtl ? "right" : "left" },
+              ]}
+            >
+              {bidiDocText(doc.subtitle, doc.language === "ar")}
+            </Text>
+          ) : null}
+
+          {doc.previewSlides && doc.previewSlides.length > 1 ? (
+            <View style={[styles.miniStrip, docRtl && styles.rowReverse]}>
+              {doc.previewSlides.slice(0, 4).map((s, idx) => (
+                <View
+                  key={idx}
+                  style={[styles.miniThumb, { backgroundColor: palette.surface, borderColor: palette.border }]}
+                >
+                  <View style={[styles.miniBar, { backgroundColor: palette.accent }]} />
+                  <Text numberOfLines={1} style={[styles.miniLabel, { color: palette.muted }]}>
+                    {bidiDocText(s.title, doc.language === "ar")}
+                  </Text>
+                </View>
+              ))}
+            </View>
+          ) : null}
+        </View>
+      </Pressable>
+
+      {/* Action Row */}
+      <View style={[styles.actions, rtl && styles.rowReverse]}>
+        <Pressable
+          onPress={() => onOpen(doc, doc.kind === "presentation")}
+          style={[styles.primaryBtn, { backgroundColor: colors.purple }]}
+        >
+          <Ionicons
+            name={doc.kind === "presentation" ? "play-outline" : "book-outline"}
+            size={15}
+            color="#FFFFFF"
+          />
+          <Text style={styles.primaryBtnText}>
+            {doc.kind === "presentation" ? t("sophiaDocs.present") : t("sophiaDocs.openDoc")}
+          </Text>
+        </Pressable>
+
+        {doc.formats.map((fmt) => (
+          <Pressable
+            key={fmt}
+            onPress={() => void handleShare(fmt)}
+            disabled={busyFmt !== null}
+            style={[
+              styles.formatBtn,
+              {
+                borderColor: fmt === primaryFmt ? colors.purple : colors.line,
+                backgroundColor: colors.paper,
+              },
+            ]}
+          >
+            {busyFmt === fmt ? (
+              <ActivityIndicator size="small" color={colors.purple} />
+            ) : (
+              <>
+                <Ionicons name="share-outline" size={14} color={colors.ink} />
+                <Text style={[styles.formatBtnText, { color: colors.ink }]}>{fmt.toUpperCase()}</Text>
+              </>
+            )}
+          </Pressable>
+        ))}
+      </View>
+
+      {error ? <Text style={[styles.errorText, { color: colors.red }]}>{error}</Text> : null}
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  card: {
+    borderRadius: 20,
+    borderWidth: 1,
+    padding: 12,
+    marginVertical: 6,
+    overflow: "hidden",
+  },
+  previewBanner: {
+    borderRadius: 14,
+    borderWidth: 1,
+    overflow: "hidden",
+    flexDirection: "row",
+  },
+  accentRail: {
+    width: 5,
+  },
+  previewBody: {
+    flex: 1,
+    padding: 12,
+    gap: 6,
+  },
+  badgeRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 8,
+  },
+  rowReverse: {
+    flexDirection: "row-reverse",
+  },
+  kindPill: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 999,
+    borderWidth: 1,
+  },
+  kindText: {
+    fontSize: 11,
+    fontWeight: "700",
+    letterSpacing: 0.4,
+  },
+  countText: {
+    fontSize: 11.5,
+    fontWeight: "600",
+  },
+  title: {
+    fontSize: 16,
+    fontWeight: "700",
+    lineHeight: 22,
+  },
+  subtitle: {
+    fontSize: 12.5,
+    lineHeight: 17,
+  },
+  miniStrip: {
+    flexDirection: "row",
+    gap: 6,
+    marginTop: 4,
+  },
+  miniThumb: {
+    flex: 1,
+    borderRadius: 8,
+    borderWidth: 1,
+    padding: 6,
+    gap: 4,
+  },
+  miniBar: {
+    height: 2.5,
+    width: "55%",
+    borderRadius: 2,
+  },
+  miniLabel: {
+    fontSize: 9.5,
+    fontWeight: "600",
+  },
+  actions: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    marginTop: 10,
+    flexWrap: "wrap",
+  },
+  primaryBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    paddingHorizontal: 14,
+    paddingVertical: 9,
+    borderRadius: 999,
+  },
+  primaryBtnText: {
+    color: "#FFFFFF",
+    fontSize: 13,
+    fontWeight: "700",
+  },
+  formatBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    paddingHorizontal: 11,
+    paddingVertical: 8,
+    borderRadius: 999,
+    borderWidth: 1,
+  },
+  formatBtnText: {
+    fontSize: 12,
+    fontWeight: "700",
+  },
+  errorText: {
+    fontSize: 12,
+    marginTop: 6,
+  },
+});

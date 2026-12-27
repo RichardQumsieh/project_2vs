@@ -2,6 +2,7 @@
 
 import type { StudioScene } from "../../frontend/lib/sophia/studio-scene";
 import { request, requestBytes } from "./api";
+import type { SophiaDocSummary } from "./sophia-docs-api";
 
 export type SophiaAppState = {
   /** App language the person picked; Sophia replies in it. */
@@ -51,7 +52,8 @@ export type ClientEffect =
   | { type: "scene"; scene: StudioScene }
   | { type: "media"; media: SophiaMedia }
   | { type: "memory"; kind: string; text: string }
-  | { type: "results"; results: SearchResults };
+  | { type: "results"; results: SearchResults }
+  | { type: "doc"; doc: SophiaDocSummary };
 
 export type SearchResultItem = {
   title: string;

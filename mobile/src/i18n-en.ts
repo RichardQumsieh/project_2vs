@@ -1434,6 +1434,20 @@ export const en = {
   "mediaViewer.pauseVideo": "Pause video",
   "mediaViewer.mute": "Mute",
   "mediaViewer.unmute": "Unmute",
+  "sophiaDocs.presentation": "Presentation",
+  "sophiaDocs.document": "Living Document",
+  "sophiaDocs.slidesCount": "{count} slides",
+  "sophiaDocs.sectionsCount": "{count} sections",
+  "sophiaDocs.present": "Present",
+  "sophiaDocs.exitPresent": "Exit",
+  "sophiaDocs.openDoc": "Open",
+  "sophiaDocs.notes": "Notes",
+  "sophiaDocs.speakerNotes": "Speaker Notes",
+  "sophiaDocs.toc": "Table of Contents",
+  "sophiaDocs.showAnswerKey": "Reveal Answer Key",
+  "sophiaDocs.hideAnswerKey": "Hide Answer Key",
+  "sophiaDocs.exportFormat": "Share {format}",
+  "sophiaDocs.shareError": "Could not download or share this file.",
 };
 
 export type CopyKey = keyof typeof en;
