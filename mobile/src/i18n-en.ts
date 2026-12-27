@@ -1,3 +1,4 @@
+import { savedEn } from "./i18n-saved";
 /**
  * English copy for the mobile app. Every key here has an Arabic twin in i18n-ar.ts
  * (a test checks the key sets match). Use {name} placeholders for values.
@@ -31,6 +32,7 @@ export const en = {
   ...pinsEn,
   ...rtlEn,
   ...capabilitiesEn,
+  ...savedEn,
   // Journeys
   "journeys.title": "Journeys",
   "journeys.entrySubtitle": "Share a trip as a living timeline",

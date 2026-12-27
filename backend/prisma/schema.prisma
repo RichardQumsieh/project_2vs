@@ -181,6 +181,7 @@ model User {
   archivedSentMessages AccountArchiveMessage[] @relation("ArchiveSender")
   messageDeletions     MessageDeletion[]        @relation("MessageDeletionActor")
   messagePins          MessagePin[]             @relation("MessagePinActor")
+  savedBookmarks       SavedBookmark[]
   projects             Project[]
   tasks                Task[]
   reminders            Reminder[]
@@ -458,6 +459,7 @@ model Conversation {
   chatPlaylists          ChatPlaylist[]
   listenTogetherMessages ListenTogetherMessage[]
   messagePins          MessagePin[]
+  savedBookmarks       SavedBookmark[]
 }
 
 /// Opaque MLS (RFC 9420) wire bytes for a small group.
@@ -707,6 +709,11 @@ model SophiaMedia {
   expiresAt         DateTime
   createdAt         DateTime @default(now())
   updatedAt         DateTime @updatedAt
+  /// Durable copy of a saved item: Backblaze B2 object key when B2 is configured.
+  savedObjectKey    String?
+  /// Durable copy of a saved item kept in the database when B2 isn't configured.
+  savedData         Bytes?
+  savedAt           DateTime?
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
@@ -1852,4 +1859,20 @@ model MessagePin {
 
   @@unique([conversationId, messageKey])
   @@index([conversationId, createdAt])
+}
+
+/// A message the person starred, synced across their devices. Ids only: the chat id and the
+/// logical message key. Message text never leaves the phone (chats are end-to-end encrypted).
+model SavedBookmark {
+  id             String   @id @default(uuid())
+  userId         String
+  conversationId String
+  messageKey     String   @db.VarChar(120)
+  createdAt      DateTime @default(now())
+
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, conversationId, messageKey])
+  @@index([userId, createdAt])
 }

@@ -74,6 +74,7 @@ import { markQuest } from "./quest-store";
 import { useMobileTheme } from "./theme-provider";
 import { threadHandle, waitForThread } from "./thread-bridge";
 import { appLocale, dirIcon, t, type CopyKey } from "./i18n";
+import { showSavedFeedback } from "./saved-feedback";
 import { CHARACTER_LIST, characterCopy, useAvatarCharacter, type CharacterId } from "./avatar-characters";
 import { createGreetingDebouncer, pickGreeting } from "./character-greetings";
 import { composePromptDraft, markCapabilityIntroSeen, shouldShowCapabilityIntro, type Capability } from "./character-capabilities";
@@ -145,9 +146,12 @@ export function AvatarRoom({
   scene,
   onSceneChange,
   onOpenConnectedApps,
+  onOpenSaved,
 }: {
   /** Opens Settings > Connected apps (after a not-connected tool result). */
   onOpenConnectedApps?: () => void;
+  /** Opens the Saved screen (saved creations and starred messages). */
+  onOpenSaved?: () => void;
   /** Reports the band left for her face between the top bar and the panel. */
   onFrame?: (frame: AvatarFrame) => void;
   cookie: string;
@@ -583,7 +587,9 @@ export function AvatarRoom({
     if (!item) return;
     tap();
     try {
-      upsertMedia((await sophiaAgentApi.saveMedia(cookie, item.id, !item.saved)).media);
+      const next = (await sophiaAgentApi.saveMedia(cookie, item.id, !item.saved)).media;
+      upsertMedia(next);
+      showSavedFeedback(next.saved ? t("saved.mediaSaved") : t("saved.mediaUnsaved"));
     } catch (error) {
       setNotice(friendlySophiaError(error));
     }
@@ -1252,6 +1258,18 @@ export function AvatarRoom({
           <BlurView pointerEvents="none" intensity={42} tint={tint} style={StyleSheet.absoluteFill} />
           <Ionicons name="partly-sunny-outline" size={19} color={colors.purple} />
         </Pressable>
+        {onOpenSaved ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={t("saved.openSaved")}
+            hitSlop={4}
+            onPress={() => { tap(); onOpenSaved(); }}
+            style={({ pressed }) => [styles.railButton, pressed && styles.pressed]}
+          >
+            <BlurView pointerEvents="none" intensity={42} tint={tint} style={StyleSheet.absoluteFill} />
+            <Ionicons name="bookmark-outline" size={19} color={colors.purple} />
+          </Pressable>
+        ) : null}
         <Pressable
           accessibilityRole="switch"
           accessibilityLabel={copy.autoToggleLabel}

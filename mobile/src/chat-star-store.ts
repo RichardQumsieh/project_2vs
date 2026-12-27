@@ -1,7 +1,11 @@
-/** Starred messages per chat, saved in the device's secure store (ids only, never message text). */
+/** Starred messages per chat, saved in the device's secure store (ids only, never message text), and synced to the account. */
 import * as SecureStore from "expo-secure-store";
 import { useEffect, useState } from "react";
 import { parseStarred, starredStorageKey, toggleStar } from "./chat-extras-model";
+import { noteStarredChat, pushStarChange, syncStarredMessages } from "./saved-bookmarks-sync";
+import { getApiCookie } from "./api";
+import { showSavedFeedback } from "./saved-feedback";
+import { t } from "./i18n";
 
 const cache = new Map<string, string[]>();
 const listeners = new Map<string, Set<(ids: string[]) => void>>();
@@ -24,15 +28,52 @@ async function load(conversationId: string) {
   return ids;
 }
 
-export async function toggleStarred(conversationId: string, key: string) {
-  const next = toggleStar(await load(conversationId), key);
-  emit(conversationId, next);
+let synced: Promise<void> | null = null;
+
+/** Pull the account's stars once per app session, so stars made on another device show in this chat. */
+function syncOnce() {
+  if (!synced) {
+    synced = getApiCookie()
+      .then((cookie) => (cookie ? syncStarredMessages(cookie, replaceStarred) : undefined))
+      .then(() => undefined)
+      .catch(() => { synced = null; });
+  }
+  return synced;
+}
+
+async function persist(conversationId: string, ids: string[]) {
   try {
-    await SecureStore.setItemAsync(starredStorageKey(conversationId), JSON.stringify(next));
+    await SecureStore.setItemAsync(starredStorageKey(conversationId), JSON.stringify(ids));
   } catch {
     // Stars still work for this session if the store is unavailable.
   }
-  return next.includes(key);
+}
+
+export async function toggleStarred(conversationId: string, key: string) {
+  const next = toggleStar(await load(conversationId), key);
+  emit(conversationId, next);
+  await persist(conversationId, next);
+  const starred = next.includes(key);
+  void pushStarChange(conversationId, key, starred).catch(() => undefined);
+  showSavedFeedback(starred ? t("saved.messageStarred") : t("saved.messageUnstarred"));
+  return starred;
+}
+
+/** Replace a chat's stars with the list agreed with the server (used by the bookmark sync). */
+export async function replaceStarred(conversationId: string, ids: string[]) {
+  const current = await load(conversationId);
+  if (current.length === ids.length && current.every((id) => ids.includes(id))) return;
+  emit(conversationId, ids);
+  await persist(conversationId, ids);
+}
+
+/** Local stars of one chat (used by the Saved screen when the server can't be reached). */
+export async function starredIds(conversationId: string) {
+  return load(conversationId);
+}
+
+export async function rememberStarredChat(conversationId: string) {
+  await noteStarredChat(conversationId);
 }
 
 export function useStarred(conversationId: string): string[] {
@@ -43,7 +84,11 @@ export function useStarred(conversationId: string): string[] {
     const listener = (next: string[]) => { if (alive) setIds(next); };
     set.add(listener);
     listeners.set(conversationId, set);
-    void load(conversationId).then((loaded) => { if (alive) setIds(loaded); });
+    void load(conversationId).then((loaded) => {
+      if (alive) setIds(loaded);
+      if (loaded.length) void noteStarredChat(conversationId).catch(() => undefined);
+      void syncOnce();
+    });
     return () => {
       alive = false;
       set.delete(listener);
