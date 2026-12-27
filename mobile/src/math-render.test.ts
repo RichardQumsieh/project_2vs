@@ -28,8 +28,17 @@ describe("buildMathHtml", () => {
 
   it("supports chemistry through mhchem", () => {
     const html = buildMathHtml("$\\ce{2H2 + O2 -> 2H2O}$", theme);
-    expect(html).toContain("katex");
-    expect(html).not.toContain("tex-error");
+    expect(html).toContain('class="katex"');
+    // mhchem renders \ce{...} as upright roman letters; KaTeX marks bad input with class "katex-error".
+    expect(html).toContain("mord mathrm");
+    expect(html).toContain("x-arrow");
+    expect(html).not.toContain("katex-error");
+    expect(html).not.toContain('class="tex-error"');
+  });
+
+  it("marks invalid LaTeX with katex-error instead of throwing", () => {
+    const html = buildMathHtml("$\\frac{1}{$", theme);
+    expect(html).toContain("katex-error");
   });
 
   it("caches identical renders", () => {
