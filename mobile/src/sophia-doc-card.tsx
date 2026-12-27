@@ -122,6 +122,8 @@ export function DocResultCard({ doc, cookie, onOpen }: Props) {
       {/* Action Row */}
       <View style={[styles.actions, rtl && styles.rowReverse]}>
         <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={doc.kind === "presentation" ? t("sophiaDocs.present") : t("sophiaDocs.openDoc")}
           onPress={() => onOpen(doc, doc.kind === "presentation")}
           style={[styles.primaryBtn, { backgroundColor: colors.purple }]}
         >
@@ -138,6 +140,8 @@ export function DocResultCard({ doc, cookie, onOpen }: Props) {
         {doc.formats.map((fmt) => (
           <Pressable
             key={fmt}
+            accessibilityRole="button"
+            accessibilityLabel={`${t("share")} ${fmt.toUpperCase()}`}
             onPress={() => void handleShare(fmt)}
             disabled={busyFmt !== null}
             style={[

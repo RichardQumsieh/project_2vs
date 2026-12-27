@@ -251,7 +251,7 @@ export function SavedScreen({ cookie, onOpenChat, onOpenStudio }: {
                       {item.savedAt ? " · " + date.format(new Date(item.savedAt)) : ""}
                     </Text>
                     <View style={styles.actions}>
-                      <Pressable accessibilityRole="button" onPress={() => void unsaveCreation(item)} style={({ pressed }) => [styles.action, { borderColor: colors.line }, pressed && styles.pressed]}>
+                      <Pressable accessibilityRole="button" accessibilityLabel={t("saved.remove")} onPress={() => void unsaveCreation(item)} style={({ pressed }) => [styles.action, { borderColor: colors.line }, pressed && styles.pressed]}>
                         <Ionicons name="bookmark" size={14} color={colors.purple} />
                         <Text style={[styles.actionText, { color: colors.ink }]}>{t("saved.remove")}</Text>
                       </Pressable>
@@ -284,12 +284,12 @@ export function SavedScreen({ cookie, onOpenChat, onOpenStudio }: {
                   </Text>
                   <View style={styles.actions}>
                     {row.chatExists ? (
-                      <Pressable accessibilityRole="button" onPress={() => onOpenChat(row.conversationId)} style={({ pressed }) => [styles.action, { borderColor: colors.line }, pressed && styles.pressed]}>
+                      <Pressable accessibilityRole="button" accessibilityLabel={t("saved.openChat")} onPress={() => onOpenChat(row.conversationId)} style={({ pressed }) => [styles.action, { borderColor: colors.line }, pressed && styles.pressed]}>
                         <Ionicons name="chatbubble-outline" size={14} color={colors.purple} />
                         <Text style={[styles.actionText, { color: colors.ink }]}>{t("saved.openChat")}</Text>
                       </Pressable>
                     ) : null}
-                    <Pressable accessibilityRole="button" onPress={() => void unstar(row)} style={({ pressed }) => [styles.action, { borderColor: colors.line }, pressed && styles.pressed]}>
+                    <Pressable accessibilityRole="button" accessibilityLabel={t("saved.remove")} onPress={() => void unstar(row)} style={({ pressed }) => [styles.action, { borderColor: colors.line }, pressed && styles.pressed]}>
                       <Ionicons name="star" size={14} color={colors.purple} />
                       <Text style={[styles.actionText, { color: colors.ink }]}>{t("saved.unstar")}</Text>
                     </Pressable>

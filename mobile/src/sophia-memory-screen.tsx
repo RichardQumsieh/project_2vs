@@ -1,11 +1,11 @@
 import { Ionicons } from "@expo/vector-icons";
 import { BlurView } from "expo-blur";
 import React, { useEffect, useMemo, useState } from "react";
-import { Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import Animated, { Easing, useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
 import { api, type SophiaMemoryItem } from "./api";
 import { GlassOrbs, chatGlassTokens } from "./chat-glass";
-import { t } from "./i18n";
+import { isRTL, t } from "./i18n";
 import { SophiaKnowsSection } from "./interview-screen";
 import { withAlpha } from "./color";
 import { useColors } from "./theme";
@@ -32,8 +32,11 @@ export function SophiaMemoryScreen({
   const glass = chatGlassTokens(colors.scheme === "dark" ? "dark" : "light");
   const [items, setItems] = useState<SophiaMemoryItem[]>([]);
   const [query, setQuery] = useState("");
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const rtl = isRTL();
+  const inputDirStyle = { textAlign: rtl ? ("right" as const) : ("left" as const), writingDirection: rtl ? ("rtl" as const) : ("ltr" as const) };
 
   const reveal = useSharedValue(0);
   useEffect(() => {
@@ -50,9 +53,16 @@ export function SophiaMemoryScreen({
   }
 
   useEffect(() => {
-    void load().catch((cause: unknown) =>
-      setError(cause instanceof Error ? cause.message : t("sophiaMemoryScreen.sophiaMemoryCouldNot")),
-    );
+    let alive = true;
+    setLoading(true);
+    void load()
+      .catch((cause: unknown) => {
+        if (alive) setError(cause instanceof Error ? cause.message : t("sophiaMemoryScreen.sophiaMemoryCouldNot"));
+      })
+      .finally(() => {
+        if (alive) setLoading(false);
+      });
+    return () => { alive = false; };
   }, [cookie]);
 
   async function remove(id?: string) {
@@ -108,10 +118,10 @@ export function SophiaMemoryScreen({
             onChangeText={setQuery}
             placeholder={t("glassMemory.searchPlaceholder")}
             placeholderTextColor={colors.muted}
-            style={[styles.searchInput, { color: colors.ink }]}
+            style={[styles.searchInput, inputDirStyle, { color: colors.ink }]}
           />
           {query ? (
-            <Pressable onPress={() => setQuery("")} accessibilityRole="button">
+            <Pressable onPress={() => setQuery("")} accessibilityRole="button" accessibilityLabel={t("app.close")}>
               <Ionicons name="close-circle" size={16} color={colors.muted} />
             </Pressable>
           ) : null}
@@ -120,7 +130,11 @@ export function SophiaMemoryScreen({
         <ScrollView contentContainerStyle={styles.list} showsVerticalScrollIndicator={false}>
           <SophiaKnowsSection cookie={cookie} />
 
-          {filtered.length === 0 ? (
+          {loading ? (
+            <View style={[styles.emptyCard, { borderColor: glass.border }]} accessibilityLabel={t("loading")}>
+              <ActivityIndicator size="small" color={colors.purple} />
+            </View>
+          ) : filtered.length === 0 ? (
             <View style={[styles.emptyCard, { borderColor: glass.border }]}>
               <Ionicons name="sparkles-outline" size={22} color={colors.purple} />
               <Text style={[styles.emptyText, { color: colors.muted }]}>{t("glassMemory.empty", { name: characterName })}</Text>
@@ -140,7 +154,7 @@ export function SophiaMemoryScreen({
               </View>
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel={`Delete ${item.kind}`}
+                accessibilityLabel={`${t("delete")} ${kindLabel(item.kind)}`}
                 disabled={busy}
                 onPress={() => void remove(item.id)}
                 style={styles.trashBtn}
@@ -153,6 +167,7 @@ export function SophiaMemoryScreen({
           {items.length > 0 ? (
             <Pressable
               accessibilityRole="button"
+              accessibilityLabel={t("glassMemory.clearAll")}
               disabled={busy}
               onPress={() => void remove()}
               style={[styles.clearAllBtn, { borderColor: glass.border }]}

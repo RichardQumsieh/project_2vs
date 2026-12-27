@@ -6,7 +6,7 @@ import React, { useEffect, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from "react-native";
 import Animated, { Easing, useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
 import { GlassOrbs, chatGlassTokens } from "./chat-glass";
-import { t } from "./i18n";
+import { isRTL, t } from "./i18n";
 import {
   sophiaDocsApi,
   sophiaRoutinesApi,
@@ -178,7 +178,7 @@ export function SophiaDocumentCard({
             ) : null}
           </View>
         </View>
-        <Pressable accessibilityRole="button" onPress={onDismiss} style={styles.iconBtn}>
+        <Pressable accessibilityRole="button" accessibilityLabel={t("app.close")} onPress={onDismiss} style={styles.iconBtn}>
           <Ionicons name="close" size={18} color={colors.muted} />
         </Pressable>
       </View>
@@ -205,6 +205,7 @@ export function SophiaDocumentCard({
                   </View>
                   <Pressable
                     accessibilityRole="button"
+                    accessibilityLabel={added ? t("docCard.reminderAdded") : t("docCard.addReminder")}
                     disabled={busy || added}
                     onPress={() => void addKeyDateReminder(item)}
                     style={[
@@ -272,7 +273,7 @@ export function SophiaDocumentCard({
                     onChangeText={(v) => setFormValues((prev) => ({ ...prev, [field.name]: v }))}
                     placeholder={field.options?.length ? field.options.join(" / ") : field.name}
                     placeholderTextColor={colors.faint}
-                    style={[styles.fieldInput, { color: colors.ink, borderColor: glass.border }]}
+                    style={[styles.fieldInput, { color: colors.ink, borderColor: glass.border, textAlign: isRTL() ? "right" : "left", writingDirection: isRTL() ? "rtl" : "ltr" }]}
                   />
                 )}
               </View>
@@ -310,11 +311,11 @@ export function SophiaDocumentCard({
         </Text>
         <View style={styles.footerBtns}>
           {!doc.saved ? (
-            <Pressable disabled={busy} onPress={() => void saveDoc()} style={[styles.footBtn, { borderColor: glass.border }]}>
+            <Pressable accessibilityRole="button" accessibilityLabel={t("docCard.saveDoc")} disabled={busy} onPress={() => void saveDoc()} style={[styles.footBtn, { borderColor: glass.border }]}>
               <Text style={[styles.footBtnText, { color: colors.ink }]}>{t("docCard.saveDoc")}</Text>
             </Pressable>
           ) : null}
-          <Pressable disabled={busy} onPress={() => void deleteDoc()} style={[styles.footBtn, { borderColor: glass.border }]}>
+          <Pressable accessibilityRole="button" accessibilityLabel={t("docCard.delete")} disabled={busy} onPress={() => void deleteDoc()} style={[styles.footBtn, { borderColor: glass.border }]}>
             <Text style={[styles.footBtnText, { color: colors.muted }]}>{t("docCard.delete")}</Text>
           </Pressable>
         </View>

@@ -1,10 +1,10 @@
 import { Ionicons } from "@expo/vector-icons";
 import { BlurView } from "expo-blur";
 import React, { useEffect, useState } from "react";
-import { Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import Animated, { Easing, useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
 import { GlassOrbs, chatGlassTokens } from "./chat-glass";
-import { t } from "./i18n";
+import { isRTL, t } from "./i18n";
 import { sophiaRoutinesApi, type RoutineLimits, type SophiaRoutineItem } from "./sophia-docs-routines-api";
 import { withAlpha } from "./color";
 import { useColors } from "./theme";
@@ -35,8 +35,11 @@ export function SophiaRoutinesScreen({
   const [draft, setDraft] = useState("");
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editText, setEditText] = useState("");
+  const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const rtl = isRTL();
+  const inputDirStyle = { textAlign: rtl ? ("right" as const) : ("left" as const), writingDirection: rtl ? ("rtl" as const) : ("ltr" as const) };
 
   const reveal = useSharedValue(0);
   useEffect(() => {
@@ -54,9 +57,16 @@ export function SophiaRoutinesScreen({
   }
 
   useEffect(() => {
-    void load().catch((cause: unknown) =>
-      setError(cause instanceof Error ? cause.message : t("routines.loadFailed")),
-    );
+    let alive = true;
+    setLoading(true);
+    void load()
+      .catch((cause: unknown) => {
+        if (alive) setError(cause instanceof Error ? cause.message : t("routines.loadFailed"));
+      })
+      .finally(() => {
+        if (alive) setLoading(false);
+      });
+    return () => { alive = false; };
   }, [cookie]);
 
   async function createRoutine(inputText?: string) {
@@ -163,10 +173,11 @@ export function SophiaRoutinesScreen({
               placeholder={t("routines.inputPlaceholder")}
               placeholderTextColor={colors.muted}
               multiline
-              style={[styles.input, { color: colors.ink }]}
+              style={[styles.input, inputDirStyle, { color: colors.ink }]}
             />
             <Pressable
               accessibilityRole="button"
+              accessibilityLabel={t("routines.create")}
               disabled={busy || !draft.trim()}
               onPress={() => void createRoutine()}
               style={[
@@ -185,6 +196,7 @@ export function SophiaRoutinesScreen({
               <Pressable
                 key={ex}
                 accessibilityRole="button"
+                accessibilityLabel={ex}
                 onPress={() => setDraft(ex)}
                 style={[styles.exampleChip, { borderColor: glass.border, backgroundColor: withAlpha(colors.purple, 0.08) }]}
               >
@@ -195,7 +207,11 @@ export function SophiaRoutinesScreen({
 
           {error ? <Text style={[styles.errorText, { color: colors.muted }]}>{error}</Text> : null}
 
-          {routines.length === 0 ? (
+          {loading ? (
+            <View style={[styles.emptyCard, { borderColor: glass.border }]} accessibilityLabel={t("loading")}>
+              <ActivityIndicator size="small" color={colors.purple} />
+            </View>
+          ) : routines.length === 0 ? (
             <View style={[styles.emptyCard, { borderColor: glass.border }]}>
               <Ionicons name="repeat-outline" size={22} color={colors.purple} />
               <Text style={[styles.emptyText, { color: colors.muted }]}>{t("routines.empty")}</Text>
@@ -237,27 +253,29 @@ export function SophiaRoutinesScreen({
                     <TextInput
                       value={editText}
                       onChangeText={setEditText}
-                      style={[styles.editInput, { color: colors.ink, borderColor: glass.border }]}
+                      style={[styles.editInput, inputDirStyle, { color: colors.ink, borderColor: glass.border }]}
                       multiline
                     />
                     <View style={styles.actionRow}>
-                      <Pressable onPress={() => void saveEdit(item.id)} style={[styles.actionBtn, { borderColor: colors.purple }]}>
+                      <Pressable accessibilityRole="button" accessibilityLabel={t("routines.saveEdit")} onPress={() => void saveEdit(item.id)} style={[styles.actionBtn, { borderColor: colors.purple }]}>
                         <Text style={[styles.actionText, { color: colors.purple }]}>{t("routines.saveEdit")}</Text>
                       </Pressable>
-                      <Pressable onPress={() => setEditingId(null)} style={[styles.actionBtn, { borderColor: glass.border }]}>
+                      <Pressable accessibilityRole="button" accessibilityLabel={t("app.cancel")} onPress={() => setEditingId(null)} style={[styles.actionBtn, { borderColor: glass.border }]}>
                         <Text style={[styles.actionText, { color: colors.muted }]}>{t("app.cancel")}</Text>
                       </Pressable>
                     </View>
                   </View>
                 ) : (
                   <View style={styles.actionRow}>
-                    <Pressable disabled={busy} onPress={() => void togglePause(item)} style={[styles.actionBtn, { borderColor: glass.border }]}>
+                    <Pressable accessibilityRole="button" accessibilityLabel={item.status === "paused" ? t("routines.resume") : t("routines.pause")} disabled={busy} onPress={() => void togglePause(item)} style={[styles.actionBtn, { borderColor: glass.border }]}>
                       <Ionicons name={item.status === "paused" ? "play-outline" : "pause-outline"} size={14} color={colors.ink} />
                       <Text style={[styles.actionText, { color: colors.ink }]}>
                         {item.status === "paused" ? t("routines.resume") : t("routines.pause")}
                       </Text>
                     </Pressable>
                     <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={t("routines.edit")}
                       disabled={busy}
                       onPress={() => { setEditingId(item.id); setEditText(item.prompt); }}
                       style={[styles.actionBtn, { borderColor: glass.border }]}
@@ -265,7 +283,7 @@ export function SophiaRoutinesScreen({
                       <Ionicons name="create-outline" size={14} color={colors.ink} />
                       <Text style={[styles.actionText, { color: colors.ink }]}>{t("routines.edit")}</Text>
                     </Pressable>
-                    <Pressable disabled={busy} onPress={() => void remove(item.id)} style={[styles.actionBtn, { borderColor: glass.border }]}>
+                    <Pressable accessibilityRole="button" accessibilityLabel={t("routines.delete")} disabled={busy} onPress={() => void remove(item.id)} style={[styles.actionBtn, { borderColor: glass.border }]}>
                       <Ionicons name="trash-outline" size={14} color={colors.muted} />
                       <Text style={[styles.actionText, { color: colors.muted }]}>{t("routines.delete")}</Text>
                     </Pressable>
