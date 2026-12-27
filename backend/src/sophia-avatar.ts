@@ -301,9 +301,52 @@ function modelText(content: unknown): string {
   return "";
 }
 
+/**
+ * Longest reply passed to the phone. Was 800 characters, which silently cut
+ * multi-part answers (a few short paragraphs) mid-way. 6000 characters is far
+ * more than a complete answer needs and still bounds storage and speech.
+ */
+export const REPLY_MAX_CHARS = 6000;
+
 export function cleanReply(value: unknown) {
   if (typeof value !== "string") return "";
   const text = value.replace(/\u0000/g, "").trim();
   if (!text) return "";
-  return text.slice(0, 800);
+  if (text.length <= REPLY_MAX_CHARS) return text;
+  // Too long: end on a sentence or line boundary rather than mid-word.
+  const cut = text.slice(0, REPLY_MAX_CHARS);
+  const boundary = Math.max(cut.lastIndexOf(". "), cut.lastIndexOf("\n"), cut.lastIndexOf("! "), cut.lastIndexOf("? "), cut.lastIndexOf("؟ "));
+  return (boundary > REPLY_MAX_CHARS * 0.6 ? cut.slice(0, boundary + 1) : cut).trim();
+}
+
+/**
+ * Reads the "reply" string out of a JSON answer that was cut off before it
+ * finished (the model hit its output limit). Returns the partial text, or null.
+ */
+export function salvagePartialReply(text: string): string | null {
+  const match = /"reply"\s*:\s*"/.exec(text);
+  if (!match) return null;
+  let out = "";
+  let i = match.index + match[0].length;
+  while (i < text.length) {
+    const c = text[i]!;
+    if (c === '"') break;
+    if (c === "\\") {
+      const n = text[i + 1];
+      if (n === undefined) break;
+      if (n === "n") out += "\n";
+      else if (n === "t") out += "\t";
+      else if (n === "u") {
+        const hex = text.slice(i + 2, i + 6);
+        if (/^[0-9a-fA-F]{4}$/.test(hex)) { out += String.fromCharCode(parseInt(hex, 16)); i += 6; continue; }
+        break;
+      } else out += n;
+      i += 2;
+      continue;
+    }
+    out += c;
+    i += 1;
+  }
+  const clean = out.replace(/\u0000/g, "").trimEnd();
+  return clean.trim() ? clean : null;
 }
