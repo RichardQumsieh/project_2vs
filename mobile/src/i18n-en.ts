@@ -15,6 +15,7 @@ import { pinsEn } from "./i18n-pins";
 import { musicProfileEn } from "./i18n-music-profile";
 import { tasteMatchEn } from "./i18n-taste-match";
 import { capabilitiesEn } from "./i18n-capabilities";
+import { conciergeEn } from "./i18n-concierge";
 
 export const en = {
   ...chatExtrasEn,
@@ -29,6 +30,7 @@ export const en = {
   ...tasteMatchEn,
   ...pinsEn,
   ...capabilitiesEn,
+  ...conciergeEn,
   // Journeys
   "journeys.title": "Journeys",
   "journeys.entrySubtitle": "Share a trip as a living timeline",

@@ -24,7 +24,10 @@ export type ClientEffect =
   | { type: "scene"; scene: Record<string, unknown> }
   | { type: "media"; media: Record<string, unknown> }
   | { type: "memory"; kind: string; text: string }
-  | { type: "results"; results: Record<string, unknown> };
+  | { type: "results"; results: Record<string, unknown> }
+  | { type: "booking_options"; booking: Record<string, unknown> }
+  | { type: "payment_proposal"; proposal: Record<string, unknown>; guardrails: Record<string, unknown> }
+  | { type: "money_summary"; summary: Record<string, unknown> };
 
 export type ToolOutcome = {
   ok: boolean;

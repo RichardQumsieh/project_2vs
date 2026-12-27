@@ -194,6 +194,20 @@ const envSchema = z.object({
   ELEVENLABS_API_KEY: optionalEnvironmentValue,
   /** YouTube Data API v3 key for full-song studio search. Empty falls back to iTunes previews. */
   YOUTUBE_API_KEY: optionalEnvironmentValue,
+  /** Optional Duffel Air API v2 token for live flight offers and hold orders. Empty falls back to deep-link handoff. */
+  DUFFEL_API_TOKEN: cleanedOptionalEnvironmentValue,
+  /** Optional return URL after Stripe Hosted Checkout for concierge payments. Defaults to FRONTEND_ORIGIN. */
+  STRIPE_CONCIERGE_RETURN_URL: z.preprocess(cleanEnvString, z.string().url().optional()),
+  /** Optional Plaid read-only bank aggregator keys for Money Overview. */
+  PLAID_CLIENT_ID: cleanedOptionalEnvironmentValue,
+  PLAID_SECRET: cleanedOptionalEnvironmentValue,
+  PLAID_ENV: z.preprocess(
+    (value) => typeof value !== "string" || value.trim() === "" ? "sandbox" : value.trim().toLowerCase(),
+    z.enum(["sandbox", "development", "production"]).catch("sandbox"),
+  ),
+  /** Optional Salt Edge read-only bank aggregator keys (covers MENA / Jordan banks). */
+  SALTEDGE_APP_ID: cleanedOptionalEnvironmentValue,
+  SALTEDGE_SECRET: cleanedOptionalEnvironmentValue,
   /** ElevenLabs music model id. Defaults to music_v2_5. */
   SOPHIA_MUSIC_GEN_MODEL: z.preprocess(
     (value) => typeof value !== "string" || value.trim() === "" ? undefined : value.trim().replace(/^["']+|["']+$/g, ""),
