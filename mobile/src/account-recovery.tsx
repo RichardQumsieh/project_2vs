@@ -23,7 +23,6 @@ function errorText(error: unknown, fallback: string) {
   return error instanceof ApiError || error instanceof Error ? error.message : fallback;
 }
 
-const HISTORY_WARNING = "Heads up: after a reset, older encrypted history can only be reopened with your history recovery code (the one shown when you created the account). Without it, that history cannot be recovered by anyone.";
 
 /** Forgot password: emailed 6-digit code, or an offline recovery code when there is no email. */
 export function ForgotPasswordModal({ visible, onClose }: { visible: boolean; onClose: () => void }) {
@@ -81,8 +80,8 @@ export function ForgotPasswordModal({ visible, onClose }: { visible: boolean; on
           <Input label={t("accountRecovery.emailOrUsername")} value={identifier} onChangeText={setIdentifier} autoCapitalize="none" autoCorrect={false} editable={!busy} />
           {!!error && <Notice text={error} />}
           <ActionButton title={t("accountRecovery.sendResetCode")} icon="mail-outline" onPress={request} busy={busy} disabled={identifier.trim().length < 3} />
-          {link("I already have a code", "code")}
-          {link("Use a recovery code instead", "recovery")}
+          {link(t("accountRecovery.alreadyHaveCode"), "code")}
+          {link(t("accountRecovery.useRecoveryCodeInstead"), "recovery")}
         </>}
         {(step === "code" || step === "recovery") && <>
           {!!info && step === "code" && <Notice tone="info" text={info} />}
@@ -94,10 +93,10 @@ export function ForgotPasswordModal({ visible, onClose }: { visible: boolean; on
           <Input label={t("accountRecovery.authenticatorOrRecoveryCode")} value={code} onChangeText={setCode} autoCapitalize="characters" autoCorrect={false} maxLength={40} editable={!busy} />
           <Input label={t("accountRecovery.newPassword")} value={password} onChangeText={setPassword} secureTextEntry autoComplete="new-password" editable={!busy} />
           <Input label={t("accountRecovery.confirmNewPassword")} value={confirm} onChangeText={setConfirm} secureTextEntry autoComplete="new-password" editable={!busy} />
-          <Notice tone="info" text={HISTORY_WARNING} />
+          <Notice tone="info" text={t("accountRecovery.historyWarning")} />
           {!!error && <Notice text={error} />}
           <ActionButton title={t("accountRecovery.resetPassword")} icon="key-outline" onPress={step === "code" ? resetWithEmailCode : resetWithRecovery} busy={busy} disabled={!identifier || !password || !code} />
-          {step === "code" ? link("Use a recovery code instead", "recovery") : link("Use an emailed code instead", "request")}
+          {step === "code" ? link(t("accountRecovery.useRecoveryCodeInstead"), "recovery") : link(t("accountRecovery.useEmailedCodeInstead"), "request")}
         </>}
         {step === "done" && <>
           <Notice tone="success" text={t("accountRecovery.yourPasswordWasChanged")} />

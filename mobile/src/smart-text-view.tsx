@@ -5,8 +5,9 @@
 import * as Haptics from "expo-haptics";
 import * as WebBrowser from "expo-web-browser";
 import React, { createContext, useContext, useMemo } from "react";
-import { Pressable, ScrollView, StyleSheet, Text, View, type StyleProp, type TextStyle } from "react-native";
+import { I18nManager, Pressable, ScrollView, StyleSheet, Text, View, type StyleProp, type TextStyle } from "react-native";
 import Animated, { FadeIn, FadeOut, LinearTransition, Easing } from "react-native-reanimated";
+import { bidiParts, bidiText, directionStyle } from "./bidi";
 import { withAlpha } from "./color";
 import { t } from "./i18n";
 import { safeLinkUrl, smartParts, type MentionCandidate } from "./smart-text";
@@ -43,11 +44,12 @@ export function SmartText({ text, style, linkColor, mentionColor, selectable, nu
   const colors = useColors();
   const members = useContext(SmartTextMembers);
   const known = usernames ?? members;
-  const parts = useMemo(() => smartParts(text, known ? { usernames: known } : {}), [text, known]);
-  if (!parts.some((part) => part.kind !== "text")) return <Text selectable={selectable} style={style} numberOfLines={numberOfLines}>{text}</Text>;
+  const parts = useMemo(() => bidiParts(text, smartParts(text, known ? { usernames: known } : {})), [text, known]);
+  const dirStyle = directionStyle(text, I18nManager.isRTL);
+  if (!parts.some((part) => part.kind !== "text")) return <Text selectable={selectable} style={[style, dirStyle]} numberOfLines={numberOfLines}>{bidiText(text)}</Text>;
   const link = linkColor ?? colors.purple;
   const mention = mentionColor ?? link;
-  return <Text selectable={selectable} style={style} numberOfLines={numberOfLines}>
+  return <Text selectable={selectable} style={[style, dirStyle]} numberOfLines={numberOfLines}>
     {parts.map((part, index) => {
       if (part.kind === "text") return part.text;
       if (part.kind === "link") {
