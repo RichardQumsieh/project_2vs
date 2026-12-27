@@ -8,7 +8,7 @@ import { allowedFrontendOrigins, isAllowedFrontendOrigin } from "./cors-allowlis
 import { env, trustProxy } from "./env.js";
 import { createLoggerOptions } from "./log-redaction.js";
 import { apiSecurityHeaders } from "./security-config.js";
-import { sanitizeYoutubeVideoId, youtubePlayerHeaders, youtubePlayerHtml, youtubePlayerOrigin } from "./youtube-player.js";
+import { sanitizeYoutubeStartSeconds, sanitizeYoutubeVideoId, youtubePlayerHeaders, youtubePlayerHtml, youtubePlayerOrigin } from "./youtube-player.js";
 import { prisma } from "./db.js";
 import { redis, redisSub } from "./redis.js";
 import { authRoutes } from "./routes/auth.js";
@@ -38,7 +38,11 @@ import { sophiaAgentRoutes } from "./routes/sophia-agent.js";
 import { sophiaAvatarRoutes } from "./routes/sophia-avatar.js";
 import { sophiaChatRoutes } from "./routes/sophia-chat.js";
 import { sophiaDocsRoutes } from "./routes/sophia-docs.js";
+import { sophiaDocumentRoutes, startDocumentCleanupScheduler } from "./routes/sophia-documents.js";
+import { sophiaRoutineRoutes } from "./routes/sophia-routines.js";
+import { startRoutineScheduler } from "./sophia-routines.js";
 import { sophiaConnectionsRoutes } from "./routes/sophia-connections.js";
+import { conciergeRoutes } from "./routes/concierge.js";
 import { integrationCalendarRoutes } from "./routes/integrations-calendar.js";
 import { integrationEmailRoutes } from "./routes/integrations-email.js";
 import { integrationWorkRoutes } from "./routes/integrations-work.js";
@@ -80,6 +84,7 @@ import { musicShareRoutes } from "./routes/music-share.js";
 import { listenTogetherRoutes } from "./routes/listen-together.js";
 import { chatPlaylistRoutes } from "./routes/chat-playlists.js";
 import { messagePinRoutes } from "./routes/message-pins.js";
+import { bookmarkRoutes } from "./routes/bookmarks.js";
 import { musicProfileRoutes, startWeeklyRecapScheduler } from "./routes/music-profile.js";
 import { tasteMatchRoutes } from "./routes/taste-match.js";
 import { horizonRoutes, startHorizonScheduler } from "./routes/horizon.js";
@@ -163,12 +168,14 @@ app.setNotFoundHandler((request, reply) => {
 });
 
 app.get("/yt-player", { config: { rateLimit: { max: 60, timeWindow: "1 minute" } } }, async (request, reply) => {
-  const videoId = sanitizeYoutubeVideoId((request.query as { v?: unknown }).v);
+  const query = request.query as { v?: unknown; start?: unknown };
+  const videoId = sanitizeYoutubeVideoId(query.v);
   if (!videoId) return reply.code(400).send({ error: "Pass a YouTube video id as v." });
+  const startSeconds = sanitizeYoutubeStartSeconds(query.start);
   const origin = youtubePlayerOrigin(env.API_PUBLIC_ORIGIN, request.hostname, request.protocol);
   const headers = youtubePlayerHeaders();
   for (const [name, value] of Object.entries(headers)) reply.header(name, value);
-  return reply.send(youtubePlayerHtml(videoId, origin));
+  return reply.send(youtubePlayerHtml(videoId, origin, startSeconds));
 });
 
 app.get("/health", async (request) => ({
@@ -285,8 +292,11 @@ await app.register(sophiaAgentRoutes);
 await app.register(sophiaAvatarRoutes);
 await app.register(sophiaChatRoutes);
 await app.register(sophiaDocsRoutes);
+await app.register(sophiaDocumentRoutes());
+await app.register(sophiaRoutineRoutes());
 await app.register(sophiaInterviewRoutes);
 await app.register(sophiaConnectionsRoutes);
+await app.register(conciergeRoutes);
 await app.register(integrationCalendarRoutes);
 await app.register(integrationEmailRoutes);
 await app.register(integrationWorkRoutes);
@@ -328,11 +338,17 @@ await app.register(presenceRoutes);
   await app.register(listenTogetherRoutes);
   await app.register(chatPlaylistRoutes);
   await app.register(messagePinRoutes);
+  await app.register(bookmarkRoutes);
   await app.register(musicProfileRoutes);
   await app.register(tasteMatchRoutes);
   startWeeklyRecapScheduler((fields) => {
     app.log.info(fields, "weekly music recap scheduler");
   });
+startDocumentCleanupScheduler();
+startRoutineScheduler({
+  modelConfig: () => liveModelConfig(),
+  log: app.log,
+});
 startHorizonScheduler((fields) => {
   app.log.info(fields, "horizon scheduler");
 });

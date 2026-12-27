@@ -59,6 +59,7 @@ import { NativeThread } from "./src/native-thread";
 import { useDrafts } from "./src/draft-store";
 import { draftPreview } from "./src/draft-model";
 import { NotificationSettings } from "./src/notification-settings";
+import { UsageMeterCard } from "./src/usage-meter-card";
 import { UsageScreen } from "./src/usage-screen";
 import { EmailSecurityRow } from "./src/account-recovery";
 import { AuthStory } from "./src/auth-story";
@@ -96,6 +97,8 @@ import { JourneysHost } from "./src/journeys-ui";
 import { MomentsScreen } from "./src/moments-screen";
 import { PulseScreen } from "./src/pulse-screen";
 import { TimeCapsulesScreen } from "./src/time-capsules-screen";
+import { SavedScreen } from "./src/saved-screen";
+import { SavedFeedbackHost } from "./src/saved-feedback-ui";
 import { HorizonScreen } from "./src/horizon-screen";
 import { WelcomeTourHost } from "./src/welcome-tour";
 import { WelcomeBackHost } from "./src/companion-modal";
@@ -144,6 +147,7 @@ const SUBPAGE_TITLE_KEYS: Partial<Record<Page, CopyKey>> = {
   you: "you.title",
   living: "pages.living",
   capsules: "capsule.title",
+  saved: "saved.title",
   agent: "pages.agent",
   negotiations: "pages.negotiations",
   knowledge: "pages.knowledge",
@@ -505,6 +509,7 @@ const token = currentPushToken();
       onSceneChange={setStudioScene}
       onExit={() => setDeck("app")}
       onOpenConnectedApps={() => { navigate("connected-apps"); setDeck("app"); }}
+      onOpenSaved={() => { navigate("saved"); setDeck("app"); }}
     />
   </View>;
 
@@ -563,9 +568,10 @@ const token = currentPushToken();
           {page === "usage" && <UsageScreen cookie={cookie} />}
           {page === "quests" && <QuestsScreen onGo={goQuest} />}
           {page === "negotiations" && <NegotiationsScreen onOpenChat={openConversationById} />}
-          {page === "you" && <You profile={profile} cookie={cookie} onSignOut={signOut} onThemes={() => navigate("themes")} onNotifications={() => navigate("notifications")} onAvatar={() => navigate("avatar")} onMemory={() => navigate("sophia-memory")} onConnectedApps={() => navigate("connected-apps")} onLiving={() => navigate("living")} onAgent={() => navigate("agent")} onQuests={() => navigate("quests")} onUsage={() => navigate("usage")} onCapsules={() => navigate("capsules")} />}
+          {page === "you" && <You profile={profile} cookie={cookie} onSignOut={signOut} onThemes={() => navigate("themes")} onNotifications={() => navigate("notifications")} onAvatar={() => navigate("avatar")} onMemory={() => navigate("sophia-memory")} onConnectedApps={() => navigate("connected-apps")} onLiving={() => navigate("living")} onAgent={() => navigate("agent")} onQuests={() => navigate("quests")} onUsage={() => navigate("usage")} onCapsules={() => navigate("capsules")} onSaved={() => navigate("saved")} />}
           {page === "living" && <LivingStudio cookie={cookie} onNavigate={navigateTo} onOpenConversation={(conversation) => openConversation(conversation)} />}
           {page === "capsules" && <TimeCapsulesScreen />}
+          {page === "saved" && <SavedScreen cookie={cookie} onOpenChat={(id) => { setDeck("app"); openConversationById(id); }} onOpenStudio={() => navigate("avatar")} />}
         </Animated.View> : null}
       </Animated.View>
 
@@ -607,6 +613,7 @@ const token = currentPushToken();
         app={shell}
         reduceMotion={reduceMotion}
       />
+      <SavedFeedbackHost bottom={insets.bottom + 96} />
       {activeConversation ? <ChatDive
         key={activeConversation.id}
         open={chatOpen}
@@ -1042,7 +1049,7 @@ function LanguageRow() {
   ])}><View style={[styles.settingIcon, { backgroundColor: sc.iconTile }]}><Ionicons name="language-outline" size={18} color={sc.icon} /></View><View style={{ flex: 1 }}><Text style={[styles.settingTitle, { color: sc.ink }]}>{t("settings.language")}</Text><Text style={[styles.settingMeta, { color: sc.secondary }]}>{languageLabel(current)}</Text></View><Ionicons name={dirIcon("chevron-forward")} size={17} color={sc.chevron} /></Pressable>;
 }
 
-function You({ profile, cookie, onSignOut, onThemes, onNotifications, onAvatar, onMemory, onConnectedApps, onLiving, onAgent, onQuests, onUsage, onCapsules }: { profile: SessionUser; cookie: string; onSignOut: () => void; onThemes: () => void; onNotifications: () => void; onAvatar: () => void; onMemory: () => void; onConnectedApps: () => void; onLiving: () => void; onAgent: () => void; onQuests: () => void; onUsage: () => void; onCapsules: () => void }) {
+function You({ profile, cookie, onSignOut, onThemes, onNotifications, onAvatar, onMemory, onConnectedApps, onLiving, onAgent, onQuests, onUsage, onCapsules, onSaved }: { profile: SessionUser; cookie: string; onSignOut: () => void; onThemes: () => void; onNotifications: () => void; onAvatar: () => void; onMemory: () => void; onConnectedApps: () => void; onLiving: () => void; onAgent: () => void; onQuests: () => void; onUsage: () => void; onCapsules: () => void; onSaved: () => void }) {
   const sc = useScreenColors();
   const [characterId, setCharacterId] = useAvatarCharacter();
   const activeCharacter = getCharacter(characterId);
@@ -1063,6 +1070,7 @@ function You({ profile, cookie, onSignOut, onThemes, onNotifications, onAvatar, 
       <Pressable accessibilityRole="button" hitSlop={4} style={({ pressed }) => [styles.settingRow, { borderBottomColor: sc.separator }, pressed && { backgroundColor: sc.pressed }]} onPress={onAvatar}><View style={[styles.settingIcon,{backgroundColor:sc.iconTile}]}><Ionicons name="body-outline" size={18} color={sc.icon} /></View><View style={{flex:1}}><Text style={[styles.settingTitle, { color: sc.ink }]}>{t("app.talkWithSophia")}</Text><Text style={[styles.settingMeta, { color: sc.secondary }]}>{t("app.fullLengthAvatarFace")}</Text></View><Ionicons name={dirIcon("chevron-forward")} size={17} color={sc.chevron} /></Pressable>
       <Pressable accessibilityRole="button" hitSlop={4} style={({ pressed }) => [styles.settingRow, { borderBottomColor: sc.separator }, pressed && { backgroundColor: sc.pressed }]} onPress={onMemory}><View style={[styles.settingIcon,{backgroundColor:sc.iconTile}]}><Ionicons name="book-outline" size={18} color={sc.icon} /></View><View style={{flex:1}}><Text style={[styles.settingTitle, { color: sc.ink }]}>{t("memory.timelineTitle")}</Text><Text style={[styles.settingMeta, { color: sc.secondary }]}>{t("memory.timelineHint")}</Text></View><Ionicons name={dirIcon("chevron-forward")} size={17} color={sc.chevron} /></Pressable>
       <Pressable accessibilityRole="button" hitSlop={4} style={({ pressed }) => [styles.settingRow, { borderBottomColor: sc.separator }, pressed && { backgroundColor: sc.pressed }]} onPress={onCapsules}><View style={[styles.settingIcon,{backgroundColor:sc.iconTile}]}><Ionicons name="hourglass-outline" size={18} color={sc.icon} /></View><View style={{flex:1}}><Text style={[styles.settingTitle, { color: sc.ink }]}>{t("capsule.title")}</Text><Text style={[styles.settingMeta, { color: sc.secondary }]}>{t("capsule.subtitle")}</Text></View><Ionicons name={dirIcon("chevron-forward")} size={17} color={sc.chevron} /></Pressable>
+      <Pressable accessibilityRole="button" hitSlop={4} style={({ pressed }) => [styles.settingRow, { borderBottomColor: sc.separator }, pressed && { backgroundColor: sc.pressed }]} onPress={onSaved}><View style={[styles.settingIcon,{backgroundColor:sc.iconTile}]}><Ionicons name="bookmark-outline" size={18} color={sc.icon} /></View><View style={{flex:1}}><Text style={[styles.settingTitle, { color: sc.ink }]}>{t("saved.title")}</Text><Text style={[styles.settingMeta, { color: sc.secondary }]}>{t("saved.entryMeta")}</Text></View><Ionicons name={dirIcon("chevron-forward")} size={17} color={sc.chevron} /></Pressable>
       <Pressable accessibilityRole="button" hitSlop={4} style={({ pressed }) => [styles.settingRow, { borderBottomColor: sc.separator }, pressed && { backgroundColor: sc.pressed }]} onPress={onConnectedApps}><View style={[styles.settingIcon,{backgroundColor:sc.iconTile}]}><Ionicons name="apps-outline" size={18} color={sc.icon} /></View><View style={{flex:1}}><Text style={[styles.settingTitle, { color: sc.ink }]}>{t("app.connectedApps")}</Text><Text style={[styles.settingMeta, { color: sc.secondary }]}>{t("app.gmailOutlookAndCalendars")}</Text></View><Ionicons name={dirIcon("chevron-forward")} size={17} color={sc.chevron} /></Pressable>
       <Pressable accessibilityRole="button" hitSlop={4} style={({ pressed }) => [styles.settingRow, { borderBottomColor: sc.separator }, pressed && { backgroundColor: sc.pressed }]} onPress={() => Alert.alert(t("app.yourPrivacy"), t("app.sophiaStoresEncryptedMessage"))}><View style={[styles.settingIcon,{backgroundColor:sc.privacyTile}]}><Ionicons name="lock-closed-outline" size={18} color={sc.privacy} /></View><View style={{flex:1}}><Text style={[styles.settingTitle, { color: sc.ink }]}>{t("app.privacySecurity")}</Text><Text style={[styles.settingMeta, { color: sc.secondary }]}>{t("app.endToEndEncrypted")}</Text></View><Ionicons name={dirIcon("chevron-forward")} size={17} color={sc.chevron} /></Pressable>
       <ChromeThemeRow cookie={cookie} />

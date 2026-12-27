@@ -177,10 +177,23 @@ export function planSyncCorrection(input: {
   lastSeekAtMs: number;
   nowMs: number;
   supportsRateNudge: boolean;
+  /** Optional raw YouTube IFrame state (1 = PLAYING). When provided, drift correction only runs while PLAYING. */
+  playerState?: number | null;
 }): SyncCorrectionPlan {
   const driftMs = input.expectedPositionMs - input.localPositionMs;
 
   if (input.localBuffering) {
+    return { action: "hold", driftMs, playbackRate: 1 };
+  }
+
+  // Only drift-correct while the player is actually PLAYING (state 1).
+  if (
+    input.targetPlaying &&
+    input.localPlaying &&
+    input.playerState !== undefined &&
+    input.playerState !== null &&
+    input.playerState !== 1
+  ) {
     return { action: "hold", driftMs, playbackRate: 1 };
   }
 
@@ -237,6 +250,37 @@ export function planSyncCorrection(input: {
   }
 
   return { action: "none", driftMs, playbackRate: 1 };
+}
+
+
+export const TOGETHER_ECHO_GRACE_MS = 4000;
+
+/**
+ * Returns true when this client should not run follower drift correction:
+ * - The host is authoritative for its own updates.
+ * - Any participant in "everyone" mode who just sent a control action ignores
+ *   the server echo for a short grace window so a seek never fires twice.
+ */
+export function shouldSkipFollowerSync(input: {
+  hostUserId: string;
+  selfUserId: string | null | undefined;
+  updatedBy: string;
+  lastLocalControlAtMs: number;
+  nowMs: number;
+  echoGraceMs?: number;
+}): boolean {
+  if (!input.selfUserId) return false;
+  if (input.hostUserId === input.selfUserId && input.updatedBy === input.selfUserId) {
+    return true;
+  }
+  if (
+    input.updatedBy === input.selfUserId &&
+    input.lastLocalControlAtMs > 0 &&
+    input.nowMs - input.lastLocalControlAtMs < (input.echoGraceMs ?? TOGETHER_ECHO_GRACE_MS)
+  ) {
+    return true;
+  }
+  return false;
 }
 
 export function canControlTogetherSession(

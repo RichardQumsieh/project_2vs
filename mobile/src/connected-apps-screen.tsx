@@ -6,8 +6,10 @@ import { withExternalActivity } from "./app-lock";
 import { deviceCalendarEnabled, setDeviceCalendarEnabled } from "./device-calendar";
 import { t } from "./i18n";
 import { PressableScale } from "./motion";
+import { connectedMeanwhile, connectOutcome } from "./connected-apps-outcome";
 import { sophiaAgentApi, type ConnectionProvider } from "./sophia-agent-api";
 import { useColors } from "./theme";
+import { accentLabelColor } from "./theme-controls";
 
 WebBrowser.maybeCompleteAuthSession();
 
@@ -25,24 +27,6 @@ const ABOUT: Record<string, { icon: keyof typeof Ionicons.glyphMap; what: string
     envHint: "MS_OAUTH_CLIENT_ID and MS_OAUTH_CLIENT_SECRET",
   },
 };
-
-/** Reads the status the server callback put on the deep link. */
-export function connectOutcome(url: string | null | undefined) {
-  if (!url) return null;
-  try {
-    const parsed = new URL(url);
-    const status = parsed.searchParams.get("status");
-    if (!status) return null;
-    return {
-      provider: parsed.searchParams.get("provider"),
-      ok: status === "connected",
-      reason: parsed.searchParams.get("reason"),
-      detail: parsed.searchParams.get("detail"),
-    };
-  } catch {
-    return null;
-  }
-}
 
 export function describeConnectError(
   label: string,
@@ -138,12 +122,29 @@ export function ConnectedAppsScreen({ cookie }: { cookie: string }) {
       const outcome = result.type === "success" ? connectOutcome(result.url) : null;
       if (outcome && !outcome.ok) {
         setError(describeConnectError(provider.label, outcome.reason, outcome.detail, redirectUri));
+        await load();
       } else if (outcome?.ok) {
         setNotice(provider.label + " is connected. Sophia can now read your mail and calendar there.");
-      } else if (result.type === "cancel" || result.type === "dismiss") {
-        setNotice("Sign-in window closed before finishing. Tap Connect again to retry.");
+        await load();
+      } else {
+        // No deep link came back. The server may still have finished the connection.
+        let after: ConnectionProvider | undefined;
+        try {
+          const refreshed = await sophiaAgentApi.connections(cookie);
+          setEnabled(refreshed.enabled);
+          setSchemaReady(refreshed.schemaReady !== false);
+          setRedirectUri(refreshed.redirectUri ?? null);
+          setProviders(refreshed.providers);
+          after = refreshed.providers.find((entry) => entry.id === provider.id);
+        } catch {
+          await load().catch(() => undefined);
+        }
+        if (connectedMeanwhile(provider, after)) {
+          setNotice(provider.label + " is connected. Sophia can now read your mail and calendar there.");
+        } else if (result.type === "cancel" || result.type === "dismiss") {
+          setNotice("Sign-in window closed before finishing. Tap Connect again to retry.");
+        }
       }
-      await load();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : provider.label + " could not be connected.");
     } finally {
@@ -268,7 +269,7 @@ export function ConnectedAppsScreen({ cookie }: { cookie: string }) {
                     : { backgroundColor: "transparent", borderColor: colors.line },
                 ]}
               >
-                <Text style={[styles.pillBtnText, { color: ready ? "#FFFFFF" : colors.muted }]}>
+                <Text style={[styles.pillBtnText, { color: ready ? (colors.scheme === "dark" ? accentLabelColor(colors.purple, colors.bg) : "#FFFFFF") : colors.muted }]}>
                   {!provider.configured
                     ? "Setup info"
                     : needsReconnect
