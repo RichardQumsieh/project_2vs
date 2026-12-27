@@ -14,6 +14,7 @@ import { requireUser } from "../auth.js";
 import { prisma } from "../db.js";
 import { env } from "../env.js";
 import { decryptMemoryText, encryptMemoryText } from "../sophia-memory.js";
+import { resolvePendingRoutineAction } from "../sophia-routine-runner.js";
 import {
   ROUTINE_LIMITS,
   RoutineError,
@@ -38,7 +39,7 @@ const createSchema = z.object({
   title: z.string().trim().min(1).max(80).optional(),
   timeZone: z.string().trim().max(64).optional(),
   cronExpr: z.string().trim().max(60).optional(),
-  kind: z.enum(["schedule", "watch"]).optional(),
+  kind: z.enum(["schedule", "watch", "event"]).optional(),
   conversationId: z.string().uuid().optional(),
 });
 
@@ -112,13 +113,54 @@ export function sophiaRoutineRoutes(options: SophiaRoutineRouteOptions = {}) {
         take: ROUTINE_LIMITS.maxRoutinesPerUser + 5,
       });
       const watchCount = rows.filter((r) => r.kind === "watch").length;
+      const eventCount = rows.filter((r) => r.kind === "event").length;
+      const now = new Date();
+      const [recentRuns, pendingRows] = await Promise.all([
+        db.sophiaRoutineRun.findMany({
+          where: { userId: session.sub },
+          orderBy: { ranAt: "desc" },
+          take: 40,
+        }),
+        db.sophiaRoutinePendingAction.findMany({
+          where: { userId: session.sub, status: "pending", expiresAt: { gt: now } },
+          orderBy: { createdAt: "desc" },
+          take: 20,
+        }),
+      ]);
+      const runsByRoutine = new Map<string, Array<{ id: string; status: string; triggerKind: string; summary: string; toolSteps: number; ranAt: string }>>();
+      for (const run of recentRuns) {
+        const list = runsByRoutine.get(run.routineId) ?? [];
+        if (list.length < 5) {
+          list.push({
+            id: run.id,
+            status: run.status,
+            triggerKind: run.triggerKind,
+            summary: dec(run.summaryCiphertext) ?? "",
+            toolSteps: run.toolSteps,
+            ranAt: run.ranAt.toISOString(),
+          });
+          runsByRoutine.set(run.routineId, list);
+        }
+      }
       return {
-        routines: rows.map(present),
+        routines: rows.map((row) => ({ ...present(row), recentRuns: runsByRoutine.get(row.id) ?? [] })),
+        pendingActions: pendingRows.map((a) => ({
+          id: a.id,
+          routineId: a.routineId,
+          actionType: a.actionType,
+          title: a.title,
+          summary: dec(a.summaryCiphertext) ?? "",
+          status: a.status,
+          expiresAt: a.expiresAt.toISOString(),
+          createdAt: a.createdAt.toISOString(),
+        })),
         limits: {
           count: rows.length,
           maxRoutines: ROUTINE_LIMITS.maxRoutinesPerUser,
           watchCount,
           maxWatchRoutines: ROUTINE_LIMITS.maxWatchRoutinesPerUser,
+          eventCount,
+          maxEventRoutines: ROUTINE_LIMITS.maxEventRoutinesPerUser,
         },
       };
     });
@@ -176,6 +218,7 @@ export function sophiaRoutineRoutes(options: SophiaRoutineRouteOptions = {}) {
               timeZone: schedule.timeZone,
               promptCiphertext: enc(schedule.prompt),
               watchConfig: schedule.watchConfig ? (schedule.watchConfig as object) : undefined,
+              eventConfig: schedule.eventConfig ? (schedule.eventConfig as object) : undefined,
               status: "active",
               nextRunAt,
               maxRunsPerDay: schedule.maxRunsPerDay,
@@ -261,6 +304,58 @@ export function sophiaRoutineRoutes(options: SophiaRoutineRouteOptions = {}) {
       const deleted = await db.sophiaRoutine.deleteMany({ where: { id, userId: session.sub } });
       if (deleted.count === 0) return reply.code(404).send({ error: "Routine not found." });
       return { deleted: deleted.count };
+    });
+
+
+    app.get("/sophia/routines/:id/runs", async (request, reply) => {
+      const session = await authenticate(request, reply);
+      if (!session) return;
+      const id = (request.params as { id: string }).id;
+      const routine = await db.sophiaRoutine.findFirst({ where: { id, userId: session.sub }, select: { id: true } });
+      if (!routine) return reply.code(404).send({ error: "Routine not found." });
+      const runs = await db.sophiaRoutineRun.findMany({
+        where: { routineId: id, userId: session.sub },
+        orderBy: { ranAt: "desc" },
+        take: 25,
+      });
+      return {
+        runs: runs.map((r) => ({
+          id: r.id,
+          status: r.status,
+          triggerKind: r.triggerKind,
+          summary: dec(r.summaryCiphertext) ?? "",
+          toolSteps: r.toolSteps,
+          ranAt: r.ranAt.toISOString(),
+        })),
+      };
+    });
+
+    app.post("/sophia/routines/pending-actions/:id/approve", async (request, reply) => {
+      const session = await authenticate(request, reply);
+      if (!session) return;
+      const id = (request.params as { id: string }).id;
+      try {
+        return await resolvePendingRoutineAction(
+          { actionId: id, userId: session.sub, decision: "approve" },
+          { db, encryptionKey: key },
+        );
+      } catch (err) {
+        return reply.code(400).send({ error: err instanceof Error ? err.message : "Could not approve action." });
+      }
+    });
+
+    app.post("/sophia/routines/pending-actions/:id/decline", async (request, reply) => {
+      const session = await authenticate(request, reply);
+      if (!session) return;
+      const id = (request.params as { id: string }).id;
+      try {
+        return await resolvePendingRoutineAction(
+          { actionId: id, userId: session.sub, decision: "decline" },
+          { db, encryptionKey: key },
+        );
+      } catch (err) {
+        return reply.code(400).send({ error: err instanceof Error ? err.message : "Could not decline action." });
+      }
     });
 
     app.post(

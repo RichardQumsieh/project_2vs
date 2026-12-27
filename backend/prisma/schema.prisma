@@ -2194,7 +2194,7 @@ model SophiaRoutine {
   userId               String
   conversationId       String?
   title                String
-  /// "schedule" | "watch"
+  /// "schedule" | "watch" | "event"
   kind                 String    @default("schedule")
   /// Human-readable schedule description, e.g. "Every Sunday at 9:00 AM".
   scheduleText         String
@@ -2206,6 +2206,8 @@ model SophiaRoutine {
   promptCiphertext     String
   /// Optional watch configuration JSON (query, targetPrice, currency, lastValue, minIntervalMinutes).
   watchConfig          Json?
+  /// Optional event trigger JSON (eventType, sender, subject, keywords, minutesBefore, minAmount, currency).
+  eventConfig          Json?
   /// "active" | "paused"
   status               String    @default("active")
   nextRunAt            DateTime
@@ -2220,8 +2222,9 @@ model SophiaRoutine {
   createdAt            DateTime  @default(now())
   updatedAt            DateTime  @updatedAt
 
-  user User               @relation(fields: [userId], references: [id], onDelete: Cascade)
-  runs SophiaRoutineRun[]
+  user           User                         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  runs           SophiaRoutineRun[]
+  pendingActions SophiaRoutinePendingAction[]
 
   @@index([userId, status, nextRunAt])
   @@index([status, nextRunAt])
@@ -2232,9 +2235,14 @@ model SophiaRoutineRun {
   id                String   @id @default(uuid())
   routineId         String
   userId            String
-  /// "ok" | "skipped" | "error"
+  /// "ok" | "skipped" | "error" | "awaiting_approval"
   status            String
+  /// "schedule" | "watch" | "event" | "manual"
+  triggerKind       String   @default("schedule")
+  /// Deterministic dedupe key for event triggers (e.g. email:<id>, cal:<id>:<start>, tx:<id>).
+  eventKey          String?
   summaryCiphertext String
+  toolSteps         Int      @default(0)
   notified          Boolean  @default(false)
   ranAt             DateTime @default(now())
 
@@ -2243,4 +2251,29 @@ model SophiaRoutineRun {
 
   @@index([routineId, ranAt])
   @@index([userId, ranAt])
+  @@index([routineId, eventKey])
+}
+
+/// Approval gate for side-effecting actions requested during unattended routine runs (expires after 24h).
+model SophiaRoutinePendingAction {
+  id                String    @id @default(uuid())
+  routineId         String
+  userId            String
+  conversationId    String?
+  /// "send_email" | "send_message" | "create_calendar_event" | "book" | "pay" | "delete"
+  actionType        String
+  title             String
+  summaryCiphertext String
+  payloadCiphertext String
+  /// "pending" | "approved" | "declined" | "expired" | "failed"
+  status            String    @default("pending")
+  expiresAt         DateTime
+  resolvedAt        DateTime?
+  resultCiphertext  String?
+  createdAt         DateTime  @default(now())
+
+  routine SophiaRoutine @relation(fields: [routineId], references: [id], onDelete: Cascade)
+
+  @@index([userId, status, expiresAt])
+  @@index([routineId, createdAt])
 }

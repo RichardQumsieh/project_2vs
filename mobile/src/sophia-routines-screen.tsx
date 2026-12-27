@@ -5,7 +5,7 @@ import { ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, Text, Text
 import Animated, { Easing, useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
 import { GlassOrbs, chatGlassTokens } from "./chat-glass";
 import { isRTL, t } from "./i18n";
-import { sophiaRoutinesApi, type RoutineLimits, type SophiaRoutineItem } from "./sophia-docs-routines-api";
+import { sophiaRoutinesApi, type RoutineLimits, type RoutinePendingAction, type SophiaRoutineItem } from "./sophia-docs-routines-api";
 import { withAlpha } from "./color";
 import { useColors } from "./theme";
 
@@ -31,6 +31,7 @@ export function SophiaRoutinesScreen({
   const colors = useColors();
   const glass = chatGlassTokens(colors.scheme === "dark" ? "dark" : "light");
   const [routines, setRoutines] = useState<SophiaRoutineItem[]>([]);
+  const [pendingActions, setPendingActions] = useState<RoutinePendingAction[]>([]);
   const [limits, setLimits] = useState<RoutineLimits | null>(null);
   const [draft, setDraft] = useState("");
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -53,7 +54,22 @@ export function SophiaRoutinesScreen({
   async function load() {
     const res = await sophiaRoutinesApi.list(cookie);
     setRoutines(res.routines);
+    setPendingActions(res.pendingActions ?? []);
     setLimits(res.limits);
+  }
+
+  async function resolvePending(id: string, decision: "approve" | "decline") {
+    setBusy(true);
+    setError("");
+    try {
+      if (decision === "approve") await sophiaRoutinesApi.approvePendingAction(cookie, id);
+      else await sophiaRoutinesApi.declinePendingAction(cookie, id);
+      await load();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : t("routines.loadFailed"));
+    } finally {
+      setBusy(false);
+    }
   }
 
   useEffect(() => {
@@ -135,8 +151,10 @@ export function SophiaRoutinesScreen({
 
   const examples = [
     t("routines.exampleWeek"),
+    t("routines.exampleEmail"),
+    t("routines.exampleMeeting"),
+    t("routines.exampleBank"),
     t("routines.exampleFlight"),
-    t("routines.exampleMorning"),
   ];
 
   return (
@@ -207,6 +225,43 @@ export function SophiaRoutinesScreen({
 
           {error ? <Text style={[styles.errorText, { color: colors.muted }]}>{error}</Text> : null}
 
+          {pendingActions.length > 0 ? (
+            <View style={{ gap: 8 }}>
+              <Text style={[styles.sectionLabel, { color: colors.purple }]}>{t("routines.pendingTitle")}</Text>
+              {pendingActions.map((act) => (
+                <View key={act.id} style={[styles.card, { borderColor: withAlpha(colors.purple, 0.45), backgroundColor: withAlpha(colors.purple, 0.08) }]}>
+                  <Text style={[styles.cardTitle, { color: colors.ink }]}>{act.title}</Text>
+                  <Text style={[styles.lastResult, { color: colors.muted }]} numberOfLines={3}>{act.summary}</Text>
+                  <Text style={[styles.metaLine, { color: colors.faint }]}>
+                    {t("routines.pendingExpires", { time: act.expiresAt.slice(0, 16).replace("T", " ") })}
+                  </Text>
+                  <View style={styles.actionRow}>
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={t("routines.approve")}
+                      disabled={busy}
+                      onPress={() => void resolvePending(act.id, "approve")}
+                      style={[styles.actionBtn, { borderColor: colors.purple, backgroundColor: withAlpha(colors.purple, 0.16) }]}
+                    >
+                      <Ionicons name="checkmark-outline" size={14} color={colors.purple} />
+                      <Text style={[styles.actionText, { color: colors.purple }]}>{t("routines.approve")}</Text>
+                    </Pressable>
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={t("routines.decline")}
+                      disabled={busy}
+                      onPress={() => void resolvePending(act.id, "decline")}
+                      style={[styles.actionBtn, { borderColor: glass.border }]}
+                    >
+                      <Ionicons name="close-outline" size={14} color={colors.muted} />
+                      <Text style={[styles.actionText, { color: colors.muted }]}>{t("routines.decline")}</Text>
+                    </Pressable>
+                  </View>
+                </View>
+              ))}
+            </View>
+          ) : null}
+
           {loading ? (
             <View style={[styles.emptyCard, { borderColor: glass.border }]} accessibilityLabel={t("loading")}>
               <ActivityIndicator size="small" color={colors.purple} />
@@ -226,7 +281,7 @@ export function SophiaRoutinesScreen({
                   <View style={[styles.badge, { backgroundColor: withAlpha(colors.purple, 0.14) }]}>
                     <Ionicons name={item.kind === "watch" ? "eye-outline" : "time-outline"} size={12} color={colors.purple} />
                     <Text style={[styles.badgeText, { color: colors.purple }]}>
-                      {item.kind === "watch" ? t("routines.watch") : t("routines.schedule")}
+                      {item.kind === "watch" ? t("routines.watch") : item.kind === "event" ? t("routines.event") : t("routines.schedule")}
                     </Text>
                   </View>
                   <View style={[styles.badge, { backgroundColor: withAlpha(item.status === "active" ? colors.green : colors.muted, 0.16) }]}>
@@ -374,6 +429,7 @@ const styles = StyleSheet.create({
   cardTitle: { fontSize: 15, fontWeight: "700", marginTop: 2 },
   cardSchedule: { fontSize: 12 },
   cardNext: { fontSize: 11 },
+  metaLine: { fontSize: 12, lineHeight: 16 },
   lastResult: { fontSize: 12, lineHeight: 17, padding: 8, borderRadius: 10, borderWidth: StyleSheet.hairlineWidth, marginTop: 4 },
   actionRow: { flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 6 },
   actionBtn: { flexDirection: "row", alignItems: "center", gap: 5, paddingHorizontal: 10, paddingVertical: 6, borderRadius: 10, borderWidth: StyleSheet.hairlineWidth },
