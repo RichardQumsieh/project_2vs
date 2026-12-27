@@ -103,6 +103,16 @@ import { liveProfileStore } from "../sophia-profile-store.js";
 import { createDocumentArtifact, createPresentationArtifact, docToolData } from "../sophia-docs-service.js";
 import { DiskDocumentStore, answerDocumentQuestion, fillPdfForm, type DocumentAnalysis } from "../sophia-documents.js";
 import { ROUTINE_LIMITS, assertModestFrequency, computeNextCronRun, parseNaturalSchedule } from "../sophia-routines.js";
+import {
+  PrismaFigureStore,
+  STEM_SYSTEM_BLOCK,
+  figuresFromAppended,
+  figuresFromToolContent,
+  isStemQuestion,
+  runComputeMathTool,
+  runPlotFigureTool,
+  type FigureStore,
+} from "../sophia-stem-tools.js";
 
 const MEMORY_CAP = 80;
 const CONVERSATIONS_MAX = 200;
@@ -122,6 +132,8 @@ export type SophiaChatRouteOptions = {
   /** Test hook: durable storage for saved media. */
   savedArchive?: import("../saved-media-archive.js").SavedArchive;
   encryptionKey?: string;
+  /** Test hook: durable storage for plot_figure output. */
+  figureStore?: FigureStore;
   historyBudgetTokens?: number;
   /** Test hook: live search configuration (providers and fetch). */
   search?: SearchConfig;
@@ -229,6 +241,7 @@ export async function sophiaChatRoutes(app: FastifyInstance, opts: SophiaChatRou
   const dec = (payload: string) => decryptMemoryText(payload, key);
 
   const vault: MediaVault = opts.mediaVault ?? createLiveMediaVault();
+  const figureStore: FigureStore = opts.figureStore ?? new PrismaFigureStore({ vault });
   const ledger: UsageLedgerStore = opts.ledger ?? new PrismaUsageLedgerStore(db);
   const longVideo: LongVideoDeps = { db, provider: mediaProvider, vault, ledger, key };
 
@@ -915,6 +928,10 @@ export async function sophiaChatRoutes(app: FastifyInstance, opts: SophiaChatRou
           });
           return { ok: true, summary: `Updated routine "${re.title}" (${re.scheduleText})`, data: { id: existing.id, title: re.title, scheduleText: re.scheduleText, nextRunAt: nextRunAt.toISOString() } };
         }
+        case "compute_math":
+          return runComputeMathTool(args);
+        case "plot_figure":
+          return runPlotFigureTool(session.sub, args, figureStore);
         case "search_booking_options":
         case "propose_payment":
         case "money_overview":
@@ -956,10 +973,14 @@ export async function sophiaChatRoutes(app: FastifyInstance, opts: SophiaChatRou
     const searchState = searchOn();
     const { profile, checkIn } = await profileContext(session.sub);
     const spoken = isSpokenReply(appState);
+    const lastUser = [...items].reverse().find((item) => item.body.role === "user");
+    const stem = isStemQuestion(lastUser && lastUser.body.role === "user" ? lastUser.body.content : null);
     const system = agentSystemPrompt({ voice: spoken, profile, checkIn, memory: memory.notes, summary, appState: state, mediaEnabled: Boolean(mediaProvider), searchEnabled: searchState.web || searchState.x, connectors: await connectorState(session.sub) });
-    const messages: ChatMessage[] = [{ role: "system", content: system }, ...plan.keep.map((item) => toChatMessage(item.body))];
+    const messages: ChatMessage[] = [{ role: "system", content: stem ? system + "\n\n" + STEM_SYSTEM_BLOCK : system }, ...plan.keep.map((item) => toChatMessage(item.body))];
     const tools = sophiaTools({ media: Boolean(mediaProvider), search: searchState.web || searchState.x });
-    const modelConfig = config();
+    const baseModelConfig = config();
+    // Hard math/science questions get deep reasoning; everything else keeps the configured effort.
+    const modelConfig = stem ? { ...baseModelConfig, reasoningEffort: "high" } : baseModelConfig;
     const maxOutputTokens = replyTokenBudget(modelConfig.maxOutputTokens, spoken);
     const estimatedInputChars = messages.reduce((sum, m) => sum + (typeof m.content === "string" ? m.content.length : 400), 0);
     const chatEstimate = estimateChatTurnCost({
@@ -1036,16 +1057,22 @@ export async function sophiaChatRoutes(app: FastifyInstance, opts: SophiaChatRou
       executeServerTool: serverToolExecutor(session, state, log),
     };
     let result: LoopResult;
+    let turnFailed = false;
     try {
       result = await runAgentLoop(messages, deps, input.priorEvents);
+      turnFailed = Boolean(result.failure);
+    } catch (error) {
+      turnFailed = true;
+      throw error;
     } finally {
       if (chatReservationId) {
-        const actual = actualChatTurnCredits({ inputTokens: trackedInputTokens, outputTokens: trackedOutputTokens });
+        // A failed turn (model unreachable, internal error) is refunded in full: it costs 0 credits.
+        const actual = turnFailed ? 0 : actualChatTurnCredits({ inputTokens: trackedInputTokens, outputTokens: trackedOutputTokens });
         await ledger
           .settle({
             reservationId: chatReservationId,
             actualCredits: actual,
-            status: "settled",
+            status: turnFailed ? "refunded" : "settled",
             summary: `Chat turn (${trackedInputTokens} in / ${trackedOutputTokens} out tokens)`,
             meta: { inputTokens: trackedInputTokens, outputTokens: trackedOutputTokens },
             now: new Date(),
@@ -1092,6 +1119,7 @@ export async function sophiaChatRoutes(app: FastifyInstance, opts: SophiaChatRou
       failure,
       memoryAvailable,
       learned,
+      figures: figuresFromAppended(result.appended as Array<{ role: string; name?: string; content?: string | null }>),
     };
   }
 
@@ -1117,6 +1145,7 @@ export async function sophiaChatRoutes(app: FastifyInstance, opts: SophiaChatRou
       failure: turn.failure,
       memoryAvailable: memory.available,
       learned,
+      figures: [],
     };
   }
 
@@ -1155,7 +1184,7 @@ export async function sophiaChatRoutes(app: FastifyInstance, opts: SophiaChatRou
     if (!conversation) return reply.code(404).send({ error: "That Sophia chat was not found." });
     const items = await loadItems(id, 0);
     // The phone shows what was said plus a line for each thing she did.
-    type HistoryLine = { seq: number; role: "user" | "sophia" | "tool"; text: string; tool?: string; ok?: boolean };
+    type HistoryLine = { seq: number; role: "user" | "sophia" | "tool"; text: string; tool?: string; ok?: boolean; figures?: ReturnType<typeof figuresFromToolContent> };
     const messages = items.flatMap((item): HistoryLine[] => {
       const body = item.body;
       if (body.role === "user") return [{ seq: item.seq, role: "user", text: body.content }];
@@ -1167,6 +1196,8 @@ export async function sophiaChatRoutes(app: FastifyInstance, opts: SophiaChatRou
         ok = parsed.ok !== false;
         summary = ok ? parsed.summary ?? "" : parsed.error ?? parsed.summary ?? "";
       } catch { summary = ""; }
+      const figures = body.name === "plot_figure" && ok ? figuresFromToolContent(body.content) : [];
+      if (figures.length > 0) return [{ seq: item.seq, role: "tool", tool: body.name, ok, text: summary || "Drew a figure", figures }];
       return summary ? [{ seq: item.seq, role: "tool", tool: body.name, ok, text: summary }] : [];
     });
     return { conversation: conversationView(conversation), messages, pending: pendingToolCalls(items).map((call) => ({ id: call.id, name: call.function.name })) };
@@ -1295,6 +1326,25 @@ export async function sophiaChatRoutes(app: FastifyInstance, opts: SophiaChatRou
     const savedOnly = (request.query as { saved?: string } | undefined)?.saved === "1";
     const items = savedOnly ? await listSavedMedia(media, session.sub) : await listMedia(media, session.sub);
     return { media: items, enabled: Boolean(mediaProvider), limits: MEDIA_LIMITS };
+  });
+
+  app.get("/sophia/figures/:id", async (request, reply) => {
+    const session = await authenticate(request, reply);
+    if (!session) return;
+    const id = (request.params as { id: string }).id;
+    const figure = /^[0-9a-f-]{36}$/i.test(id) ? await figureStore.load(id, session.sub) : null;
+    if (!figure) return reply.code(404).send({ error: "That figure was not found." });
+    const format = (request.query as { format?: string }).format;
+    reply.header("Cache-Control", "private, no-store");
+    reply.header("X-Content-Type-Options", "nosniff");
+    if (format === "svg") {
+      reply.header("Content-Type", "image/svg+xml; charset=utf-8");
+      reply.header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'");
+      return reply.send(figure.svg);
+    }
+    reply.header("Content-Type", "image/png");
+    reply.header("Content-Length", String(figure.png.byteLength));
+    return reply.send(Buffer.from(figure.png));
   });
 
   app.get("/sophia/media/:id", async (request, reply) => {
