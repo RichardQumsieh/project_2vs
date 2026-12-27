@@ -9,6 +9,7 @@ import { ActivityIndicator, Pressable, StyleSheet, Text, View } from "react-nati
 import { GlassOrbs } from "./chat-glass";
 import { isRTL, t } from "./i18n";
 import { bidiDocText, getDocPalette, sophiaDocsApi, type DocFileFormat, type SophiaDocSummary } from "./sophia-docs-api";
+import { requestOpenMyFiles } from "./sophia-library-nav";
 import { useColors } from "./theme";
 
 type Props = {
@@ -234,12 +235,25 @@ export function DocResultCard({ doc, cookie, onOpen, onDismiss }: Props) {
         ))}
       </View>
 
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={t("myFiles.openInMyFiles")}
+        onPress={() => requestOpenMyFiles(doc.id)}
+        hitSlop={6}
+        style={[styles.myFilesBtn, rtl && styles.rowReverse]}
+      >
+        <Ionicons name="folder-open-outline" size={14} color={colors.purple} />
+        <Text style={[styles.myFilesText, { color: colors.purple }]}>{t("myFiles.openInMyFiles")}</Text>
+      </Pressable>
+
       {error ? <Text style={[styles.errorText, { color: colors.red }]}>{error}</Text> : null}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
+  myFilesBtn: { flexDirection: "row", alignItems: "center", alignSelf: "flex-start", gap: 6, paddingHorizontal: 4, paddingVertical: 4 },
+  myFilesText: { fontSize: 12, fontWeight: "700" },
   minBar: {
     flexDirection: "row",
     alignItems: "center",

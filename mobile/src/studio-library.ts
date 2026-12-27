@@ -37,7 +37,7 @@ export async function listSavedSongs(): Promise<SavedSong[]> {
   return rows.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
 }
 
-export async function saveSong(input: { id?: string; title: string; arrangement: MusicArrangement; vocalUri: string | null; neuralUri?: string | null; engine?: "studio" | "neural"; modelId?: string | null; favorite?: boolean }): Promise<SavedSong> {
+export async function saveSong(input: { id?: string; title: string; arrangement: MusicArrangement; vocalUri: string | null; neuralUri?: string | null; engine?: "studio" | "neural"; modelId?: string | null; favorite?: boolean; audioArtifactId?: string | null }): Promise<SavedSong> {
   const rows = await readIndex();
   const id = input.id ?? `song-${Date.now().toString(36)}`;
   const previous = rows.find((row) => row.id === id);
@@ -51,6 +51,7 @@ export async function saveSong(input: { id?: string; title: string; arrangement:
     engine: input.neuralUri ? "neural" : (input.engine ?? "neural"),
     modelId: input.modelId ?? null,
     favorite: input.favorite ?? previous?.favorite ?? false,
+    audioArtifactId: input.audioArtifactId ?? previous?.audioArtifactId ?? null,
   };
   const without = rows.filter((row) => row.id !== id);
   without.unshift(next);
@@ -62,7 +63,7 @@ export async function renameSong(id: string, title: string): Promise<SavedSong |
   const rows = await readIndex();
   const found = rows.find((row) => row.id === id);
   if (!found) return null;
-  return saveSong({ id, title, arrangement: found.arrangement, vocalUri: found.vocalUri, neuralUri: found.neuralUri, engine: found.engine, modelId: found.modelId, favorite: found.favorite });
+  return saveSong({ id, title, arrangement: found.arrangement, vocalUri: found.vocalUri, neuralUri: found.neuralUri, engine: found.engine, modelId: found.modelId, favorite: found.favorite, audioArtifactId: found.audioArtifactId });
 }
 
 export async function deleteSong(id: string) {
@@ -73,4 +74,16 @@ export async function deleteSong(id: string) {
 export async function syncSongsToBackend(save: (songs: Array<Pick<SavedSong, "id" | "title" | "updatedAt" | "arrangement">>) => Promise<unknown>, rows?: SavedSong[]) {
   const songs = rows ?? await readIndex();
   await save(songs.map((song) => ({ id: song.id, title: song.title, updatedAt: song.updatedAt, arrangement: song.arrangement })));
+}
+
+/** Remember which My files artifact holds a saved song, so it is never uploaded twice. */
+export async function setSongArtifactId(id: string, audioArtifactId: string) {
+  const rows = await readIndex();
+  let changed = false;
+  const next = rows.map((row) => {
+    if (row.id !== id) return row;
+    changed = true;
+    return { ...row, audioArtifactId };
+  });
+  if (changed) await writeIndex(next);
 }

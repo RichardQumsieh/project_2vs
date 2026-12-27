@@ -471,6 +471,7 @@ export function CozyStudio({
         neuralUri: uri,
         engine: "neural",
         modelId,
+        audioArtifactId: result.audioArtifactId ?? null,
       });
       await playTrackNow({
         id: saved.id,
