@@ -61,6 +61,7 @@ import {
 import { decryptMemoryText, encryptMemoryText, extractMemory, mergeMemory, type MemoryKind, type MemoryNote } from "../sophia-memory.js";
 import { callSophiaCompletion, consoleLogger, type ChatMessage, type ChatTool, type SophiaLogger } from "../sophia-model.js";
 import { agentSystemPrompt, type SophiaAppState } from "../sophia-prompt.js";
+import { isSpokenReply, replyTokenBudget } from "../sophia-reply-limits.js";
 import { sophiaTools, type ToolName } from "../sophia-tools.js";
 import { searchAvailability, searchToolData, searchWeb, searchX, SearchError, type SearchConfig, type SearchResult } from "../sophia-search.js";
 import { fetchPage, type PageResult } from "../sophia-page.js";
@@ -588,7 +589,8 @@ export async function sophiaChatRoutes(app: FastifyInstance, opts: SophiaChatRou
     const state: SophiaAppState = { ...appState, sceneLabel: appState.sceneLabel ?? scene.label };
     const searchState = searchOn();
     const { profile, checkIn } = await profileContext(session.sub);
-    const system = agentSystemPrompt({ profile, checkIn, memory: memory.notes, summary, appState: state, mediaEnabled: Boolean(mediaProvider), searchEnabled: searchState.web || searchState.x, connectors: await connectorState(session.sub) });
+    const spoken = isSpokenReply(appState);
+    const system = agentSystemPrompt({ voice: spoken, profile, checkIn, memory: memory.notes, summary, appState: state, mediaEnabled: Boolean(mediaProvider), searchEnabled: searchState.web || searchState.x, connectors: await connectorState(session.sub) });
     const messages: ChatMessage[] = [{ role: "system", content: system }, ...plan.keep.map((item) => toChatMessage(item.body))];
     const tools = sophiaTools({ media: Boolean(mediaProvider), search: searchState.web || searchState.x });
     const modelConfig = config();
@@ -600,12 +602,12 @@ export async function sophiaChatRoutes(app: FastifyInstance, opts: SophiaChatRou
           config: modelConfig,
           log,
           temperature: 0.5,
-          maxTokens: Math.max(modelConfig.maxOutputTokens ?? 0, 1400),
-          timeoutMs: 45_000,
+          maxTokens: replyTokenBudget(modelConfig.maxOutputTokens, spoken),
+          timeoutMs: 60_000,
           messages: msgs,
           tools: toolList,
         });
-        return { text: result.text, toolCalls: result.toolCalls };
+        return { text: result.text, toolCalls: result.toolCalls, finishReason: result.finishReason };
       }),
       executeServerTool: serverToolExecutor(session, state, log),
     };
