@@ -539,7 +539,7 @@ export function MyFilesScreen({ cookie, focusId, onFocusHandled }: {
           keyExtractor={(item) => item.id}
           renderItem={renderItem}
           numColumns={2}
-          columnWrapperStyle={rtl ? styles.rowReverse : null}
+          columnWrapperStyle={rtl ? styles.rowReverse : undefined}
           ListHeaderComponent={header}
           contentContainerStyle={[styles.listContent, { paddingBottom: insets.bottom + 32 }]}
           keyboardShouldPersistTaps="handled"
@@ -553,7 +553,7 @@ export function MyFilesScreen({ cookie, focusId, onFocusHandled }: {
             <View style={styles.footer} accessibilityLabel={t("myFiles.loadingMore")}><ActivityIndicator color={colors.purple} /></View>
           ) : error && items.length > 0 ? (
             <Text style={[styles.errorText, { color: colors.red }]}>{error}</Text>
-          ) : null}
+          ) : undefined}
           ListEmptyComponent={showError ? (
             <View style={[styles.empty, { overflow: "hidden" }]}>
               <Glass />

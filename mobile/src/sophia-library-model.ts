@@ -54,7 +54,7 @@ export function openTargetFor(item: Pick<LibraryItem, "type" | "docId">): Librar
   return "image";
 }
 
-export function typeBadge(item: Pick<LibraryItem, "type" | "formats" | "hasPdf">, pdfFilter: boolean) {
+export function typeBadge(item: Pick<LibraryItem, "type" | "formats" | "hasPdf" | "docId">, pdfFilter: boolean) {
   if (item.docId || item.type === "decks" || item.type === "docs") {
     const formats = pdfFilter && item.hasPdf ? ["pdf"] : item.formats;
     return formats.map((f) => f.toUpperCase()).join(" · ");
