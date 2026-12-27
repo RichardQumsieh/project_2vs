@@ -2,7 +2,8 @@
 import * as SecureStore from "expo-secure-store";
 import { useEffect, useState } from "react";
 import { parseStarred, starredStorageKey, toggleStar } from "./chat-extras-model";
-import { noteStarredChat, pushStarChange } from "./saved-bookmarks-sync";
+import { noteStarredChat, pushStarChange, syncStarredMessages } from "./saved-bookmarks-sync";
+import { getApiCookie } from "./api";
 import { showSavedFeedback } from "./saved-feedback";
 import { t } from "./i18n";
 
@@ -25,6 +26,19 @@ async function load(conversationId: string) {
   const ids = parseStarred(raw);
   emit(conversationId, ids);
   return ids;
+}
+
+let synced: Promise<void> | null = null;
+
+/** Pull the account's stars once per app session, so stars made on another device show in this chat. */
+function syncOnce() {
+  if (!synced) {
+    synced = getApiCookie()
+      .then((cookie) => (cookie ? syncStarredMessages(cookie, replaceStarred) : undefined))
+      .then(() => undefined)
+      .catch(() => { synced = null; });
+  }
+  return synced;
 }
 
 async function persist(conversationId: string, ids: string[]) {
@@ -73,6 +87,7 @@ export function useStarred(conversationId: string): string[] {
     void load(conversationId).then((loaded) => {
       if (alive) setIds(loaded);
       if (loaded.length) void noteStarredChat(conversationId).catch(() => undefined);
+      void syncOnce();
     });
     return () => {
       alive = false;
