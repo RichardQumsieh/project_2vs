@@ -23,6 +23,7 @@ import {
   type SlideSpec,
 } from "./sophia-docs-spec.js";
 import { applyPptxAnimations } from "./sophia-docs-ooxml.js";
+import { applyPptxRtlFixes } from "./sophia-docs-rtl.js";
 import { renderLatexToPng, renderMathGraphSvg, svgToPng } from "./sophia-docs-math.js";
 
 export type SlideImageMap = Map<number, { dataUri: string; mime: string }>;
@@ -1746,5 +1747,7 @@ export async function renderPresentationPptx(
       animation: s.animation ?? "fly_up",
     })),
   );
-  return animated;
+  // Arabic decks: keep numeric ranges in order, restore rtl on bullets/centered
+  // text/table cells, right-to-left tables, and mirror charts.
+  return rtl ? applyPptxRtlFixes(animated) : animated;
 }
