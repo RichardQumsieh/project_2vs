@@ -48,6 +48,12 @@ import { MiniChatWindow, type MiniWindowState } from "./mini-chat-window";
 import { prepareNativeChatMediaPlaintext } from "./prepare-chat-media";
 import { RevealText } from "./reveal-text";
 import { CollapsibleText } from "./collapsible-text";
+import { MathText } from "./math-text-view";
+import { hasMath } from "./math-text";
+import { FigureCards } from "./sophia-figure-cards";
+import { historyToLines, MAX_LINES as HISTORY_MAX_LINES } from "./avatar-room-history";
+import { figuresOf } from "./sophia-figures";
+import { type SophiaFigure } from "./sophia-figures";
 import { ScenePanel } from "./scene-panel";
 import {
   sophiaAgentApi,
@@ -104,11 +110,11 @@ import { sophiaDocsApi, type SophiaDocumentItem } from "./sophia-docs-routines-a
 import { SophiaMemoryModal } from "./sophia-memory-screen";
 import { SophiaRoutinesModal } from "./sophia-routines-screen";
 
-type Line = { id: string; role: "user" | "sophia" | "event"; text: string; performanceId?: number; ok?: boolean };
+type Line = { id: string; role: "user" | "sophia" | "event"; text: string; performanceId?: number; ok?: boolean; figures?: SophiaFigure[] };
 type MiniChat = { conversation: Conversation; state: MiniWindowState };
 type ChatDraft = { conversation: Conversation; text: string };
 
-const MAX_LINES = 40;
+const MAX_LINES = HISTORY_MAX_LINES;
 const CHAT_CACHE_MS = 30_000;
 const MEDIA_POLL_MS = 2500;
 const MEDIA_WAIT_MS = 6 * 60_000;
@@ -147,17 +153,6 @@ const WORKING_KEYS = {
 const tap = () => void Haptics.selectionAsync().catch(() => undefined);
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
-function historyToLines(messages: Array<{ seq: number; role: "user" | "sophia" | "tool"; text: string; ok?: boolean }>): Line[] {
-  return messages
-    .filter((message) => message.text.trim())
-    .map((message) => ({
-      id: `h-${message.seq}`,
-      role: message.role === "tool" ? "event" as const : message.role,
-      text: message.text,
-      ...(message.role === "tool" ? { ok: message.ok !== false } : {}),
-    }))
-    .slice(-MAX_LINES);
-}
 
 export function AvatarRoom({
   onFrame,
@@ -923,7 +918,8 @@ export function AvatarRoom({
       const actions = parseSophiaActions(final.actions);
       onDirectives(actions.length > 0 ? actions : [directiveFromSentiment(text)]);
       const performanceId = perform(reply, actions[0]?.emotion, parsePerformance(final));
-      setLines((current) => [...current, { id: `${id}-sophia`, role: "sophia", text: reply, performanceId } satisfies Line].slice(-MAX_LINES));
+      const figures = figuresOf(final);
+      setLines((current) => [...current, { id: `${id}-sophia`, role: "sophia", text: reply, performanceId, ...(figures.length > 0 ? { figures } : {}) } satisfies Line].slice(-MAX_LINES));
       setOfferCloud(final.reason === "consent");
       if (final.mode === "rules") {
         setNotice(final.reason === "consent"
@@ -1165,26 +1161,32 @@ export function AvatarRoom({
               <Text style={[styles.eventText, directionStyle(line.text, I18nManager.isRTL)]} numberOfLines={2}>{bidiText(line.text)}</Text>
             </Animated.View>
           ) : (
-            <Animated.View
-              key={line.id}
+            <React.Fragment key={line.id}>
+            {line.text.trim() || line.role === "user" ? <Animated.View
               entering={line.role === "user" ? USER_ENTER : SOPHIA_ENTER}
-              style={[styles.bubble, line.role === "user" ? styles.mine : styles.hers]}
+              style={[styles.bubble, line.role === "user" ? styles.mine : styles.hers, line.role === "sophia" && hasMath(line.text) && styles.mathBubble]}
             >
-              {line.role === "sophia" && line.performanceId !== undefined ? (
-                <CollapsibleText text={line.text} style={styles.bubbleText} toggleColor={colors.purple}>
-                  <RevealText
-                    text={line.text}
-                    conductor={conductor}
-                    performanceId={line.performanceId}
-                    reduceMotion={reduceMotion}
-                    style={styles.bubbleText}
-                    glow={withAlpha(colors.purple, 0.55)}
-                  />
-                </CollapsibleText>
+              {line.role === "sophia" ? (
+                <MathText text={line.text} style={styles.bubbleText} toggleColor={colors.purple}>
+                  {line.performanceId !== undefined ? (
+                    <CollapsibleText text={line.text} style={styles.bubbleText} toggleColor={colors.purple}>
+                      <RevealText
+                        text={line.text}
+                        conductor={conductor}
+                        performanceId={line.performanceId}
+                        reduceMotion={reduceMotion}
+                        style={styles.bubbleText}
+                        glow={withAlpha(colors.purple, 0.55)}
+                      />
+                    </CollapsibleText>
+                  ) : undefined}
+                </MathText>
               ) : (
-                <CollapsibleText text={line.text} style={[styles.bubbleText, line.role === "user" && styles.mineText]} toggleColor={line.role === "user" ? "#FFFFFF" : colors.purple} />
+                <CollapsibleText text={line.text} style={[styles.bubbleText, styles.mineText]} toggleColor="#FFFFFF" />
               )}
-            </Animated.View>
+            </Animated.View> : null}
+            {line.role === "sophia" && line.figures?.length ? <FigureCards figures={line.figures} cookie={cookie} /> : null}
+            </React.Fragment>
           )
         ))}
       </ScrollView>
@@ -1879,6 +1881,7 @@ function makeStyles(colors: Palette) {
     messages: { flexGrow: 0, flexShrink: 1 },
     messageContent: { gap: 8, paddingBottom: 4 },
     empty: { color: colors.muted, fontSize: 13, lineHeight: 18 },
+    mathBubble: { width: "86%" },
     bubble: { maxWidth: "86%", borderRadius: 16, paddingHorizontal: 12, paddingVertical: 8 },
     hers: { alignSelf: "flex-start", backgroundColor: field },
     mine: { alignSelf: "flex-end", backgroundColor: colors.mine },
