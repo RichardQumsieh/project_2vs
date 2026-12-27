@@ -1,4 +1,4 @@
-FROM node:22-alpine AS build
+FROM node:24-alpine AS build
 
 WORKDIR /app
 COPY package*.json ./
@@ -19,7 +19,7 @@ ARG NEXT_PUBLIC_ADAPTIVE_THEME_ENABLED=true
 ENV NEXT_PUBLIC_ADAPTIVE_THEME_ENABLED=$NEXT_PUBLIC_ADAPTIVE_THEME_ENABLED
 RUN npm run build
 
-FROM node:22-alpine
+FROM node:24-alpine
 WORKDIR /app
 ENV NODE_ENV=production
 ENV NEXT_TELEMETRY_DISABLED=1
