@@ -802,7 +802,7 @@ export async function sophiaChatRoutes(app: FastifyInstance, opts: SophiaChatRou
             const schedule = parseNaturalSchedule({
               text: String(args.text ?? ""),
               title: typeof args.title === "string" ? args.title : undefined,
-              kind: args.kind === "watch" || args.kind === "schedule" ? args.kind : undefined,
+              kind: args.kind === "watch" || args.kind === "schedule" || args.kind === "event" ? args.kind : undefined,
               timeZone: typeof args.time_zone === "string" ? args.time_zone : appState.timeZone ?? "UTC",
             });
             assertModestFrequency(schedule.cronExpr, schedule.kind);
@@ -814,6 +814,12 @@ export async function sophiaChatRoutes(app: FastifyInstance, opts: SophiaChatRou
               const watches = await db.sophiaRoutine.count({ where: { userId: session.sub, kind: "watch" } });
               if (watches >= ROUTINE_LIMITS.maxWatchRoutinesPerUser) {
                 return { ok: false, summary: "Watch limit reached", error: `You can have up to ${ROUTINE_LIMITS.maxWatchRoutinesPerUser} watch routines at once.` };
+              }
+            }
+            if (schedule.kind === "event") {
+              const events = await db.sophiaRoutine.count({ where: { userId: session.sub, kind: "event" } });
+              if (events >= ROUTINE_LIMITS.maxEventRoutinesPerUser) {
+                return { ok: false, summary: "Event routine limit reached", error: `You can have up to ${ROUTINE_LIMITS.maxEventRoutinesPerUser} event routines at once.` };
               }
             }
             const nextRunAt = computeNextCronRun(schedule.cronExpr, schedule.timeZone, new Date());
@@ -828,6 +834,7 @@ export async function sophiaChatRoutes(app: FastifyInstance, opts: SophiaChatRou
                 timeZone: schedule.timeZone,
                 promptCiphertext: enc(schedule.prompt),
                 watchConfig: schedule.watchConfig ? (schedule.watchConfig as object) : undefined,
+                eventConfig: schedule.eventConfig ? (schedule.eventConfig as object) : undefined,
                 status: "active",
                 nextRunAt,
                 maxRunsPerDay: schedule.maxRunsPerDay,

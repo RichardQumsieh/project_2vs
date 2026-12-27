@@ -58,7 +58,9 @@ export type FillPdfResponse = {
 export type SophiaRoutineItem = {
   id: string;
   title: string;
-  kind: "schedule" | "watch";
+  kind: "schedule" | "watch" | "event";
+  eventConfig?: Record<string, unknown> | null;
+  recentRuns?: RoutineRunHistoryItem[];
   scheduleText: string;
   cronExpr: string;
   timeZone: string;
@@ -74,11 +76,33 @@ export type SophiaRoutineItem = {
   createdAt: string;
 };
 
+export type RoutineRunHistoryItem = {
+  id: string;
+  status: string;
+  triggerKind: string;
+  summary: string;
+  toolSteps: number;
+  ranAt: string;
+};
+
+export type RoutinePendingAction = {
+  id: string;
+  routineId: string;
+  actionType: string;
+  title: string;
+  summary: string;
+  status: string;
+  expiresAt: string;
+  createdAt: string;
+};
+
 export type RoutineLimits = {
   count: number;
   maxRoutines: number;
   watchCount: number;
   maxWatchRoutines: number;
+  eventCount?: number;
+  maxEventRoutines?: number;
 };
 
 export const sophiaDocsApi = {
@@ -123,11 +147,11 @@ export const sophiaDocsApi = {
 
 export const sophiaRoutinesApi = {
   list: (cookie: string) =>
-    request<{ routines: SophiaRoutineItem[]; limits: RoutineLimits }>("/sophia/routines", {}, cookie),
+    request<{ routines: SophiaRoutineItem[]; pendingActions?: RoutinePendingAction[]; limits: RoutineLimits }>("/sophia/routines", {}, cookie),
 
   create: (
     cookie: string,
-    body: { text: string; title?: string; timeZone?: string; kind?: "schedule" | "watch"; conversationId?: string },
+    body: { text: string; title?: string; timeZone?: string; kind?: "schedule" | "watch" | "event"; conversationId?: string },
   ) =>
     request<{ routine: SophiaRoutineItem }>("/sophia/routines", {
       method: "POST",
@@ -147,5 +171,17 @@ export const sophiaRoutinesApi = {
   remove: (cookie: string, id: string) =>
     request<{ deleted: number }>(`/sophia/routines/${id}`, {
       method: "DELETE",
+    }, cookie),
+
+  approvePendingAction: (cookie: string, id: string) =>
+    request<{ id: string; status: string; result: string | null }>(`/sophia/routines/pending-actions/${encodeURIComponent(id)}/approve`, {
+      method: "POST",
+      body: JSON.stringify({}),
+    }, cookie),
+
+  declinePendingAction: (cookie: string, id: string) =>
+    request<{ id: string; status: string; result: string | null }>(`/sophia/routines/pending-actions/${encodeURIComponent(id)}/decline`, {
+      method: "POST",
+      body: JSON.stringify({}),
     }, cookie),
 };

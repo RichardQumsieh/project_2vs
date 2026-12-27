@@ -16,19 +16,31 @@ import { searchWeb, type SearchConfig } from "./sophia-search.js";
 import type { PlannedDelivery } from "./notifications-policy.js";
 import { defaultWebPushSender, sendExpoPush, sendWebPush } from "./push-delivery.js";
 import type { StoredBody } from "./sophia-history.js";
+import {
+  evaluateEventTrigger,
+  parseEventTrigger,
+  runRoutineWithTools,
+  type EventConfig,
+  type EventPollDeps,
+} from "./sophia-routine-runner.js";
+export type { EventConfig } from "./sophia-routine-runner.js";
 
 export const ROUTINE_LIMITS = {
   maxRoutinesPerUser: 10,
   maxWatchRoutinesPerUser: 4,
+  maxEventRoutinesPerUser: 5,
   maxRunsPerDaySchedule: 4,
   maxRunsPerDayWatch: 6,
+  maxRunsPerDayEvent: 10,
   /** Prevent per-minute spam: schedules cannot run more than once per hour. */
   minScheduleIntervalMinutes: 60,
   /** Watch routines poll at most every 2 hours (default every 6 hours). */
   minWatchIntervalMinutes: 120,
+  /** Event routines poll at a modest interval (minimum every 10 minutes). */
+  minEventIntervalMinutes: 10,
 } as const;
 
-export type RoutineKind = "schedule" | "watch";
+export type RoutineKind = "schedule" | "watch" | "event";
 export type RoutineStatus = "active" | "paused";
 
 export type WatchConfig = {
@@ -48,6 +60,7 @@ export type ParsedSchedule = {
   title: string;
   prompt: string;
   watchConfig: WatchConfig | null;
+  eventConfig: EventConfig | null;
   maxRunsPerDay: number;
 };
 
@@ -157,7 +170,19 @@ export function parseCronExpr(expr: string): ParsedCron {
 /** Ensure a cron expression does not exceed frequency limits (no per-minute spam). */
 export function assertModestFrequency(expr: string, kind: RoutineKind): void {
   const parsed = parseCronExpr(expr);
-  if (parsed.minute.size > 1) {
+  if (kind === "event") {
+    const sorted = [...parsed.minute].sort((a, b) => a - b);
+    let minGap = 60;
+    for (let i = 1; i < sorted.length; i++) {
+      minGap = Math.min(minGap, sorted[i]! - sorted[i - 1]!);
+    }
+    if (sorted.length > 1) {
+      minGap = Math.min(minGap, 60 - sorted[sorted.length - 1]! + sorted[0]!);
+    }
+    if (minGap < ROUTINE_LIMITS.minEventIntervalMinutes) {
+      throw new RoutineError("too_frequent", `Event routines can poll at most every ${ROUTINE_LIMITS.minEventIntervalMinutes} minutes.`);
+    }
+  } else if (parsed.minute.size > 1) {
     throw new RoutineError("too_frequent", "Routines can run at most once per hour to keep usage modest.");
   }
   if (kind === "watch" && parsed.hour.size > 12) {
@@ -366,7 +391,29 @@ export function parseNaturalSchedule(input: {
       title: input.title?.trim() || buildTitle(raw, "Routine"),
       prompt: raw,
       watchConfig: kind === "watch" ? { query: raw, ...extractTargetPrice(raw), minIntervalMinutes: 360 } : null,
-      maxRunsPerDay: kind === "watch" ? ROUTINE_LIMITS.maxRunsPerDayWatch : ROUTINE_LIMITS.maxRunsPerDaySchedule,
+      eventConfig: kind === "event" ? (parseEventTrigger(raw)?.eventConfig ?? { eventType: "email", keywords: [raw] }) : null,
+      maxRunsPerDay: kind === "watch" ? ROUTINE_LIMITS.maxRunsPerDayWatch : kind === "event" ? ROUTINE_LIMITS.maxRunsPerDayEvent : ROUTINE_LIMITS.maxRunsPerDaySchedule,
+    };
+  }
+
+  // Detect event-triggered routines (new email, upcoming calendar event, bank transaction alert)
+  const detectedEvent = input.kind === "event" || !input.kind ? parseEventTrigger(raw) : null;
+  if (input.kind === "event" || detectedEvent) {
+    const ev = detectedEvent ?? {
+      eventConfig: { eventType: "email" as const, keywords: [raw] },
+      scheduleText: "When a matching event occurs",
+      cronExpr: "*/15 * * * *",
+    };
+    return {
+      kind: "event",
+      cronExpr: ev.cronExpr,
+      scheduleText: ev.scheduleText,
+      timeZone,
+      title: input.title?.trim() || buildTitle(raw, "Event routine"),
+      prompt: raw,
+      watchConfig: null,
+      eventConfig: ev.eventConfig,
+      maxRunsPerDay: ROUTINE_LIMITS.maxRunsPerDayEvent,
     };
   }
 
@@ -395,6 +442,7 @@ export function parseNaturalSchedule(input: {
         lastPrice: null,
         minIntervalMinutes: intervalHours * 60,
       },
+      eventConfig: null,
       maxRunsPerDay: ROUTINE_LIMITS.maxRunsPerDayWatch,
     };
   }
@@ -416,6 +464,7 @@ export function parseNaturalSchedule(input: {
       title: input.title?.trim() || buildTitle(raw, `Reminder (${isoDateMatch[0]})`),
       prompt: raw,
       watchConfig: null,
+      eventConfig: null,
       maxRunsPerDay: ROUTINE_LIMITS.maxRunsPerDaySchedule,
     };
   }
@@ -433,6 +482,7 @@ export function parseNaturalSchedule(input: {
       title: input.title?.trim() || buildTitle(raw, "Hourly routine"),
       prompt: raw,
       watchConfig: null,
+      eventConfig: null,
       maxRunsPerDay: ROUTINE_LIMITS.maxRunsPerDaySchedule,
     };
   }
@@ -447,6 +497,7 @@ export function parseNaturalSchedule(input: {
       title: input.title?.trim() || buildTitle(raw, "Weekday routine"),
       prompt: raw,
       watchConfig: null,
+      eventConfig: null,
       maxRunsPerDay: ROUTINE_LIMITS.maxRunsPerDaySchedule,
     };
   }
@@ -459,6 +510,7 @@ export function parseNaturalSchedule(input: {
       title: input.title?.trim() || buildTitle(raw, "Weekend routine"),
       prompt: raw,
       watchConfig: null,
+      eventConfig: null,
       maxRunsPerDay: ROUTINE_LIMITS.maxRunsPerDaySchedule,
     };
   }
@@ -475,6 +527,7 @@ export function parseNaturalSchedule(input: {
       title: input.title?.trim() || buildTitle(raw, "Monthly routine"),
       prompt: raw,
       watchConfig: null,
+      eventConfig: null,
       maxRunsPerDay: ROUTINE_LIMITS.maxRunsPerDaySchedule,
     };
   }
@@ -492,6 +545,7 @@ export function parseNaturalSchedule(input: {
       title: input.title?.trim() || buildTitle(raw, `${labels} routine`),
       prompt: raw,
       watchConfig: null,
+      eventConfig: null,
       maxRunsPerDay: ROUTINE_LIMITS.maxRunsPerDaySchedule,
     };
   }
@@ -506,6 +560,7 @@ export function parseNaturalSchedule(input: {
       title: input.title?.trim() || buildTitle(raw, "Weekly routine"),
       prompt: raw,
       watchConfig: null,
+      eventConfig: null,
       maxRunsPerDay: ROUTINE_LIMITS.maxRunsPerDaySchedule,
     };
   }
@@ -519,7 +574,8 @@ export function parseNaturalSchedule(input: {
     title: input.title?.trim() || buildTitle(raw, "Daily routine"),
     prompt: raw,
     watchConfig: null,
-    maxRunsPerDay: ROUTINE_LIMITS.maxRunsPerDaySchedule,
+      eventConfig: null,
+      maxRunsPerDay: ROUTINE_LIMITS.maxRunsPerDaySchedule,
   };
 }
 
@@ -535,6 +591,7 @@ export type RoutineExecutionDeps = {
   sendPush?: (input: { userId: string; title: string; body: string; routineId: string; conversationId?: string | null }) => Promise<number>;
   runPrompt?: (input: { prompt: string; memories: string[]; title: string; kind: RoutineKind; watchConfig: WatchConfig | null }) => Promise<{ text: string; shouldNotify: boolean; nextWatchConfig?: WatchConfig | null }>;
   log?: SophiaLogger;
+  eventPollDeps?: EventPollDeps;
   now?: () => Date;
 };
 
@@ -816,12 +873,59 @@ export async function runDueRoutines(deps: RoutineExecutionDeps = {}, limit = 20
         try { memories.push(decryptMemoryText(row.ciphertext, key)); } catch { /* skip */ }
       }
 
-      const kind: RoutineKind = routine.kind === "watch" ? "watch" : "schedule";
+      const kind: RoutineKind = routine.kind === "watch" ? "watch" : routine.kind === "event" ? "event" : "schedule";
       const watchConfig = (routine.watchConfig && typeof routine.watchConfig === "object" ? routine.watchConfig : null) as WatchConfig | null;
+      const eventConfig = (routine.eventConfig && typeof routine.eventConfig === "object" ? routine.eventConfig : null) as EventConfig | null;
 
-      const outcome = deps.runPrompt
-        ? await deps.runPrompt({ prompt, memories, title: routine.title, kind, watchConfig })
-        : await defaultRunPrompt({ prompt, memories, title: routine.title, kind, watchConfig }, deps);
+      let eventKey: string | null = null;
+      let eventContext: string | null = null;
+      if (kind === "event" && eventConfig) {
+        const triggered = await evaluateEventTrigger(
+          { id: routine.id, userId: routine.userId, eventConfig },
+          { ...(deps.eventPollDeps ?? {}), db, now },
+        );
+        if (!triggered) {
+          skipped += 1;
+          continue;
+        }
+        eventKey = triggered.eventKey;
+        eventContext = triggered.summary;
+      }
+
+      let toolSteps = 0;
+      let awaitingApproval = false;
+      let outcome: { text: string; shouldNotify: boolean; nextWatchConfig?: WatchConfig | null };
+      if (deps.runPrompt) {
+        outcome = await deps.runPrompt({ prompt, memories, title: routine.title, kind, watchConfig });
+      } else if (kind === "watch") {
+        outcome = await defaultRunPrompt({ prompt, memories, title: routine.title, kind, watchConfig }, deps);
+      } else {
+        const agentRes = await runRoutineWithTools(
+          {
+            routineId: routine.id,
+            userId: routine.userId,
+            conversationId: routine.conversationId,
+            title: routine.title,
+            prompt,
+            memories,
+            eventContext,
+          },
+          {
+            db,
+            encryptionKey: key,
+            modelConfig: deps.modelConfig,
+            searchConfig: deps.searchConfig,
+            now,
+            log,
+          },
+        );
+        toolSteps = agentRes.toolSteps;
+        awaitingApproval = agentRes.pendingActions.length > 0;
+        const approvalNotice = awaitingApproval
+          ? `\n\nAction awaiting your approval (expires in 24h): ${agentRes.pendingActions.map((a) => a.title).join(", ")}. Open Routines to Approve or Decline.`
+          : "";
+        outcome = { text: agentRes.text + approvalNotice, shouldNotify: true };
+      }
 
       let conversationId = routine.conversationId;
       if (outcome.shouldNotify) {
@@ -844,12 +948,13 @@ export async function runDueRoutines(deps: RoutineExecutionDeps = {}, limit = 20
         notified += 1;
       }
 
+      const runStatus = awaitingApproval ? "awaiting_approval" : "ok";
       await db.sophiaRoutine.update({
         where: { id: routine.id },
         data: {
           conversationId,
           lastRunAt: now,
-          lastStatus: "ok",
+          lastStatus: runStatus,
           lastResultCiphertext: encryptMemoryText(outcome.text.slice(0, 2000), key),
           runCount: { increment: 1 },
           runsToday: runsToday + 1,
