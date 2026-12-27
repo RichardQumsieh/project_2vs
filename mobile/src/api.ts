@@ -560,6 +560,8 @@ export type AvatarTurnResponse = {
   /** False when the memory tables are missing on the server. Sophia still answers. */
   memoryAvailable?: boolean;
   learned: number;
+  /** Plots, diagrams and charts drawn for this reply (STEM answers). */
+  figures?: import("./sophia-figures").SophiaFigure[];
 };
 
 export function wsUrl() {

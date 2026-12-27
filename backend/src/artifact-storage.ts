@@ -10,7 +10,7 @@
 import { randomUUID } from "node:crypto";
 import { createLiveMediaVault, type MediaVault, type VaultBackendKind } from "./media-vault.js";
 
-export type ArtifactKind = "presentation" | "document" | "doc_image" | "music" | "image" | "video";
+export type ArtifactKind = "presentation" | "document" | "doc_image" | "music" | "image" | "video" | "figure";
 
 export type PersistArtifactInput = {
   userId: string;

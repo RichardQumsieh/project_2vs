@@ -3,6 +3,7 @@
 import type { StudioScene } from "../../frontend/lib/sophia/studio-scene";
 import { request, requestBytes } from "./api";
 import type { SophiaDocSummary } from "./sophia-docs-api";
+import type { SophiaFigure } from "./sophia-figures";
 import type { ConciergeBookingView, MoneySummaryEffect, PaymentGuardrailView, PaymentLedgerView } from "./concierge-api";
 
 export type SophiaAppState = {
@@ -128,12 +129,14 @@ export type AgentTurnResponse = {
   failure?: { code: string; message: string } | null;
   memoryAvailable?: boolean;
   learned: number;
+  /** Plots, diagrams and charts drawn for this reply (STEM answers). */
+  figures?: SophiaFigure[];
 };
 
 export type ClientToolResult = { id: string; ok: boolean; summary: string; error?: string; data?: unknown };
 
 export type SophiaConversationSummary = { id: string; title: string; createdAt: string; updatedAt: string; messageCount: number };
-export type SophiaHistoryLine = { seq: number; role: "user" | "sophia" | "tool"; text: string; tool?: string; ok?: boolean };
+export type SophiaHistoryLine = { seq: number; role: "user" | "sophia" | "tool"; text: string; tool?: string; ok?: boolean; figures?: SophiaFigure[] };
 
 export const sophiaAgentApi = {
   turn: (cookie: string, body: { conversationId?: string; text: string; appState: SophiaAppState }) =>

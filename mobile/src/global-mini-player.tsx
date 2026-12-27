@@ -42,6 +42,8 @@ import {
   stopSharedLocalAudio,
   toggleSharedLocalAudio,
 } from "./player/shared-local-audio";
+import { requestOpenMyFiles } from "./sophia-library-nav";
+import { listSavedSongs } from "./studio-library";
 import { useColors } from "./theme";
 
 const TIMING = { duration: 220, easing: Easing.out(Easing.cubic) };
@@ -223,6 +225,17 @@ export function GlobalMiniPlayer({
     } else {
       void toggleSharedLocalAudio();
     }
+  }
+
+  /** Open My files on the song that is playing, when it is a saved song already stored in the cloud. */
+  async function openCurrentSongInMyFiles() {
+    const songId = studioTrack?.songId ?? (studioTrack?.source === "neural" ? studioTrack.id : undefined);
+    let focusId: string | null = null;
+    if (songId) {
+      const songs = await listSavedSongs().catch(() => []);
+      focusId = songs.find((song) => song.id === songId)?.audioArtifactId ?? null;
+    }
+    requestOpenMyFiles(focusId);
   }
 
   function handleClose() {
@@ -431,6 +444,22 @@ export function GlobalMiniPlayer({
               ) : (
                 <View style={styles.iconSpacer} />
               )}
+
+              {model.kind === "studio" && !model.isYoutube ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={t("myFiles.openInMyFiles")}
+                  onPress={() => {
+                    void Haptics.selectionAsync().catch(() => undefined);
+                    setExpanded(false);
+                    void openCurrentSongInMyFiles();
+                  }}
+                  hitSlop={6}
+                  style={styles.iconBtn}
+                >
+                  <Ionicons name="folder-open-outline" size={18} color={colors.purple} />
+                </Pressable>
+              ) : null}
 
               {model.kind === "studio" ? (
                 <Pressable
