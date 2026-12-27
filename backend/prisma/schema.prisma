@@ -133,7 +133,7 @@ model User {
   // 3D avatar model (GLB with blendshapes) used by the mobile Filament avatar engine.
   avatarModelUrl String?
   avatarConfig       Json?
-  greetingText       String?   @db.VarChar(80)
+  greetingText       String?   @db.VarChar(120)
   greetingAnimation  String?   @db.VarChar(16)
   interests   String[] @default([])
   // Personal contact QR code: random, revocable (reset replaces it). Not the user id.
@@ -141,7 +141,7 @@ model User {
   // Profile: a short bio, a wide cover photo and a Slack/WhatsApp-style status line.
   bio             String?   @db.VarChar(160)
   coverUrl        String?   @db.VarChar(512)
-  statusText      String?   @db.VarChar(80)
+  statusText      String?   @db.VarChar(120)
   statusEmoji     String?   @db.VarChar(16)
   // Null = never clears. Expired statuses are hidden on read and wiped on the next write.
   statusExpiresAt DateTime?
@@ -181,6 +181,7 @@ model User {
   archivedSentMessages AccountArchiveMessage[] @relation("ArchiveSender")
   messageDeletions     MessageDeletion[]        @relation("MessageDeletionActor")
   messagePins          MessagePin[]             @relation("MessagePinActor")
+  savedBookmarks       SavedBookmark[]
   projects             Project[]
   tasks                Task[]
   reminders            Reminder[]
@@ -458,6 +459,7 @@ model Conversation {
   chatPlaylists          ChatPlaylist[]
   listenTogetherMessages ListenTogetherMessage[]
   messagePins          MessagePin[]
+  savedBookmarks       SavedBookmark[]
 }
 
 /// Opaque MLS (RFC 9420) wire bytes for a small group.
@@ -707,6 +709,11 @@ model SophiaMedia {
   expiresAt         DateTime
   createdAt         DateTime @default(now())
   updatedAt         DateTime @updatedAt
+  /// Durable copy of a saved item: Backblaze B2 object key when B2 is configured.
+  savedObjectKey    String?
+  /// Durable copy of a saved item kept in the database when B2 isn't configured.
+  savedData         Bytes?
+  savedAt           DateTime?
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
@@ -1351,7 +1358,7 @@ model GlowCloseFriend {
 model Journey {
   id           String    @id @default(uuid())
   ownerId      String
-  title        String    @db.VarChar(80)
+  title        String    @db.VarChar(120)
   /// "gradient:<name>" or "photo:<JourneyPhoto id>".
   cover        String?   @db.VarChar(64)
   startsAt     DateTime
@@ -1391,7 +1398,7 @@ model JourneyStop {
   id                String    @id @default(uuid())
   journeyId         String
   authorId          String
-  place             String    @db.VarChar(80)
+  place             String    @db.VarChar(120)
   note              String?
   mood              String?   @db.VarChar(16)
   at                DateTime
@@ -1544,7 +1551,7 @@ model ScheduledMessage {
 /// Horizon: one shared, AI-curated daily events & activities edition per city per day.
 /// Cached by (cityKey, date) so generation runs once per city per day for all users there.
 model HorizonEdition {
-  cityKey     String   @db.VarChar(80)
+  cityKey     String   @db.VarChar(120)
   date        String   @db.VarChar(10)
   mode        String   @db.VarChar(16)
   aiCalls     Int      @default(0)
@@ -1559,7 +1566,7 @@ model HorizonEdition {
 model HorizonSave {
   userId      String
   itemId      String   @db.VarChar(60)
-  cityKey     String   @db.VarChar(80)
+  cityKey     String   @db.VarChar(120)
   editionDate String   @db.VarChar(10)
   item        Json
   createdAt   DateTime @default(now())
@@ -1633,7 +1640,7 @@ model ChatActivity {
 model ChatActivityVote {
   activityId String
   userId     String
-  choice     String   @db.VarChar(80)
+  choice     String   @db.VarChar(120)
   createdAt  DateTime @default(now())
   updatedAt  DateTime @updatedAt
 
@@ -1647,7 +1654,7 @@ model ChatActivityVote {
 model TimeCapsule {
   id         String    @id @default(uuid())
   userId     String
-  title      String    @db.VarChar(80)
+  title      String    @db.VarChar(120)
   ciphertext String
   unlockAt   DateTime
   openedAt   DateTime?
@@ -1698,7 +1705,7 @@ model SharedMusicAccess {
 model ChatPlaylist {
   id              String   @id @default(uuid())
   conversationId  String
-  name            String   @db.VarChar(80)
+  name            String   @db.VarChar(120)
   description     String?  @db.VarChar(240)
   createdByUserId String
   sortByVotes     Boolean  @default(false)
@@ -1751,7 +1758,7 @@ model ChatPlaylistVote {
 model MusicPlayEvent {
   id            String   @id @default(uuid())
   userId        String
-  clientEventId String?  @db.VarChar(80)
+  clientEventId String?  @db.VarChar(120)
   source        String   @db.VarChar(24)
   surface       String   @db.VarChar(24)
   trackKey      String   @db.VarChar(180)
@@ -1823,7 +1830,7 @@ model ListenTogetherMessage {
   sessionId      String   @db.VarChar(64)
   conversationId String
   userId         String
-  displayName    String   @db.VarChar(80)
+  displayName    String   @db.VarChar(120)
   avatarUrl      String?  @db.VarChar(512)
   body           String   @db.VarChar(500)
   createdAt      DateTime @default(now())
@@ -1852,4 +1859,20 @@ model MessagePin {
 
   @@unique([conversationId, messageKey])
   @@index([conversationId, createdAt])
+}
+
+/// A message the person starred, synced across their devices. Ids only: the chat id and the
+/// logical message key. Message text never leaves the phone (chats are end-to-end encrypted).
+model SavedBookmark {
+  id             String   @id @default(uuid())
+  userId         String
+  conversationId String
+  messageKey     String   @db.VarChar(120)
+  createdAt      DateTime @default(now())
+
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, conversationId, messageKey])
+  @@index([userId, createdAt])
 }

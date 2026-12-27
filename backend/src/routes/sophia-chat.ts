@@ -52,10 +52,14 @@ import {
   generateImageMedia,
   getMedia,
   listMedia,
+  listSavedMedia,
+  mediaForFile,
   mediaToolData,
   mediaView,
+  readMediaBytes,
   saveMedia,
   startVideoMedia,
+  sweepMedia,
   type MediaDeps,
 } from "../sophia-media-service.js";
 import { decryptMemoryText, encryptMemoryText, extractMemory, mergeMemory, type MemoryKind, type MemoryNote } from "../sophia-memory.js";
@@ -86,6 +90,8 @@ export type SophiaChatRouteOptions = {
   complete?: (messages: ChatMessage[], tools: ChatTool[]) => Promise<ModelStep>;
   mediaProvider?: MediaProvider | null;
   mediaStore?: MediaStore;
+  /** Test hook: durable storage for saved media. */
+  savedArchive?: import("../saved-media-archive.js").SavedArchive;
   encryptionKey?: string;
   historyBudgetTokens?: number;
   /** Test hook: live search configuration (providers and fetch). */
@@ -161,7 +167,7 @@ export async function sophiaChatRoutes(app: FastifyInstance, opts: SophiaChatRou
         videoResolution: env.SOPHIA_VIDEO_RESOLUTION,
       })
       : null;
-  const media: MediaDeps = { db, store: mediaStore, provider: mediaProvider, key, buckets: mediaBuckets };
+  const media: MediaDeps = { db, store: mediaStore, provider: mediaProvider, key, buckets: mediaBuckets, ...(opts.savedArchive ? { archive: opts.savedArchive } : {}) };
   const searchConfig: SearchConfig = opts.search ?? {
     provider: env.SOPHIA_SEARCH_PROVIDER,
     xai: { apiKey: env.SOPHIA_MODEL_API_KEY, baseUrl: env.SOPHIA_MODEL_BASE_URL, model: env.SOPHIA_SEARCH_MODEL || env.SOPHIA_MODEL_NAME },
@@ -194,7 +200,7 @@ export async function sophiaChatRoutes(app: FastifyInstance, opts: SophiaChatRou
   const dec = (payload: string) => decryptMemoryText(payload, key);
 
   if (!opts.mediaStore) {
-    const timer = setInterval(() => void mediaStore.sweep(MEDIA_LIMITS.savedTtlHours * 3_600_000).catch(() => undefined), 3_600_000);
+    const timer = setInterval(() => void sweepMedia(media, MEDIA_LIMITS.savedTtlHours * 3_600_000).catch(() => undefined), 3_600_000);
     timer.unref?.();
   }
 
@@ -848,7 +854,10 @@ export async function sophiaChatRoutes(app: FastifyInstance, opts: SophiaChatRou
     const session = await authenticate(request, reply);
     if (!session) return;
     reply.header("Cache-Control", "no-store");
-    return { media: await listMedia(media, session.sub), enabled: Boolean(mediaProvider), limits: MEDIA_LIMITS };
+    // ?saved=1 lists only the items the person saved (the Saved screen).
+    const savedOnly = (request.query as { saved?: string } | undefined)?.saved === "1";
+    const items = savedOnly ? await listSavedMedia(media, session.sub) : await listMedia(media, session.sub);
+    return { media: items, enabled: Boolean(mediaProvider), limits: MEDIA_LIMITS };
   });
 
   app.get("/sophia/media/:id", async (request, reply) => {
@@ -865,9 +874,9 @@ export async function sophiaChatRoutes(app: FastifyInstance, opts: SophiaChatRou
     const session = await authenticate(request, reply);
     if (!session) return;
     const id = (request.params as { id: string }).id;
-    const row = /^[0-9a-f-]{36}$/i.test(id) ? await db.sophiaMedia.findFirst({ where: { id, userId: session.sub } }) : null;
-    if (!row || row.status !== "ready" || row.expiresAt.getTime() < Date.now()) return reply.code(404).send({ error: "That file is gone or not ready." });
-    const bytes = await mediaStore.get(id);
+    const row = /^[0-9a-f-]{36}$/i.test(id) ? await mediaForFile(media, session.sub, id) : null;
+    if (!row || row.status !== "ready" || (!row.saved && row.expiresAt.getTime() < Date.now())) return reply.code(404).send({ error: "That file is gone or not ready." });
+    const bytes = await readMediaBytes(media, row);
     if (!bytes) return reply.code(410).send({ error: "That file expired on the server." });
     reply.header("Cache-Control", "private, no-store");
     reply.header("Content-Type", row.mime ?? "application/octet-stream");
@@ -880,7 +889,13 @@ export async function sophiaChatRoutes(app: FastifyInstance, opts: SophiaChatRou
     if (!session) return;
     const parsed = saveSchema.safeParse(request.body ?? { saved: true });
     if (!parsed.success) return reply.code(400).send({ error: "Invalid request." });
-    const view = await saveMedia(media, session.sub, (request.params as { id: string }).id, parsed.data.saved);
+    let view;
+    try {
+      view = await saveMedia(media, session.sub, (request.params as { id: string }).id, parsed.data.saved);
+    } catch (error) {
+      if (error instanceof MediaError) return reply.code(410).send({ error: error.message });
+      throw error;
+    }
     if (!view) return reply.code(404).send({ error: "That media was not found." });
     return { media: view };
   });
