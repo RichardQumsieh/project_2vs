@@ -42,7 +42,7 @@ import { sophiaDocsRoutes } from "./routes/sophia-docs.js";
 import { sophiaLibraryRoutes } from "./routes/sophia-library.js";
 import { sophiaDocumentRoutes, startDocumentCleanupScheduler } from "./routes/sophia-documents.js";
 import { sophiaRoutineRoutes } from "./routes/sophia-routines.js";
-import { startRoutineScheduler } from "./sophia-routines.js";
+import { liveRoutineSearchConfig, startRoutineScheduler } from "./sophia-routines.js";
 import { sophiaConnectionsRoutes } from "./routes/sophia-connections.js";
 import { conciergeRoutes } from "./routes/concierge.js";
 import { ConciergeMoneyService } from "./concierge-money.js";
@@ -307,7 +307,13 @@ await app.register(sophiaChatRoutes);
 await app.register(sophiaDocsRoutes);
 await app.register(sophiaLibraryRoutes);
 await app.register(sophiaDocumentRoutes());
-await app.register(sophiaRoutineRoutes());
+await app.register(sophiaRoutineRoutes({
+  executionDeps: {
+    modelConfig: () => liveModelConfig(),
+    searchConfig: () => liveRoutineSearchConfig(),
+    log: app.log,
+  },
+}));
 await app.register(sophiaInterviewRoutes);
 await app.register(sophiaConnectionsRoutes);
 await app.register(conciergeRoutes);
@@ -372,6 +378,7 @@ await app.register(presenceRoutes);
 startDocumentCleanupScheduler();
 startRoutineScheduler({
   modelConfig: () => liveModelConfig(),
+  searchConfig: () => liveRoutineSearchConfig(),
   log: app.log,
 });
 startHorizonScheduler((fields) => {

@@ -1,12 +1,21 @@
 import { Ionicons } from "@expo/vector-icons";
 import { BlurView } from "expo-blur";
+import * as Clipboard from "expo-clipboard";
+import * as Haptics from "expo-haptics";
 import React, { useEffect, useState } from "react";
 import { ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import Animated, { Easing, useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
 import { GlassOrbs, chatGlassTokens } from "./chat-glass";
-import { isRTL, t } from "./i18n";
-import { sophiaRoutinesApi, type RoutineLimits, type RoutinePendingAction, type SophiaRoutineItem } from "./sophia-docs-routines-api";
 import { withAlpha } from "./color";
+import { isRTL, t } from "./i18n";
+import { MathText } from "./math-text-view";
+import {
+  sophiaRoutinesApi,
+  type RoutineLimits,
+  type RoutinePendingAction,
+  type RoutineRunHistoryItem,
+  type SophiaRoutineItem,
+} from "./sophia-docs-routines-api";
 import { useColors } from "./theme";
 
 const FADE_EASE = Easing.out(Easing.cubic);
@@ -18,6 +27,45 @@ function deviceTimeZone(): string {
     return "UTC";
   }
 }
+
+function formatLocalTime(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  return d.toLocaleString();
+}
+
+function runStatusMeta(status: string | null | undefined, colors: ReturnType<typeof useColors>): { label: string; color: string; icon: keyof typeof Ionicons.glyphMap } {
+  switch (status) {
+    case "ok":
+      return { label: t("routines.statusOk"), color: colors.green, icon: "checkmark-circle-outline" };
+    case "error":
+      return { label: t("routines.statusError"), color: colors.red, icon: "alert-circle-outline" };
+    case "awaiting_approval":
+      return { label: t("routines.statusAwaiting"), color: colors.purple, icon: "hand-left-outline" };
+    case "skipped":
+      return { label: t("routines.statusSkipped"), color: colors.muted, icon: "play-skip-forward-outline" };
+    default:
+      return { label: status ?? "", color: colors.muted, icon: "ellipse-outline" };
+  }
+}
+
+function triggerLabel(triggerKind: string): string {
+  switch (triggerKind) {
+    case "manual":
+      return t("routines.triggerManual");
+    case "watch":
+      return t("routines.triggerWatch");
+    case "event":
+      return t("routines.triggerEvent");
+    default:
+      return t("routines.triggerSchedule");
+  }
+}
+
+type ResultSheetItem = {
+  routineTitle: string;
+  run: RoutineRunHistoryItem;
+};
 
 export function SophiaRoutinesScreen({
   cookie,
@@ -38,6 +86,12 @@ export function SophiaRoutinesScreen({
   const [editText, setEditText] = useState("");
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
+  const [runningId, setRunningId] = useState<string | null>(null);
+  const [expandedHistoryId, setExpandedHistoryId] = useState<string | null>(null);
+  const [runsByRoutine, setRunsByRoutine] = useState<Record<string, RoutineRunHistoryItem[]>>({});
+  const [loadingRunsId, setLoadingRunsId] = useState<string | null>(null);
+  const [selectedResult, setSelectedResult] = useState<ResultSheetItem | null>(null);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
   const [error, setError] = useState("");
   const rtl = isRTL();
   const inputDirStyle = { textAlign: rtl ? ("right" as const) : ("left" as const), writingDirection: rtl ? ("rtl" as const) : ("ltr" as const) };
@@ -56,6 +110,63 @@ export function SophiaRoutinesScreen({
     setRoutines(res.routines);
     setPendingActions(res.pendingActions ?? []);
     setLimits(res.limits);
+    setRunsByRoutine((prev) => {
+      const next = { ...prev };
+      for (const r of res.routines) {
+        if (r.recentRuns && r.recentRuns.length > 0 && (!next[r.id] || next[r.id]!.length <= r.recentRuns.length)) {
+          next[r.id] = r.recentRuns;
+        }
+      }
+      return next;
+    });
+  }
+
+  async function fetchRuns(routineId: string) {
+    setLoadingRunsId(routineId);
+    try {
+      const res = await sophiaRoutinesApi.listRuns(cookie, routineId);
+      setRunsByRoutine((prev) => ({ ...prev, [routineId]: res.runs }));
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : t("routines.loadFailed"));
+    } finally {
+      setLoadingRunsId((cur) => (cur === routineId ? null : cur));
+    }
+  }
+
+  async function toggleHistory(routineId: string) {
+    if (expandedHistoryId === routineId) {
+      setExpandedHistoryId(null);
+      return;
+    }
+    setExpandedHistoryId(routineId);
+    await fetchRuns(routineId);
+  }
+
+  async function runNow(item: SophiaRoutineItem) {
+    setRunningId(item.id);
+    setError("");
+    try {
+      const res = await sophiaRoutinesApi.runNow(cookie, item.id);
+      await load();
+      await fetchRuns(item.id);
+      setExpandedHistoryId(item.id);
+      if (res.run) {
+        setSelectedResult({ routineTitle: item.title, run: res.run });
+      }
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : t("routines.runFailed"));
+    } finally {
+      setRunningId((cur) => (cur === item.id ? null : cur));
+    }
+  }
+
+  async function copyText(id: string, text: string) {
+    await Clipboard.setStringAsync(text);
+    void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => undefined);
+    setCopiedId(id);
+    setTimeout(() => {
+      setCopiedId((cur) => (cur === id ? null : cur));
+    }, 1500);
   }
 
   async function resolvePending(id: string, decision: "approve" | "decline") {
@@ -141,6 +252,7 @@ export function SophiaRoutinesScreen({
     setError("");
     try {
       await sophiaRoutinesApi.remove(cookie, id);
+      if (expandedHistoryId === id) setExpandedHistoryId(null);
       await load();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : t("routines.loadFailed"));
@@ -223,7 +335,7 @@ export function SophiaRoutinesScreen({
             ))}
           </View>
 
-          {error ? <Text style={[styles.errorText, { color: colors.muted }]}>{error}</Text> : null}
+          {error ? <Text style={[styles.errorText, { color: colors.red }]}>{error}</Text> : null}
 
           {pendingActions.length > 0 ? (
             <View style={{ gap: 8 }}>
@@ -231,9 +343,11 @@ export function SophiaRoutinesScreen({
               {pendingActions.map((act) => (
                 <View key={act.id} style={[styles.card, { borderColor: withAlpha(colors.purple, 0.45), backgroundColor: withAlpha(colors.purple, 0.08) }]}>
                   <Text style={[styles.cardTitle, { color: colors.ink }]}>{act.title}</Text>
-                  <Text style={[styles.lastResult, { color: colors.muted }]} numberOfLines={3}>{act.summary}</Text>
+                  <Text style={[styles.lastResult, { color: colors.muted, borderColor: glass.border }]} numberOfLines={4} selectable>
+                    {act.summary}
+                  </Text>
                   <Text style={[styles.metaLine, { color: colors.faint }]}>
-                    {t("routines.pendingExpires", { time: act.expiresAt.slice(0, 16).replace("T", " ") })}
+                    {t("routines.pendingExpires", { time: formatLocalTime(act.expiresAt) })}
                   </Text>
                   <View style={styles.actionRow}>
                     <Pressable
@@ -275,11 +389,30 @@ export function SophiaRoutinesScreen({
 
           {routines.map((item) => {
             const isEditing = editingId === item.id;
+            const isRunning = runningId === item.id;
+            const isHistoryOpen = expandedHistoryId === item.id;
+            const historyRuns = runsByRoutine[item.id] ?? item.recentRuns ?? [];
+            const lastMeta = item.lastStatus ? runStatusMeta(item.lastStatus, colors) : null;
+            const kindIcon: keyof typeof Ionicons.glyphMap =
+              item.kind === "watch" ? "eye-outline" : item.kind === "event" ? "flash-outline" : "time-outline";
+            const latestRun: RoutineRunHistoryItem | null = historyRuns[0] ?? (
+              item.lastResult && item.lastRunAt
+                ? {
+                    id: `latest-${item.id}`,
+                    status: item.lastStatus ?? "ok",
+                    triggerKind: item.kind,
+                    summary: item.lastResult,
+                    toolSteps: 0,
+                    ranAt: item.lastRunAt,
+                  }
+                : null
+            );
+
             return (
               <View key={item.id} style={[styles.card, { borderColor: glass.border, backgroundColor: withAlpha(colors.ink, 0.04) }]}>
                 <View style={styles.cardHeader}>
                   <View style={[styles.badge, { backgroundColor: withAlpha(colors.purple, 0.14) }]}>
-                    <Ionicons name={item.kind === "watch" ? "eye-outline" : "time-outline"} size={12} color={colors.purple} />
+                    <Ionicons name={kindIcon} size={12} color={colors.purple} />
                     <Text style={[styles.badgeText, { color: colors.purple }]}>
                       {item.kind === "watch" ? t("routines.watch") : item.kind === "event" ? t("routines.event") : t("routines.schedule")}
                     </Text>
@@ -289,18 +422,36 @@ export function SophiaRoutinesScreen({
                       {item.status === "active" ? t("routines.active") : t("routines.paused")}
                     </Text>
                   </View>
+                  {lastMeta ? (
+                    <View style={[styles.badge, { backgroundColor: withAlpha(lastMeta.color, 0.14) }]}>
+                      <Ionicons name={lastMeta.icon} size={11} color={lastMeta.color} />
+                      <Text style={[styles.badgeText, { color: lastMeta.color }]}>{lastMeta.label}</Text>
+                    </View>
+                  ) : null}
                 </View>
 
                 <Text style={[styles.cardTitle, { color: colors.ink }]}>{item.title}</Text>
                 <Text style={[styles.cardSchedule, { color: colors.muted }]}>{item.scheduleText} · {item.timeZone}</Text>
                 <Text style={[styles.cardNext, { color: colors.faint }]}>
-                  {t("routines.nextRun", { time: new Date(item.nextRunAt).toLocaleString() })}
+                  {t("routines.nextRun", { time: formatLocalTime(item.nextRunAt) })}
+                  {item.lastRunAt ? ` · ${t("routines.lastRun", { time: formatLocalTime(item.lastRunAt) })}` : ""}
                 </Text>
 
-                {item.lastResult ? (
-                  <Text numberOfLines={3} style={[styles.lastResult, { color: colors.muted, borderColor: glass.border }]}>
-                    {item.lastResult}
-                  </Text>
+                {latestRun ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={t("routines.fullResult")}
+                    onPress={() => setSelectedResult({ routineTitle: item.title, run: latestRun })}
+                    style={[styles.lastResultBox, { borderColor: glass.border, backgroundColor: withAlpha(colors.ink, 0.03) }]}
+                  >
+                    <Text numberOfLines={4} style={[styles.lastResultText, { color: latestRun.status === "error" ? colors.red : colors.ink }]}>
+                      {latestRun.summary}
+                    </Text>
+                    <View style={styles.resultFooter}>
+                      <Text style={[styles.resultLink, { color: colors.purple }]}>{t("routines.fullResult")}</Text>
+                      <Ionicons name="chevron-forward" size={13} color={colors.purple} />
+                    </View>
+                  </Pressable>
                 ) : null}
 
                 {isEditing ? (
@@ -322,12 +473,56 @@ export function SophiaRoutinesScreen({
                   </View>
                 ) : (
                   <View style={styles.actionRow}>
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={t("routines.runNow")}
+                      disabled={busy || Boolean(runningId)}
+                      onPress={() => void runNow(item)}
+                      style={[
+                        styles.actionBtn,
+                        {
+                          borderColor: withAlpha(colors.purple, 0.45),
+                          backgroundColor: withAlpha(colors.purple, 0.14),
+                          opacity: busy || (Boolean(runningId) && !isRunning) ? 0.5 : 1,
+                        },
+                      ]}
+                    >
+                      {isRunning ? (
+                        <ActivityIndicator size="small" color={colors.purple} />
+                      ) : (
+                        <Ionicons name="flash-outline" size={14} color={colors.purple} />
+                      )}
+                      <Text style={[styles.actionText, { color: colors.purple }]}>
+                        {isRunning ? t("routines.running") : t("routines.runNow")}
+                      </Text>
+                    </Pressable>
+
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={isHistoryOpen ? t("routines.hideHistory") : t("routines.viewHistory")}
+                      onPress={() => void toggleHistory(item.id)}
+                      style={[
+                        styles.actionBtn,
+                        {
+                          borderColor: isHistoryOpen ? withAlpha(colors.purple, 0.4) : glass.border,
+                          backgroundColor: isHistoryOpen ? withAlpha(colors.purple, 0.1) : "transparent",
+                        },
+                      ]}
+                    >
+                      <Ionicons name="list-outline" size={14} color={isHistoryOpen ? colors.purple : colors.ink} />
+                      <Text style={[styles.actionText, { color: isHistoryOpen ? colors.purple : colors.ink }]}>
+                        {isHistoryOpen ? t("routines.hideHistory") : t("routines.viewHistory")}
+                        {item.runCount > 0 ? ` (${item.runCount})` : ""}
+                      </Text>
+                    </Pressable>
+
                     <Pressable accessibilityRole="button" accessibilityLabel={item.status === "paused" ? t("routines.resume") : t("routines.pause")} disabled={busy} onPress={() => void togglePause(item)} style={[styles.actionBtn, { borderColor: glass.border }]}>
                       <Ionicons name={item.status === "paused" ? "play-outline" : "pause-outline"} size={14} color={colors.ink} />
                       <Text style={[styles.actionText, { color: colors.ink }]}>
                         {item.status === "paused" ? t("routines.resume") : t("routines.pause")}
                       </Text>
                     </Pressable>
+
                     <Pressable
                       accessibilityRole="button"
                       accessibilityLabel={t("routines.edit")}
@@ -338,17 +533,141 @@ export function SophiaRoutinesScreen({
                       <Ionicons name="create-outline" size={14} color={colors.ink} />
                       <Text style={[styles.actionText, { color: colors.ink }]}>{t("routines.edit")}</Text>
                     </Pressable>
+
                     <Pressable accessibilityRole="button" accessibilityLabel={t("routines.delete")} disabled={busy} onPress={() => void remove(item.id)} style={[styles.actionBtn, { borderColor: glass.border }]}>
                       <Ionicons name="trash-outline" size={14} color={colors.muted} />
                       <Text style={[styles.actionText, { color: colors.muted }]}>{t("routines.delete")}</Text>
                     </Pressable>
                   </View>
                 )}
+
+                {isHistoryOpen ? (
+                  <View style={[styles.historySection, { borderTopColor: glass.border }]}>
+                    <Text style={[styles.sectionLabel, { color: colors.muted }]}>{t("routines.historyTitle")}</Text>
+                    {loadingRunsId === item.id && historyRuns.length === 0 ? (
+                      <ActivityIndicator size="small" color={colors.purple} style={{ alignSelf: "flex-start", marginVertical: 6 }} />
+                    ) : historyRuns.length === 0 ? (
+                      <Text style={[styles.metaLine, { color: colors.muted }]}>{t("routines.noRuns")}</Text>
+                    ) : (
+                      historyRuns.map((run) => {
+                        const meta = runStatusMeta(run.status, colors);
+                        return (
+                          <View key={run.id} style={[styles.runRow, { borderColor: glass.border, backgroundColor: withAlpha(colors.ink, 0.03) }]}>
+                            <View style={styles.runRowHeader}>
+                              <View style={[styles.badge, { backgroundColor: withAlpha(meta.color, 0.14) }]}>
+                                <Ionicons name={meta.icon} size={11} color={meta.color} />
+                                <Text style={[styles.badgeText, { color: meta.color }]}>{meta.label}</Text>
+                              </View>
+                              <View style={[styles.badge, { backgroundColor: withAlpha(colors.ink, 0.06) }]}>
+                                <Text style={[styles.badgeText, { color: colors.muted }]}>{triggerLabel(run.triggerKind)}</Text>
+                              </View>
+                              {run.toolSteps > 0 ? (
+                                <Text style={[styles.runMeta, { color: colors.faint }]}>
+                                  {t("routines.toolSteps", { count: run.toolSteps })}
+                                </Text>
+                              ) : null}
+                            </View>
+                            <Text style={[styles.runTime, { color: colors.faint }]}>{formatLocalTime(run.ranAt)}</Text>
+                            <Pressable onPress={() => setSelectedResult({ routineTitle: item.title, run })}>
+                              <Text
+                                numberOfLines={4}
+                                style={[styles.runSummary, { color: run.status === "error" ? colors.red : colors.ink }]}
+                              >
+                                {run.summary}
+                              </Text>
+                            </Pressable>
+                            <View style={styles.runActions}>
+                              <Pressable
+                                accessibilityRole="button"
+                                accessibilityLabel={t("routines.fullResult")}
+                                onPress={() => setSelectedResult({ routineTitle: item.title, run })}
+                                style={[styles.miniBtn, { borderColor: glass.border }]}
+                              >
+                                <Ionicons name="expand-outline" size={12} color={colors.purple} />
+                                <Text style={[styles.miniBtnText, { color: colors.purple }]}>{t("routines.fullResult")}</Text>
+                              </Pressable>
+                              <Pressable
+                                accessibilityRole="button"
+                                accessibilityLabel={t("routines.copyResult")}
+                                onPress={() => void copyText(run.id, run.summary)}
+                                style={[styles.miniBtn, { borderColor: glass.border }]}
+                              >
+                                <Ionicons name={copiedId === run.id ? "checkmark-outline" : "copy-outline"} size={12} color={colors.ink} />
+                                <Text style={[styles.miniBtnText, { color: colors.ink }]}>
+                                  {copiedId === run.id ? t("routines.copied") : t("routines.copyResult")}
+                                </Text>
+                              </Pressable>
+                            </View>
+                          </View>
+                        );
+                      })
+                    )}
+                  </View>
+                ) : null}
               </View>
             );
           })}
         </ScrollView>
       </Animated.View>
+
+      <Modal
+        visible={Boolean(selectedResult)}
+        animationType="fade"
+        transparent
+        onRequestClose={() => setSelectedResult(null)}
+      >
+        {selectedResult ? (
+          <View style={styles.modalBackdrop}>
+            <View style={styles.modalSheet}>
+              <View style={styles.root}>
+                <GlassOrbs variant={0} />
+                <BlurView pointerEvents="none" intensity={glass.intensity} tint={glass.dark ? "dark" : "light"} style={StyleSheet.absoluteFill} />
+                <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: glass.tint }]} />
+                <View style={[styles.header, { borderBottomColor: glass.border }]}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={[styles.title, { color: colors.ink }]} numberOfLines={1}>{selectedResult.routineTitle}</Text>
+                    <Text style={[styles.subtitle, { color: colors.muted }]}>
+                      {runStatusMeta(selectedResult.run.status, colors).label} · {triggerLabel(selectedResult.run.triggerKind)} · {formatLocalTime(selectedResult.run.ranAt)}
+                    </Text>
+                  </View>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={t("routines.copyResult")}
+                    onPress={() => void copyText(`sheet-${selectedResult.run.id}`, selectedResult.run.summary)}
+                    style={[styles.closeBtn, { borderColor: glass.border }]}
+                  >
+                    <Ionicons
+                      name={copiedId === `sheet-${selectedResult.run.id}` ? "checkmark-outline" : "copy-outline"}
+                      size={17}
+                      color={colors.ink}
+                    />
+                  </Pressable>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={t("app.close")}
+                    onPress={() => setSelectedResult(null)}
+                    style={[styles.closeBtn, { borderColor: glass.border }]}
+                  >
+                    <Ionicons name="close" size={18} color={colors.ink} />
+                  </Pressable>
+                </View>
+                <ScrollView contentContainerStyle={styles.resultScroll} showsVerticalScrollIndicator>
+                  <MathText
+                    text={selectedResult.run.summary}
+                    selectable
+                    toggleColor={colors.purple}
+                    style={[
+                      styles.fullResultText,
+                      inputDirStyle,
+                      { color: selectedResult.run.status === "error" ? colors.red : colors.ink },
+                    ]}
+                  />
+                </ScrollView>
+              </View>
+            </View>
+          </View>
+        ) : null}
+      </Modal>
     </View>
   );
 }
@@ -383,35 +702,31 @@ const styles = StyleSheet.create({
     alignItems: "center",
     gap: 10,
     paddingHorizontal: 18,
-    paddingTop: 18,
-    paddingBottom: 14,
+    paddingTop: 16,
+    paddingBottom: 12,
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
-  title: { fontSize: 20, fontWeight: "700" },
-  subtitle: { fontSize: 12, lineHeight: 17, marginTop: 2 },
+  title: { fontSize: 19, fontWeight: "700", letterSpacing: -0.2 },
+  subtitle: { fontSize: 12, marginTop: 2 },
   capPill: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 999, borderWidth: StyleSheet.hairlineWidth },
   capText: { fontSize: 11, fontWeight: "700" },
   closeBtn: {
     width: 34,
     height: 34,
     borderRadius: 17,
+    borderWidth: StyleSheet.hairlineWidth,
     alignItems: "center",
     justifyContent: "center",
-    borderWidth: StyleSheet.hairlineWidth,
   },
-  list: { padding: 18, gap: 12, paddingBottom: 40 },
-  createBox: {
-    padding: 12,
-    borderRadius: 16,
-    borderWidth: StyleSheet.hairlineWidth,
-    gap: 10,
-  },
-  input: { fontSize: 14, minHeight: 44, lineHeight: 20 },
+  list: { padding: 16, gap: 12, paddingBottom: 32 },
+  createBox: { borderRadius: 16, borderWidth: StyleSheet.hairlineWidth, padding: 12, gap: 10 },
+  input: { fontSize: 14, minHeight: 48, textAlignVertical: "top" },
   createBtn: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
     gap: 6,
+    paddingHorizontal: 14,
     paddingVertical: 10,
     borderRadius: 12,
   },
@@ -423,7 +738,7 @@ const styles = StyleSheet.create({
   emptyCard: { padding: 20, borderRadius: 16, borderWidth: StyleSheet.hairlineWidth, alignItems: "center", gap: 8 },
   emptyText: { fontSize: 13, textAlign: "center", lineHeight: 19 },
   card: { padding: 14, borderRadius: 16, borderWidth: StyleSheet.hairlineWidth, gap: 6 },
-  cardHeader: { flexDirection: "row", alignItems: "center", gap: 6 },
+  cardHeader: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6 },
   badge: { flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: 8, paddingVertical: 3, borderRadius: 999 },
   badgeText: { fontSize: 10, fontWeight: "700", textTransform: "uppercase" },
   cardTitle: { fontSize: 15, fontWeight: "700", marginTop: 2 },
@@ -431,12 +746,27 @@ const styles = StyleSheet.create({
   cardNext: { fontSize: 11 },
   metaLine: { fontSize: 12, lineHeight: 16 },
   lastResult: { fontSize: 12, lineHeight: 17, padding: 8, borderRadius: 10, borderWidth: StyleSheet.hairlineWidth, marginTop: 4 },
+  lastResultBox: { padding: 10, borderRadius: 12, borderWidth: StyleSheet.hairlineWidth, marginTop: 4, gap: 6 },
+  lastResultText: { fontSize: 13, lineHeight: 19 },
+  resultFooter: { flexDirection: "row", alignItems: "center", gap: 2 },
+  resultLink: { fontSize: 12, fontWeight: "600" },
   actionRow: { flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 6 },
   actionBtn: { flexDirection: "row", alignItems: "center", gap: 5, paddingHorizontal: 10, paddingVertical: 6, borderRadius: 10, borderWidth: StyleSheet.hairlineWidth },
   actionText: { fontSize: 12, fontWeight: "600" },
   editRow: { gap: 8, marginTop: 4 },
   editInput: { fontSize: 13, padding: 8, borderRadius: 10, borderWidth: StyleSheet.hairlineWidth, minHeight: 40 },
   errorText: { fontSize: 12 },
+  historySection: { marginTop: 10, paddingTop: 10, borderTopWidth: StyleSheet.hairlineWidth, gap: 8 },
+  runRow: { padding: 10, borderRadius: 12, borderWidth: StyleSheet.hairlineWidth, gap: 5 },
+  runRowHeader: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6 },
+  runMeta: { fontSize: 11 },
+  runTime: { fontSize: 11 },
+  runSummary: { fontSize: 13, lineHeight: 19 },
+  runActions: { flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 4 },
+  miniBtn: { flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: 8, paddingVertical: 4, borderRadius: 8, borderWidth: StyleSheet.hairlineWidth },
+  miniBtnText: { fontSize: 11, fontWeight: "600" },
+  resultScroll: { padding: 18, paddingBottom: 40 },
+  fullResultText: { fontSize: 14, lineHeight: 22 },
   modalBackdrop: { flex: 1, backgroundColor: "rgba(6, 8, 16, 0.56)", justifyContent: "flex-end", paddingTop: 56 },
   modalSheet: { flex: 1, borderTopLeftRadius: 26, borderTopRightRadius: 26, overflow: "hidden" },
 });

@@ -22,8 +22,10 @@ import {
   computeNextCronRun,
   normalizeTimeZone,
   parseNaturalSchedule,
-  runDueRoutines,
+  runRoutineNow,
+  type EventConfig,
   type RoutineExecutionDeps,
+  type RoutineKind,
   type WatchConfig,
 } from "../sophia-routines.js";
 
@@ -71,6 +73,7 @@ export function sophiaRoutineRoutes(options: SophiaRoutineRouteOptions = {}) {
     timeZone: string;
     promptCiphertext: string;
     watchConfig: unknown;
+    eventConfig?: unknown;
     status: string;
     nextRunAt: Date;
     lastRunAt: Date | null;
@@ -84,12 +87,13 @@ export function sophiaRoutineRoutes(options: SophiaRoutineRouteOptions = {}) {
     return {
       id: row.id,
       title: row.title,
-      kind: row.kind === "watch" ? "watch" : "schedule",
+      kind: (row.kind === "watch" ? "watch" : row.kind === "event" ? "event" : "schedule") as RoutineKind,
       scheduleText: row.scheduleText,
       cronExpr: row.cronExpr,
       timeZone: row.timeZone,
       prompt: dec(row.promptCiphertext) ?? "",
       watchConfig: row.watchConfig as WatchConfig | null,
+      eventConfig: (row.eventConfig ?? null) as EventConfig | null,
       status: row.status === "paused" ? "paused" : "active",
       nextRunAt: row.nextRunAt.toISOString(),
       lastRunAt: row.lastRunAt ? row.lastRunAt.toISOString() : null,
@@ -119,7 +123,7 @@ export function sophiaRoutineRoutes(options: SophiaRoutineRouteOptions = {}) {
         db.sophiaRoutineRun.findMany({
           where: { userId: session.sub },
           orderBy: { ranAt: "desc" },
-          take: 40,
+          take: 100,
         }),
         db.sophiaRoutinePendingAction.findMany({
           where: { userId: session.sub, status: "pending", expiresAt: { gt: now } },
@@ -127,7 +131,7 @@ export function sophiaRoutineRoutes(options: SophiaRoutineRouteOptions = {}) {
           take: 20,
         }),
       ]);
-      const runsByRoutine = new Map<string, Array<{ id: string; status: string; triggerKind: string; summary: string; toolSteps: number; ranAt: string }>>();
+      const runsByRoutine = new Map<string, Array<{ id: string; status: string; triggerKind: string; summary: string; toolSteps: number; notified: boolean; ranAt: string }>>();
       for (const run of recentRuns) {
         const list = runsByRoutine.get(run.routineId) ?? [];
         if (list.length < 5) {
@@ -137,6 +141,7 @@ export function sophiaRoutineRoutes(options: SophiaRoutineRouteOptions = {}) {
             triggerKind: run.triggerKind,
             summary: dec(run.summaryCiphertext) ?? "",
             toolSteps: run.toolSteps,
+            notified: run.notified,
             ranAt: run.ranAt.toISOString(),
           });
           runsByRoutine.set(run.routineId, list);
@@ -188,10 +193,13 @@ export function sophiaRoutineRoutes(options: SophiaRoutineRouteOptions = {}) {
           });
           assertModestFrequency(schedule.cronExpr, schedule.kind);
 
-          const [totalCount, watchCount] = await Promise.all([
+          const [totalCount, watchCount, eventCount] = await Promise.all([
             db.sophiaRoutine.count({ where: { userId: session.sub } }),
             schedule.kind === "watch"
               ? db.sophiaRoutine.count({ where: { userId: session.sub, kind: "watch" } })
+              : Promise.resolve(0),
+            schedule.kind === "event"
+              ? db.sophiaRoutine.count({ where: { userId: session.sub, kind: "event" } })
               : Promise.resolve(0),
           ]);
 
@@ -203,6 +211,11 @@ export function sophiaRoutineRoutes(options: SophiaRoutineRouteOptions = {}) {
           if (schedule.kind === "watch" && watchCount >= ROUTINE_LIMITS.maxWatchRoutinesPerUser) {
             return reply.code(409).send({
               error: `You can have up to ${ROUTINE_LIMITS.maxWatchRoutinesPerUser} price/watch routines at once.`,
+            });
+          }
+          if (schedule.kind === "event" && eventCount >= ROUTINE_LIMITS.maxEventRoutinesPerUser) {
+            return reply.code(409).send({
+              error: `You can have up to ${ROUTINE_LIMITS.maxEventRoutinesPerUser} event routines at once.`,
             });
           }
 
@@ -244,7 +257,7 @@ export function sophiaRoutineRoutes(options: SophiaRoutineRouteOptions = {}) {
       const existing = await db.sophiaRoutine.findFirst({ where: { id, userId: session.sub } });
       if (!existing) return reply.code(404).send({ error: "Routine not found." });
 
-      const kind = existing.kind === "watch" ? "watch" : "schedule";
+      const kind: RoutineKind = existing.kind === "watch" ? "watch" : existing.kind === "event" ? "event" : "schedule";
       let cronExpr = existing.cronExpr;
       let scheduleText = existing.scheduleText;
       let timeZone = parsed.data.timeZone ? normalizeTimeZone(parsed.data.timeZone) : existing.timeZone;
@@ -316,15 +329,17 @@ export function sophiaRoutineRoutes(options: SophiaRoutineRouteOptions = {}) {
       const runs = await db.sophiaRoutineRun.findMany({
         where: { routineId: id, userId: session.sub },
         orderBy: { ranAt: "desc" },
-        take: 25,
+        take: 30,
       });
       return {
         runs: runs.map((r) => ({
           id: r.id,
           status: r.status,
           triggerKind: r.triggerKind,
+          eventKey: r.eventKey ?? null,
           summary: dec(r.summaryCiphertext) ?? "",
           toolSteps: r.toolSteps,
+          notified: r.notified,
           ranAt: r.ranAt.toISOString(),
         })),
       };
@@ -368,12 +383,16 @@ export function sophiaRoutineRoutes(options: SophiaRoutineRouteOptions = {}) {
         const existing = await db.sophiaRoutine.findFirst({ where: { id, userId: session.sub } });
         if (!existing) return reply.code(404).send({ error: "Routine not found." });
 
-        // Temporarily mark due right now so runDueRoutines executes it cleanly
-        const past = new Date(Date.now() - 1000);
-        await db.sophiaRoutine.update({ where: { id: existing.id }, data: { status: "active", nextRunAt: past } });
-        const summary = await runDueRoutines({ ...(options.executionDeps ?? {}), db, encryptionKey: key }, 5);
+        const run = await runRoutineNow(
+          { routineId: existing.id, userId: session.sub },
+          { ...(options.executionDeps ?? {}), db, encryptionKey: key, log: options.executionDeps?.log ?? request.log },
+        );
         const refreshed = await db.sophiaRoutine.findUnique({ where: { id: existing.id } });
-        return { ok: true, summary, routine: refreshed ? present(refreshed) : null };
+        return {
+          ok: run.status !== "error",
+          run,
+          routine: refreshed ? present(refreshed) : null,
+        };
       },
     );
   };

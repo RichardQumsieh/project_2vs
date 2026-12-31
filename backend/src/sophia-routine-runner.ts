@@ -177,6 +177,7 @@ export type EventPollDeps = {
   listEmailsFn?: (userId: string, query?: string) => Promise<Array<{ id: string; from: string; subject: string; date: string | null; snippet: string }>>;
   listEventsFn?: (userId: string, fromIso: string, toIso: string) => Promise<Array<{ id: string; title: string; start: string; end: string }>>;
   now?: Date;
+  log?: SophiaLogger;
 };
 
 /**
@@ -190,7 +191,8 @@ export async function evaluateEventTrigger(
   const db = deps.db ?? prisma;
   const now = deps.now ?? new Date();
   const cfg = routine.eventConfig;
-  const connDeps = deps.connectorDeps ?? { db: prisma, key: env.TOTP_ENCRYPTION_KEY, config: liveConnectorConfig() };
+  const log = deps.log ?? consoleLogger;
+  const connDeps = deps.connectorDeps ?? { db, key: env.TOTP_ENCRYPTION_KEY, config: liveConnectorConfig() };
 
   const alreadyFired = async (eventKey: string): Promise<boolean> => {
     const existing = await db.sophiaRoutineRun.findFirst({
@@ -208,7 +210,8 @@ export async function evaluateEventTrigger(
       emails = deps.listEmailsFn
         ? await deps.listEmailsFn(routine.userId, query)
         : await listEmails(connDeps, routine.userId, { query, max: 6 });
-    } catch {
+    } catch (err) {
+      log.warn({ routineId: routine.id, eventType: "email", err: err instanceof Error ? err.message : String(err) }, "[sophia-routines] event email poll failed");
       return null;
     }
     for (const msg of emails) {
@@ -242,7 +245,8 @@ export async function evaluateEventTrigger(
       events = deps.listEventsFn
         ? await deps.listEventsFn(routine.userId, fromIso, toIso)
         : (await listEvents(connDeps, routine.userId, fromIso, toIso)).events;
-    } catch {
+    } catch (err) {
+      log.warn({ routineId: routine.id, eventType: "calendar", err: err instanceof Error ? err.message : String(err) }, "[sophia-routines] event calendar poll failed");
       return null;
     }
     for (const ev of events) {
@@ -367,7 +371,7 @@ export async function runRoutineWithTools(
   let toolSteps = 0;
 
   if (!deps.callModel && (!cfg || !isSophiaModelConfigured(cfg))) {
-    return { text: input.eventContext ? `${input.eventContext}\n\n${input.prompt}` : `Scheduled reminder: ${input.prompt}`, toolSteps: 0, pendingActions: [] };
+    throw new Error("AI model is not configured on the server; routine could not run.");
   }
 
   const systemContent = [
@@ -401,7 +405,7 @@ export async function runRoutineWithTools(
           tools,
           temperature: 0.4,
           maxTokens: ROUTINE_MODEL_MAX_TOKENS,
-          timeoutMs: 30_000,
+          timeoutMs: 45_000,
           log: deps.log ?? consoleLogger,
           purpose: "sophia-routine-agent",
         });
@@ -543,11 +547,26 @@ export async function runRoutineWithTools(
     }
   }
 
+  if (loopResult.failure) {
+    const reason = loopResult.failure instanceof Error
+      ? loopResult.failure.message
+      : "AI model call failed during routine execution.";
+    throw new Error(reason);
+  }
+
+  const nonSideEffectPending = loopResult.pending.filter((c) => !isSideEffectTool(c.name));
+  if (nonSideEffectPending.length > 0 && !loopResult.final?.reply?.trim() && pendingActions.length === 0) {
+    throw new Error(`Routine requested phone-only tool(s) that cannot run unattended on the server: ${nonSideEffectPending.map((c) => c.name).join(", ")}.`);
+  }
+
   const replyText =
     loopResult.final?.reply?.trim() ||
     (pendingActions.length > 0
       ? `Prepared ${pendingActions.map((a) => a.title).join(", ")} for your approval (expires in 24h).`
-      : `Completed routine: ${input.title}`);
+      : "");
+  if (!replyText) {
+    throw new Error("AI returned an empty response for this routine.");
+  }
   return {
     text: replyText,
     toolSteps,
