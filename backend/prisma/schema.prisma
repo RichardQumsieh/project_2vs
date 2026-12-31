@@ -2313,3 +2313,37 @@ model SophiaArtifact {
   @@index([groupId])
   @@unique([groupId, slot])
 }
+
+/// Daily You: one shared AI-authored life lesson + cinematic hero image per day per language.
+/// Cached by (dayKey, language) so generation runs once per day for all users (zero per-user credits).
+model DailyLesson {
+  id             String   @id @default(uuid())
+  /// UTC calendar day YYYY-MM-DD
+  dayKey         String   @db.VarChar(10)
+  /// "en" | "ar"
+  language       String   @db.VarChar(8)
+  /// work | family | faith | character | health | money | friendships | mind
+  category       String   @db.VarChar(32)
+  title          String
+  hook           String
+  /// JSON array of 3-4 concise editorial paragraphs
+  paragraphsJson String
+  /// JSON array of 2-3 practical actions for today
+  actionsJson    String
+  /// Optional scripture or quote text
+  quoteText      String?
+  /// Accurate citation for quoteText (e.g. "Proverbs 16:3")
+  quoteSource    String?
+  imagePrompt    String
+  /// Durable S3 / Backblaze B2 or local MediaVault object key
+  imageKey       String?
+  imageMime      String?
+  imageBytes     Int      @default(0)
+  /// "s3" | "disk" | "memory"
+  imageBackend   String   @default("disk")
+  model          String?
+  createdAt      DateTime @default(now())
+
+  @@unique([dayKey, language])
+  @@index([language, dayKey(sort: Desc)])
+}
