@@ -1514,6 +1514,8 @@ export const en = {
   "autoTranslate.downloadingModel": "Downloading {lang} language pack on-device…",
   "autoTranslate.downloadWifiFailed": "Couldn't download {lang} pack on Wi-Fi.",
   "autoTranslate.downloadOnCellular": "Download on mobile data",
+  "autoTranslate.confirmBody": "This uses your AI usage. Proceed?",
+  "autoTranslate.confirmAction": "Translate",
   "autoTranslate.cloudNote": "Better translation sends only this message to Sophia.",
 };
 

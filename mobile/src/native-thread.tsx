@@ -68,6 +68,7 @@ import { catchUpLines, catchUpMessages, catchUpMinimum } from "./chat-extras-mod
 import { chatAssistApi, hasCloudConsent, isConsentRequired, noteCloudConsentGranted, translateCached } from "./chat-assist-api";
 import { AssistConsentSheet, CatchUpPill, CatchUpSheet, EditMessageSheet, type CatchUpState } from "./chat-extras-sheets";
 import { type TranslationState } from "./chat-extras-ui";
+import { TranslationConfirmDialog } from "./translation-confirm";
 import { DeleteMessageDialog, MessageFocusOverlay, type FocusAction, type MessageAnchor } from "./message-focus-overlay";
 import { EmojiPickerSheet } from "./emoji-picker";
 import { SmartTextMembers } from "./smart-text-view";
@@ -84,6 +85,7 @@ import { ChatSearchBar } from "./chat-search-bar";
 import { ChatBriefSheet, type BriefScope, type ChatBriefState } from "./chat-brief-sheet";
 import { invalidateLocalSearchConversation, searchSingleConversation } from "./local-search";
 import {
+  createTranslationConfirmation,
   isAutoTranslateActiveForChat,
   isOnDeviceTranslateAvailable,
   languageDisplayName,
@@ -1213,6 +1215,11 @@ export function NativeThread({ conversation, cookie, embedded = false }: Props) 
   };
   const [editTarget, setEditTarget] = useState<LocalMessage | null>(null);
   const [translations, setTranslations] = useState<Record<string, TranslationState>>({});
+  const [translationConfirmation] = useState(() => createTranslationConfirmation<{ message: LocalMessage; conversationId: string; polishing?: boolean }>());
+  const [translationConfirmOpen, setTranslationConfirmOpen] = useState(false);
+  const translationTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const translationConversation = useRef({ id: conversation.id, locked });
+  translationConversation.current = { id: conversation.id, locked };
   const [pendingConsent, setPendingConsent] = useState<null | (() => void)>(null);
   const [catchUp, setCatchUp] = useState<CatchUpState | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
@@ -1295,8 +1302,49 @@ export function NativeThread({ conversation, cookie, embedded = false }: Props) 
     const key = messageKey(message);
     setTranslations((current) => current[key] ? { ...current, [key]: { ...current[key]!, showing: !current[key]!.showing } } : current);
   }, []);
-  const retryTranslation = useCallback((message: LocalMessage) => { void translateRef.current(message); }, []);
-  const betterTranslation = useCallback((message: LocalMessage) => { void translateRef.current(message, { polishing: true }); }, []);
+  const requestCloudTranslation = useCallback((message: LocalMessage, polishing?: boolean) => {
+    const current = translationConversation.current;
+    if (current.locked || !assistantVisibleText(message.plaintext).trim()) return;
+    if (translationConfirmation.request({ message, conversationId: current.id, polishing })) setTranslationConfirmOpen(true);
+  }, [translationConfirmation]);
+  const retryTranslation = useCallback((message: LocalMessage) => { requestCloudTranslation(message); }, [requestCloudTranslation]);
+  const betterTranslation = useCallback((message: LocalMessage) => { requestCloudTranslation(message, true); }, [requestCloudTranslation]);
+
+  function cancelTranslationConfirmation() {
+    translationConfirmation.cancel();
+    setTranslationConfirmOpen(false);
+  }
+
+  function confirmTranslation() {
+    const pending = translationConfirmation.confirm();
+    setTranslationConfirmOpen(false);
+    if (!pending) return;
+    const start = () => {
+      const current = translationConversation.current;
+      if (current.id !== pending.conversationId || current.locked) return;
+      void translateRef.current(pending.message, { polishing: pending.polishing });
+    };
+    // iOS cannot present the cloud opt-in modal while this dialog is still closing.
+    if (Platform.OS === "ios") {
+      if (translationTimer.current) clearTimeout(translationTimer.current);
+      translationTimer.current = setTimeout(() => {
+        translationTimer.current = null;
+        start();
+      }, 360);
+    } else {
+      start();
+    }
+  }
+
+  useEffect(() => {
+    translationConfirmation.cancel();
+    setTranslationConfirmOpen(false);
+    return () => {
+      translationConfirmation.cancel();
+      if (translationTimer.current) clearTimeout(translationTimer.current);
+      translationTimer.current = null;
+    };
+  }, [conversation.id, locked, translationConfirmation]);
 
   async function allowCloud() {
     const next = pendingConsent;
@@ -1762,7 +1810,10 @@ if (locked && !hasSession.current) return unlockView;
         icon: "language-outline",
         onPress: () => {
           setMenuMessage(null);
-          void runTranslate(message);
+          const conversationId = conversation.id;
+          setTimeout(() => {
+            if (translationConversation.current.id === conversationId) requestCloudTranslation(message);
+          }, later);
         },
       });
     }
@@ -2207,6 +2258,7 @@ if (locked && !hasSession.current) return unlockView;
       onPick={(emoji) => { const target = reactPickerFor; if (target) reactTo(target, emoji); }}
     />
     <EditMessageSheet open={Boolean(editTarget)} initial={editTarget ? assistantVisibleText(editTarget.plaintext) : ""} onSave={saveEdit} onClose={() => setEditTarget(null)} />
+    <TranslationConfirmDialog visible={translationConfirmOpen && !locked} onCancel={cancelTranslationConfirmation} onConfirm={confirmTranslation} />
     <AssistConsentSheet open={Boolean(pendingConsent)} onAllow={() => { void allowCloud(); }} onClose={() => setPendingConsent(null)} />
     <ChatBriefSheet
       state={briefState}

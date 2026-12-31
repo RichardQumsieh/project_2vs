@@ -10,6 +10,7 @@ vi.mock("expo-file-system/legacy", () => ({
 
 import {
   clearAutoTranslateCache,
+  createTranslationConfirmation,
   getCachedTranslation,
   isAutoTranslateActiveForChat,
   isTranslatableText,
@@ -86,5 +87,40 @@ describe("auto-translate (100% on-device ML Kit)", () => {
     // Sign-out wipes cached translations
     await resetAutoTranslateOnSignOut();
     expect(getCachedTranslation("m1", "en")).toBeNull();
+  });
+});
+
+describe("better translation confirmation", () => {
+  it("waits for confirmation and runs only the selected message once", () => {
+    const confirmation = createTranslationConfirmation<string>();
+    const send = vi.fn();
+    const confirm = () => {
+      const message = confirmation.confirm();
+      if (message !== null) send(message);
+    };
+    confirm();
+    expect(send).not.toHaveBeenCalled();
+
+    expect(confirmation.request("first")).toBe(true);
+    expect(confirmation.request("second")).toBe(false);
+    expect(send).not.toHaveBeenCalled();
+    confirm();
+    confirm();
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send).toHaveBeenCalledWith("first");
+
+    confirmation.request("second");
+    confirm();
+    expect(send).toHaveBeenLastCalledWith("second");
+    expect(send).toHaveBeenCalledTimes(2);
+  });
+
+  it("does nothing after cancellation and allows a new request", () => {
+    const confirmation = createTranslationConfirmation<string>();
+    confirmation.request("first");
+    confirmation.cancel();
+    expect(confirmation.confirm()).toBeNull();
+    expect(confirmation.request("first")).toBe(true);
+    expect(confirmation.confirm()).toBe("first");
   });
 });

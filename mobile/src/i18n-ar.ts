@@ -1512,5 +1512,7 @@ export const ar: Record<CopyKey, string> = {
   "autoTranslate.downloadingModel": "جارٍ تنزيل حزمة اللغة ({lang}) على جهازك…",
   "autoTranslate.downloadWifiFailed": "تعذّر تنزيل حزمة ({lang}) عبر Wi-Fi.",
   "autoTranslate.downloadOnCellular": "تنزيل عبر بيانات الجوال",
+  "autoTranslate.confirmBody": "سيستخدم هذا رصيدك من الذكاء الاصطناعي. هل تريد المتابعة؟",
+  "autoTranslate.confirmAction": "ترجمة",
   "autoTranslate.cloudNote": "الترجمة الأفضل ترسل هذه الرسالة فقط إلى صوفيا.",
 };

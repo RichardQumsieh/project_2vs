@@ -309,3 +309,26 @@ export async function translateMessageOnDevice(
   inflight.set(key, run);
   return run;
 }
+
+/**
+ * One pending cloud translation. Nothing runs until the person confirms, and each confirmation
+ * can run only once, even if the Translate button is tapped repeatedly.
+ */
+export function createTranslationConfirmation<T>() {
+  let pending: { value: T } | null = null;
+  return {
+    request(value: T): boolean {
+      if (pending) return false;
+      pending = { value };
+      return true;
+    },
+    cancel(): void {
+      pending = null;
+    },
+    confirm(): T | null {
+      const current = pending;
+      pending = null;
+      return current ? current.value : null;
+    },
+  };
+}
