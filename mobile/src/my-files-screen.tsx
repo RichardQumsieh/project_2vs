@@ -27,7 +27,9 @@ import {
 } from "react-native";
 import Animated, { Easing, FadeIn, useAnimatedStyle, useSharedValue, withRepeat, withTiming } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { API_URL, authHeaders } from "./api";
+import { API_URL, ApiError, authHeaders } from "./api";
+import { connectivity } from "./connectivity";
+import { loadMyFilesCache, saveMyFilesCache } from "./offline-cache";
 import { withExternalActivity } from "./app-lock";
 import { GlassOrbs, chatGlassTokens } from "./chat-glass";
 import { appLocale, isRTL, t } from "./i18n";
@@ -246,12 +248,33 @@ export function MyFilesScreen({ cookie, focusId, onFocusHandled }: {
     try {
       const result = await libraryApi.list(cookie, libraryListInput(state, mode === "more" ? nextCursor : null));
       if (id !== seq.current) return;
-      setItems((current) => (mode === "more" ? mergeLibraryPages(current, result.items) : result.items));
+      const nextItems = mode === "more" ? mergeLibraryPages(itemsRef.current, result.items) : result.items;
+      setItems(nextItems);
       setCursor(result.nextCursor);
       setCounts(result.counts ?? null);
       setError("");
-    } catch {
+      if (mode !== "more" && state.type === "all" && !state.bookmarked && !state.q) {
+        void saveMyFilesCache(nextItems);
+      }
+    } catch (err) {
       if (id !== seq.current) return;
+      const isNet = !connectivity.isOnline() || (err instanceof ApiError && err.status === 0);
+      if (isNet && mode !== "more") {
+        const cached = await loadMyFilesCache();
+        if (id !== seq.current) return;
+        if (cached && cached.length > 0) {
+          const filtered = cached.filter((item) => {
+            if (state.type !== "all" && item.type !== state.type) return false;
+            if (state.bookmarked && !item.bookmarked) return false;
+            if (state.q && !item.title.toLowerCase().includes(state.q.toLowerCase())) return false;
+            return true;
+          });
+          setItems(filtered);
+          setCursor(null);
+          setError("");
+          return;
+        }
+      }
       setError(t("myFiles.loadFailed"));
     } finally {
       if (id === seq.current) {
@@ -263,6 +286,7 @@ export function MyFilesScreen({ cookie, focusId, onFocusHandled }: {
   }, [cookie, state]);
 
   useEffect(() => { void load("reset"); }, [load]);
+  useEffect(() => connectivity.onReconnect(() => { void load("refresh"); }), [load]);
 
   const openItem = useCallback(async (item: LibraryItem) => {
     setActionsFor(null);

@@ -24,6 +24,7 @@ import { Platform } from "react-native";
 import { isMissingRoute } from "./sophia-errors";
 import type { ProfileStatus, StatusPrivacy } from "../../frontend/lib/profile-status";
 import { isSessionRejection, reportSessionRejected, SESSION_MAX_AGE_SECONDS } from "./session-guard";
+import { connectivity } from "./connectivity";
 
 export const API_URL = (process.env.EXPO_PUBLIC_API_URL || "https://api.sophia-build.com").replace(/\/$/, "");
 export const WEB_URL = (process.env.EXPO_PUBLIC_SOPHIA_WEB_URL || "https://sophia.apps.grok.bot").replace(/\/$/, "");
@@ -93,7 +94,7 @@ export async function request<T>(path: string, options: RequestInit = {}, cookie
   const method = (options.method ?? "GET").toUpperCase();
   const fetchOnce = async (): Promise<Response> => {
     try {
-      return await fetch(`${API_URL}${path}`, {
+      const res = await fetch(`${API_URL}${path}`, {
         ...options,
         headers: {
           // React Native requests have no browser page origin. Use Sophia's
@@ -105,7 +106,10 @@ export async function request<T>(path: string, options: RequestInit = {}, cookie
           ...options.headers,
         },
       });
+      connectivity.reportNetworkSuccess();
+      return res;
     } catch {
+      connectivity.reportNetworkFailure();
       throw new ApiError(`Can’t reach Sophia at ${new URL(API_URL).host}. Check your connection and try again.`, 0);
     }
   };
@@ -145,7 +149,9 @@ export async function requestBytes(path: string, cookie?: string | null): Promis
         ...((cookie ?? activeApiCookie) ? { Cookie: `${COOKIE_NAME}=${cookie ?? activeApiCookie}` } : {}),
       },
     });
+    connectivity.reportNetworkSuccess();
   } catch {
+    connectivity.reportNetworkFailure();
     throw new ApiError(`Can’t reach Sophia at ${new URL(API_URL).host}. Check your connection and try again.`, 0);
   }
   if (!response.ok) {

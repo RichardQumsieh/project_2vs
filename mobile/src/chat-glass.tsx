@@ -52,7 +52,7 @@ function SoftOrb({ id, color, size, opacity, style }: { id: string; color: strin
  * Driven by Reanimated shared values on the UI thread (no per-frame JS), withTiming only,
  * and still when the user prefers reduced motion.
  */
-export function GlassOrbs({ variant = 0 }: { variant?: 0 | 1 }) {
+export const GlassOrbs = React.memo(function GlassOrbs({ variant = 0 }: { variant?: 0 | 1 }) {
   const colors = useColors();
   const dark = colors.scheme === "dark";
   const reduceMotion = useReduceMotion();
@@ -123,7 +123,7 @@ export function GlassOrbs({ variant = 0 }: { variant?: 0 | 1 }) {
       />
     </View>
   );
-}
+});
 
 /**
  * Glass backdrop: drifting orbs, then blur, then a translucent tint and a hairline edge.

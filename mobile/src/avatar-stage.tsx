@@ -40,8 +40,6 @@ import type { SophiaConductor } from "./sophia-conductor";
 import { withAlpha } from "./color";
 import { PersonBadge } from "./person-badge";
 import type { AvatarPerson } from "../../frontend/lib/avatar/config";
-import type { StudioScene } from "../../frontend/lib/sophia/studio-scene";
-import { StudioWeather } from "./studio-weather";
 import { AvatarRuntime } from "./avatar-runtime";
 import { musicRuntime } from "./music-controller";
 import {
@@ -53,8 +51,9 @@ import {
 } from "./avatar-characters";
 import { applyMorphValues, AvatarMorphDriver } from "./avatar-morphs";
 import { pickSpeechMorphNames } from "./clip-resolve";
-import { initialTier } from "./studio-weather-math";
 import { t } from "./i18n";
+import { avatarBackdropFor, DEFAULT_BACKDROP, type AvatarBackdrop } from "./avatar-backdrop";
+export { avatarBackdropFor, type AvatarBackdrop } from "./avatar-backdrop";
 
 const LOAD_TIMEOUT_MS = 60_000;
 
@@ -291,41 +290,7 @@ function clearMorphs(model: Group) {
   });
 }
 
-export type AvatarBackdrop = {
-  /** Top of the room gradient. */
-  top: string;
-  /** Bottom of the room gradient. */
-  bottom: string;
-  /** Soft light behind her shoulders. */
-  glow: string;
-  /** Accent for the loader ring and retry button. */
-  accent: string;
-  /** Text colour on the backdrop. */
-  ink: string;
-  /** Secondary text colour on the backdrop. */
-  muted: string;
-};
 
-/** Room colours from the active palette (theme tokens, floating neon, light or dark). */
-export function avatarBackdropFor(colors: { scheme: "light" | "dark"; bg: string; lilac: string; purple: string; ink: string; muted: string }): AvatarBackdrop {
-  return {
-    top: colors.bg,
-    bottom: colors.lilac,
-    glow: colors.scheme === "dark" ? colors.purple : "#FFFFFF",
-    accent: colors.purple,
-    ink: colors.ink,
-    muted: colors.muted,
-  };
-}
-
-const DEFAULT_BACKDROP: AvatarBackdrop = {
-  top: "#ECE8F8",
-  bottom: "#D9E4F3",
-  glow: "#FFFFFF",
-  accent: "#6D55A5",
-  ink: "#272433",
-  muted: "#5F5A6B",
-};
 
 type StageStatus =
   | { kind: "loading"; phase: AvatarLoadPhase }
@@ -350,7 +315,6 @@ export function AvatarStage({
   frame,
   backdrop,
   conductor,
-  studioScene = null,
   characterId: characterIdProp,
 }: {
   person?: AvatarPerson | null;
@@ -366,8 +330,6 @@ export function AvatarStage({
   backdrop?: AvatarBackdrop;
   /** Live voice, gesture track and camera cues for the reply being spoken. */
   conductor?: SophiaConductor;
-  /** Full-screen only: live 3D weather and lighting around her (null = bare studio). */
-  studioScene?: StudioScene | null;
   /** Override the active character; defaults to the persisted user selection. */
   characterId?: CharacterId;
 }) {
@@ -385,8 +347,7 @@ export function AvatarStage({
   const speechStartedRef = useRef(speechStartedAt);
   const activeRef = useRef(active);
   const frameRef = useRef<AvatarFrame>(frame ?? DEFAULT_FILL_FRAME);
-  const sceneRef = useRef<StudioScene | null>(studioScene);
-  sceneRef.current = studioScene;
+  const loopControlRef = useRef<{ sync: () => void } | null>(null);
   const reduceMotionRef = useRef(false);
   const [status, setStatus] = useState<StageStatus>({ kind: "loading", phase: "model" });
   const [attempt, setAttempt] = useState(0);
@@ -410,11 +371,14 @@ export function AvatarStage({
   speechTextRef.current = speechText;
   speechStartedRef.current = speechStartedAt;
   frameRef.current = frame ?? DEFAULT_FILL_FRAME;
-  activeRef.current = active && AppState.currentState !== "background" && AppState.currentState !== "inactive";
+  const isCurrentlyActive = active && AppState.currentState !== "background" && AppState.currentState !== "inactive";
+  activeRef.current = isCurrentlyActive;
 
   useEffect(() => {
+    loopControlRef.current?.sync();
     const subscription = AppState.addEventListener("change", (state) => {
       activeRef.current = active && state !== "background" && state !== "inactive";
+      loopControlRef.current?.sync();
     });
     return () => subscription.remove();
   }, [active]);
@@ -447,20 +411,22 @@ export function AvatarStage({
       <Animated.View pointerEvents="none" style={[fill ? StyleSheet.absoluteFill : { width: size, height: size }, { opacity: stageFade }]}>
       <GLView
         key={`${characterId}-${attempt}`}
+        msaaSamples={0}
         pointerEvents="none"
         style={fill ? StyleSheet.absoluteFill : { width: size, height: size }}
         onContextCreate={(gl: ExpoWebGLRenderingContext) => {
           let alive = true;
           let frameId = 0;
+          let running = false;
           let renderer: Renderer | null = null;
           let model: Group | null = null;
           let mixer: AnimationMixer | null = null;
-          let weatherRef: StudioWeather | null = null;
           const cleanup = () => {
             if (!alive) return;
             alive = false;
+            running = false;
+            loopControlRef.current = null;
             cancelAnimationFrame(frameId);
-            weatherRef?.dispose();
             if (model) disposeAvatar(model, mixer, renderer);
             else renderer?.dispose();
           };
@@ -541,37 +507,71 @@ export function AvatarStage({
               glRenderer.outputColorSpace = THREE.SRGBColorSpace;
               glRenderer.toneMapping = THREE.ACESFilmicToneMapping;
               glRenderer.toneMappingExposure = 1.05;
-              // Weather only on the full-screen studio; the header badge stays a plain portrait.
-              const weather = fill
-                ? new StudioWeather(scene, { hemi: hemiLight, key: keyLight, fill: fillLight, rim: rimLight }, glRenderer,
-                  initialTier({ os: Platform.OS, reduceMotion: reduceMotionRef.current, androidApi: typeof Platform.Version === "number" ? Platform.Version : null }),
-                  reduceMotionRef.current)
-                : null;
-              weatherRef = weather;
-              let appliedScene: StudioScene | null | undefined;
-
               const clock = new Clock();
               const cameraWorld = new Vector3();
               let lastWidth = width;
               let lastHeight = height;
               let firstFrame = true;
+              let lastRenderMs = 0;
               const home = camera.position.clone();
               let view: AvatarView = { ...avatarViewStore.get() };
               let lastBlur = 0;
+
+              const pauseLoop = () => {
+                if (!running) return;
+                running = false;
+                cancelAnimationFrame(frameId);
+                frameId = 0;
+              };
+
+              const resumeLoop = () => {
+                if (!alive || running) return;
+                running = true;
+                clock.getDelta();
+                frameId = requestAnimationFrame(draw);
+              };
+
+              loopControlRef.current = {
+                sync: () => {
+                  if (activeRef.current || firstFrame) resumeLoop();
+                  else pauseLoop();
+                },
+              };
+
               const draw = () => {
                 if (!alive) return;
+                if (!activeRef.current && !firstFrame) {
+                  pauseLoop();
+                  return;
+                }
                 frameId = requestAnimationFrame(draw);
                 try {
-                  const delta = Math.min(clock.getDelta(), 0.05);
-                  if (!activeRef.current && !firstFrame) return;
                   const now = performance.now();
+                  // Adaptive frame rate: full 60fps while speaking/gesturing/turning/music,
+                  // calm 24fps while idle in studio, 12fps in compact portraits.
+                  const targetView = avatarViewStore.get();
+                  const viewMoving = Math.abs(view.yaw - targetView.yaw) > 0.002 || Math.abs(view.zoom - targetView.zoom) > 0.002;
                   const live = conductorRef.current?.sample(now) ?? null;
+                  const musicPlaying = musicRuntime().playing;
+                  const highActivity =
+                    firstFrame
+                    || Boolean(live?.speaking)
+                    || Boolean(live?.camera)
+                    || actionRef.current !== "idle"
+                    || directivesRef.current.length > 0
+                    || Boolean(speechTextRef.current)
+                    || viewMoving
+                    || musicPlaying;
+                  const minFrameMs = highActivity ? 0 : mode === "compact" ? 83 : 42;
+                  if (minFrameMs > 0 && now - lastRenderMs < minFrameMs) return;
+                  lastRenderMs = now;
+                  const delta = Math.min(clock.getDelta(), 0.05);
                   const stepped = runtime.step({
                     delta,
                     nowMs: now,
                     directives: directivesRef.current,
                     legacyAction: actionRef.current,
-                    musicPlaying: musicRuntime().playing,
+                    musicPlaying,
                     speechText: speechTextRef.current,
                     speechStartedAt: speechStartedRef.current,
                     speech: live?.speaking ? { amplitude: live.amplitude, emphasis: live.emphasis } : null,
@@ -632,13 +632,6 @@ export function AvatarStage({
                   // Gaze locks on the camera's final position for this frame (director moves included).
                   camera.updateMatrixWorld(true);
                   runtime.pose(camera.getWorldPosition(cameraWorld), delta, now);
-                  if (weather) {
-                    if (appliedScene !== sceneRef.current) {
-                      appliedScene = sceneRef.current;
-                      weather.setScene(appliedScene);
-                    }
-                    weather.update(delta, camera, avatar.position);
-                  }
                   glRenderer.render(scene, camera);
                   gl.endFrameEXP();
                   if (firstFrame) {
@@ -654,6 +647,7 @@ export function AvatarStage({
                 applySkin(avatar, prepared.plan, toTextures(prepared.plan, preloadedDetail, textures));
               }
 
+              running = true;
               clock.getDelta();
               draw();
 
@@ -768,7 +762,7 @@ function MotionVeil({ value, colors }: { value: Animated.Value; colors: AvatarBa
   );
 }
 
-function StageBackdrop({ colors, frame }: { colors: AvatarBackdrop; frame: AvatarFrame }) {
+const StageBackdrop = React.memo(function StageBackdrop({ colors, frame }: { colors: AvatarBackdrop; frame: AvatarFrame }) {
   const glowY = `${Math.round(((frame.top + frame.bottom) / 2) * 100)}%`;
   return (
     <Svg pointerEvents="none" style={StyleSheet.absoluteFill} width="100%" height="100%">
@@ -792,7 +786,7 @@ function StageBackdrop({ colors, frame }: { colors: AvatarBackdrop; frame: Avata
       <Ellipse cx="50%" cy={glowY} rx="70%" ry="38%" fill="url(#halo)" />
     </Svg>
   );
-}
+});
 
 function StageOverlay({
   status,
@@ -948,3 +942,5 @@ const styles = StyleSheet.create({
   retryPressed: { opacity: 0.82, transform: [{ scale: 0.98 }] },
   retryText: { color: "#FFFFFF", fontSize: 15, fontWeight: "700" },
 });
+
+export default AvatarStage;

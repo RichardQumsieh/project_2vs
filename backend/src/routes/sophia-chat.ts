@@ -168,6 +168,7 @@ const turnSchema = z.object({
   conversationId: z.string().uuid().optional(),
   text: z.string().max(4000),
   appState: appStateSchema.optional(),
+  clientMessageId: z.string().trim().min(1).max(128).optional(),
 }).strict();
 
 const resultsSchema = z.object({
@@ -201,6 +202,34 @@ export async function sophiaChatRoutes(app: FastifyInstance, opts: SophiaChatRou
   const mediaBuckets = new Map<string, RateBucket>();
   // Serialize turns per conversation so rapid back-to-back messages never collide on seq or double-hit the model.
   const conversationLocks = new Map<string, Promise<unknown>>();
+  // Short-lived per-user idempotency cache so offline-queued/retried messages never duplicate turns or double-charge.
+  const IDEMPOTENCY_TTL_MS = 15 * 60_000;
+  const IDEMPOTENCY_MAX = 500;
+  const completedTurns = new Map<string, { expiresAt: number; payload: unknown }>();
+  function readCompletedTurn(userId: string, clientMessageId: string): unknown | undefined {
+    const k = `${userId}:${clientMessageId}`;
+    const hit = completedTurns.get(k);
+    if (!hit) return undefined;
+    if (hit.expiresAt <= Date.now()) {
+      completedTurns.delete(k);
+      return undefined;
+    }
+    return hit.payload;
+  }
+  function saveCompletedTurn(userId: string, clientMessageId: string, payload: unknown) {
+    const now = Date.now();
+    if (completedTurns.size >= IDEMPOTENCY_MAX) {
+      for (const [k, v] of completedTurns) {
+        if (v.expiresAt <= now) completedTurns.delete(k);
+      }
+      while (completedTurns.size >= IDEMPOTENCY_MAX) {
+        const oldest = completedTurns.keys().next().value;
+        if (oldest === undefined) break;
+        completedTurns.delete(oldest);
+      }
+    }
+    completedTurns.set(`${userId}:${clientMessageId}`, { expiresAt: now + IDEMPOTENCY_TTL_MS, payload });
+  }
   function withConversationLock<T>(conversationId: string, fn: () => Promise<T>): Promise<T> {
     const prev = conversationLocks.get(conversationId) ?? Promise.resolve();
     const next = prev.catch(() => undefined).then(fn);
@@ -966,6 +995,7 @@ export async function sophiaChatRoutes(app: FastifyInstance, opts: SophiaChatRou
     conversationId: string;
     appState: SophiaAppState;
     priorEvents: ToolEvent[];
+    isAborted?: () => boolean;
   }) {
     const { session, conversationId, appState, request } = input;
     const log = request.log ?? consoleLogger;
@@ -1082,19 +1112,29 @@ export async function sophiaChatRoutes(app: FastifyInstance, opts: SophiaChatRou
       throw error;
     } finally {
       if (chatReservationId) {
-        // A failed turn (model unreachable, internal error) is refunded in full: it costs 0 credits.
-        const actual = turnFailed ? 0 : actualChatTurnCredits({ inputTokens: trackedInputTokens, outputTokens: trackedOutputTokens });
+        // A failed or client-aborted turn (model unreachable, network drop, internal error) is refunded in full: 0 credits.
+        const aborted = Boolean(input.isAborted?.());
+        const refund = turnFailed || aborted;
+        const actual = refund ? 0 : actualChatTurnCredits({ inputTokens: trackedInputTokens, outputTokens: trackedOutputTokens });
         await ledger
           .settle({
             reservationId: chatReservationId,
             actualCredits: actual,
-            status: turnFailed ? "refunded" : "settled",
-            summary: `Chat turn (${trackedInputTokens} in / ${trackedOutputTokens} out tokens)`,
-            meta: { inputTokens: trackedInputTokens, outputTokens: trackedOutputTokens },
+            status: refund ? "refunded" : "settled",
+            summary: aborted
+              ? `Chat turn aborted by disconnect (${trackedInputTokens} in / ${trackedOutputTokens} out tokens)`
+              : `Chat turn (${trackedInputTokens} in / ${trackedOutputTokens} out tokens)`,
+            meta: { inputTokens: trackedInputTokens, outputTokens: trackedOutputTokens, ...(aborted ? { aborted: true } : {}) },
             now: new Date(),
           })
           .catch(() => undefined);
       }
+    }
+    if (input.isAborted?.()) {
+      return respond(conversationId, conversationView(conversation).title, {
+        ...result,
+        failure: { code: "client_aborted", message: "Connection dropped before the reply could be delivered." },
+      }, memory.available, 0, log, activeCharacter);
     }
     if (result.final?.reply) {
       result.final.reply = stripSpeakerPrefix(result.final.reply);
@@ -1266,37 +1306,77 @@ export async function sophiaChatRoutes(app: FastifyInstance, opts: SophiaChatRou
     const text = parsed.success ? parsed.data.text.replace(/\u0000/g, "").trim() : "";
     if (!parsed.success || !text) return reply.code(400).send({ error: "Say something to Sophia first (up to 4000 characters)." });
     const appState = (parsed.data.appState ?? {}) as SophiaAppState;
+    const clientMessageId = parsed.data.clientMessageId;
+
+    if (clientMessageId) {
+      const cached = readCompletedTurn(session.sub, clientMessageId);
+      if (cached !== undefined) return cached;
+    }
 
     let conversation = parsed.data.conversationId ? await ownedConversation(session.sub, parsed.data.conversationId) : null;
     if (parsed.data.conversationId && !conversation) return reply.code(404).send({ error: "That Sophia chat was not found." });
     if (!conversation) conversation = await createConversation(session.sub, draftTitle(text));
 
-    const convId = conversation.id;
-    return withConversationLock(convId, async () => {
-      const fresh = await ownedConversation(session.sub, convId);
-      if (!fresh) return reply.code(404).send({ error: "That Sophia chat was not found." });
-      // A new message closes any phone tools that never reported back.
-      const open = pendingToolCalls(await loadItems(fresh.id, fresh.summarizedSeq));
-      const closing: StoredBody[] = open.map((call) => ({
-        role: "tool",
-        toolCallId: call.id,
-        name: call.function.name,
-        content: JSON.stringify({ ok: false, cancelled: true, summary: "Not done: they moved on before this finished." }),
-      }));
-      const seq = await append(fresh.id, session.sub, fresh.lastSeq, [...closing, { role: "user", content: text }]);
+    let clientAborted = false;
+    const onRawClose = () => {
+      if (!reply.raw.writableEnded) clientAborted = true;
+    };
+    request.raw?.on?.("close", onRawClose);
 
-      let consent = false;
-      try {
-        consent = await hasConsent(session.sub);
-      } catch (error) {
-        if (!isSchemaMissing(error)) throw error;
-        return reply.code(503).send(sophiaErrorBody("db_schema_missing"));
-      }
-      const fallbackCharacter = normalizeCharacter(appState.character);
-      if (!consent) return rulesTurn(session, fresh.id, seq, text, "consent", fallbackCharacter);
-      if (!opts.complete && !isSophiaModelConfigured(config())) return rulesTurn(session, fresh.id, seq, text, "unconfigured", fallbackCharacter);
-      return runTurn({ request, session, conversationId: fresh.id, appState, priorEvents: [] });
-    });
+    const convId = conversation.id;
+    try {
+      return await withConversationLock(convId, async () => {
+        if (clientMessageId) {
+          const cached = readCompletedTurn(session.sub, clientMessageId);
+          if (cached !== undefined) return cached;
+        }
+        const fresh = await ownedConversation(session.sub, convId);
+        if (!fresh) return reply.code(404).send({ error: "That Sophia chat was not found." });
+        const existingItems = await loadItems(fresh.id, fresh.summarizedSeq);
+        const lastItem = existingItems[existingItems.length - 1];
+        const alreadyAppended = Boolean(
+          clientMessageId
+          && lastItem?.body.role === "user"
+          && lastItem.body.clientMessageId === clientMessageId,
+        );
+        let seq = fresh.lastSeq;
+        if (!alreadyAppended) {
+          // A new message closes any phone tools that never reported back.
+          const open = pendingToolCalls(existingItems);
+          const closing: StoredBody[] = open.map((call) => ({
+            role: "tool",
+            toolCallId: call.id,
+            name: call.function.name,
+            content: JSON.stringify({ ok: false, cancelled: true, summary: "Not done: they moved on before this finished." }),
+          }));
+          const userEntry: StoredBody = clientMessageId
+            ? { role: "user", content: text, clientMessageId }
+            : { role: "user", content: text };
+          seq = await append(fresh.id, session.sub, fresh.lastSeq, [...closing, userEntry]);
+        }
+
+        let consent = false;
+        try {
+          consent = await hasConsent(session.sub);
+        } catch (error) {
+          if (!isSchemaMissing(error)) throw error;
+          return reply.code(503).send(sophiaErrorBody("db_schema_missing"));
+        }
+        const fallbackCharacter = normalizeCharacter(appState.character);
+        const payload = !consent
+          ? await rulesTurn(session, fresh.id, seq, text, "consent", fallbackCharacter)
+          : (!opts.complete && !isSophiaModelConfigured(config()))
+            ? await rulesTurn(session, fresh.id, seq, text, "unconfigured", fallbackCharacter)
+            : await runTurn({ request, session, conversationId: fresh.id, appState, priorEvents: [], isAborted: () => clientAborted });
+
+        if (clientMessageId && !clientAborted && payload && typeof payload === "object" && !("failure" in payload && (payload as { failure?: unknown }).failure)) {
+          saveCompletedTurn(session.sub, clientMessageId, payload);
+        }
+        return payload;
+      });
+    } finally {
+      request.raw?.off?.("close", onRawClose);
+    }
   });
 
   app.post("/sophia/chat/tool-results", { bodyLimit: 96 * 1024, config: { rateLimit: { max: 60, timeWindow: "1 minute" } } }, async (request, reply) => {

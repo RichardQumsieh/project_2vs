@@ -72,10 +72,10 @@ describe("audio voice capping and recovery", () => {
   });
 });
 
-describe("bundled room photos", () => {
-  it("ships the four photorealistic room plates", () => {
+describe("single lightweight studio backdrop", () => {
+  it("does not ship the four legacy room photo plates", () => {
     for (const name of ["hearth.jpg", "loft.jpg", "lounge.jpg", "observatory.jpg"]) {
-      expect(existsSync(join(__dirname, "../assets/rooms", name))).toBe(true);
+      expect(existsSync(join(__dirname, "../assets/rooms", name))).toBe(false);
     }
   });
 });

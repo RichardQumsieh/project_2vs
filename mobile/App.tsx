@@ -1,7 +1,7 @@
 import { Ionicons } from "@expo/vector-icons";
 import * as Notifications from "expo-notifications";
 import * as Haptics from "expo-haptics";
-import React, { memo, useCallback, useEffect, useRef, useState } from "react";
+import React, { Suspense, lazy, memo, useCallback, useEffect, useRef, useState } from "react";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import {
   AppState,
@@ -29,6 +29,7 @@ import {
 import { KeyboardAvoidingView, KeyboardAwareScrollView, KeyboardProvider } from "react-native-keyboard-controller";
 import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import { AlertToastHost } from "./src/alert-toast-ui";
+import { ConnectivityBanner } from "./src/connectivity-banner";
 import * as SystemUI from "expo-system-ui";
 import Animated, { Easing, FadeIn as RFadeIn, useAnimatedStyle, useSharedValue, withTiming , withRepeat, cancelAnimation} from "react-native-reanimated";
 import { PageDeck, type DeckSide } from "./src/page-deck";
@@ -82,13 +83,13 @@ import { ProfileCard } from "./src/profile-screen";
 import { publishMyProfile, resetMyProfile, subscribeMyProfile } from "./src/profile-store";
 import { StatusLine } from "./src/status-line";
 import { statusLabel } from "../frontend/lib/profile-status";
-import { AvatarStage, avatarBackdropFor, preloadAvatar } from "./src/avatar-stage";
+import { avatarBackdropFor } from "./src/avatar-backdrop";
+const LazyAvatarStage = lazy(() => import("./src/avatar-stage"));
 import { getCharacter, useAvatarCharacter } from "./src/avatar-characters";
 import { DEFAULT_FILL_FRAME, type AvatarFrame } from "./src/avatar-framing";
 import { AvatarRoom } from "./src/avatar-room";
 import { sophiaViewModeStore, useSophiaViewMode } from "./src/chat-mode";
 import { avatarCharacterStore, type CharacterId } from "./src/avatar-characters";
-import type { StudioScene } from "../frontend/lib/sophia/studio-scene";
 import { sophiaConductor } from "./src/sophia-conductor";
 import { avatarActionForPage, type AvatarAction } from "./src/avatar-director";
 import type { SophiaActionDirective } from "./src/avatar-motion";
@@ -170,6 +171,15 @@ const TABS: TabSpec[] = [
   { id: "horizon", title: t("tab.horizon"), icon: "compass-outline", selected: "compass" },
   { id: "pulse", title: t("tabs.pulse"), icon: "pulse-outline", selected: "pulse" },
 ];
+function deferAfterFirstPaint(fn: () => void): () => void {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const raf = requestAnimationFrame(() => { timer = setTimeout(fn, 0); });
+  return () => {
+    cancelAnimationFrame(raf);
+    if (timer !== null) clearTimeout(timer);
+  };
+}
+
 function message(error: unknown) {
   return error instanceof Error ? error.message : t("app.somethingWrong");
 }
@@ -182,7 +192,9 @@ function conversationName(item: Conversation) {
 }
 
 export default function App() {
-  useEffect(() => { prepareSounds(); }, []);
+  useEffect(() => {
+    return deferAfterFirstPaint(() => { prepareSounds(); });
+  }, []);
   useEffect(() => bindIdleAudioRelease(), []);
   useEffect(() => {
     // Arabic lays the whole app out right to left. The native direction only changes on a reload,
@@ -192,7 +204,7 @@ export default function App() {
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
       <KeyboardProvider statusBarTranslucent navigationBarTranslucent>
-        <SafeAreaProvider><AppContent /><UpdateNoticeHost /><AlertToastHost /></SafeAreaProvider>
+        <SafeAreaProvider><AppContent /><ConnectivityBanner /><UpdateNoticeHost /><AlertToastHost /></SafeAreaProvider>
       </KeyboardProvider>
     </GestureHandlerRootView>
   );
@@ -210,7 +222,9 @@ function AppContent() {
   const [chatOpen, setChatOpen] = useState(false);
   const [musicStudioOpen, setMusicStudioOpen] = useState(false);
   const [musicInitialFlow, setMusicInitialFlow] = useState<"none" | "now">("none");
-  useEffect(() => { void bootMusicRuntime().catch(() => undefined); }, []);
+  useEffect(() => {
+    return deferAfterFirstPaint(() => { void bootMusicRuntime().catch(() => undefined); });
+  }, []);
   useEffect(() => onMusicRuntime((runtime) => {
     if (runtime.studioOpen) setMusicStudioOpen(true);
   }), []);
@@ -260,7 +274,6 @@ function AppContent() {
   const [avatarDirectives, setAvatarDirectives] = useState<SophiaActionDirective[]>([]);
   const [avatarSpeech, setAvatarSpeech] = useState<{ text: string; startedAt: number } | null>(null);
   const [avatarFrame, setAvatarFrame] = useState<AvatarFrame>(DEFAULT_FILL_FRAME);
-  const [studioScene, setStudioScene] = useState<StudioScene | null>(null);
   const colors = useColors();
   const chrome = useChromeTheme();
   const calmMotion = useCalmMotion();
@@ -374,8 +387,8 @@ const token = currentPushToken();
     if (!cookie) return;
     const conversationId = effectivePage === "chat" ? activeConversation?.id ?? null : null;
     const timer = setInterval(() => {
-      void api.setNotificationPresence({ conversationId, foreground: true }, cookie).catch(() => undefined);
-    }, 20_000);
+      if (AppState.currentState === "active") void api.setNotificationPresence({ conversationId, foreground: true }, cookie).catch(() => undefined);
+    }, 45_000);
     void api.setNotificationPresence({ conversationId, foreground: true }, cookie).catch(() => undefined);
     return () => {
       clearInterval(timer);
@@ -479,11 +492,13 @@ const token = currentPushToken();
   const [viewMode, setViewMode] = useSophiaViewMode(profile?.id);
 
   useEffect(() => {
-    // Warm Sophia's model and colours once we know who is signed in, so the Avatar Room opens
-    // straight to her. Chat-only users never see the 3D studio, so skip loading it for them.
-    if (!profile?.id) return;
+    // Warm the 3D model after the first interactive paint so chat opens instantly.
+    // Chat-only users never load Three.js or the 3D stage at all.
+    if (!profile?.id || viewMode === "chat") return;
     if (sophiaViewModeStore.loadForUser(profile.id) === "chat") return;
-    preloadAvatar();
+    return deferAfterFirstPaint(() => {
+      void import("./src/avatar-stage").then((mod) => mod.preloadAvatar()).catch(() => undefined);
+    });
   }, [profile?.id, viewMode]);
   const [contactLinkCode, setContactLinkCode] = useState<string | null>(null);
   useEffect(() => {
@@ -510,8 +525,9 @@ const token = currentPushToken();
   const exiting = pageExiting(pushDirectionSV, reduceMotion);
 
   const home = (live: boolean) => <View style={{ flex: 1, backgroundColor: colors.bg }}>
-    {live && viewMode === "studio" ? <AvatarStage
+    {live && viewMode === "studio" ? <Suspense fallback={null}><LazyAvatarStage
       fill
+      active={live && deck === "home"}
       person={profile}
       action={avatarAction}
       directives={avatarDirectives}
@@ -520,8 +536,7 @@ const token = currentPushToken();
       frame={avatarFrame}
       backdrop={avatarBackdropFor(colors)}
       conductor={sophiaConductor}
-      studioScene={studioScene}
-    /> : null}
+    /></Suspense> : null}
     <AvatarRoom
       onFrame={setAvatarFrame}
       cookie={cookie}
@@ -530,8 +545,6 @@ const token = currentPushToken();
       onDirectives={setAvatarDirectives}
       conductor={sophiaConductor}
       onOpenChat={openConversation}
-      scene={studioScene}
-      onSceneChange={setStudioScene}
       onExit={() => setDeck("app")}
       onOpenConnectedApps={() => { navigate("connected-apps"); setDeck("app"); }}
       onOpenSaved={() => { navigate("saved"); setDeck("app"); }}
@@ -556,7 +569,7 @@ const token = currentPushToken();
               onPress={() => setDeck("home")}
               style={styles.sophiaHeaderBtn}
             >
-              {deck === "app" && viewMode !== "chat" ? <AvatarStage size={36} action={avatarAction} /> : <Brand />}
+              <Brand />
             </PressableScale>
           )}
           <Animated.View key={title ?? "brand"} entering={RFadeIn.duration(200)} style={{ flex: 1 }}>
@@ -847,7 +860,7 @@ function Inbox({ cookie, profile, onOpen, onQuest, onQuests, onSeeAllGlows }: { 
   useEffect(() => subscribeInboxRefresh(() => { void load(); }), [load]);
   useEffect(() => {
     const subscription = AppState.addEventListener("change", (state) => { if (state === "active") void load(); });
-    const timer = setInterval(() => { if (AppState.currentState === "active") void load(); }, 30_000);
+    const timer = setInterval(() => { if (AppState.currentState === "active") void load(); }, 45_000);
     return () => { subscription.remove(); clearInterval(timer); };
   }, [load]);
   useEffect(() => {
