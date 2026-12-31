@@ -106,7 +106,7 @@ import { MyFilesScreen } from "./src/my-files-screen";
 import { DailyYouScreen } from "./src/daily-you-screen";
 import { HelpSupportScreen } from "./src/help-support-screen";
 import { supportPushTarget } from "./src/help-support-model";
-import { requestSupportTicket } from "./src/support-nav";
+import { goBackWithinHelp, requestSupportTicket } from "./src/support-nav";
 import { onOpenMyFilesRequest } from "./src/sophia-library-nav";
 import { importLocalSongsOnce } from "./src/sophia-library-import";
 import { SavedFeedbackHost } from "./src/saved-feedback-ui";
@@ -484,6 +484,8 @@ const token = currentPushToken();
 
   function goBack() {
     void Haptics.selectionAsync().catch(() => undefined);
+    // Help has its own views (contact form, My tickets, ticket thread). Leave Help only from its root.
+    if (goBackWithinHelp(page)) { dismissKeyboard(); return; }
     setDirection("back");
     // Sub-pages return to the tab they were opened from (Quests opens from Inbox, settings from You).
     const parent = parentOf(page);

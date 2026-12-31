@@ -10,17 +10,18 @@ import { Image } from "expo-image";
 import * as ImageManipulator from "expo-image-manipulator";
 import * as ImagePicker from "expo-image-picker";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, BackHandler, Linking, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { ActivityIndicator, Linking, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import Animated, { Easing, useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
 import { api, requestBytes } from "./api";
 import { installedApp } from "./app-update-service";
 import { withAlpha } from "./color";
+import { useDismissKeyboardOnChange } from "./keyboard-dismiss";
 import { canSendReply, canSendTicket, faqCategories, parentView, searchFaq, statusKey, MESSAGE_MAX, type FaqResult, type HelpView } from "./help-support-model";
 import { appLocale, dirIcon, isRTL, t } from "./i18n";
 import { useScreenColors, type ScreenColors } from "./screen-colors";
 import { SUPPORT_CATEGORIES, SUPPORT_EMAIL, type FaqCategoryId } from "./support-faq";
 import type { SupportTicketDetail, SupportTicketSummary } from "./support-api";
-import { subscribeSupportTicket } from "./support-nav";
+import { helpBackHandler, registerHelpBack, subscribeSupportTicket } from "./support-nav";
 
 const EASE = Easing.out(Easing.cubic);
 
@@ -160,16 +161,14 @@ export function HelpSupportScreen({ cookie, userId }: { cookie: string; userId: 
 
   useEffect(() => subscribeSupportTicket((ticketId) => setView({ name: "thread", ticketId, from: "notification" })), []);
 
-  useEffect(() => {
-    if (Platform.OS !== "android") return;
-    const sub = BackHandler.addEventListener("hardwareBackPress", () => {
-      const parent = parentView(view);
-      if (!parent) return false;
-      setView(parent);
-      return true;
-    });
-    return () => sub.remove();
-  }, [view]);
+  const viewRef = useRef<HelpView>(view);
+  viewRef.current = view;
+  useEffect(() => registerHelpBack(helpBackHandler(
+    () => viewRef.current,
+    parentView,
+    (next) => { viewRef.current = next; setView(next); },
+  )), []);
+  useDismissKeyboardOnChange([view.name, view.name === "thread" ? view.ticketId : ""]);
 
   const goContact = (cat?: string) => setView({ name: "contact", category: cat ?? category ?? undefined });
 
