@@ -73,7 +73,7 @@ export function LegalViewerModal({
             accessibilityRole="button"
             accessibilityLabel={tLegal("openOnWeb")}
             hitSlop={10}
-            onPress={() => void WebBrowser.openBrowserAsync(legalWebUrl(slug))}
+            onPress={() => void WebBrowser.openBrowserAsync(legalWebUrl(slug) + "?lang=" + locale)}
             style={({ pressed }) => [styles.webBtn, { borderColor: colors.line }, pressed && { opacity: 0.65 }]}
           >
             <Ionicons name="open-outline" size={14} color={colors.purple} />

@@ -1,7 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useState, type ReactNode } from "react";
+import { createContext, useContext, useState, type ReactNode } from "react";
+import { useI18n } from "@/lib/i18n/locale";
 import {
   getLegalPolicy,
   LEGAL_CONTACT_EMAIL,
@@ -10,18 +11,43 @@ import {
   type LegalPolicySlug,
 } from "@/lib/legal/policies";
 
+const LegalLocaleContext = createContext<LegalLocale>("en");
+
+export function useLegalLocale(): LegalLocale {
+  return useContext(LegalLocaleContext);
+}
+
 export function LegalPageShell({
   slug,
   children,
+  initialLocale = "en",
+  explicitLocale = false,
 }: {
   slug: LegalPolicySlug;
   children?: ReactNode;
+  initialLocale?: LegalLocale;
+  explicitLocale?: boolean;
 }) {
-  const [locale, setLocale] = useState<LegalLocale>("en");
+  const [choice, setLocale] = useState<LegalLocale | null>(null);
+  const { locale: appLocale, setLocale: setAppLocale } = useI18n();
+  const locale: LegalLocale = choice ?? (explicitLocale ? initialLocale : appLocale);
+
+  function chooseLocale(next: LegalLocale) {
+    setLocale(next);
+    setAppLocale(next);
+    try {
+      const url = new URL(window.location.href);
+      url.searchParams.set("lang", next);
+      window.history.replaceState(null, "", url.pathname + url.search + url.hash);
+    } catch {
+      // Keep the selected language even if the URL cannot be updated.
+    }
+  }
   const doc = getLegalPolicy(slug, locale);
   const isRtl = locale === "ar";
 
   return (
+    <LegalLocaleContext.Provider value={locale}>
     <div
       dir={isRtl ? "rtl" : "ltr"}
       lang={locale}
@@ -43,7 +69,7 @@ export function LegalPageShell({
           <div className="inline-flex rounded-full border border-white/15 bg-white/[0.04] p-1 text-xs">
             <button
               type="button"
-              onClick={() => setLocale("en")}
+              onClick={() => chooseLocale("en")}
               className={`rounded-full px-3.5 py-1.5 font-medium transition ${
                 locale === "en" ? "bg-white text-[#07070c]" : "text-white/70 hover:text-white"
               }`}
@@ -52,7 +78,7 @@ export function LegalPageShell({
             </button>
             <button
               type="button"
-              onClick={() => setLocale("ar")}
+              onClick={() => chooseLocale("ar")}
               className={`rounded-full px-3.5 py-1.5 font-medium transition ${
                 locale === "ar" ? "bg-white text-[#07070c]" : "text-white/70 hover:text-white"
               }`}
@@ -72,7 +98,7 @@ export function LegalPageShell({
             return (
               <Link
                 key={item.slug}
-                href={`/${item.slug}`}
+                href={`/${item.slug}?lang=${locale}`}
                 className={`rounded-full border px-3.5 py-1.5 text-xs font-medium transition ${
                   active
                     ? "border-white/40 bg-white/15 text-white"
@@ -144,5 +170,6 @@ export function LegalPageShell({
         </footer>
       </div>
     </div>
+    </LegalLocaleContext.Provider>
   );
 }

@@ -1,5 +1,6 @@
 import { LegalPageShell } from "@/components/legal-page-shell";
+import { legalPageLocale, type LegalSearchProps } from "@/lib/legal/page-locale";
 
-export default function Page() {
-  return <LegalPageShell slug="terms" />;
+export default async function Page(props: LegalSearchProps) {
+  return <LegalPageShell slug="terms" {...await legalPageLocale(props)} />;
 }
