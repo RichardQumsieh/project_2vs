@@ -41,7 +41,7 @@ Either way, each tester must also open the track's opt-in link (shown as **Copy 
 > 1. Open this link and tap **Become a tester**: <PLAY_OPT_IN_LINK>
 > 2. Download Sophia from Google Play: https://play.google.com/store/apps/details?id=com.sophia.messenger
 >
-> Please don't leave the test or uninstall the app before <END_DATE>. Send me any bugs or suggestions here, or to <SUPPORT_EMAIL>. Thank you!
+> Please don't leave the test or uninstall the app before <END_DATE>. Send me any bugs or suggestions here, or to sophia.team.app@gmail.com. Thank you!
 
 ### Arabic
 
@@ -50,7 +50,7 @@ Either way, each tester must also open the track's opt-in link (shown as **Copy 
 > 1. افتح هذا الرابط واضغط على **أن تصبح مختبِرًا** (Become a tester): <PLAY_OPT_IN_LINK>
 > 2. نزّل صوفيا من Google Play: https://play.google.com/store/apps/details?id=com.sophia.messenger
 >
-> يُرجى عدم مغادرة الاختبار أو حذف التطبيق قبل <END_DATE>. أرسل لي أي مشكلة أو اقتراح هنا، أو إلى <SUPPORT_EMAIL>. شكرًا لك!
+> يُرجى عدم مغادرة الاختبار أو حذف التطبيق قبل <END_DATE>. أرسل لي أي مشكلة أو اقتراح هنا، أو إلى sophia.team.app@gmail.com. شكرًا لك!
 
 ---
 

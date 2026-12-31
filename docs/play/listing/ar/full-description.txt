@@ -32,3 +32,4 @@
 
 سياسة الخصوصية: <PRIVACY_POLICY_URL>
 الشروط: <TERMS_URL>
+للدعم والمساعدة: sophia.team.app@gmail.com

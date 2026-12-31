@@ -18,13 +18,13 @@ Timing risk: if 12 testers opt in on January 4, the 14 days end on January 18. R
 - [ ] **R — Jan 1:** Choose **Personal account**. Enter a developer name (for example "Sophia") and your legal name and address exactly as on your ID.
 - [ ] **R — Jan 1:** Complete identity verification: upload a government ID if asked, and verify your email and phone. Google may also ask to verify the payment card.
 - [ ] **R — Jan 1–2:** Install the **Google Play Console** app on your Android phone and complete the required device verification.
-- [ ] **R:** Watch email for verification results. Personal accounts display some developer information publicly on Google Play; use a dedicated support email if you have one.
+- [ ] **R:** Watch email for verification results. Personal accounts display some developer information publicly on Google Play; use sophia.team.app@gmail.com as the public support contact.
 
 Guide: [Get started with Play Console](https://support.google.com/googleplay/android-developer/answer/6112435?hl=en).
 
 ### Payments profile
 - [ ] **R — by Jan 3:** Ask Bank of Jordan for the exact account holder name, IBAN, SWIFT/BIC and branch details for receiving **USD** international transfers, and ask about incoming transfer fees. Use a USD account if the bank offers one. Don't send bank details through chat or commit them anywhere.
-- [ ] **R:** In Play Console → **Settings → Payments profile**, create a payments profile for yourself, located in **Jordan**. Use your legal name and physical address. Add the public business details and support email.
+- [ ] **R:** In Play Console → **Settings → Payments profile**, create a payments profile for yourself, located in **Jordan**. Use your legal name and physical address. Add the public business details and set the customer support email to sophia.team.app@gmail.com.
 - [ ] **R:** Add the Bank of Jordan account as the payout method. Enter the details exactly as the bank gave them and complete Google's bank verification. If the form doesn't offer the currency you expect, stop and ask Bank of Jordan or Google before choosing another currency.
 - [ ] **R:** Complete any tax information Google requests.
 - [ ] **R:** Confirm the current service fee shown for your account; Google Play takes its service fee from each sale before paying out.
@@ -86,7 +86,7 @@ Also check AI-generated content policy: the app must let users **report or flag 
 
 ### Store listing
 - [ ] **R:** Take the screenshots in [listing/screenshots.md](listing/screenshots.md).
-- [ ] **R:** Upload English and Arabic text, icon-512.png, feature-graphic-1024x500.png and screenshots from [listing/](listing/README.md). Fill in contact details. Select category and tags.
+- [ ] **R:** Upload English and Arabic text, icon-512.png, feature-graphic-1024x500.png and screenshots from [listing/](listing/README.md). Set the contact email to sophia.team.app@gmail.com and fill in the remaining contact details. Select category and tags.
 
 ### Internal testing
 - [ ] **R — Jan 2–3:** **Test and release → Internal testing** → add your own email (and up to a few trusted people). Create a release and upload the .aab.
@@ -102,7 +102,7 @@ Also check AI-generated content policy: the app must let users **report or flag 
 
 ## Closed testing: Monday, January 4 – Monday, January 18
 
-- [ ] **R — Jan 4:** **Test and release → Closed testing** → manage the default closed track. Under **Testers**, add the Google Group email, or create an email list. Add a feedback email or channel.
+- [ ] **R — Jan 4:** **Test and release → Closed testing** → manage the default closed track. Under **Testers**, add the Google Group email, or create an email list. Set the feedback email to sophia.team.app@gmail.com.
 - [ ] **R:** Choose countries, at least Jordan, plus any country where testers live.
 - [ ] **R:** Promote the internal build to closed testing (or upload a newer one), review warnings and send for review. Turn on **managed publishing** if you want to control when approved changes go live.
 - [ ] **R:** Once available, copy the opt-in link and send the second part of [tester-recruitment.md](tester-recruitment.md). Testers must join the group, open the opt-in link, tap **Become a tester**, and install from Google Play.
