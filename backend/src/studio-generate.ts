@@ -69,6 +69,8 @@ function modelCompletion(config: ModelClientConfig, log?: SophiaLogger): StudioC
   return async ({ system, user, repair, timeoutMs }) => {
     const result = await callSophiaCompletion({
       purpose: "studio",
+      // generateStudio owns retries and the total time budget; never repeat a timed-out generation.
+      maxRetries: 0,
       config,
       log,
       temperature: repair ? 0.2 : 0.5,

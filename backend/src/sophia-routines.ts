@@ -25,6 +25,20 @@ import {
 } from "./sophia-routine-runner.js";
 export type { EventConfig } from "./sophia-routine-runner.js";
 
+export function liveRoutineSearchConfig(): SearchConfig {
+  return {
+    provider: env.SOPHIA_SEARCH_PROVIDER,
+    xai: {
+      apiKey: env.SOPHIA_MODEL_API_KEY,
+      baseUrl: env.SOPHIA_MODEL_BASE_URL,
+      model: env.SOPHIA_SEARCH_MODEL || env.SOPHIA_MODEL_NAME,
+    },
+    braveKey: env.BRAVE_SEARCH_API_KEY ?? null,
+  };
+}
+
+const MAX_STORED_RUN_RESULT_CHARS = 16_000;
+
 export const ROUTINE_LIMITS = {
   maxRoutinesPerUser: 10,
   maxWatchRoutinesPerUser: 4,
@@ -250,8 +264,9 @@ export function computeNextCronRun(cronExpr: string, timeZone: string, fromDate 
     const p = getZonedParts(cursor, tz);
 
     if (!cron.month.has(p.month)) {
-      // Jump ahead by ~24h until month changes (safe across timezones)
-      cursor = new Date(cursor.getTime() + 24 * 60 * 60 * 1000);
+      // Jump to start of next local day so day 1's early hours in the target month are never skipped.
+      const skipMinutes = Math.max(60, (23 - p.hour) * 60 + (60 - p.minute));
+      cursor = new Date(cursor.getTime() + skipMinutes * 60_000);
       continue;
     }
 
@@ -744,18 +759,12 @@ async function defaultRunPrompt(
   const searchCfg = deps.searchConfig?.();
 
   if (input.kind === "watch" && input.watchConfig) {
-    let searchSnippets = "";
-    let observedPrice: number | null = null;
-    if (searchCfg) {
-      try {
-        const found = await searchWeb({ query: input.watchConfig.query, max: 5 }, searchCfg);
-        searchSnippets = found.items.map((item) => `- ${item.title}: ${item.snippet}`).join("\n");
-        observedPrice = extractFirstPrice(searchSnippets);
-      } catch {
-        // Search unavailable; stay quiet rather than spamming errors.
-        return { text: "Checked watch source, but live search was temporarily unavailable.", shouldNotify: false, nextWatchConfig: input.watchConfig };
-      }
+    if (!searchCfg || searchCfg.provider === "off") {
+      throw new Error("Live web search is not configured on the server; watch routine could not check prices.");
     }
+    const found = await searchWeb({ query: input.watchConfig.query, max: 5 }, searchCfg);
+    const searchSnippets = found.items.map((item) => `- ${item.title}: ${item.snippet}`).join("\n");
+    const observedPrice = extractFirstPrice(searchSnippets);
 
     const prevPrice = input.watchConfig.lastPrice ?? null;
     const target = input.watchConfig.targetPrice ?? null;
@@ -787,7 +796,7 @@ async function defaultRunPrompt(
 
   // Standard scheduled routine
   if (!cfg || !isSophiaModelConfigured(cfg)) {
-    return { text: `Scheduled reminder: ${input.prompt}`, shouldNotify: true };
+    throw new Error("AI model is not configured on the server; routine could not run.");
   }
 
   const messages: ChatMessage[] = [
@@ -812,7 +821,320 @@ async function defaultRunPrompt(
     log: deps.log,
     purpose: "sophia-routine",
   });
-  return { text: res.text.trim() || `Reminder: ${input.prompt}`, shouldNotify: true };
+  const trimmed = res.text.trim();
+  if (!trimmed) throw new Error("AI returned an empty response for this routine.");
+  return { text: trimmed, shouldNotify: true };
+}
+
+export type RoutineRunRecord = {
+  id: string;
+  routineId: string;
+  status: "ok" | "skipped" | "error" | "awaiting_approval";
+  triggerKind: "schedule" | "watch" | "event" | "manual";
+  eventKey: string | null;
+  summary: string;
+  toolSteps: number;
+  notified: boolean;
+  ranAt: string;
+};
+
+type RoutineRow = NonNullable<Awaited<ReturnType<typeof prisma.sophiaRoutine.findUnique>>>;
+
+async function executeRoutineRecord(
+  routine: RoutineRow,
+  options: {
+    deps: RoutineExecutionDeps;
+    now: Date;
+    manual: boolean;
+  },
+): Promise<{
+  notified: boolean;
+  skipped: boolean;
+  errored: boolean;
+  run: RoutineRunRecord | null;
+}> {
+  const { deps, now, manual } = options;
+  const db = deps.db ?? prisma;
+  const key = deps.encryptionKey ?? env.TOTP_ENCRYPTION_KEY;
+  const log = deps.log ?? consoleLogger;
+  const todayKey = localDateKey(now, routine.timeZone);
+  const runsToday = routine.runsTodayDate === todayKey ? routine.runsToday : 0;
+  const kind: RoutineKind = routine.kind === "watch" ? "watch" : routine.kind === "event" ? "event" : "schedule";
+  const triggerKind: "schedule" | "watch" | "event" | "manual" = manual ? "manual" : kind;
+
+  if (!manual && runsToday >= routine.maxRunsPerDay) {
+    const summary = "Daily run limit reached.";
+    const created = await db.sophiaRoutineRun.create({
+      data: {
+        routineId: routine.id,
+        userId: routine.userId,
+        status: "skipped",
+        triggerKind,
+        eventKey: null,
+        summaryCiphertext: encryptMemoryText(summary, key),
+        toolSteps: 0,
+        notified: false,
+        ranAt: now,
+      },
+    });
+    return {
+      notified: false,
+      skipped: true,
+      errored: false,
+      run: {
+        id: created.id,
+        routineId: routine.id,
+        status: "skipped",
+        triggerKind,
+        eventKey: null,
+        summary,
+        toolSteps: 0,
+        notified: false,
+        ranAt: now.toISOString(),
+      },
+    };
+  }
+
+  let eventKey: string | null = null;
+  let toolSteps = 0;
+
+  try {
+    const prompt = decryptMemoryText(routine.promptCiphertext, key);
+    const memoryRows = await db.sophiaMemory.findMany({
+      where: { userId: routine.userId },
+      orderBy: { createdAt: "desc" },
+      take: 25,
+    });
+    const memories: string[] = [];
+    for (const row of memoryRows) {
+      try { memories.push(decryptMemoryText(row.ciphertext, key)); } catch { /* skip */ }
+    }
+
+    const watchConfig = (routine.watchConfig && typeof routine.watchConfig === "object" ? routine.watchConfig : null) as WatchConfig | null;
+    const eventConfig = (routine.eventConfig && typeof routine.eventConfig === "object" ? routine.eventConfig : null) as EventConfig | null;
+
+    let eventContext: string | null = null;
+    if (kind === "event" && eventConfig) {
+      const triggered = await evaluateEventTrigger(
+        { id: routine.id, userId: routine.userId, eventConfig },
+        { ...(deps.eventPollDeps ?? {}), db, now, log },
+      );
+      if (!triggered) {
+        if (manual) {
+          const skipMsg = `Checked ${eventConfig.eventType.replace(/_/g, " ")} — no new matching event found right now.`;
+          const created = await db.sophiaRoutineRun.create({
+            data: {
+              routineId: routine.id,
+              userId: routine.userId,
+              status: "skipped",
+              triggerKind: "manual",
+              eventKey: null,
+              summaryCiphertext: encryptMemoryText(skipMsg, key),
+              toolSteps: 0,
+              notified: false,
+              ranAt: now,
+            },
+          });
+          await db.sophiaRoutine.update({
+            where: { id: routine.id },
+            data: {
+              lastRunAt: now,
+              lastStatus: "skipped",
+              lastResultCiphertext: encryptMemoryText(skipMsg, key),
+            },
+          });
+          return {
+            notified: false,
+            skipped: true,
+            errored: false,
+            run: {
+              id: created.id,
+              routineId: routine.id,
+              status: "skipped",
+              triggerKind: "manual",
+              eventKey: null,
+              summary: skipMsg,
+              toolSteps: 0,
+              notified: false,
+              ranAt: now.toISOString(),
+            },
+          };
+        }
+        return { notified: false, skipped: true, errored: false, run: null };
+      }
+      eventKey = triggered.eventKey;
+      eventContext = triggered.summary;
+    }
+
+    let awaitingApproval = false;
+    let outcome: { text: string; shouldNotify: boolean; nextWatchConfig?: WatchConfig | null };
+    if (deps.runPrompt) {
+      outcome = await deps.runPrompt({ prompt, memories, title: routine.title, kind, watchConfig });
+    } else if (kind === "watch") {
+      outcome = await defaultRunPrompt({ prompt, memories, title: routine.title, kind, watchConfig }, deps);
+    } else {
+      const agentRes = await runRoutineWithTools(
+        {
+          routineId: routine.id,
+          userId: routine.userId,
+          conversationId: routine.conversationId,
+          title: routine.title,
+          prompt,
+          memories,
+          eventContext,
+        },
+        {
+          db,
+          encryptionKey: key,
+          modelConfig: deps.modelConfig,
+          searchConfig: deps.searchConfig,
+          now,
+          log,
+        },
+      );
+      toolSteps = agentRes.toolSteps;
+      awaitingApproval = agentRes.pendingActions.length > 0;
+      const approvalNotice = awaitingApproval
+        ? `\n\nAction awaiting your approval (expires in 24h): ${agentRes.pendingActions.map((a) => a.title).join(", ")}. Open Routines to Approve or Decline.`
+        : "";
+      outcome = { text: agentRes.text + approvalNotice, shouldNotify: true };
+    }
+
+    let conversationId = routine.conversationId;
+    let deliveredNotification = false;
+    if (outcome.shouldNotify) {
+      conversationId = await appendRoutineChatMessage({
+        db,
+        userId: routine.userId,
+        conversationId: routine.conversationId,
+        title: routine.title,
+        text: outcome.text,
+        encryptionKey: key,
+      });
+      const pushFn = deps.sendPush ?? ((p) => sendRoutinePushNotification({ ...p, db }));
+      await pushFn({
+        userId: routine.userId,
+        title: routine.title,
+        body: outcome.text,
+        routineId: routine.id,
+        conversationId,
+      }).catch((err: unknown) => {
+        log.warn({ routineId: routine.id, err: err instanceof Error ? err.message : String(err) }, "[sophia-routines] push notification failed");
+      });
+      deliveredNotification = true;
+    }
+
+    const storedText = outcome.text.slice(0, MAX_STORED_RUN_RESULT_CHARS);
+    const runStatus: "ok" | "awaiting_approval" = awaitingApproval ? "awaiting_approval" : "ok";
+    await db.sophiaRoutine.update({
+      where: { id: routine.id },
+      data: {
+        conversationId,
+        lastRunAt: now,
+        lastStatus: runStatus,
+        lastResultCiphertext: encryptMemoryText(storedText, key),
+        runCount: { increment: 1 },
+        runsToday: runsToday + 1,
+        runsTodayDate: todayKey,
+        ...(outcome.nextWatchConfig ? { watchConfig: outcome.nextWatchConfig as object } : {}),
+      },
+    });
+
+    const createdRun = await db.sophiaRoutineRun.create({
+      data: {
+        routineId: routine.id,
+        userId: routine.userId,
+        status: runStatus,
+        triggerKind,
+        eventKey,
+        summaryCiphertext: encryptMemoryText(storedText, key),
+        toolSteps,
+        notified: deliveredNotification,
+        ranAt: now,
+      },
+    });
+
+    return {
+      notified: deliveredNotification,
+      skipped: false,
+      errored: false,
+      run: {
+        id: createdRun.id,
+        routineId: routine.id,
+        status: runStatus,
+        triggerKind,
+        eventKey,
+        summary: storedText,
+        toolSteps,
+        notified: deliveredNotification,
+        ranAt: now.toISOString(),
+      },
+    };
+  } catch (error) {
+    const msg = (error instanceof Error ? error.message : "Routine run failed").slice(0, 2000);
+    log.warn({ routineId: routine.id, triggerKind, err: msg }, "[sophia-routines] run failed");
+    await db.sophiaRoutine.update({
+      where: { id: routine.id },
+      data: {
+        lastRunAt: now,
+        lastStatus: "error",
+        lastResultCiphertext: encryptMemoryText(msg, key),
+      },
+    }).catch(() => undefined);
+    const createdRun = await db.sophiaRoutineRun.create({
+      data: {
+        routineId: routine.id,
+        userId: routine.userId,
+        status: "error",
+        triggerKind,
+        eventKey,
+        summaryCiphertext: encryptMemoryText(msg, key),
+        toolSteps,
+        notified: false,
+        ranAt: now,
+      },
+    }).catch(() => null);
+    return {
+      notified: false,
+      skipped: false,
+      errored: true,
+      run: createdRun
+        ? {
+            id: createdRun.id,
+            routineId: routine.id,
+            status: "error",
+            triggerKind,
+            eventKey,
+            summary: msg,
+            toolSteps,
+            notified: false,
+            ranAt: now.toISOString(),
+          }
+        : null,
+    };
+  }
+}
+
+/**
+ * Execute a single routine immediately on user request ("Run now").
+ * Does not touch other routines, does not unpause paused routines, and returns the persisted run record.
+ */
+export async function runRoutineNow(
+  input: { routineId: string; userId: string },
+  deps: RoutineExecutionDeps = {},
+): Promise<RoutineRunRecord> {
+  const db = deps.db ?? prisma;
+  const now = deps.now ? deps.now() : new Date();
+  const routine = await db.sophiaRoutine.findFirst({
+    where: { id: input.routineId, userId: input.userId },
+  });
+  if (!routine) throw new RoutineError("not_found", "Routine not found.");
+
+  const result = await executeRoutineRecord(routine, { deps, now, manual: true });
+  if (!result.run) {
+    throw new Error("Routine did not produce a run record.");
+  }
+  return result.run;
 }
 
 /**
@@ -822,8 +1144,6 @@ async function defaultRunPrompt(
 export async function runDueRoutines(deps: RoutineExecutionDeps = {}, limit = 20): Promise<{ processed: number; notified: number; skipped: number; errors: number }> {
   const db = deps.db ?? prisma;
   const now = deps.now ? deps.now() : new Date();
-  const key = deps.encryptionKey ?? env.TOTP_ENCRYPTION_KEY;
-  const log = deps.log ?? consoleLogger;
 
   const due = await db.sophiaRoutine.findMany({
     where: { status: "active", nextRunAt: { lte: now } },
@@ -835,8 +1155,6 @@ export async function runDueRoutines(deps: RoutineExecutionDeps = {}, limit = 20
 
   for (const routine of due) {
     const nextRunAt = computeNextCronRun(routine.cronExpr, routine.timeZone, now);
-    const todayKey = localDateKey(now, routine.timeZone);
-    const runsToday = routine.runsTodayDate === todayKey ? routine.runsToday : 0;
 
     // Atomically advance nextRunAt so concurrent ticks or restarts never double-fire.
     const claimed = await db.sophiaRoutine.updateMany({
@@ -845,173 +1163,44 @@ export async function runDueRoutines(deps: RoutineExecutionDeps = {}, limit = 20
     });
     if (claimed.count !== 1) continue;
 
-    if (runsToday >= routine.maxRunsPerDay) {
+    const res = await executeRoutineRecord(routine, { deps, now, manual: false });
+    if (res.skipped) {
       skipped += 1;
-      await db.sophiaRoutineRun.create({
-        data: {
-          routineId: routine.id,
-          userId: routine.userId,
-          status: "skipped",
-          summaryCiphertext: encryptMemoryText("Daily run limit reached.", key),
-          notified: false,
-          ranAt: now,
-        },
-      });
-      continue;
-    }
-
-    processed += 1;
-    try {
-      const prompt = decryptMemoryText(routine.promptCiphertext, key);
-      const memoryRows = await db.sophiaMemory.findMany({
-        where: { userId: routine.userId },
-        orderBy: { createdAt: "desc" },
-        take: 25,
-      });
-      const memories: string[] = [];
-      for (const row of memoryRows) {
-        try { memories.push(decryptMemoryText(row.ciphertext, key)); } catch { /* skip */ }
-      }
-
-      const kind: RoutineKind = routine.kind === "watch" ? "watch" : routine.kind === "event" ? "event" : "schedule";
-      const watchConfig = (routine.watchConfig && typeof routine.watchConfig === "object" ? routine.watchConfig : null) as WatchConfig | null;
-      const eventConfig = (routine.eventConfig && typeof routine.eventConfig === "object" ? routine.eventConfig : null) as EventConfig | null;
-
-      let eventKey: string | null = null;
-      let eventContext: string | null = null;
-      if (kind === "event" && eventConfig) {
-        const triggered = await evaluateEventTrigger(
-          { id: routine.id, userId: routine.userId, eventConfig },
-          { ...(deps.eventPollDeps ?? {}), db, now },
-        );
-        if (!triggered) {
-          skipped += 1;
-          continue;
-        }
-        eventKey = triggered.eventKey;
-        eventContext = triggered.summary;
-      }
-
-      let toolSteps = 0;
-      let awaitingApproval = false;
-      let outcome: { text: string; shouldNotify: boolean; nextWatchConfig?: WatchConfig | null };
-      if (deps.runPrompt) {
-        outcome = await deps.runPrompt({ prompt, memories, title: routine.title, kind, watchConfig });
-      } else if (kind === "watch") {
-        outcome = await defaultRunPrompt({ prompt, memories, title: routine.title, kind, watchConfig }, deps);
-      } else {
-        const agentRes = await runRoutineWithTools(
-          {
-            routineId: routine.id,
-            userId: routine.userId,
-            conversationId: routine.conversationId,
-            title: routine.title,
-            prompt,
-            memories,
-            eventContext,
-          },
-          {
-            db,
-            encryptionKey: key,
-            modelConfig: deps.modelConfig,
-            searchConfig: deps.searchConfig,
-            now,
-            log,
-          },
-        );
-        toolSteps = agentRes.toolSteps;
-        awaitingApproval = agentRes.pendingActions.length > 0;
-        const approvalNotice = awaitingApproval
-          ? `\n\nAction awaiting your approval (expires in 24h): ${agentRes.pendingActions.map((a) => a.title).join(", ")}. Open Routines to Approve or Decline.`
-          : "";
-        outcome = { text: agentRes.text + approvalNotice, shouldNotify: true };
-      }
-
-      let conversationId = routine.conversationId;
-      if (outcome.shouldNotify) {
-        conversationId = await appendRoutineChatMessage({
-          db,
-          userId: routine.userId,
-          conversationId: routine.conversationId,
-          title: routine.title,
-          text: outcome.text,
-          encryptionKey: key,
-        });
-        const pushFn = deps.sendPush ?? ((p) => sendRoutinePushNotification({ ...p, db }));
-        await pushFn({
-          userId: routine.userId,
-          title: routine.title,
-          body: outcome.text,
-          routineId: routine.id,
-          conversationId,
-        });
-        notified += 1;
-      }
-
-      const runStatus = awaitingApproval ? "awaiting_approval" : "ok";
-      await db.sophiaRoutine.update({
-        where: { id: routine.id },
-        data: {
-          conversationId,
-          lastRunAt: now,
-          lastStatus: runStatus,
-          lastResultCiphertext: encryptMemoryText(outcome.text.slice(0, 2000), key),
-          runCount: { increment: 1 },
-          runsToday: runsToday + 1,
-          runsTodayDate: todayKey,
-          ...(outcome.nextWatchConfig ? { watchConfig: outcome.nextWatchConfig as object } : {}),
-        },
-      });
-
-      await db.sophiaRoutineRun.create({
-        data: {
-          routineId: routine.id,
-          userId: routine.userId,
-          status: "ok",
-          summaryCiphertext: encryptMemoryText(outcome.text.slice(0, 600), key),
-          notified: outcome.shouldNotify,
-          ranAt: now,
-        },
-      });
-    } catch (error) {
-      errors += 1;
-      const msg = error instanceof Error ? error.message : "Routine run failed";
-      log.warn({ routineId: routine.id, err: msg }, "[sophia-routines] run failed");
-      await db.sophiaRoutine.update({
-        where: { id: routine.id },
-        data: { lastRunAt: now, lastStatus: "error" },
-      }).catch(() => undefined);
-      await db.sophiaRoutineRun.create({
-        data: {
-          routineId: routine.id,
-          userId: routine.userId,
-          status: "error",
-          summaryCiphertext: encryptMemoryText(msg.slice(0, 300), key),
-          notified: false,
-          ranAt: now,
-        },
-      }).catch(() => undefined);
+    } else {
+      processed += 1;
+      if (res.notified) notified += 1;
+      if (res.errored) errors += 1;
     }
   }
 
   return { processed, notified, skipped, errors };
 }
 
-/** Start the persistent routine scheduler loop (polls every 60s). */
+/** Start the persistent routine scheduler loop (catches up 5s after startup, then polls every 60s). */
 export function startRoutineScheduler(deps: RoutineExecutionDeps = {}, intervalMs = 60_000): () => void {
+  const log = deps.log ?? consoleLogger;
   let busy = false;
   const tick = async () => {
     if (busy) return;
     busy = true;
     try {
-      await runDueRoutines(deps);
-    } catch {
-      // Schema might not be pushed yet on a fresh install; ignore until pushed.
+      const res = await runDueRoutines(deps);
+      if (res.processed > 0 || res.errors > 0) {
+        log.info(res, "[sophia-routines] scheduler tick");
+      }
+    } catch (err) {
+      log.warn({ err: err instanceof Error ? err.message : String(err) }, "[sophia-routines] scheduler tick failed");
     } finally {
       busy = false;
     }
   };
+  const startupDelayMs = Math.min(5_000, intervalMs);
+  const startupTimer = setTimeout(() => { void tick(); }, startupDelayMs);
+  startupTimer.unref?.();
   const timer = setInterval(() => { void tick(); }, intervalMs);
   timer.unref?.();
-  return () => clearInterval(timer);
+  return () => {
+    clearTimeout(startupTimer);
+    clearInterval(timer);
+  };
 }
