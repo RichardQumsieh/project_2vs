@@ -22,13 +22,13 @@ If the first published version is released before Google Play subscriptions are 
 | Field | Value |
 | --- | --- |
 | Developer name | <DEVELOPER_NAME> |
-| Email | sophia.team.app@gmail.com |
+| Email | sophia.app.team@gmail.com |
 | Phone (optional) | <SUPPORT_PHONE> |
 | Website | https://sophia.apps.grok.bot |
 | Privacy policy | <PRIVACY_POLICY_URL> |
 | Account deletion web page | <ACCOUNT_DELETION_URL> |
 
-Enter sophia.team.app@gmail.com as the store listing contact email in Play Console.
+Enter sophia.app.team@gmail.com as the store listing contact email in Play Console.
 
 ## Graphics
 

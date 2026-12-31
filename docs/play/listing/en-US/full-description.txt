@@ -32,4 +32,4 @@ Sophia's AI can make mistakes, so check important information. It is not a subst
 
 Privacy policy: <PRIVACY_POLICY_URL>
 Terms: <TERMS_URL>
-Support: sophia.team.app@gmail.com
+Support: sophia.app.team@gmail.com
