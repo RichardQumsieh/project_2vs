@@ -61,7 +61,11 @@
       "blockedPermissions": [
         "android.permission.SYSTEM_ALERT_WINDOW",
         "android.permission.WRITE_CONTACTS"
-      ]
+      ],
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/app-icons/launcher-foreground.png",
+        "backgroundColor": "#5F46A0"
+      }
     },
     "plugins": [
       "expo-system-ui",
@@ -168,6 +172,7 @@
     "splash": {
       "backgroundColor": "#05060F",
       "resizeMode": "contain"
-    }
+    },
+    "icon": "./assets/app-icons/launcher.png"
   }
 }
