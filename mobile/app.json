@@ -148,7 +148,8 @@
       "./plugins/with-app-queries.js",
       "./plugins/with-alternate-app-icons.js",
       "./plugins/with-high-refresh-rate.js",
-      "./plugins/with-mlkit-translate.js"
+      "./plugins/with-mlkit-translate.js",
+      "expo-iap"
     ],
     "locales": {
       "en": "./locales/en.json",

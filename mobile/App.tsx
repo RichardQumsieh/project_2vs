@@ -63,6 +63,9 @@ import { draftPreview } from "./src/draft-model";
 import { NotificationSettings } from "./src/notification-settings";
 import { UsageMeterCard } from "./src/usage-meter-card";
 import { UsageScreen } from "./src/usage-screen";
+import { BillingPaywallScreen } from "./src/billing-paywall-screen";
+import { UpgradePromptModal } from "./src/upgrade-prompt-modal";
+import { subscribeBillingNav, type UpgradePromptReason } from "./src/billing-nav";
 import { EmailSecurityRow } from "./src/account-recovery";
 import { AuthStory } from "./src/auth-story";
 import { CheckForUpdatesRow, UpdateNoticeHost } from "./src/app-update-ui";
@@ -166,6 +169,7 @@ const SUBPAGE_TITLE_KEYS: Partial<Record<Page, CopyKey>> = {
   knowledge: "pages.knowledge",
   quests: "pages.quests",
   usage: "pages.usage",
+  billing: "billing.title",
 };
 
 /** Inbox · Glows · Studio · Horizon · Pulse. You opens from the top-right avatar. */
@@ -240,6 +244,24 @@ function AppContent() {
   const [chatOrigin, setChatOrigin] = useState<DiveOrigin | null>(null);
   // "My files" can be opened focused on one file from chat result cards or the music player.
   const [libraryFocus, setLibraryFocus] = useState<string | null>(null);
+  const [billingOpenTopup, setBillingOpenTopup] = useState(false);
+  const [upgradePrompt, setUpgradePrompt] = useState<UpgradePromptReason | null>(null);
+
+  useEffect(() => {
+    return subscribeBillingNav((ev) => {
+      if (ev.kind === "open_paywall") {
+        setBillingOpenTopup(false);
+        setDeck("app");
+        navigate("billing");
+      } else if (ev.kind === "open_topup") {
+        setBillingOpenTopup(true);
+        setDeck("app");
+        navigate("billing");
+      } else if (ev.kind === "prompt") {
+        setUpgradePrompt(ev.reason);
+      }
+    });
+  }, [navigate]);
   const [aiSearchTarget, setAiSearchTarget] = useState<AiSearchTarget | null>(null);
   const openMyFilesRef = useRef<(focusId: string | null) => void>(() => undefined);
   openMyFilesRef.current = (focusId) => { setLibraryFocus(focusId); setChatOpen(false); setDeck("app"); navigate("my-files"); };
@@ -634,15 +656,22 @@ const token = currentPushToken();
           {page === "usage" && <UsageScreen cookie={cookie} />}
           {page === "quests" && <QuestsScreen onGo={goQuest} />}
           {page === "negotiations" && <NegotiationsScreen onOpenChat={openConversationById} />}
-          {page === "you" && <You profile={profile} cookie={cookie} onSignOut={signOut} onThemes={() => navigate("themes")} onNotifications={() => navigate("notifications")} onAvatar={() => navigate("avatar")} onMemory={() => navigate("sophia-memory")} onConnectedApps={() => navigate("connected-apps")} onLiving={() => navigate("living")} onAgent={() => navigate("agent")} onQuests={() => navigate("quests")} onUsage={() => navigate("usage")} onCapsules={() => navigate("capsules")} onSaved={() => navigate("saved")} onMyFiles={() => { setLibraryFocus(null); navigate("my-files"); }} onDailyYou={() => navigate("daily-you")} />}
+          {page === "you" && <You profile={profile} cookie={cookie} onSignOut={signOut} onThemes={() => navigate("themes")} onNotifications={() => navigate("notifications")} onAvatar={() => navigate("avatar")} onMemory={() => navigate("sophia-memory")} onConnectedApps={() => navigate("connected-apps")} onLiving={() => navigate("living")} onAgent={() => navigate("agent")} onQuests={() => navigate("quests")} onUsage={() => navigate("usage")} onBilling={() => { setBillingOpenTopup(false); navigate("billing"); }} onTopup={() => { setBillingOpenTopup(true); navigate("billing"); }} onCapsules={() => navigate("capsules")} onSaved={() => navigate("saved")} onMyFiles={() => { setLibraryFocus(null); navigate("my-files"); }} onDailyYou={() => navigate("daily-you")} />}
           {page === "living" && <LivingStudio cookie={cookie} onNavigate={navigateTo} onOpenConversation={(conversation) => openConversation(conversation)} />}
           {page === "capsules" && <TimeCapsulesScreen />}
           {page === "my-files" && <MyFilesScreen cookie={cookie} focusId={libraryFocus} onFocusHandled={() => setLibraryFocus(null)} />}
           {page === "daily-you" && <DailyYouScreen cookie={cookie} />}
+          {page === "billing" && <BillingPaywallScreen cookie={cookie} initialOpenTopup={billingOpenTopup} />}
           {page === "saved" && <SavedScreen cookie={cookie} onOpenChat={(id) => { setDeck("app"); openConversationById(id); }} onOpenStudio={() => navigate("avatar")} />}
         </Animated.View> : null}
       </Animated.View>
 
+      <UpgradePromptModal
+        reason={upgradePrompt}
+        onClose={() => setUpgradePrompt(null)}
+        onViewPlans={() => { setBillingOpenTopup(false); setDeck("app"); navigate("billing"); }}
+        onBuyCredits={() => { setBillingOpenTopup(true); setDeck("app"); navigate("billing"); }}
+      />
       <GlobalMiniPlayer
         studioVisible={musicStudioOpen}
         bottomOffset={isSubpage ? insets.bottom + 14 : tabBarHeight + 10}
@@ -1177,7 +1206,7 @@ function LanguageRow() {
   ])}><View style={[styles.settingIcon, { backgroundColor: sc.iconTile }]}><Ionicons name="language-outline" size={18} color={sc.icon} /></View><View style={{ flex: 1 }}><Text style={[styles.settingTitle, { color: sc.ink }]}>{t("settings.language")}</Text><Text style={[styles.settingMeta, { color: sc.secondary }]}>{languageLabel(current)}</Text></View><Ionicons name={dirIcon("chevron-forward")} size={17} color={sc.chevron} /></Pressable>;
 }
 
-function You({ profile, cookie, onSignOut, onThemes, onNotifications, onAvatar, onMemory, onConnectedApps, onLiving, onAgent, onQuests, onUsage, onCapsules, onSaved, onMyFiles, onDailyYou }: { profile: SessionUser; cookie: string; onSignOut: () => void; onThemes: () => void; onNotifications: () => void; onAvatar: () => void; onMemory: () => void; onConnectedApps: () => void; onLiving: () => void; onAgent: () => void; onQuests: () => void; onUsage: () => void; onCapsules: () => void; onSaved: () => void; onMyFiles: () => void; onDailyYou: () => void }) {
+function You({ profile, cookie, onSignOut, onThemes, onNotifications, onAvatar, onMemory, onConnectedApps, onLiving, onAgent, onQuests, onUsage, onBilling, onTopup, onCapsules, onSaved, onMyFiles, onDailyYou }: { profile: SessionUser; cookie: string; onSignOut: () => void; onThemes: () => void; onNotifications: () => void; onAvatar: () => void; onMemory: () => void; onConnectedApps: () => void; onLiving: () => void; onAgent: () => void; onQuests: () => void; onUsage: () => void; onBilling: () => void; onTopup: () => void; onCapsules: () => void; onSaved: () => void; onMyFiles: () => void; onDailyYou: () => void }) {
   const sc = useScreenColors();
   const [characterId, setCharacterId] = useAvatarCharacter();
   const activeCharacter = getCharacter(characterId);
@@ -1189,6 +1218,9 @@ function You({ profile, cookie, onSignOut, onThemes, onNotifications, onAvatar, 
   return <ScrollPage>
     <FadeIn><Heading title={t("app.aSpaceThatS")} subtitle={t("app.yourAccountPrivacyAnd")} titleColor={sc.ink} subtitleColor={sc.secondary} />
       <ProfileCard profile={profile} />
+      <View style={{ marginBottom: 12 }}>
+        <UsageMeterCard cookie={cookie} compact onPress={onBilling} onUpgrade={onBilling} onTopup={onTopup} />
+      </View>
       <Eyebrow color={sc.secondary}>{t("app.yourSophia")}</Eyebrow>
       <SettingsGroup sc={sc}>
       <PressableScale accessibilityRole="button" style={({ pressed }) => [styles.settingRow, { borderBottomColor: sc.separator }, pressed && { backgroundColor: sc.pressed }]} onPress={() => requestOpenStudio(null)}><View style={[styles.settingIcon,{backgroundColor:sc.iconTile}]}><Ionicons name="construct" size={18} color={sc.icon} /></View><View style={{flex:1}}><Text style={[styles.settingTitle, { color: sc.ink }]}>{t("app.livingStudio")}</Text><Text style={[styles.settingMeta, { color: sc.secondary }]}>{t("app.buildRealAppsWith")}</Text></View><Ionicons name={dirIcon("chevron-forward")} size={17} color={sc.chevron} /></PressableScale>
@@ -1199,6 +1231,7 @@ function You({ profile, cookie, onSignOut, onThemes, onNotifications, onAvatar, 
       <Pressable accessibilityRole="button" hitSlop={4} style={({ pressed }) => [styles.settingRow, { borderBottomColor: sc.separator }, pressed && { backgroundColor: sc.pressed }]} onPress={onMemory}><View style={[styles.settingIcon,{backgroundColor:sc.iconTile}]}><Ionicons name="book-outline" size={18} color={sc.icon} /></View><View style={{flex:1}}><Text style={[styles.settingTitle, { color: sc.ink }]}>{t("memory.timelineTitle")}</Text><Text style={[styles.settingMeta, { color: sc.secondary }]}>{t("memory.timelineHint")}</Text></View><Ionicons name={dirIcon("chevron-forward")} size={17} color={sc.chevron} /></Pressable>
       <Pressable accessibilityRole="button" hitSlop={4} style={({ pressed }) => [styles.settingRow, { borderBottomColor: sc.separator }, pressed && { backgroundColor: sc.pressed }]} onPress={onCapsules}><View style={[styles.settingIcon,{backgroundColor:sc.iconTile}]}><Ionicons name="hourglass-outline" size={18} color={sc.icon} /></View><View style={{flex:1}}><Text style={[styles.settingTitle, { color: sc.ink }]}>{t("capsule.title")}</Text><Text style={[styles.settingMeta, { color: sc.secondary }]}>{t("capsule.subtitle")}</Text></View><Ionicons name={dirIcon("chevron-forward")} size={17} color={sc.chevron} /></Pressable>
       <Pressable accessibilityRole="button" hitSlop={4} style={({ pressed }) => [styles.settingRow, { borderBottomColor: sc.separator }, pressed && { backgroundColor: sc.pressed }]} onPress={onSaved}><View style={[styles.settingIcon,{backgroundColor:sc.iconTile}]}><Ionicons name="bookmark-outline" size={18} color={sc.icon} /></View><View style={{flex:1}}><Text style={[styles.settingTitle, { color: sc.ink }]}>{t("saved.title")}</Text><Text style={[styles.settingMeta, { color: sc.secondary }]}>{t("saved.entryMeta")}</Text></View><Ionicons name={dirIcon("chevron-forward")} size={17} color={sc.chevron} /></Pressable>
+      <Pressable accessibilityRole="button" hitSlop={4} style={({ pressed }) => [styles.settingRow, { borderBottomColor: sc.separator }, pressed && { backgroundColor: sc.pressed }]} onPress={onBilling}><View style={[styles.settingIcon,{backgroundColor:sc.iconTile}]}><Ionicons name="card-outline" size={18} color={sc.icon} /></View><View style={{flex:1}}><Text style={[styles.settingTitle, { color: sc.ink }]}>{t("billing.title")}</Text><Text style={[styles.settingMeta, { color: sc.secondary }]}>{t("billing.entryMeta")}</Text></View><Ionicons name={dirIcon("chevron-forward")} size={17} color={sc.chevron} /></Pressable>
       <Pressable accessibilityRole="button" hitSlop={4} style={({ pressed }) => [styles.settingRow, { borderBottomColor: sc.separator }, pressed && { backgroundColor: sc.pressed }]} onPress={onDailyYou}><View style={[styles.settingIcon,{backgroundColor:sc.iconTile}]}><Ionicons name="sunny-outline" size={18} color={sc.icon} /></View><View style={{flex:1}}><Text style={[styles.settingTitle, { color: sc.ink }]}>{t("dailyYou.title")}</Text><Text style={[styles.settingMeta, { color: sc.secondary }]}>{t("dailyYou.entryMeta")}</Text></View><Ionicons name={dirIcon("chevron-forward")} size={17} color={sc.chevron} /></Pressable>
       <Pressable accessibilityRole="button" hitSlop={4} style={({ pressed }) => [styles.settingRow, { borderBottomColor: sc.separator }, pressed && { backgroundColor: sc.pressed }]} onPress={onMyFiles}><View style={[styles.settingIcon,{backgroundColor:sc.iconTile}]}><Ionicons name="folder-open-outline" size={18} color={sc.icon} /></View><View style={{flex:1}}><Text style={[styles.settingTitle, { color: sc.ink }]}>{t("myFiles.title")}</Text><Text style={[styles.settingMeta, { color: sc.secondary }]}>{t("myFiles.entryMeta")}</Text></View><Ionicons name={dirIcon("chevron-forward")} size={17} color={sc.chevron} /></Pressable>
       <Pressable accessibilityRole="button" hitSlop={4} style={({ pressed }) => [styles.settingRow, { borderBottomColor: sc.separator }, pressed && { backgroundColor: sc.pressed }]} onPress={onConnectedApps}><View style={[styles.settingIcon,{backgroundColor:sc.iconTile}]}><Ionicons name="apps-outline" size={18} color={sc.icon} /></View><View style={{flex:1}}><Text style={[styles.settingTitle, { color: sc.ink }]}>{t("app.connectedApps")}</Text><Text style={[styles.settingMeta, { color: sc.secondary }]}>{t("app.gmailOutlookAndCalendars")}</Text></View><Ionicons name={dirIcon("chevron-forward")} size={17} color={sc.chevron} /></Pressable>
