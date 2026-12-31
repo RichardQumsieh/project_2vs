@@ -11,39 +11,9 @@ import Animated, { Easing, FadeIn } from "react-native-reanimated";
 import { appLocale } from "./i18n";
 import { useReduceMotion } from "./motion";
 import { useColors } from "./theme";
+import type { CrisisCardData } from "./crisis-card-model";
 
-export type CrisisHelplineView = {
-  id: string;
-  region: string;
-  name: string;
-  contact: string;
-  href: string;
-  note: string;
-};
-
-export type CrisisCardData = {
-  detected: true;
-  severity: "concern" | "imminent";
-  title: string;
-  intro: string;
-  helplines: CrisisHelplineView[];
-  lang?: "en" | "ar";
-};
-
-export function crisisOf(value: unknown): CrisisCardData | null {
-  if (!value || typeof value !== "object") return null;
-  const c = value as Partial<CrisisCardData>;
-  if (c.detected !== true || !Array.isArray(c.helplines) || c.helplines.length === 0) return null;
-  if (typeof c.title !== "string" || typeof c.intro !== "string") return null;
-  return {
-    detected: true,
-    severity: c.severity === "imminent" ? "imminent" : "concern",
-    title: c.title,
-    intro: c.intro,
-    helplines: c.helplines.filter((h) => h && typeof h.contact === "string" && typeof h.href === "string"),
-    lang: c.lang === "ar" || c.lang === "en" ? c.lang : undefined,
-  };
-}
+export { crisisOf, type CrisisCardData, type CrisisHelplineView } from "./crisis-card-model";
 
 export function CrisisSupportCard({ card, lang }: { card: CrisisCardData; lang?: "en" | "ar" }) {
   const colors = useColors();

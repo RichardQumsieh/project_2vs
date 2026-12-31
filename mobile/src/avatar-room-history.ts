@@ -3,7 +3,7 @@ export const MAX_LINES = 40;
 import { figuresOf } from "./sophia-figures";
 import type { SophiaFigure } from "./sophia-figures";
 import type { CharacterId } from "./avatar-characters";
-import { crisisOf, type CrisisCardData } from "./crisis-card";
+import { crisisOf, type CrisisCardData } from "./crisis-card-model";
 
 export type HistoryLine = { id: string; role: "user" | "sophia" | "event"; text: string; character?: CharacterId; ok?: boolean; figures?: SophiaFigure[]; crisis?: CrisisCardData };
 

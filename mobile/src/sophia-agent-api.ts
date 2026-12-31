@@ -137,7 +137,7 @@ export type AgentTurnResponse = {
   /** Plots, diagrams and charts drawn for this reply (STEM answers). */
   figures?: SophiaFigure[];
   /** Crisis support card when the server detected crisis or self-harm signs. */
-  crisis?: import("./crisis-card").CrisisCardData | null;
+  crisis?: import("./crisis-card-model").CrisisCardData | null;
 };
 
 export type ClientToolResult = { id: string; ok: boolean; summary: string; error?: string; data?: unknown };
@@ -164,7 +164,7 @@ export type SophiaSearchResult = {
 };
 
 export type SophiaConversationSummary = { id: string; title: string; createdAt: string; updatedAt: string; messageCount: number };
-export type SophiaHistoryLine = { seq: number; role: "user" | "sophia" | "tool"; text: string; character?: "sophia" | "oscar"; tool?: string; ok?: boolean; figures?: SophiaFigure[]; crisis?: import("./crisis-card").CrisisCardData | null };
+export type SophiaHistoryLine = { seq: number; role: "user" | "sophia" | "tool"; text: string; character?: "sophia" | "oscar"; tool?: string; ok?: boolean; figures?: SophiaFigure[]; crisis?: import("./crisis-card-model").CrisisCardData | null };
 
 export const sophiaAgentApi = {
   turn: (cookie: string, body: { conversationId?: string; text: string; appState: SophiaAppState; clientMessageId?: string }) =>
