@@ -342,15 +342,23 @@ export async function supportRoutes(app: FastifyInstance, opts: SupportRouteOpti
       if (!isSupportTicketType(query.type)) return reply.code(400).send({ error: "Unknown type" });
       where.type = query.type;
     }
-    const tickets = await db.supportTicket.findMany({
-      where,
-      orderBy: { lastUserMessageAt: "asc" },
-      take: 500,
-      include: {
-        user: { select: { id: true, username: true, displayName: true } },
-        messages: { select: { body: true, authorRole: true }, orderBy: { createdAt: "asc" }, take: 1 },
-      },
-    });
+    const include = {
+      user: { select: { id: true, username: true, displayName: true } },
+      messages: { select: { body: true, authorRole: true }, orderBy: { createdAt: "asc" as const }, take: 1 },
+    };
+    // Waiting tickets come first, oldest (least time left) first. Older resolved tickets must not hide new ones.
+    const waiting = !where.status || where.status === "open"
+      ? await db.supportTicket.findMany({ where: { ...where, status: "open" }, orderBy: { lastUserMessageAt: "asc" }, take: 500, include })
+      : [];
+    const others = where.status === "open"
+      ? []
+      : await db.supportTicket.findMany({
+          where: where.status ? where : { ...where, status: { not: "open" } },
+          orderBy: { updatedAt: "desc" },
+          take: 500,
+          include,
+        });
+    const tickets = [...waiting, ...others];
     const at = now();
     const q = typeof query.q === "string" ? query.q.trim().toLowerCase() : "";
     let rows = tickets.map((ticket) => ({
@@ -490,7 +498,9 @@ export async function supportRoutes(app: FastifyInstance, opts: SupportRouteOpti
     const faq = faqForLanguage(language);
     const categoryTitle = new Map(faq.categories.map((category) => [category.id, category.title]));
     const faqText = faq.entries.map((entry) => `[${categoryTitle.get(entry.category) ?? entry.category}] Q: ${entry.question}\nA: ${entry.answer}`).join("\n\n");
-    const thread = ticket.messages.map((message) => `${message.authorRole === "admin" ? "Support" : "User"}: ${message.body.slice(0, 2000)}`).join("\n");
+    // Keep the first message and the latest replies so long threads still fit the model budget.
+    const draftMessages = ticket.messages.length > 9 ? [ticket.messages[0]!, ...ticket.messages.slice(-8)] : ticket.messages;
+    const thread = draftMessages.map((message) => `${message.authorRole === "admin" ? "Support" : "User"}: ${message.body.slice(0, 2000)}`).join("\n");
     const languageName = language === "ar" ? "Arabic" : "English";
     const system = [
       "You draft replies for the Sophia app support team. A human reads, edits and sends every reply; you never send anything.",
@@ -506,7 +516,7 @@ export async function supportRoutes(app: FastifyInstance, opts: SupportRouteOpti
     try {
       const completion = await complete({
         messages: [{ role: "system", content: system }, { role: "user", content: user }],
-        config: { ...config, maxOutputTokens: 500 },
+        config: { ...config, maxInputTokens: 16000, maxOutputTokens: 500 },
       });
       const draft = (completion.content ?? "").trim();
       if (completion.mode !== "real" || !draft) {
