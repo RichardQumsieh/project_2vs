@@ -90,22 +90,31 @@ export async function clearApiCookie() {
 }
 
 export async function request<T>(path: string, options: RequestInit = {}, cookie?: string | null): Promise<T> {
-  let response: Response;
-  try {
-    response = await fetch(`${API_URL}${path}`, {
-      ...options,
-      headers: {
-        // React Native requests have no browser page origin. Use Sophia's
-        // published web origin so the API's CSRF origin check recognizes this
-        // first-party native client without opening the server allowlist.
-        Origin: REQUEST_ORIGIN,
-        ...(options.body && !(typeof FormData !== "undefined" && options.body instanceof FormData) ? { "Content-Type": "application/json" } : {}),
-        ...((cookie ?? activeApiCookie) ? { Cookie: `${COOKIE_NAME}=${cookie ?? activeApiCookie}` } : {}),
-        ...options.headers,
-      },
-    });
-  } catch {
-    throw new ApiError(`Can’t reach Sophia at ${new URL(API_URL).host}. Check your connection and try again.`, 0);
+  const method = (options.method ?? "GET").toUpperCase();
+  const fetchOnce = async (): Promise<Response> => {
+    try {
+      return await fetch(`${API_URL}${path}`, {
+        ...options,
+        headers: {
+          // React Native requests have no browser page origin. Use Sophia's
+          // published web origin so the API's CSRF origin check recognizes this
+          // first-party native client without opening the server allowlist.
+          Origin: REQUEST_ORIGIN,
+          ...(options.body && !(typeof FormData !== "undefined" && options.body instanceof FormData) ? { "Content-Type": "application/json" } : {}),
+          ...((cookie ?? activeApiCookie) ? { Cookie: `${COOKIE_NAME}=${cookie ?? activeApiCookie}` } : {}),
+          ...options.headers,
+        },
+      });
+    } catch {
+      throw new ApiError(`Can’t reach Sophia at ${new URL(API_URL).host}. Check your connection and try again.`, 0);
+    }
+  };
+  let response = await fetchOnce();
+  if (response.status === 429 && (method === "GET" || method === "HEAD")) {
+    const retryAfter = Number(response.headers.get("retry-after"));
+    const waitMs = Number.isFinite(retryAfter) && retryAfter > 0 ? Math.min(2000, retryAfter * 1000) : 800;
+    await new Promise((resolve) => setTimeout(resolve, waitMs));
+    response = await fetchOnce();
   }
   const text = await response.text();
   let data: any = null;

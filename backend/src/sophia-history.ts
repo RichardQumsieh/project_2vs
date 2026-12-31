@@ -47,8 +47,55 @@ export function toChatMessage(body: StoredBody, options?: { labelSpeaker?: boole
   if (body.role === "tool") return { role: "tool", tool_call_id: body.toolCallId, content: body.content };
   const content = formatAssistantContent(body.content, body.character, options?.labelSpeaker);
   return body.toolCalls && body.toolCalls.length > 0
-    ? { role: "assistant", content, tool_calls: body.toolCalls }
+    ? { role: "assistant", content: content || null, tool_calls: body.toolCalls }
     : { role: "assistant", content };
+}
+
+/**
+ * Guarantee OpenAI/xAI message invariants before calling the model:
+ * - Every assistant message with tool_calls must be immediately followed by a
+ *   tool message for each tool_call.id (missing ones get a cancelled placeholder).
+ * - Orphaned tool messages with no matching preceding tool_call are dropped.
+ */
+export function sanitizeChatMessages(messages: ChatMessage[]): ChatMessage[] {
+  const out: ChatMessage[] = [];
+  let i = 0;
+  while (i < messages.length) {
+    const msg = messages[i]!;
+    if (msg.role === "tool") {
+      // Orphaned tool result with no preceding assistant tool_calls: skip it.
+      i += 1;
+      continue;
+    }
+    if (msg.role === "assistant" && msg.tool_calls && msg.tool_calls.length > 0) {
+      out.push({ ...msg, content: msg.content || null });
+      const expected = msg.tool_calls.map((c) => c.id);
+      const expectedSet = new Set(expected);
+      const seen = new Set<string>();
+      i += 1;
+      while (i < messages.length && messages[i]!.role === "tool") {
+        const toolMsg = messages[i] as Extract<ChatMessage, { role: "tool" }>;
+        if (expectedSet.has(toolMsg.tool_call_id) && !seen.has(toolMsg.tool_call_id)) {
+          seen.add(toolMsg.tool_call_id);
+          out.push(toolMsg);
+        }
+        i += 1;
+      }
+      for (const callId of expected) {
+        if (!seen.has(callId)) {
+          out.push({
+            role: "tool",
+            tool_call_id: callId,
+            content: JSON.stringify({ ok: false, cancelled: true, summary: "Tool call did not complete." }),
+          });
+        }
+      }
+      continue;
+    }
+    out.push(msg);
+    i += 1;
+  }
+  return out;
 }
 
 /** Group items so an assistant tool-call message and its results are one unit. */

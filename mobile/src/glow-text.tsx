@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { Platform, StyleSheet, Text, View, type StyleProp, type TextStyle } from "react-native";
+import { Platform, ScrollView, StyleSheet, Text, View, type StyleProp, type TextStyle } from "react-native";
 import Animated, { Easing, cancelAnimation, useAnimatedStyle, useSharedValue, withDelay, withRepeat, withTiming, type SharedValue } from "react-native-reanimated";
 import { layerBand, richSegments, safeRichRuns } from "./glow-layout";
 import { GLOW_FONT_PRESETS, captionChars, type GlowCaptionAnimation, type GlowFont, type GlowSticker, type GlowTextBoxStyle, type GlowTransform } from "./glows-model";
@@ -79,26 +79,53 @@ function TypewriterCaption({ text, style, playing }: { text: string; style: Text
 
 function MarqueeCaption({ text, style, playing }: { text: string; style: TextStyle; playing: boolean }) {
   const [box, setBox] = useState(0);
-  const [width, setWidth] = useState(0);
+  const [size, setSize] = useState({ width: 0, height: 0 });
   const x = useSharedValue(0);
   const rtl = isRTL() || ARABIC.test(text);
+  const lines = useMemo(() => text.split(/\r?\n/), [text]);
+  const fallbackHeight = Math.ceil(((style.lineHeight ?? (style.fontSize ?? 24) * 1.25) * Math.max(1, lines.length)) + 6);
+
   useEffect(() => {
-    if (!box || !width || !playing) { x.value = 0; return; }
-    const distance = box + width;
+    if (!box || !size.width || !playing) { x.value = 0; return; }
+    const distance = box + size.width;
     x.value = 0;
     x.value = withRepeat(withTiming(1, { duration: Math.max(4000, distance * 14), easing: Easing.linear }), -1, false);
     return () => cancelAnimation(x);
-  }, [box, playing, width, x]);
+  }, [box, playing, size.width, x]);
+
   const animated = useAnimatedStyle(() => {
-    const distance = box + width;
+    const distance = box + size.width;
     const offset = box - x.value * distance;
-    return { transform: [{ translateX: rtl ? -offset + (box - width) : offset }] };
+    return { transform: [{ translateX: rtl ? -offset + (box - size.width) : offset }] };
   });
-  return <View style={styles.marquee} onLayout={(e) => setBox(e.nativeEvent.layout.width)}>
-    <Animated.View style={[styles.marqueeRow, animated]}>
-      <Text numberOfLines={1} style={[style, { flexShrink: 0 }]} onLayout={(e) => setWidth(e.nativeEvent.layout.width)}>{text}</Text>
-    </Animated.View>
-  </View>;
+
+  return (
+    <View
+      style={[styles.marquee, { minHeight: Math.max(size.height, fallbackHeight) }]}
+      onLayout={(e) => setBox(e.nativeEvent.layout.width)}
+    >
+      {/* Horizontal ScrollView gives the child Text unconstrained width on Android & iOS so long text never truncates with "..." */}
+      <ScrollView
+        horizontal
+        scrollEnabled={false}
+        showsHorizontalScrollIndicator={false}
+        pointerEvents="none"
+        contentContainerStyle={styles.marqueeTrack}
+      >
+        <Animated.View
+          style={[styles.marqueeRow, animated]}
+          onLayout={(e) => {
+            const { width: w, height: h } = e.nativeEvent.layout;
+            setSize((prev) => (Math.abs(prev.width - w) > 1 || Math.abs(prev.height - h) > 1 ? { width: w, height: h } : prev));
+          }}
+        >
+          {lines.map((line, idx) => (
+            <Text key={idx} style={[style, styles.marqueeLine]}>{line || " "}</Text>
+          ))}
+        </Animated.View>
+      </ScrollView>
+    </View>
+  );
 }
 
 /**
@@ -155,8 +182,41 @@ export function GlowAnimatedText({ text, animation, color, font, size, align = "
   if (animation === "typewriter") body = <TypewriterCaption text={text} style={style} playing={playing} />;
   else if (animation === "marquee") body = <View style={{ width: inner }}><MarqueeCaption text={text} style={style} playing={playing} /></View>;
   else if (animation === "wave") {
-    const units = ARABIC.test(text) ? text.split(/(\s+)/) : captionChars(text);
-    body = <View style={[styles.waveRow, { maxWidth: inner }]}>{units.map((unit, index) => <WaveUnit key={index} unit={unit} index={index} clock={loop} style={style} />)}</View>;
+    if (ARABIC.test(text)) {
+      const words = text.split(/(\s+)/);
+      body = (
+        <View style={[styles.waveRow, { maxWidth: inner }]}>
+          {words.map((unit, index) => (
+            <WaveUnit key={index} unit={unit} index={index} clock={loop} style={{ ...style, flexShrink: 1, maxWidth: inner }} />
+          ))}
+        </View>
+      );
+    } else {
+      // Group into words so normal words wrap at word boundaries, while overly long single words still break cleanly inside maxWidth.
+      const tokens = text.split(/(\s+)/);
+      let charIndex = 0;
+      body = (
+        <View style={[styles.waveRow, { maxWidth: inner }]}>
+          {tokens.map((token, tokenIdx) => {
+            if (!token) return null;
+            if (/^\s+$/.test(token)) {
+              const idx = charIndex++;
+              return <WaveUnit key={`s-${tokenIdx}`} unit={token} index={idx} clock={loop} style={style} />;
+            }
+            const chars = captionChars(token);
+            const start = charIndex;
+            charIndex += chars.length;
+            return (
+              <View key={`w-${tokenIdx}`} style={[styles.waveWord, { maxWidth: inner }]}>
+                {chars.map((ch, i) => (
+                  <WaveUnit key={i} unit={ch} index={start + i} clock={loop} style={style} />
+                ))}
+              </View>
+            );
+          })}
+        </View>
+      );
+    }
   } else body = <GlowStyledText text={text} font={font} color={fgColor} size={size} align={align} rich />;
   const boxViewStyle = resolvedBox === "pill"
     ? styles.captionPill
@@ -198,9 +258,12 @@ const styles = StyleSheet.create({
   highlightBox: { paddingHorizontal: 14, paddingVertical: 8, borderRadius: 14 },
   outlineBox: { paddingHorizontal: 14, paddingVertical: 8, borderRadius: 14, borderWidth: 1.5, backgroundColor: "rgba(8,6,20,0.28)" },
   pulseHalo: { position: "absolute", top: -4, bottom: -4, left: -4, right: -4, borderRadius: 20, borderWidth: 1.5, shadowOpacity: 0.9, shadowRadius: 16, shadowOffset: { width: 0, height: 0 } },
-  waveRow: { flexDirection: "row", flexWrap: "wrap", justifyContent: "center" },
-  marquee: { width: "100%", overflow: "hidden", height: 30, justifyContent: "center" },
-  marqueeRow: { flexDirection: "row", position: "absolute", left: 0 },
+  waveRow: { flexDirection: "row", flexWrap: "wrap", justifyContent: "center", alignItems: "flex-end" },
+  waveWord: { flexDirection: "row", flexWrap: "wrap", flexShrink: 1 },
+  marquee: { width: "100%", overflow: "hidden", justifyContent: "center" },
+  marqueeTrack: { alignItems: "center" },
+  marqueeRow: { flexDirection: "column", alignItems: "flex-start" },
+  marqueeLine: { flexShrink: 0 },
   sticker: { fontSize: 44, lineHeight: 54, textAlign: "center" },
   link: { textDecorationLine: "underline", fontWeight: "700" },
   // No backgroundColor: on Android a background span inside glow/outline text (text shadows,

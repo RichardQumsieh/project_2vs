@@ -112,10 +112,10 @@ import { sophiaDocsApi, type SophiaDocumentItem } from "./sophia-docs-routines-a
 import { SophiaMemoryModal } from "./sophia-memory-screen";
 import { SophiaRoutinesModal } from "./sophia-routines-screen";
 import { GlassOrbs } from "./chat-glass";
-import { AgentVoiceControls, type AgentVoiceBarHandle } from "./agent-voice-bar";
+import * as Clipboard from "expo-clipboard";
+import { AgentVoiceButton, AgentVoiceLiveBar, useAgentVoice } from "./agent-voice-bar";
 import type { SophiaViewMode } from "./chat-mode";
-import { WakeWordModal } from "./wake-word-modal";
-import { restoreBackgroundWakeWord, setWakeWordConversationActive, subscribeWakeWordEvents } from "./wake-word";
+import { NativeThread } from "./native-thread";
 
 type Line = { id: string; role: "user" | "sophia" | "event"; text: string; character?: CharacterId; performanceId?: number; ok?: boolean; figures?: SophiaFigure[] };
 type MiniChat = { conversation: Conversation; state: MiniWindowState };
@@ -175,7 +175,6 @@ export function AvatarRoom({
   onOpenSaved,
   viewMode = "studio",
   onViewModeChange,
-  wakeSignal,
   onOpenMyFiles,
 }: {
   /** Opens Settings > Connected apps (after a not-connected tool result). */
@@ -186,7 +185,6 @@ export function AvatarRoom({
   viewMode?: SophiaViewMode;
   onViewModeChange?: (mode: SophiaViewMode) => void;
   /** Deep-link wake trigger (e.g. sophia://wake?character=oscar&listen=1). */
-  wakeSignal?: { character: CharacterId; nonce: number } | null;
   /** Opens "My files" (every presentation, document, image, video and song Sophia made). */
   onOpenMyFiles?: () => void;
   /** Reports the band left for her face between the top bar and the panel. */
@@ -233,8 +231,10 @@ export function AvatarRoom({
   const [docUploading, setDocUploading] = useState(false);
   const [memoryOpen, setMemoryOpen] = useState(false);
   const [routinesOpen, setRoutinesOpen] = useState(false);
-  const [wakeWordOpen, setWakeWordOpen] = useState(false);
-  const voiceRef = useRef<AgentVoiceBarHandle>(null);
+  const [copiedLineId, setCopiedLineId] = useState<string | null>(null);
+  const copiedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const interruptRef = useRef<() => void>(() => undefined);
+  const runTurnRef = useRef<(spokenText: string) => void>(() => undefined);
   const isChatOnly = viewMode === "chat";
   const characterRef = useRef<CharacterId>(characterId);
   characterRef.current = characterId;
@@ -450,52 +450,42 @@ export function AvatarRoom({
 
   // ------------------------------------------------------------ performance --
 
-  /** Starts the spoken performance for a reply and returns its id for the text reveal. */
-  useEffect(() => {
-    // Bring the opt-in listener back if the phone restarted or the system stopped it.
-    void restoreBackgroundWakeWord();
-    return subscribeWakeWordEvents((char) => {
-      setCharacterId(char);
-      voiceRef.current?.startListening({ handsFree: true });
-    });
-  }, [setCharacterId]);
+  const voice = useAgentVoice({
+    cookie,
+    characterName: copy.name,
+    busy,
+    speaking,
+    onInterrupt: useCallback(() => interruptRef.current(), []),
+    onTranscript: useCallback((spokenText: string) => { runTurnRef.current(spokenText); }, []),
+    onError: useCallback((errMsg: string) => setNotice(errMsg), []),
+  });
+  const voiceRef = useRef(voice);
+  voiceRef.current = voice;
 
-  // While the user is recording, the reply is being transcribed, hands-free mode is on,
-  // or the companion is thinking/speaking, the wake-word service releases the microphone.
-  const [voiceActivity, setVoiceActivity] = useState({ recording: false, transcribing: false, handsFree: false });
-  const onVoiceStateChange = useCallback((state: { recording: boolean; transcribing: boolean; handsFree: boolean }) => {
-    setVoiceActivity((current) =>
-      current.recording === state.recording && current.transcribing === state.transcribing && current.handsFree === state.handsFree
-        ? current
-        : state);
-  }, []);
-  const wakeConversationActive = voiceActivity.recording || voiceActivity.transcribing || voiceActivity.handsFree || busy || speaking;
-  useEffect(() => {
-    void setWakeWordConversationActive(wakeConversationActive);
-  }, [wakeConversationActive]);
   useEffect(() => {
     const sub = AppState.addEventListener("change", (state) => {
-      if (state === "active") void restoreBackgroundWakeWord();
-      else {
-        // Leaving the app ends an in-app voice conversation's hold on the mic.
-        voiceRef.current?.stopListening({ send: false });
-        void setWakeWordConversationActive(false);
+      if (state !== "active") {
+        voiceRef.current.cancelAndExit();
       }
     });
     return () => {
       sub.remove();
-      void setWakeWordConversationActive(false);
+      if (copiedTimer.current) clearTimeout(copiedTimer.current);
     };
   }, []);
 
-  useEffect(() => {
-    if (!wakeSignal) return;
-    setCharacterId(wakeSignal.character);
-    const timer = setTimeout(() => {
-      voiceRef.current?.startListening({ handsFree: true });
-    }, 280);
-    return () => clearTimeout(timer);
-  }, [wakeSignal, setCharacterId]);
+  const copyMessage = useCallback((lineId: string, text: string) => {
+    const clean = text.trim();
+    if (!clean) return;
+    void Clipboard.setStringAsync(clean).then(() => {
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => undefined);
+      setCopiedLineId(lineId);
+      if (copiedTimer.current) clearTimeout(copiedTimer.current);
+      copiedTimer.current = setTimeout(() => setCopiedLineId(null), 1500);
+    }).catch(() => undefined);
+  }, []);
+
+  /** Starts the spoken performance for a reply and returns its id for the text reveal. */
 
   function perform(reply: string, emotion: string | undefined, cues: { gestures: GestureCue[]; camera: CameraCue[] }) {
     const engine = speechEngine();
@@ -513,7 +503,7 @@ export function AvatarRoom({
         onStart: () => { if (mine()) conductor.audioStarted(performance.now()); },
         onLevel: (level) => { if (mine()) conductor.level(level, performance.now()); },
         onBoundary: (charIndex) => { if (mine()) conductor.boundary(charIndex, performance.now()); },
-        onDone: () => { if (mine()) conductor.finish(performance.now()); voiceRef.current?.notifyReplyFinished(); },
+        onDone: () => { if (mine()) conductor.finish(performance.now()); voiceRef.current.notifyReplyFinished(); },
         // No voice on this phone: the silent performance carries on with the estimate.
         onError: () => undefined,
       });
@@ -1070,6 +1060,9 @@ export function AvatarRoom({
     }
   }
 
+  interruptRef.current = interrupt;
+  runTurnRef.current = (spokenText: string) => { void runTurn(spokenText); };
+
   function send() {
     const text = draft.trim();
     if (!text) return;
@@ -1092,16 +1085,25 @@ export function AvatarRoom({
 
   // ----------------------------------------------------------------- drawer --
 
-  async function refreshHistory() {
-    setHistoryLoading(true);
-    setHistoryError("");
-    try {
-      setHistory((await sophiaAgentApi.conversations(cookie)).conversations);
-    } catch (error) {
-      setHistoryError(friendlySophiaError(error));
-    } finally {
-      setHistoryLoading(false);
-    }
+  const historyInFlight = useRef<Promise<void> | null>(null);
+  const historyLastAt = useRef(0);
+  async function refreshHistory(force = false) {
+    if (historyInFlight.current) return historyInFlight.current;
+    if (!force && Date.now() - historyLastAt.current < 2_000) return;
+    const run = (async () => {
+      setHistoryLoading(true);
+      setHistoryError("");
+      try {
+        setHistory((await sophiaAgentApi.conversations(cookie)).conversations);
+        historyLastAt.current = Date.now();
+      } catch (error) {
+        setHistoryError(friendlySophiaError(error));
+      } finally {
+        setHistoryLoading(false);
+      }
+    })().finally(() => { historyInFlight.current = null; });
+    historyInFlight.current = run;
+    return run;
   }
 
   function openDrawer() {
@@ -1275,30 +1277,55 @@ export function AvatarRoom({
               entering={line.role === "user" ? USER_ENTER : SOPHIA_ENTER}
               style={[styles.bubble, line.role === "user" ? styles.mine : styles.hers, line.role === "sophia" && hasMath(line.text) && styles.mathBubble]}
             >
-              {line.role === "sophia" && (isChatOnly || line.character === "oscar") ? (
-                <View style={styles.speakerBadge}>
-                  <View style={[styles.speakerDot, { backgroundColor: line.character === "oscar" ? "#60A5FA" : colors.purple }]} />
-                  <Text style={styles.speakerName}>{line.character === "oscar" ? "Oscar" : "Sophia"}</Text>
-                </View>
-              ) : null}
-              {line.role === "sophia" ? (
-                <MathText text={line.text} style={styles.bubbleText} toggleColor={colors.purple}>
-                  {line.performanceId !== undefined ? (
-                    <CollapsibleText text={line.text} style={styles.bubbleText} toggleColor={colors.purple}>
-                      <RevealText
-                        text={line.text}
-                        conductor={conductor}
-                        performanceId={line.performanceId}
-                        reduceMotion={reduceMotion}
-                        style={styles.bubbleText}
-                        glow={withAlpha(colors.purple, 0.55)}
-                      />
-                    </CollapsibleText>
-                  ) : undefined}
-                </MathText>
-              ) : (
-                <CollapsibleText text={line.text} style={[styles.bubbleText, styles.mineText]} toggleColor="#FFFFFF" />
-              )}
+              <Pressable
+                onLongPress={() => copyMessage(line.id, line.text)}
+                delayLongPress={360}
+              >
+                {line.role === "sophia" && (isChatOnly || line.character === "oscar") ? (
+                  <View style={styles.speakerBadge}>
+                    <View style={[styles.speakerDot, { backgroundColor: line.character === "oscar" ? "#60A5FA" : colors.purple }]} />
+                    <Text style={styles.speakerName}>{line.character === "oscar" ? "Oscar" : "Sophia"}</Text>
+                  </View>
+                ) : null}
+                {line.role === "sophia" ? (
+                  <MathText selectable text={line.text} style={styles.bubbleText} toggleColor={colors.purple}>
+                    {line.performanceId !== undefined ? (
+                      <CollapsibleText selectable text={line.text} style={styles.bubbleText} toggleColor={colors.purple}>
+                        <RevealText
+                          text={line.text}
+                          conductor={conductor}
+                          performanceId={line.performanceId}
+                          reduceMotion={reduceMotion}
+                          style={styles.bubbleText}
+                          glow={withAlpha(colors.purple, 0.55)}
+                        />
+                      </CollapsibleText>
+                    ) : undefined}
+                  </MathText>
+                ) : (
+                  <CollapsibleText selectable text={line.text} style={[styles.bubbleText, styles.mineText]} toggleColor="#FFFFFF" />
+                )}
+              </Pressable>
+              <View style={styles.bubbleFooter}>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={copiedLineId === line.id ? "Copied" : "Copy message"}
+                  hitSlop={8}
+                  onPress={() => copyMessage(line.id, line.text)}
+                  style={({ pressed }) => [styles.copyBtn, pressed && { opacity: 0.6 }]}
+                >
+                  <Ionicons
+                    name={copiedLineId === line.id ? "checkmark" : "copy-outline"}
+                    size={13}
+                    color={line.role === "user" ? "rgba(255,255,255,0.78)" : colors.muted}
+                  />
+                  {copiedLineId === line.id ? (
+                    <Text style={[styles.copiedLabel, line.role === "user" && { color: "rgba(255,255,255,0.9)" }]}>
+                      {appLocale() === "ar" ? "تم النسخ" : "Copied"}
+                    </Text>
+                  ) : null}
+                </Pressable>
+              </View>
             </Animated.View> : null}
             {line.role === "sophia" && line.figures?.length ? <FigureCards figures={line.figures} cookie={cookie} /> : null}
             </React.Fragment>
@@ -1406,13 +1433,14 @@ export function AvatarRoom({
           <Text style={styles.cloudButtonText}>{t("avatarRoom.turnOnCloudSophia")}</Text>
         </Pressable>
       ) : null}
+      <AgentVoiceLiveBar voice={voice} />
       <View style={styles.composer}>
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={t("docsRoutines.attachDoc")}
           disabled={docUploading}
           onPress={() => { tap(); pickDocumentOrPhoto(); }}
-          style={({ pressed }) => [{ width: 34, height: 34, borderRadius: 17, alignItems: "center", justifyContent: "center", opacity: docUploading ? 0.45 : pressed ? 0.7 : 1 }]}
+          style={({ pressed }) => [styles.attachBtn, { opacity: docUploading ? 0.45 : pressed ? 0.7 : 1 }]}
         >
           <Ionicons name="document-attach-outline" size={19} color={colors.purple} />
         </Pressable>
@@ -1427,20 +1455,12 @@ export function AvatarRoom({
           selectionColor={colors.purple}
           style={[styles.input, directionStyle(draft, I18nManager.isRTL)]}
           maxLength={4000}
-          returnKeyType="send"
-          onSubmitEditing={send}
+          multiline
+          scrollEnabled
+          textAlignVertical="top"
+          blurOnSubmit={false}
         />
-        <AgentVoiceControls
-          ref={voiceRef}
-          cookie={cookie}
-          characterName={copy.name}
-          busy={busy}
-          speaking={speaking}
-          onInterrupt={interrupt}
-          onTranscript={(spokenText) => { void runTurn(spokenText); }}
-          onError={(errMsg) => setNotice(errMsg)}
-          onStateChange={onVoiceStateChange}
-        />
+        <AgentVoiceButton voice={voice} />
         {speaking && !draft.trim() && !busy ? (
           <Pressable
             accessibilityRole="button"
@@ -1535,15 +1555,6 @@ export function AvatarRoom({
 
           <View style={{ flex: 1, alignItems: "center" }}>{modeToggle}</View>
 
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Wake word settings"
-            hitSlop={6}
-            onPress={() => { tap(); setWakeWordOpen(true); }}
-            style={({ pressed }) => [styles.iconButton, pressed && styles.pressed]}
-          >
-            <Ionicons name="radio-outline" size={18} color={colors.purple} />
-          </Pressable>
 
           <Pressable
             accessibilityRole="button"
@@ -1586,21 +1597,47 @@ export function AvatarRoom({
                 entering={line.role === "user" ? USER_ENTER : SOPHIA_ENTER}
                 style={[styles.bubble, line.role === "user" ? styles.mine : styles.hers, styles.chatOnlyBubble, line.role === "sophia" && hasMath(line.text) && styles.mathBubble]}
               >
-                {line.role === "sophia" ? (
-                  <View style={styles.speakerBadge}>
-                    <View style={[styles.speakerDot, { backgroundColor: line.character === "oscar" ? "#60A5FA" : colors.purple }]} />
-                    <Text style={styles.speakerName}>{line.character === "oscar" ? "Oscar" : "Sophia"}</Text>
-                  </View>
-                ) : null}
-                {line.role === "sophia" ? (
-                  <MathText text={line.text} style={styles.bubbleText} toggleColor={colors.purple} />
-                ) : (
-                  <CollapsibleText
-                    text={line.text}
-                    style={[styles.bubbleText, styles.mineText]}
-                    toggleColor="#FFFFFF"
-                  />
-                )}
+                <Pressable
+                  onLongPress={() => copyMessage(line.id, line.text)}
+                  delayLongPress={360}
+                >
+                  {line.role === "sophia" ? (
+                    <View style={styles.speakerBadge}>
+                      <View style={[styles.speakerDot, { backgroundColor: line.character === "oscar" ? "#60A5FA" : colors.purple }]} />
+                      <Text style={styles.speakerName}>{line.character === "oscar" ? "Oscar" : "Sophia"}</Text>
+                    </View>
+                  ) : null}
+                  {line.role === "sophia" ? (
+                    <MathText selectable text={line.text} style={styles.bubbleText} toggleColor={colors.purple} />
+                  ) : (
+                    <CollapsibleText
+                      selectable
+                      text={line.text}
+                      style={[styles.bubbleText, styles.mineText]}
+                      toggleColor="#FFFFFF"
+                    />
+                  )}
+                </Pressable>
+                <View style={styles.bubbleFooter}>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={copiedLineId === line.id ? "Copied" : "Copy message"}
+                    hitSlop={8}
+                    onPress={() => copyMessage(line.id, line.text)}
+                    style={({ pressed }) => [styles.copyBtn, pressed && { opacity: 0.6 }]}
+                  >
+                    <Ionicons
+                      name={copiedLineId === line.id ? "checkmark" : "copy-outline"}
+                      size={13}
+                      color={line.role === "user" ? "rgba(255,255,255,0.78)" : colors.muted}
+                    />
+                    {copiedLineId === line.id ? (
+                      <Text style={[styles.copiedLabel, line.role === "user" && { color: "rgba(255,255,255,0.9)" }]}>
+                        {appLocale() === "ar" ? "تم النسخ" : "Copied"}
+                      </Text>
+                    ) : null}
+                  </Pressable>
+                </View>
               </Animated.View> : null}
               {line.role === "sophia" && line.figures?.length ? <FigureCards figures={line.figures} cookie={cookie} /> : null}
               </React.Fragment>
@@ -1700,9 +1737,42 @@ export function AvatarRoom({
           {draftCard}
         </ScrollView>
 
+        {/* Fixed inline chat snapshot in Chat-only mode so open_chat / send_message / send_media work seamlessly */}
+        {mini ? (
+          <View style={styles.inlineChatSnapshot}>
+            <View style={styles.inlineChatHeader}>
+              <Ionicons name="lock-closed" size={12} color={colors.green} />
+              <Text numberOfLines={1} style={styles.inlineChatTitle}>{chatLabel(mini.conversation)}</Text>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={mini.state === "open" ? "Collapse chat snapshot" : "Expand chat snapshot"}
+                hitSlop={8}
+                onPress={() => { tap(); setMiniState(mini.state === "open" ? "minimised" : "open"); }}
+                style={({ pressed }) => [styles.inlineChatBtn, pressed && styles.pressed]}
+              >
+                <Ionicons name={mini.state === "open" ? "chevron-down" : "chevron-up"} size={17} color={colors.ink} />
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Close chat snapshot"
+                hitSlop={8}
+                onPress={() => { tap(); closeMini(); }}
+                style={({ pressed }) => [styles.inlineChatBtn, pressed && styles.pressed]}
+              >
+                <Ionicons name="close" size={17} color={colors.ink} />
+              </Pressable>
+            </View>
+            <View style={[styles.inlineChatBody, mini.state === "minimised" && styles.inlineChatCollapsed]}>
+              <NativeThread conversation={mini.conversation} cookie={cookie} embedded />
+            </View>
+          </View>
+        ) : null}
+
         {/* Bottom glassmorphic composer bar */}
         <View style={[styles.chatOnlyComposerWrap, { paddingBottom: Math.max(insets.bottom, 10) + keyboardHeight }]}>
-          <BlurView pointerEvents="none" intensity={52} tint={tint} style={StyleSheet.absoluteFill} />
+          <View pointerEvents="none" style={[StyleSheet.absoluteFill, { overflow: "hidden" }]}>
+            <BlurView pointerEvents="none" intensity={52} tint={tint} style={StyleSheet.absoluteFill} />
+          </View>
           {busy && working ? (
             <View style={styles.workingPill}>
               <ActivityIndicator size="small" color={colors.purple} />
@@ -1767,13 +1837,14 @@ export function AvatarRoom({
             </Pressable>
           ) : null}
           {notice ? <Text style={styles.notice}>{notice}</Text> : null}
+          <AgentVoiceLiveBar voice={voice} />
           <View style={styles.composer}>
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={t("docsRoutines.attachDoc")}
               disabled={docUploading}
               onPress={() => { tap(); pickDocumentOrPhoto(); }}
-              style={({ pressed }) => [{ width: 34, height: 34, borderRadius: 17, alignItems: "center", justifyContent: "center", opacity: docUploading ? 0.45 : pressed ? 0.7 : 1 }]}
+              style={({ pressed }) => [styles.attachBtn, { opacity: docUploading ? 0.45 : pressed ? 0.7 : 1 }]}
             >
               <Ionicons name="document-attach-outline" size={19} color={colors.purple} />
             </Pressable>
@@ -1788,20 +1859,12 @@ export function AvatarRoom({
               selectionColor={colors.purple}
               style={[styles.input, directionStyle(draft, I18nManager.isRTL)]}
               maxLength={4000}
-              returnKeyType="send"
-              onSubmitEditing={send}
+              multiline
+              scrollEnabled
+              textAlignVertical="top"
+              blurOnSubmit={false}
             />
-            <AgentVoiceControls
-              ref={voiceRef}
-              cookie={cookie}
-              characterName={copy.name}
-              busy={busy}
-              speaking={speaking}
-              onInterrupt={interrupt}
-              onTranscript={(spokenText) => { void runTurn(spokenText); }}
-              onError={(errMsg) => setNotice(errMsg)}
-          onStateChange={onVoiceStateChange}
-            />
+            <AgentVoiceButton voice={voice} />
             {speaking && !draft.trim() && !busy ? (
               <Pressable
                 accessibilityRole="button"
@@ -1889,11 +1952,6 @@ export function AvatarRoom({
         ) : null}
         <SophiaMemoryModal visible={memoryOpen} cookie={cookie} characterName={copy.name} onClose={() => { tap(); setMemoryOpen(false); }} />
         <SophiaRoutinesModal visible={routinesOpen} cookie={cookie} conversationId={conversationId} onClose={() => { tap(); setRoutinesOpen(false); }} />
-        <WakeWordModal
-          visible={wakeWordOpen}
-          onClose={() => setWakeWordOpen(false)}
-          onStartHandsFree={() => voiceRef.current?.startListening({ handsFree: true })}
-        />
         <SophiaDocViewer
           visible={Boolean(viewerDoc)}
           summary={viewerDoc?.doc ?? null}
@@ -2019,16 +2077,6 @@ export function AvatarRoom({
         >
           <BlurView pointerEvents="none" intensity={42} tint={tint} style={StyleSheet.absoluteFill} />
           <Ionicons name={muted ? "volume-mute-outline" : "volume-high-outline"} size={19} color={muted ? colors.muted : colors.purple} />
-        </Pressable>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Wake word settings"
-          hitSlop={4}
-          onPress={() => { tap(); setWakeWordOpen(true); }}
-          style={({ pressed }) => [styles.railButton, pressed && styles.pressed]}
-        >
-          <BlurView pointerEvents="none" intensity={42} tint={tint} style={StyleSheet.absoluteFill} />
-          <Ionicons name="radio-outline" size={19} color={colors.purple} />
         </Pressable>
         <Pressable
           accessibilityRole="button"
@@ -2197,11 +2245,6 @@ export function AvatarRoom({
         cookie={cookie}
         conversationId={conversationId}
         onClose={() => { tap(); setRoutinesOpen(false); }}
-      />
-      <WakeWordModal
-        visible={wakeWordOpen}
-        onClose={() => setWakeWordOpen(false)}
-        onStartHandsFree={() => voiceRef.current?.startListening({ handsFree: true })}
       />
       {capabilitiesOpen ? (
         <CapabilityPanel
@@ -2566,15 +2609,82 @@ function makeStyles(colors: Palette) {
       backgroundColor: colors.purple,
     },
     cloudButtonText: { color: colors.mineInk, fontSize: 13, fontWeight: "700" },
-    composer: { flexDirection: "row", alignItems: "center", gap: 8, marginTop: 8 },
+    composer: { flexDirection: "row", alignItems: "flex-end", gap: 8, marginTop: 8 },
+    attachBtn: {
+      width: 36,
+      height: 40,
+      borderRadius: 18,
+      alignItems: "center",
+      justifyContent: "center",
+    },
     input: {
       flex: 1,
       minHeight: 44,
+      maxHeight: 132,
       borderRadius: 22,
-      paddingHorizontal: 16,
+      paddingHorizontal: 15,
+      paddingVertical: 10,
       fontSize: 15,
+      lineHeight: 20,
       backgroundColor: field,
       color: colors.ink,
+    },
+    bubbleFooter: {
+      flexDirection: "row",
+      justifyContent: "flex-end",
+      marginTop: 4,
+    },
+    copyBtn: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 4,
+      paddingHorizontal: 4,
+      paddingVertical: 2,
+      borderRadius: 8,
+    },
+    copiedLabel: {
+      fontSize: 11,
+      fontWeight: "600",
+      color: colors.purple,
+    },
+    inlineChatSnapshot: {
+      marginHorizontal: 12,
+      marginBottom: 8,
+      borderRadius: 18,
+      overflow: "hidden",
+      backgroundColor: colors.paper,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: withAlpha(colors.purple, 0.35),
+    },
+    inlineChatHeader: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 6,
+      paddingHorizontal: 12,
+      paddingVertical: 8,
+      borderBottomWidth: StyleSheet.hairlineWidth,
+      borderBottomColor: colors.line,
+      backgroundColor: withAlpha(colors.purple, 0.08),
+    },
+    inlineChatTitle: {
+      flex: 1,
+      fontSize: 13,
+      fontWeight: "700",
+      color: colors.ink,
+    },
+    inlineChatBtn: {
+      width: 28,
+      height: 28,
+      borderRadius: 14,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    inlineChatBody: {
+      height: 260,
+    },
+    inlineChatCollapsed: {
+      height: 0,
+      opacity: 0,
     },
     send: { width: 44, height: 44, borderRadius: 22, alignItems: "center", justifyContent: "center", backgroundColor: colors.mine },
     sendIdle: { opacity: 0.45 },
@@ -2682,7 +2792,6 @@ function makeStyles(colors: Palette) {
       paddingTop: 10,
       borderTopWidth: StyleSheet.hairlineWidth,
       borderTopColor: colors.line,
-      overflow: "hidden",
     },
     chatOnlyToolRow: {
       flexDirection: "row",
