@@ -33,6 +33,8 @@ Fill in **Play Console → App content → Foreground service permissions**. Rec
 | dataSync | Fallback for incoming calls and for calls without microphone or camera permission in CallForegroundService. The declared type exists mainly for compatibility below Android 14. | If Play Console lists dataSync in the declaration, select it and write: Sophia uses this short-lived service to maintain the connection while an incoming call is ringing, or while a connected call has neither microphone nor camera permission. It stops when the call is answered, declined or ended. |
 | mediaPlayback | expo-audio AudioControlsService. | Sophia plays music and audio that the user chose to play in its music player. Playback continues with standard media controls when the user leaves the screen, and stops when the user pauses or stops it. |
 
+The verified app bundle also contains library services for screen capture (WebRTC `MediaProjectionService`) and background location (`expo-location`). The corresponding `FOREGROUND_SERVICE_MEDIA_PROJECTION` and `FOREGROUND_SERVICE_LOCATION` permissions are **not** requested, and Sophia's own code doesn't start background location tracking. If Play Console still lists these service types in the foreground service form, check the form's requirements before submitting.
+
 ## Sensitive permissions to justify
 
 ### Incoming calls: USE_FULL_SCREEN_INTENT
