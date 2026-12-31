@@ -1,4 +1,5 @@
 import { myFilesAr } from "./i18n-my-files";
+import { dailyYouAr } from "./i18n-daily-you";
 import { savedAr } from "./i18n-saved";
 import type { CopyKey } from "./i18n-en";
 import { glowsAr } from "./i18n-glows";
@@ -36,6 +37,7 @@ export const ar: Record<CopyKey, string> = {
   ...capabilitiesAr,
   ...savedAr,
   ...myFilesAr,
+  ...dailyYouAr,
   ...longVideoAr,
   ...conciergeAr,
   ...docsRoutinesAr,

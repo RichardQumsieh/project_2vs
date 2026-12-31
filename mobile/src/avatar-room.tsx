@@ -176,6 +176,7 @@ export function AvatarRoom({
   viewMode = "studio",
   onViewModeChange,
   onOpenMyFiles,
+  onOpenDailyYou,
 }: {
   /** Opens Settings > Connected apps (after a not-connected tool result). */
   onOpenConnectedApps?: () => void;
@@ -187,6 +188,7 @@ export function AvatarRoom({
   /** Deep-link wake trigger (e.g. sophia://wake?character=oscar&listen=1). */
   /** Opens "My files" (every presentation, document, image, video and song Sophia made). */
   onOpenMyFiles?: () => void;
+  onOpenDailyYou?: () => void;
   /** Reports the band left for her face between the top bar and the panel. */
   onFrame?: (frame: AvatarFrame) => void;
   cookie: string;
@@ -2098,6 +2100,18 @@ export function AvatarRoom({
           >
             <BlurView pointerEvents="none" intensity={42} tint={tint} style={StyleSheet.absoluteFill} />
             <Ionicons name="bookmark-outline" size={19} color={colors.purple} />
+          </Pressable>
+        ) : null}
+        {onOpenDailyYou ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={t("dailyYou.openA11y")}
+            hitSlop={4}
+            onPress={() => { tap(); onOpenDailyYou(); }}
+            style={({ pressed }) => [styles.railButton, pressed && styles.pressed]}
+          >
+            <BlurView pointerEvents="none" intensity={42} tint={tint} style={StyleSheet.absoluteFill} />
+            <Ionicons name="sunny-outline" size={19} color={colors.purple} />
           </Pressable>
         ) : null}
         {onOpenMyFiles ? (
