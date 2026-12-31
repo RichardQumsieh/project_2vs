@@ -1,8 +1,8 @@
 /** Help center FAQ. Keep identical to mobile/src/support-faq.ts (a test checks this). */
 /**
  * Help center FAQ, versioned data. Edit the entries below; bump FAQ_VERSION when answers change.
- * Shared by the app (mobile/src/support-faq.ts re-exports this file) and the server
- * (AI draft replies are grounded in it). Keep answers factual: only describe what the app does.
+ * Used by the server. The app bundles an identical copy in mobile/src/support-faq.ts;
+ * edit both and the test checks they match. AI draft replies are grounded in it. Keep answers factual: only describe what the app does.
  *
  * Placeholders: {email} is replaced with SUPPORT_EMAIL.
  */
@@ -52,7 +52,7 @@ export const FAQ_CATEGORIES: readonly FaqCategory[] = [
   { id: "voice", icon: "headset-outline", title: { en: "Voice & hands-free", ar: "الصوت والتحدث دون لمس" } },
   { id: "translation", icon: "language-outline", title: { en: "Translation", ar: "الترجمة" } },
   { id: "routines", icon: "repeat-outline", title: { en: "Routines", ar: "الروتين والمواعيد" } },
-  { id: "daily_you", icon: "sunny-outline", title: { en: "Daily You", ar: "يومي معك" } },
+  { id: "daily_you", icon: "sunny-outline", title: { en: "Daily You", ar: "يومك اليومي" } },
   { id: "privacy", icon: "shield-checkmark-outline", title: { en: "Privacy & data deletion", ar: "الخصوصية وحذف البيانات" } },
   { id: "safety", icon: "alert-circle-outline", title: { en: "Safety & reporting", ar: "الأمان والإبلاغ" } },
   { id: "updates", icon: "cloud-download-outline", title: { en: "App updates", ar: "تحديثات التطبيق" } },
@@ -73,8 +73,8 @@ export const FAQ_ENTRIES: readonly FaqEntry[] = [
     category: "account",
     question: { en: "I forgot my password. What can I do?", ar: "نسيت كلمة المرور. ماذا أفعل؟" },
     answer: {
-      en: "On the sign-in screen, tap Forgot password? and follow the steps. You'll need the code sent to your email and one of your recovery codes (or your authenticator code). Keep your recovery codes somewhere safe; you can create new ones from your account security settings.",
-      ar: "في شاشة تسجيل الدخول، اضغط «نسيت كلمة المرور؟» واتبع الخطوات. ستحتاج إلى الرمز المُرسل إلى بريدك الإلكتروني وأحد رموز الاسترداد (أو رمز تطبيق المصادقة). احتفظ برموز الاسترداد في مكان آمن، ويمكنك إنشاء رموز جديدة من إعدادات أمان الحساب.",
+      en: "On the sign-in screen, tap Forgot password? and follow the steps. If your account has a verified email, we'll send you a 6-digit code. If you use two-step verification or need to recover your account another way, the screen tells you when to use your authenticator code or a recovery code. Keep your recovery codes somewhere safe; you can create new ones from your account security settings.",
+      ar: "في شاشة تسجيل الدخول، اضغط «نسيت كلمة المرور؟» واتبع الخطوات. إذا كان لحسابك بريد إلكتروني مؤكَّد، فسنرسل إليك رمزًا من 6 أرقام. وإذا كنت تستخدم التحقق بخطوتين أو تحتاج إلى استعادة حسابك بطريقة أخرى، فستوضح لك الشاشة متى تستخدم رمز تطبيق المصادقة أو رمز الاسترداد. احتفظ برموز الاسترداد في مكان آمن، ويمكنك إنشاء رموز جديدة من إعدادات أمان الحساب.",
     },
   },
   {
@@ -92,7 +92,7 @@ export const FAQ_ENTRIES: readonly FaqEntry[] = [
     question: { en: "What are credits and where do I see them?", ar: "ما هو الرصيد وأين أراه؟" },
     answer: {
       en: "Credits are what AI work such as long videos uses. Open You, then Usage, to see your Usage & Credits card: your plan (Free, Pro or Studio), the credits available, and any credits reserved by work still in progress. Credits are reserved up front so videos and long replies always finish, and only what was actually used is kept.",
-      ar: "الرصيد هو ما يستخدمه عمل الذكاء الاصطناعي مثل الفيديوهات الطويلة. افتح «أنت» ثم «الاستخدام» لترى بطاقة «الاستخدام والرصيد»: خطتك (مجاني أو Pro أو Studio)، والرصيد المتاح، وأي رصيد محجوز لعمل قيد التنفيذ. يُحجز الرصيد مسبقًا حتى تكتمل الفيديوهات والردود الطويلة دائمًا، ولا يُحتسب إلا ما استُخدم فعلًا.",
+      ar: "الرصيد هو ما يستخدمه عمل الذكاء الاصطناعي مثل الفيديوهات الطويلة. افتح «أنت» ثم «الاستخدام» لترى بطاقة «الاستهلاك والرصيد»: خطتك (مجاني أو Pro أو Studio)، والرصيد المتاح، وأي رصيد محجوز لعمل قيد التنفيذ. يُحجز الرصيد مسبقًا حتى تكتمل الفيديوهات والردود الطويلة دائمًا، ولا يُحتسب إلا ما استُخدم فعلًا.",
     },
   },
   {
@@ -155,7 +155,7 @@ export const FAQ_ENTRIES: readonly FaqEntry[] = [
     question: { en: "What is the Studio tab?", ar: "ما هو تبويب الاستوديو؟" },
     answer: {
       en: "Studio is where Sophia builds small apps and screens from your description, such as a planner or a tracker. Describe what you want, review it, and save it. You can also open Living Studio from You.",
-      ar: "الاستوديو هو المكان الذي تبني فيه Sophia تطبيقات وشاشات صغيرة من وصفك، مثل مخطط أو أداة تتبّع. صِف ما تريد، وراجعه، ثم احفظه. يمكنك أيضًا فتح الاستوديو الحي من «أنت».",
+      ar: "الاستوديو هو المكان الذي تبني فيه Sophia تطبيقات وشاشات صغيرة من وصفك، مثل مخطط أو أداة تتبّع. صِف ما تريد، وراجعه، ثم احفظه. يمكنك أيضًا فتح «استوديو الحياة» من «أنت».",
     },
   },
   {
@@ -209,7 +209,7 @@ export const FAQ_ENTRIES: readonly FaqEntry[] = [
     question: { en: "What is Better translation?", ar: "ما هي «ترجمة أفضل»؟" },
     answer: {
       en: "Under a translated message, Better translation asks Sophia to polish that translation. It asks you to confirm first, because it uses your AI usage, and it sends only that one message to Sophia. The result is marked Polished by Sophia.",
-      ar: "تحت الرسالة المترجمة، تطلب «ترجمة أفضل» من Sophia تحسين تلك الترجمة. تطلب منك التأكيد أولًا لأنها تستخدم من استهلاك الذكاء الاصطناعي، وترسل تلك الرسالة وحدها إلى Sophia. تظهر النتيجة بعلامة «حسّنتها Sophia».",
+      ar: "تحت الرسالة المترجمة، تطلب «ترجمة أفضل» من Sophia تحسين تلك الترجمة. تطلب منك التأكيد أولًا لأنها تستخدم من استهلاك الذكاء الاصطناعي، وترسل تلك الرسالة وحدها إلى Sophia. تظهر النتيجة بعلامة «صياغة صوفيا».",
     },
   },
   {
@@ -233,10 +233,10 @@ export const FAQ_ENTRIES: readonly FaqEntry[] = [
   {
     id: "daily-you-what",
     category: "daily_you",
-    question: { en: "What is Daily You?", ar: "ما هو «يومي معك»؟" },
+    question: { en: "What is Daily You?", ar: "ما هو «يومك اليومي»؟" },
     answer: {
       en: "Daily You is one lesson each day for work, family, faith and life, with a short practice. Open it from You, then Daily You. Earlier lessons gather under past days, and you can save a lesson to My files.",
-      ar: "«يومي معك» درس واحد كل يوم للعمل والعائلة والإيمان والحياة، مع تدريب قصير. افتحه من «أنت» ثم «يومي معك». تتجمع الدروس السابقة ضمن الأيام الماضية، ويمكنك حفظ درس في «ملفاتي».",
+      ar: "«يومك اليومي» درس واحد كل يوم للعمل والعائلة والإيمان والحياة، مع تدريب قصير. افتحه من «أنت» ثم «يومك اليومي». تتجمع الدروس السابقة ضمن الأيام الماضية، ويمكنك حفظ درس في «ملفاتي».",
     },
   },
   {
@@ -263,7 +263,7 @@ export const FAQ_ENTRIES: readonly FaqEntry[] = [
     question: { en: "How do I delete what Sophia remembers about me?", ar: "كيف أحذف ما تتذكره Sophia عني؟" },
     answer: {
       en: "Open You, then What Sophia knows. You can delete individual facts or delete everything Sophia remembers.",
-      ar: "افتح «أنت» ثم «ما تعرفه Sophia». يمكنك حذف حقائق بعينها أو حذف كل ما تتذكره Sophia.",
+      ar: "افتح «أنت» ثم «ما تعرفه صوفيا». يمكنك حذف حقائق بعينها أو حذف كل ما تتذكره Sophia.",
     },
   },
   {
@@ -308,7 +308,7 @@ export const FAQ_ENTRIES: readonly FaqEntry[] = [
     question: { en: "How do I update Sophia?", ar: "كيف أحدّث Sophia؟" },
     answer: {
       en: "Open You, then Check for updates. If a newer version is available, Sophia shows what's new and an Update button. Your current version is shown at the bottom of You.",
-      ar: "افتح «أنت» ثم «التحقق من التحديثات». إذا توفر إصدار أحدث، تعرض Sophia ما الجديد وزر التحديث. يظهر إصدارك الحالي أسفل صفحة «أنت».",
+      ar: "افتح «أنت» ثم «التحقّق من التحديثات». إذا توفر إصدار أحدث، تعرض Sophia ما الجديد وزر التحديث. يظهر إصدارك الحالي أسفل صفحة «أنت».",
     },
   },
   {

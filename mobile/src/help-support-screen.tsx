@@ -10,11 +10,14 @@ import { Image } from "expo-image";
 import * as ImageManipulator from "expo-image-manipulator";
 import * as ImagePicker from "expo-image-picker";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, Linking, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { ActivityIndicator, I18nManager, Linking, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import Animated, { Easing, useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
-import { api, requestBytes } from "./api";
+import { API_URL, api, authHeaders } from "./api";
 import { installedApp } from "./app-update-service";
+import { directionStyle } from "./bidi";
 import { withAlpha } from "./color";
+import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
+import { ActionButton } from "./ui";
 import { useDismissKeyboardOnChange } from "./keyboard-dismiss";
 import { canSendReply, canSendTicket, faqCategories, parentView, searchFaq, statusKey, MESSAGE_MAX, type FaqResult, type HelpView } from "./help-support-model";
 import { appLocale, dirIcon, isRTL, t } from "./i18n";
@@ -67,29 +70,27 @@ function StatusPill({ status }: { status: string }) {
 
 function Screenshot({ messageId, cookie }: { messageId: string; cookie: string }) {
   const sc = useScreenColors();
-  const [uri, setUri] = useState<string | null>(null);
+  const [loaded, setLoaded] = useState(false);
   const [failed, setFailed] = useState(false);
-  useEffect(() => {
-    let alive = true;
-    requestBytes("/support/messages/" + encodeURIComponent(messageId) + "/screenshot", cookie)
-      .then(({ bytes, mime }) => {
-        if (!alive) return;
-        let binary = "";
-        for (let i = 0; i < bytes.length; i += 1) binary += String.fromCharCode(bytes[i]);
-        setUri("data:" + mime + ";base64," + globalThis.btoa(binary));
-      })
-      .catch(() => { if (alive) setFailed(true); });
-    return () => { alive = false; };
-  }, [messageId, cookie]);
   if (failed) return <Text style={[st.meta, { color: sc.danger }]}>{t("support.screenshotLoadFailed")}</Text>;
-  if (!uri) return <View style={[st.shotLoading, { backgroundColor: sc.skeleton }]}><ActivityIndicator color={sc.accent} /></View>;
-  return <Image source={{ uri }} style={[st.shot, { borderColor: sc.cardBorder }]} contentFit="cover" accessibilityLabel={t("support.screenshotLabel")} />;
+  return <View>
+    <Image
+      source={{ uri: API_URL + "/support/messages/" + encodeURIComponent(messageId) + "/screenshot", headers: authHeaders(cookie) }}
+      style={[st.shot, { borderColor: sc.cardBorder, backgroundColor: sc.skeleton }]}
+      contentFit="contain"
+      cachePolicy="memory"
+      accessibilityLabel={t("support.screenshotLabel")}
+      onLoad={() => setLoaded(true)}
+      onError={() => setFailed(true)}
+    />
+    {!loaded ? <ActivityIndicator color={sc.accent} style={StyleSheet.absoluteFill} /> : null}
+  </View>;
 }
 
 async function pickScreenshot(): Promise<Shot | null | "failed"> {
+  try {
   const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ["images"], quality: 1, exif: false });
   if (result.canceled || !result.assets[0]) return null;
-  try {
     const asset = result.assets[0];
     const resize = asset.width && asset.width > 1280 ? [{ resize: { width: 1280 } }] : [];
     const out = await ImageManipulator.manipulateAsync(asset.uri, resize, { compress: 0.75, format: ImageManipulator.SaveFormat.JPEG, base64: true });
@@ -116,11 +117,7 @@ function ScreenshotField({ shot, onChange, onError }: { shot: Shot | null; onCha
 }
 
 function PrimaryButton({ title, onPress, disabled, busy }: { title: string; onPress: () => void; disabled?: boolean; busy?: boolean }) {
-  const sc = useScreenColors();
-  return <Pressable accessibilityRole="button" accessibilityState={{ disabled: Boolean(disabled || busy), busy: Boolean(busy) }} disabled={disabled || busy} onPress={onPress} style={({ pressed }) => [st.primary, { backgroundColor: sc.accent, opacity: disabled ? 0.45 : pressed ? 0.85 : 1 }]}>
-    {busy ? <ActivityIndicator color="#fff" /> : null}
-    <Text style={st.primaryText}>{busy ? t("support.sending") : title}</Text>
-  </Pressable>;
+  return <ActionButton title={busy ? t("support.sending") : title} onPress={onPress} disabled={disabled} busy={busy} />;
 }
 
 function FaqItem({ entry, category, onContact }: { entry: FaqResult; category?: string; onContact: (category?: string) => void }) {
@@ -130,8 +127,8 @@ function FaqItem({ entry, category, onContact }: { entry: FaqResult; category?: 
   return <View style={[st.card, { backgroundColor: sc.card, borderColor: sc.cardBorder }]}>
     <Pressable accessibilityRole="button" accessibilityState={{ expanded: open }} onPress={() => setOpen((value) => !value)} style={({ pressed }) => [st.faqHead, pressed && { backgroundColor: sc.pressed }]}>
       <View style={{ flex: 1, gap: 3 }}>
-        {category ? <Text style={[st.kicker, { color: sc.tertiary }]}>{category}</Text> : null}
-        <Text style={[st.faqQ, { color: sc.ink }]}>{entry.question}</Text>
+        {category ? <Text style={[st.kicker, { color: sc.tertiary }, isRTL() && st.rtlText]}>{category}</Text> : null}
+        <Text style={[st.faqQ, { color: sc.ink }, isRTL() && st.rtlText]}>{entry.question}</Text>
       </View>
       <Ionicons name={open ? "chevron-up" : "chevron-down"} size={18} color={sc.chevron} />
     </Pressable>
@@ -218,12 +215,12 @@ function Home({ sc, language, query, setQuery, category, setCategory, onContact,
     <View style={[st.card, { backgroundColor: sc.card, borderColor: sc.cardBorder, overflow: "hidden" }]}>
       <Pressable accessibilityRole="button" onPress={() => onContact()} style={({ pressed }) => [st.row, { borderBottomColor: sc.separator }, pressed && { backgroundColor: sc.pressed }]}>
         <View style={[st.rowIcon, { backgroundColor: sc.iconTile }]}><Ionicons name="chatbox-ellipses-outline" size={18} color={sc.icon} /></View>
-        <View style={{ flex: 1 }}><Text style={[st.rowTitle, { color: sc.ink }]}>{t("support.contactUs")}</Text><Text style={[st.meta, { color: sc.secondary }]}>{t("support.contactMeta")}</Text></View>
+        <View style={{ flex: 1 }}><Text style={[st.rowTitle, { color: sc.ink }, isRTL() && st.rtlText]}>{t("support.contactUs")}</Text><Text style={[st.meta, { color: sc.secondary }, isRTL() && st.rtlText]}>{t("support.contactMeta")}</Text></View>
         <Ionicons name={dirIcon("chevron-forward")} size={17} color={sc.chevron} />
       </Pressable>
       <Pressable accessibilityRole="button" onPress={onTickets} style={({ pressed }) => [st.row, { borderBottomWidth: 0 }, pressed && { backgroundColor: sc.pressed }]}>
         <View style={[st.rowIcon, { backgroundColor: sc.iconTile }]}><Ionicons name="file-tray-full-outline" size={18} color={sc.icon} /></View>
-        <View style={{ flex: 1 }}><Text style={[st.rowTitle, { color: sc.ink }]}>{t("support.myTickets")}</Text><Text style={[st.meta, { color: sc.secondary }]}>{t("support.myTicketsMeta")}</Text></View>
+        <View style={{ flex: 1 }}><Text style={[st.rowTitle, { color: sc.ink }, isRTL() && st.rtlText]}>{t("support.myTickets")}</Text><Text style={[st.meta, { color: sc.secondary }, isRTL() && st.rtlText]}>{t("support.myTicketsMeta")}</Text></View>
         <Ionicons name={dirIcon("chevron-forward")} size={17} color={sc.chevron} />
       </Pressable>
     </View>
@@ -249,7 +246,7 @@ function EmailFallback({ sc }: { sc: ScreenColors }) {
     <Text style={[st.meta, { color: sc.secondary, lineHeight: 19 }, rtl && st.rtlText]}>{t("support.emailFallbackBody", { email: SUPPORT_EMAIL })}</Text>
     <View style={{ flexDirection: "row", alignItems: "center", gap: 14, flexWrap: "wrap" }}>
       <Pressable accessibilityRole="link" onPress={() => { void Linking.openURL("mailto:" + SUPPORT_EMAIL + "?subject=" + encodeURIComponent(t("support.emailSubject"))).catch(() => undefined); }}>
-        <Text selectable style={[st.emailText, { color: sc.accent }]}>{SUPPORT_EMAIL}</Text>
+        <Text selectable style={[st.emailText, { color: sc.accent, writingDirection: "ltr" }]}>{SUPPORT_EMAIL}</Text>
       </Pressable>
       <Pressable accessibilityRole="button" accessibilityLabel={t("support.copyEmail")} onPress={() => { void Clipboard.setStringAsync(SUPPORT_EMAIL).then(() => { setCopied(true); setTimeout(() => setCopied(false), 2000); }); }} hitSlop={6} style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
         <Ionicons name={copied ? "checkmark" : "copy-outline"} size={15} color={sc.secondary} />
@@ -294,7 +291,7 @@ function Contact({ sc, cookie, userId, initialCategory, onSent }: { sc: ScreenCo
     }
   }
 
-  return <ScrollView contentContainerStyle={st.page} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag">
+  return <KeyboardAwareScrollView bottomOffset={28} contentContainerStyle={st.page} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag">
     <Text style={[st.h1, { color: sc.ink }, rtl && st.rtlText]}>{t("support.formTitle")}</Text>
     <View style={[st.banner, { backgroundColor: sc.accentSoft, borderColor: sc.accentSoftBorder }]}>
       <Ionicons name="time-outline" size={18} color={sc.accent} />
@@ -317,12 +314,12 @@ function Contact({ sc, cookie, userId, initialCategory, onSent }: { sc: ScreenCo
       <View style={{ flex: 1, gap: 3 }}>
         <Text style={[st.rowTitle, { color: sc.ink }, rtl && st.rtlText]}>{t("support.attachedInfo")}</Text>
         <Text style={[st.meta, { color: sc.secondary }, rtl && st.rtlText]}>{t("support.attachedInfoBody")}</Text>
-        <Text selectable style={[st.meta, { color: sc.tertiary }]}>{[installed.version + (installed.build !== null ? " (" + installed.build + ")" : ""), deviceLabel(), language.toUpperCase(), userId].join(" · ")}</Text>
+        <Text selectable style={[st.meta, { color: sc.tertiary, writingDirection: "ltr" }]}>{[installed.version + (installed.build !== null ? " (" + installed.build + ")" : ""), deviceLabel(), language.toUpperCase(), userId].join(" · ")}</Text>
       </View>
     </View>
     <PrimaryButton title={t("support.send")} onPress={() => { void send(); }} disabled={!canSendTicket(category, message)} busy={busy} />
     <EmailFallback sc={sc} />
-  </ScrollView>;
+  </KeyboardAwareScrollView>;
 }
 
 function Sent({ sc, reference, onView, onDone }: { sc: ScreenColors; reference: string; onView: () => void; onDone: () => void }) {
@@ -367,7 +364,7 @@ function Tickets({ sc, cookie, language, onOpen, onContact }: { sc: ScreenColors
         <View style={{ flex: 1, gap: 5 }}>
           <View style={st.ticketTop}>
             <Text style={[st.kicker, { color: sc.tertiary }]}>{ticket.reference} · {titles.get(ticket.category) ?? ticket.category}</Text>
-            {ticket.unread ? <View style={[st.pill, { backgroundColor: sc.accent }]}><Text style={[st.pillText, { color: "#fff" }]}>{t("support.newReply")}</Text></View> : null}
+            {ticket.unread ? <View style={[st.pill, { backgroundColor: sc.badge }]}><Text style={[st.pillText, { color: sc.badgeInk }]}>{t("support.newReply")}</Text></View> : null}
           </View>
           <Text numberOfLines={2} style={[st.rowTitle, { color: sc.ink, fontWeight: ticket.unread ? "700" : "600" }, rtl && st.rtlText]}>{ticket.preview ?? ""}</Text>
           <View style={st.ticketTop}>
@@ -388,7 +385,6 @@ function Thread({ sc, cookie, ticketId, language }: { sc: ScreenColors; cookie: 
   const [shot, setShot] = useState<Shot | null>(null);
   const [busy, setBusy] = useState(false);
   const [replyError, setReplyError] = useState("");
-  const scroll = useRef<ScrollView>(null);
   const rtl = isRTL();
   const load = useCallback(async () => {
     setError("");
@@ -418,7 +414,7 @@ function Thread({ sc, cookie, ticketId, language }: { sc: ScreenColors; cookie: 
 
   if (!ticket && !error) return <ActivityIndicator color={sc.accent} style={{ marginTop: 40 }} />;
   if (!ticket) return <View style={st.page}><ErrorNote text={error} onRetry={() => { void load(); }} /></View>;
-  return <ScrollView contentContainerStyle={st.page} keyboardShouldPersistTaps="handled">
+  return <KeyboardAwareScrollView bottomOffset={28} contentContainerStyle={st.page} keyboardShouldPersistTaps="handled">
     <View style={st.ticketTop}>
       <Text style={[st.h1, { color: sc.ink }]}>{t("support.reference", { reference: ticket.reference })}</Text>
       <StatusPill status={ticket.status} />
@@ -428,7 +424,7 @@ function Thread({ sc, cookie, ticketId, language }: { sc: ScreenColors; cookie: 
         const mine = message.authorRole === "user";
         return <View key={message.id} style={[st.bubble, mine ? st.bubbleMine : st.bubbleTeam, { backgroundColor: mine ? sc.accentSoft : sc.card, borderColor: mine ? sc.accentSoftBorder : sc.cardBorder }]}>
           <Text style={[st.kicker, { color: mine ? sc.accent : sc.secondary }]}>{mine ? t("support.you") : t("support.team")}</Text>
-          <Text selectable style={[st.answer, { color: sc.ink }, rtl && st.rtlText]}>{message.body}</Text>
+          <Text selectable style={[st.answer, { color: sc.ink }, directionStyle(message.body, rtl)]}>{message.body}</Text>
           {message.hasScreenshot ? <Screenshot messageId={message.id} cookie={cookie} /> : null}
           <Text style={[st.time, { color: sc.tertiary }]}>{new Date(message.createdAt).toLocaleString(language === "ar" ? "ar" : "en", { dateStyle: "medium", timeStyle: "short" })}</Text>
         </View>;
@@ -442,14 +438,15 @@ function Thread({ sc, cookie, ticketId, language }: { sc: ScreenColors; cookie: 
       <PrimaryButton title={t("support.sendReply")} onPress={() => { void send(); }} disabled={!canSendReply(reply)} busy={busy} />
       <Text style={[st.meta, { color: sc.tertiary, textAlign: "center" }]}>{t("support.replyWithin")}</Text>
     </View>
-  </ScrollView>;
+  </KeyboardAwareScrollView>;
 }
 
 const st = StyleSheet.create({
   page: { padding: 18, paddingBottom: 60, gap: 14 },
   h1: { fontSize: 26, fontWeight: "800", letterSpacing: -0.4 },
   lead: { fontSize: 14.5, lineHeight: 21, marginTop: -6 },
-  rtlText: { textAlign: "right", writingDirection: "rtl" },
+  // React Native swaps "left" and "right" in an RTL layout; "left" renders on the right there.
+  rtlText: { textAlign: I18nManager.isRTL ? "left" : "right", writingDirection: "rtl" },
   search: { flexDirection: "row", alignItems: "center", gap: 8, borderRadius: 14, borderWidth: 1, paddingHorizontal: 12, height: 46 },
   searchInput: { flex: 1, fontSize: 15, paddingVertical: 0 },
   chips: { gap: 8, paddingVertical: 2, paddingEnd: 12 },
