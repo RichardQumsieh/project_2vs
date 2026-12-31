@@ -57,6 +57,7 @@ import { CollapsibleText } from "./collapsible-text";
 import { MathText } from "./math-text-view";
 import { hasMath } from "./math-text";
 import { FigureCards } from "./sophia-figure-cards";
+import { CrisisSupportCard, crisisOf, type CrisisCardData } from "./crisis-card";
 import { historyToLines, MAX_LINES as HISTORY_MAX_LINES } from "./avatar-room-history";
 import { figuresOf } from "./sophia-figures";
 import { type SophiaFigure } from "./sophia-figures";
@@ -123,7 +124,7 @@ import { AgentVoiceButton, AgentVoiceLiveBar, useAgentVoice } from "./agent-voic
 import type { SophiaViewMode } from "./chat-mode";
 import { NativeThread } from "./native-thread";
 
-type Line = { id: string; role: "user" | "sophia" | "event"; text: string; character?: CharacterId; performanceId?: number; ok?: boolean; figures?: SophiaFigure[]; pendingStatus?: "waiting"; clientMessageId?: string };
+type Line = { id: string; role: "user" | "sophia" | "event"; text: string; character?: CharacterId; performanceId?: number; ok?: boolean; figures?: SophiaFigure[]; crisis?: CrisisCardData; pendingStatus?: "waiting"; clientMessageId?: string };
 type MiniChat = { conversation: Conversation; state: MiniWindowState };
 type ChatDraft = { conversation: Conversation; text: string };
 
@@ -1137,12 +1138,13 @@ export function AvatarRoom({
       const performanceId = perform(reply, actions[0]?.emotion, parsePerformance(final));
       const speakerChar: CharacterId = final.character === "oscar" ? "oscar" : characterRef.current;
       const figures = figuresOf(final);
+      const crisis = crisisOf(final.crisis);
       await offlineOutbox.remove(clientMessageId);
       if (final.conversationId) {
         await offlineOutbox.updateConversationId(final.conversationId);
       }
       setLines((current) => {
-        const nextLines = [...current, { id: `${id}-sophia`, role: "sophia", text: reply, character: speakerChar, performanceId, ...(figures.length > 0 ? { figures } : {}) } satisfies Line].slice(-MAX_LINES);
+        const nextLines = [...current, { id: `${id}-sophia`, role: "sophia", text: reply, character: speakerChar, performanceId, ...(figures.length > 0 ? { figures } : {}), ...(crisis ? { crisis } : {}) } satisfies Line].slice(-MAX_LINES);
         if (final.conversationId) {
           const cachedMsgs = nextLines
             .filter((l) => l.role === "user" || l.role === "sophia")
@@ -1152,6 +1154,7 @@ export function AvatarRoom({
               text: l.text,
               character: l.character,
               figures: l.figures,
+              ...(l.crisis ? { crisis: l.crisis } : {}),
             }));
           const nowIso = new Date().toISOString();
           void saveSophiaChatCache(
@@ -1202,7 +1205,8 @@ export function AvatarRoom({
           const actions = parseSophiaActions(legacy.actions);
           onDirectives(actions.length > 0 ? actions : [directiveFromSentiment(text)]);
           const performanceId = perform(reply, actions[0]?.emotion, parsePerformance(legacy));
-          setLines((current) => [...current, { id: `${id}-sophia`, role: "sophia", text: reply, performanceId } satisfies Line].slice(-MAX_LINES));
+          const legacyCrisis = crisisOf((legacy as { crisis?: unknown }).crisis);
+          setLines((current) => [...current, { id: `${id}-sophia`, role: "sophia", text: reply, performanceId, ...(legacyCrisis ? { crisis: legacyCrisis } : {}) } satisfies Line].slice(-MAX_LINES));
           setNotice(SERVER_OUT_OF_DATE);
           return true;
         } catch {
@@ -1546,6 +1550,7 @@ export function AvatarRoom({
               </View>
             </Animated.View> : null}
             {line.role === "sophia" && line.figures?.length ? <FigureCards figures={line.figures} cookie={cookie} /> : null}
+            {line.role === "sophia" && line.crisis ? <CrisisSupportCard card={line.crisis} /> : null}
             </React.Fragment>
           )
         ))}
@@ -1908,6 +1913,7 @@ export function AvatarRoom({
                 </View>
               </Animated.View></MessageHighlight></View> : null}
               {line.role === "sophia" && line.figures?.length ? <FigureCards figures={line.figures} cookie={cookie} /> : null}
+            {line.role === "sophia" && line.crisis ? <CrisisSupportCard card={line.crisis} /> : null}
               </React.Fragment>
             )
           ))}

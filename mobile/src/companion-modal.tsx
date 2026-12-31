@@ -49,32 +49,25 @@ import { buildDirectionsTargets, resolveMediaUrl } from "./horizon-model";
 import { appLocale } from "./i18n";
 import { useReduceMotion } from "./motion";
 import { useColors } from "./theme";
+import { CrisisSupportCard, type CrisisCardData } from "./crisis-card";
 
-function HelplineCards({ helplines }: { helplines: CrisisHelpline[] }) {
-  const colors = useColors();
-  return (
-    <View style={[st.helplineBox, { backgroundColor: colors.lilac, borderColor: colors.line }]}>
-      <Text style={[st.helplineTitle, { color: colors.ink }]}>Immediate, free & confidential support</Text>
-      {helplines.map((h) => (
-        <Pressable
-          key={h.id}
-          onPress={() => { void Linking.openURL(h.href).catch(() => undefined); }}
-          style={[st.helplineRow, { backgroundColor: colors.paper, borderColor: colors.line }]}
-        >
-          <View style={{ flex: 1 }}>
-            <Text style={[st.helplineName, { color: colors.ink }]}>
-              {h.name} · <Text style={{ color: colors.purple }}>{h.contact}</Text>
-            </Text>
-            <Text style={[st.helplineNote, { color: colors.muted }]}>
-              {h.region} — {h.note}
-            </Text>
-          </View>
-          <Ionicons name="call-outline" size={18} color={colors.purple} />
-        </Pressable>
-      ))}
-    </View>
-  );
+function HelplineCards({ helplines, severity }: { helplines: CrisisHelpline[]; severity?: "concern" | "imminent" }) {
+  const lang: "en" | "ar" = appLocale() === "ar" ? "ar" : "en";
+  const imminent = severity === "imminent";
+  const card: CrisisCardData = {
+    detected: true,
+    severity: imminent ? "imminent" : "concern",
+    lang,
+    title: lang === "ar" ? (imminent ? "سلامتك أهم شي هلق" : "أنا معك، ولست وحدك") : (imminent ? "Your safety matters most right now" : "I'm here with you, and you're not alone"),
+    intro:
+      lang === "ar"
+        ? "هذه خطوط دعم مجانية وسرية. إذا كنت في خطر الآن، اتصل على 911 أو اطلب من شخص قريب أن يبقى معك."
+        : "These free, confidential lines can help. If you are in danger right now, call 911 or ask someone nearby to stay with you.",
+    helplines,
+  };
+  return <CrisisSupportCard card={card} lang={lang} />;
 }
+
 
 /** Calm ambient breathing indicator (smooth cubic timing only — no springs). */
 function AmbientPresenceOrb({ active }: { active: boolean }) {
@@ -137,7 +130,7 @@ export function CompanyModeModal({ visible, onClose }: { visible: boolean; onClo
   const [seconds, setSeconds] = useState(0);
   const [input, setInput] = useState("");
   const [sending, setSending] = useState(false);
-  const [messages, setMessages] = useState<Array<{ id: string; from: "sophia" | "me"; text: string; helplines?: CrisisHelpline[] }>>([]);
+  const [messages, setMessages] = useState<Array<{ id: string; from: "sophia" | "me"; text: string; helplines?: CrisisHelpline[]; severity?: "concern" | "imminent" }>>([]);
   const scrollRef = useRef<React.ElementRef<typeof ScrollView>>(null);
 
   useEffect(() => {
@@ -175,7 +168,7 @@ export function CompanyModeModal({ visible, onClose }: { visible: boolean; onClo
       const res = await companionApi.companyReply({ activity, message: clean, lang });
       setMessages((prev) => [
         ...prev,
-        { id: "s-" + Date.now(), from: "sophia", text: res.reply, helplines: res.helplines },
+        { id: "s-" + Date.now(), from: "sophia", text: res.reply, helplines: res.helplines, severity: res.severity },
       ]);
     } catch {
       setMessages((prev) => [
@@ -255,7 +248,7 @@ export function CompanyModeModal({ visible, onClose }: { visible: boolean; onClo
                 >
                   <Text style={[st.bubbleTxt, { color: m.from === "me" ? "#FFFFFF" : colors.ink }]}>{m.text}</Text>
                 </View>
-                {m.helplines && m.helplines.length > 0 ? <HelplineCards helplines={m.helplines} /> : null}
+                {m.helplines && m.helplines.length > 0 ? <HelplineCards helplines={m.helplines} severity={m.severity} /> : null}
               </View>
             ))}
             {sending ? <ActivityIndicator size="small" color={colors.purple} style={{ alignSelf: "flex-start", marginLeft: 8 }} /> : null}
@@ -322,6 +315,7 @@ export function LittleWinsModal({
   const [reflecting, setReflecting] = useState(false);
   const [reflection, setReflection] = useState<string | null>(null);
   const [helplines, setHelplines] = useState<CrisisHelpline[] | undefined>(undefined);
+  const [severity, setSeverity] = useState<"concern" | "imminent" | undefined>(undefined);
 
   useEffect(() => {
     if (!visible) return;
@@ -353,6 +347,7 @@ export function LittleWinsModal({
       });
       setReflection(res.reflection);
       setHelplines(res.helplines);
+      setSeverity(res.severity);
     } catch {
       setReflection(
         lang === "ar"
@@ -441,7 +436,7 @@ export function LittleWinsModal({
               <Text style={[st.bubbleTxt, { color: colors.ink }]}>{reflection}</Text>
             </View>
           ) : null}
-          {helplines && helplines.length > 0 ? <HelplineCards helplines={helplines} /> : null}
+          {helplines && helplines.length > 0 ? <HelplineCards helplines={helplines} severity={severity} /> : null}
 
           <ScrollView style={{ maxHeight: 240, marginTop: 10 }} contentContainerStyle={{ gap: 8 }}>
             {wins.length === 0 ? (

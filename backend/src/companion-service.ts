@@ -7,85 +7,71 @@
  * (Jordan & international).
  */
 
-export type CrisisHelpline = {
-  id: string;
-  region: string;
-  name: string;
-  contact: string;
-  href: string;
-  note: string;
-};
+export type { CrisisHelpline } from "./crisis-support.js";
+import type { CrisisHelpline } from "./crisis-support.js";
+import {
+  assessCrisisWithModel,
+  buildCrisisCard,
+  crisisFallbackReply,
+  crisisSafetyPrompt,
+  helplinesFor,
+  VERIFIED_HELPLINES as SUPPORT_HELPLINES,
+  type CrisisCard,
+  type CrisisLevel,
+} from "./crisis-support.js";
+import { isCrisisText as lexicalIsCrisisText } from "./crisis-detection.js";
+
+export { buildCrisisCard, type CrisisCard, type CrisisLevel } from "./crisis-support.js";
+
+/** English helplines (kept for compatibility with earlier clients and tests). */
+export const VERIFIED_HELPLINES: readonly CrisisHelpline[] = SUPPORT_HELPLINES.map(({ ar: _ar, ...h }) => h);
 
 export type CrisisSupportPayload = {
   crisis: true;
   reply: string;
   helplines: CrisisHelpline[];
+  severity: CrisisLevel;
+  crisisCard: CrisisCard;
 };
 
-export const VERIFIED_HELPLINES: readonly CrisisHelpline[] = [
-  {
-    id: "jo-911",
-    region: "Jordan",
-    name: "Jordan Emergency Services",
-    contact: "911",
-    href: "tel:911",
-    note: "Immediate emergency help in Jordan (24/7)",
-  },
-  {
-    id: "jo-jcpa",
-    region: "Jordan",
-    name: "JCPA 24/7 Crisis Hotline",
-    contact: "+962 7 9544 0416",
-    href: "tel:+962795440416",
-    note: "Free, confidential 24/7 phone & SMS support (Jordan Clinical Psychologists Association)",
-  },
-  {
-    id: "jo-110",
-    region: "Jordan",
-    name: "110 Family & Children Helpline",
-    contact: "110",
-    href: "tel:110",
-    note: "Toll-free confidential support in Jordan (Jordan River Foundation)",
-  },
-  {
-    id: "us-988",
-    region: "US & Canada",
-    name: "988 Suicide & Crisis Lifeline",
-    contact: "988",
-    href: "tel:988",
-    note: "Free, confidential 24/7 call or text",
-  },
-  {
-    id: "intl-findahelpline",
-    region: "Worldwide",
-    name: "Find A Helpline",
-    contact: "findahelpline.com",
-    href: "https://findahelpline.com",
-    note: "Free, confidential 24/7 crisis support in 130+ countries",
-  },
-];
-
-const CRISIS_PATTERNS: readonly RegExp[] = [
-  /\b(kill myself|end my life|want to die|wanna die|wish i was dead|wish i were dead|commit suicide|suicidal|self[- ]?harm|hurt myself|cut myself|no reason to live|better off dead|take my own life)\b/i,
-  /(أنتحر|انتحر|أنهي حياتي|انهي حياتي|أريد أن أموت|اريد ان اموت|أتمنى الموت|أؤذي نفسي|اوذي نفسي|لا أريد العيش|لا اريد العيش)/u,
-];
-
+/** Lexical crisis check (English + Arabic, normalized). */
 export function isCrisisText(text: string): boolean {
-  const clean = text.trim();
-  if (!clean) return false;
-  return CRISIS_PATTERNS.some((re) => re.test(clean));
+  return lexicalIsCrisisText(text);
 }
 
-export function buildCrisisSupport(lang: "en" | "ar" = "en"): CrisisSupportPayload {
-  const reply =
-    lang === "ar"
-      ? "أنا هنا معك وأسمعك، ولست وحدك. أنا رفيقة ذكية ولست معالجة نفسية، لكن في هذه اللحظة من المهم جداً أن تتحدث مع إنسان حقيقي يمكنه مساندتك فوراً. يمكنك التواصل مع أحد خطوط المساعدة المجانية والسرية أدناه الآن."
-      : "I'm really glad you said something, and I'm sorry it feels this heavy right now. I'm an AI companion, not a therapist or emergency service, and you deserve real human support right now. Please reach out to one of the free, confidential helplines below — or someone you trust nearby.";
+/** Fixed safety payload (used when no model reply is available). */
+export function buildCrisisSupport(lang: "en" | "ar" = "en", severity: CrisisLevel = "concern"): CrisisSupportPayload {
   return {
     crisis: true,
-    reply,
-    helplines: [...VERIFIED_HELPLINES],
+    reply: crisisFallbackReply(severity, lang),
+    helplines: helplinesFor(lang),
+    severity,
+    crisisCard: buildCrisisCard(severity, lang),
   };
+}
+
+/**
+ * Crisis reply written by the model under strict safety instructions. Falls back to the fixed
+ * safety message (never to an error) if the model is unavailable or fails.
+ */
+export async function composeCrisisReply(
+  input: { message: string; lang: "en" | "ar"; severity: CrisisLevel; userName?: string | null; context?: string },
+  model?: CompanionModelFn | null,
+): Promise<CrisisSupportPayload> {
+  const base = buildCrisisSupport(input.lang, input.severity);
+  if (!model) return base;
+  try {
+    const system = [
+      "You are Sophia, a warm AI companion.",
+      crisisSafetyPrompt(input.severity, input.lang, "sophia"),
+    ].join("\n");
+    const user = JSON.stringify({ userName: input.userName || undefined, message: input.message.slice(0, 1200), context: input.context });
+    const text = (await model({ purpose: "companion:crisis-support", system, user, maxTokens: 420 })).trim();
+    if (text.length >= 20) return { ...base, reply: text };
+  } catch {
+    // Fixed safety message below.
+  }
+  return base;
 }
 
 export type CompanyActivity = "walking" | "eating" | "working" | "unwinding";
@@ -119,9 +105,10 @@ const FALLBACK_COMPANY_REPLIES: Record<CompanyActivity, { en: string; ar: string
 export async function generateCompanyReply(
   input: { activity: CompanyActivity; message: string; lang: "en" | "ar"; userName?: string | null },
   model?: CompanionModelFn | null,
-): Promise<{ crisis: boolean; reply: string; helplines?: CrisisHelpline[] }> {
-  if (isCrisisText(input.message)) {
-    return buildCrisisSupport(input.lang);
+): Promise<{ crisis: boolean; reply: string; helplines?: CrisisHelpline[]; severity?: CrisisLevel; crisisCard?: CrisisCard }> {
+  const crisis = await assessCrisisWithModel(input.message, model);
+  if (crisis.severity !== "none") {
+    return composeCrisisReply({ message: input.message, lang: input.lang, severity: crisis.severity, userName: input.userName }, model);
   }
 
   if (model) {
@@ -150,11 +137,12 @@ export async function generateCompanyReply(
 export async function generateLittleWinsReflection(
   input: { wins: Array<{ text: string; mood: string; date: string }>; lang: "en" | "ar"; userName?: string | null },
   model?: CompanionModelFn | null,
-): Promise<{ crisis: boolean; reflection: string; helplines?: CrisisHelpline[] }> {
+): Promise<{ crisis: boolean; reflection: string; helplines?: CrisisHelpline[]; severity?: CrisisLevel; crisisCard?: CrisisCard }> {
   const combined = input.wins.map((w) => w.text).join(" ");
-  if (isCrisisText(combined)) {
-    const support = buildCrisisSupport(input.lang);
-    return { crisis: true, reflection: support.reply, helplines: support.helplines };
+  const crisis = await assessCrisisWithModel(combined, model);
+  if (crisis.severity !== "none") {
+    const support = await composeCrisisReply({ message: combined, lang: input.lang, severity: crisis.severity, userName: input.userName, context: "Little Wins journal" }, model);
+    return { crisis: true, reflection: support.reply, helplines: support.helplines, severity: support.severity, crisisCard: support.crisisCard };
   }
 
   if (model && input.wins.length > 0) {

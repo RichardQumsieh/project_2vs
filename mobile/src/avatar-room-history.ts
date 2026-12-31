@@ -3,10 +3,11 @@ export const MAX_LINES = 40;
 import { figuresOf } from "./sophia-figures";
 import type { SophiaFigure } from "./sophia-figures";
 import type { CharacterId } from "./avatar-characters";
+import { crisisOf, type CrisisCardData } from "./crisis-card";
 
-export type HistoryLine = { id: string; role: "user" | "sophia" | "event"; text: string; character?: CharacterId; ok?: boolean; figures?: SophiaFigure[] };
+export type HistoryLine = { id: string; role: "user" | "sophia" | "event"; text: string; character?: CharacterId; ok?: boolean; figures?: SophiaFigure[]; crisis?: CrisisCardData };
 
-export function historyToLines(messages: Array<{ seq: number; role: "user" | "sophia" | "tool"; text: string; ok?: boolean; figures?: unknown; character?: CharacterId }>): HistoryLine[] {
+export function historyToLines(messages: Array<{ seq: number; role: "user" | "sophia" | "tool"; text: string; ok?: boolean; figures?: unknown; character?: CharacterId; crisis?: unknown }>): HistoryLine[] {
   // Figures are stored on the plot_figure tool result, which sits just before the reply
   // that uses them. Carry them forward onto that reply so reopened chats show the figure.
   let pending: SophiaFigure[] = [];
@@ -27,6 +28,7 @@ export function historyToLines(messages: Array<{ seq: number; role: "user" | "so
       text: message.text,
       ...(message.role === "sophia" ? { character: message.character === "oscar" ? "oscar" as const : "sophia" as const } : {}),
       ...(figures.length > 0 ? { figures } : {}),
+      ...(message.role === "sophia" && crisisOf(message.crisis) ? { crisis: crisisOf(message.crisis)! } : {}),
       ...(message.role === "tool" ? { ok: message.ok !== false } : {}),
     });
   }

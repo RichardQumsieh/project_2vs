@@ -66,7 +66,7 @@ import {
   type MediaDeps,
 } from "../sophia-media-service.js";
 import { decryptMemoryText, encryptMemoryText, extractMemory, mergeMemory, type MemoryKind, type MemoryNote } from "../sophia-memory.js";
-import { callSophiaCompletion, consoleLogger, type ChatMessage, type ChatTool, type SophiaLogger } from "../sophia-model.js";
+import { callSophiaCompletion, callSophiaModel, consoleLogger, type ChatMessage, type ChatTool, type SophiaLogger } from "../sophia-model.js";
 import { agentSystemPrompt, normalizeCharacter, stripSpeakerPrefix, type CharacterId, type SophiaAppState } from "../sophia-prompt.js";
 import { isSpokenReply, MAX_REPLY_CONTINUATIONS, replyTokenBudget } from "../sophia-reply-limits.js";
 import { createLiveMediaVault, type MediaVault } from "../media-vault.js";
@@ -100,6 +100,17 @@ import { generateThemeForUser } from "../theme-generate.js";
 import { THEMES_PER_USER_MAX } from "../theme-content.js";
 import { describeScene, normalizeScene, SCENE_PRESETS, type StudioScene } from "../studio-scene.js";
 import { liveModelConfig } from "./sophia-avatar.js";
+import { assessCrisis, assessCrisisLexical, type CrisisClassifier } from "../crisis-detection.js";
+import {
+
+  buildCrisisCard,
+  crisisFallbackReply,
+  crisisSafetyPrompt,
+  detectReplyLang,
+  modelCrisisClassifier,
+  type CrisisCard,
+  type CrisisLevel,
+} from "../crisis-support.js";
 import { checkInHint, fallbackQuestion, interviewDue, profilePromptBlock } from "../sophia-interview.js";
 import { liveProfileStore } from "../sophia-profile-store.js";
 import { createDocumentArtifact, createPresentationArtifact, docToolData } from "../sophia-docs-service.js";
@@ -143,6 +154,8 @@ export type SophiaChatRouteOptions = {
   fetchPage?: (url: string) => Promise<PageResult>;
   /** Test hook: connected-app config and provider fetch. */
   connectors?: { config: ConnectorConfig; fetch?: (input: string, init?: RequestInit) => Promise<Response> };
+  /** Test hook: model check for ambiguous crisis messages. null disables it. */
+  crisisClassifier?: CrisisClassifier | null;
 };
 
 const appStateSchema = z.object({
@@ -990,6 +1003,29 @@ export async function sophiaChatRoutes(app: FastifyInstance, opts: SophiaChatRou
   }
 
   // ------------------------------------------------------------ the turn
+  const crisisClassifier = (): CrisisClassifier | null => {
+    if (opts.crisisClassifier !== undefined) return opts.crisisClassifier;
+    // Tests that stub the model never reach the network for a safety check.
+    if (opts.complete) return null;
+    const cfg = config();
+    if (!isSophiaModelConfigured(cfg)) return null;
+    return modelCrisisClassifier(async ({ system, user, maxTokens }) => {
+      const res = await callSophiaModel({
+        purpose: "safety:crisis-classifier",
+        config: { ...cfg, reasoningEffort: "low" },
+        messages: [{ role: "system", content: system }, { role: "user", content: user }],
+        maxTokens,
+        temperature: 0,
+        timeoutMs: 6_000,
+      });
+      return res.text;
+    });
+  };
+
+  async function assessTurnCrisis(text: string) {
+    return assessCrisis(text, crisisClassifier(), { timeoutMs: 6_000 });
+  }
+
   async function runTurn(input: {
     request: FastifyRequest;
     session: Session;
@@ -1020,10 +1056,16 @@ export async function sophiaChatRoutes(app: FastifyInstance, opts: SophiaChatRou
     const { profile, checkIn } = await profileContext(session.sub);
     const spoken = isSpokenReply(appState);
     const lastUser = [...items].reverse().find((item) => item.body.role === "user");
-    const stem = isStemQuestion(lastUser && lastUser.body.role === "user" ? lastUser.body.content : null);
-    const system = agentSystemPrompt({ voice: spoken, profile, checkIn, memory: memory.notes, summary, appState: state, mediaEnabled: Boolean(mediaProvider), searchEnabled: searchState.web || searchState.x, connectors: await connectorState(session.sub) });
+    const lastUserText = lastUser && lastUser.body.role === "user" ? lastUser.body.content : "";
+    const crisisAssessment = lastUserText ? await assessTurnCrisis(lastUserText) : null;
+    const crisisLevel: CrisisLevel | null = crisisAssessment && crisisAssessment.severity !== "none" ? crisisAssessment.severity : null;
+    const crisisLang = detectReplyLang(lastUserText, appState.language ?? null);
+    const stem = !crisisLevel && isStemQuestion(lastUserText || null);
+    const baseSystem = agentSystemPrompt({ voice: spoken, profile, checkIn, memory: memory.notes, summary, appState: state, mediaEnabled: Boolean(mediaProvider), searchEnabled: searchState.web || searchState.x, connectors: await connectorState(session.sub) });
+    const system = crisisLevel ? baseSystem + "\n\n" + crisisSafetyPrompt(crisisLevel, crisisLang, activeCharacter) : baseSystem;
     const messages: ChatMessage[] = sanitizeChatMessages([{ role: "system", content: stem ? system + "\n\n" + STEM_SYSTEM_BLOCK : system }, ...plan.keep.map((item) => toChatMessage(item.body, { labelSpeaker: true }))]);
-    const tools = sophiaTools({ media: Boolean(mediaProvider), search: searchState.web || searchState.x });
+    // A crisis reply is conversation only: no tools, no app actions.
+    const tools = crisisLevel ? [] : sophiaTools({ media: Boolean(mediaProvider), search: searchState.web || searchState.x });
     const baseModelConfig = config();
     // Hard math/science questions get deep reasoning; everything else keeps the configured effort.
     const modelConfig = stem ? { ...baseModelConfig, reasoningEffort: "high" } : baseModelConfig;
@@ -1137,18 +1179,37 @@ export async function sophiaChatRoutes(app: FastifyInstance, opts: SophiaChatRou
         failure: { code: "client_aborted", message: "Connection dropped before the reply could be delivered." },
       }, memory.available, 0, log, activeCharacter);
     }
+    if (crisisLevel && (result.failure || !result.final?.reply?.trim() || result.status !== "final")) {
+      // Never leave a person in crisis with an error: the fixed safety message and resources are returned instead.
+      const safe = crisisFallbackReply(crisisLevel, crisisLang, activeCharacter);
+      result = {
+        ...result,
+        appended: [{ role: "assistant", content: safe }],
+        status: "final",
+        final: { reply: safe, actions: [], performance: { gestures: [], camera: [] }, memory: [], title: null },
+        pending: [],
+        effects: [],
+        failure: undefined,
+      };
+    }
     if (result.final?.reply) {
       result.final.reply = stripSpeakerPrefix(result.final.reply);
     }
-    const taggedAppended: StoredBody[] = result.appended.map((entry) =>
+    let crisisTagged = false;
+    const lastAssistantIdx = crisisLevel ? result.appended.map((e) => e.role).lastIndexOf("assistant") : -1;
+    const taggedAppended: StoredBody[] = result.appended.map((entry, index) =>
       entry.role === "assistant"
         ? {
             ...entry,
             content: typeof entry.content === "string" ? stripSpeakerPrefix(entry.content) : entry.content,
             character: activeCharacter,
+            ...(crisisLevel && index === lastAssistantIdx && entry.content ? ((crisisTagged = true), { crisis: crisisLevel }) : {}),
           }
         : entry,
     );
+    if (crisisLevel && !crisisTagged && result.final?.reply) {
+      taggedAppended.push({ role: "assistant", content: result.final.reply, character: activeCharacter, crisis: crisisLevel });
+    }
     const startSeq = conversation.lastSeq;
     const lastSeq = await append(conversationId, session.sub, startSeq, taggedAppended);
     let title = conversationView({ ...conversation, lastSeq }).title;
@@ -1162,10 +1223,10 @@ export async function sophiaChatRoutes(app: FastifyInstance, opts: SophiaChatRou
       const fallback = lastUser && lastUser.body.role === "user" ? extractMemory(lastUser.body.content) : [];
       learned = await saveMemory(session.sub, mergeMemory(memory.notes, [...result.final.memory, ...fallback]));
     }
-    return respond(conversationId, title, result, memory.available, learned, log, activeCharacter);
+    return respond(conversationId, title, result, memory.available, learned, log, activeCharacter, crisisLevel ? buildCrisisCard(crisisLevel, crisisLang) : null);
   }
 
-  function respond(conversationId: string, title: string, result: LoopResult, memoryAvailable: boolean, learned: number, log: SophiaLogger, character: CharacterId = "sophia") {
+  function respond(conversationId: string, title: string, result: LoopResult, memoryAvailable: boolean, learned: number, log: SophiaLogger, character: CharacterId = "sophia", crisis: CrisisCard | null = null) {
     let failure: { code: SophiaErrorCode; message: string } | null = null;
     if (result.failure) {
       const code: SophiaErrorCode = result.failure instanceof SophiaModelError ? result.failure.code : "sophia_internal";
@@ -1190,14 +1251,20 @@ export async function sophiaChatRoutes(app: FastifyInstance, opts: SophiaChatRou
       memoryAvailable,
       learned,
       figures: figuresFromAppended(result.appended as Array<{ role: string; name?: string; content?: string | null }>),
+      crisis,
     };
   }
 
-  async function rulesTurn(session: Session, conversationId: string, startSeq: number, text: string, reason: "consent" | "unconfigured", character: CharacterId = "sophia") {
+  async function rulesTurn(session: Session, conversationId: string, startSeq: number, text: string, reason: "consent" | "unconfigured", character: CharacterId = "sophia", language?: "en" | "ar" | null) {
     const memory = await listMemory(session.sub);
     const failure = reason === "unconfigured" ? { code: "config_missing_key" as const, message: sophiaErrorMessage("config_missing_key") } : undefined;
     const turn = composeAvatarTurn({ userText: text, memory: memory.notes, modelText: null, reason, failure });
-    await append(conversationId, session.sub, startSeq, [{ role: "assistant", content: turn.reply, character }]);
+    // Without cloud consent or a model, a crisis still gets the fixed safety message and resources.
+    const lex = assessCrisisLexical(text);
+    const crisisLevel: CrisisLevel | null = lex.severity !== "none" ? lex.severity : null;
+    const crisisLang = detectReplyLang(text, language ?? null);
+    const replyText = crisisLevel ? crisisFallbackReply(crisisLevel, crisisLang, character) : turn.reply;
+    await append(conversationId, session.sub, startSeq, [crisisLevel ? { role: "assistant", content: replyText, character, crisis: crisisLevel } : { role: "assistant", content: replyText, character }]);
     const learned = await saveMemory(session.sub, turn.learned);
     const conversation = await db.sophiaConversation.findFirstOrThrow({ where: { id: conversationId } });
     return {
@@ -1205,18 +1272,19 @@ export async function sophiaChatRoutes(app: FastifyInstance, opts: SophiaChatRou
       title: conversationView(conversation).title,
       character,
       status: "final" as const,
-      reply: turn.reply,
-      actions: turn.actions,
+      reply: replyText,
+      actions: crisisLevel ? [] : turn.actions,
       performance: turn.performance,
       pending: [],
       effects: [],
       events: [],
       mode: "rules" as const,
       reason,
-      failure: turn.failure,
+      failure: crisisLevel ? undefined : turn.failure,
       memoryAvailable: memory.available,
       learned,
       figures: [],
+      crisis: crisisLevel ? buildCrisisCard(crisisLevel, crisisLang) : null,
     };
   }
 
@@ -1321,11 +1389,30 @@ export async function sophiaChatRoutes(app: FastifyInstance, opts: SophiaChatRou
     if (!conversation) return reply.code(404).send({ error: "That Sophia chat was not found." });
     const items = await loadItems(id, 0);
     // The phone shows what was said plus a line for each thing she did.
-    type HistoryLine = { seq: number; role: "user" | "sophia" | "tool"; text: string; character?: CharacterId; tool?: string; ok?: boolean; figures?: ReturnType<typeof figuresFromToolContent> };
+    type HistoryLine = { seq: number; role: "user" | "sophia" | "tool"; text: string; character?: CharacterId; tool?: string; ok?: boolean; figures?: ReturnType<typeof figuresFromToolContent>; crisis?: CrisisCard };
     const messages = items.flatMap((item): HistoryLine[] => {
       const body = item.body;
       if (body.role === "user") return [{ seq: item.seq, role: "user", text: body.content }];
-      if (body.role === "assistant") return body.content ? [{ seq: item.seq, role: "sophia", text: body.content, character: body.character ?? "sophia" }] : [];
+      if (body.role === "assistant") {
+        if (!body.content) return [];
+        // Crisis replies keep their stored severity so reopened chats still show the support card.
+        let stored: CrisisLevel | null = body.crisis === "concern" || body.crisis === "imminent" ? body.crisis : null;
+        if (!stored && body.crisis === undefined) {
+          // Replies saved before crisis tracking: re-check the message they answered (lexical only, free).
+          const idx = items.indexOf(item);
+          for (let j = idx - 1; j >= 0; j -= 1) {
+            const prev = items[j]!.body;
+            if (prev.role === "assistant" && prev.content) break;
+            if (prev.role === "user") {
+              const lex = assessCrisisLexical(prev.content);
+              if (lex.severity !== "none") stored = lex.severity;
+              break;
+            }
+          }
+        }
+        const lang = detectReplyLang(body.content, null);
+        return [{ seq: item.seq, role: "sophia", text: body.content, character: body.character ?? "sophia", ...(stored ? { crisis: buildCrisisCard(stored, lang) } : {}) }];
+      }
       let summary = "";
       let ok = true;
       try {
@@ -1431,9 +1518,9 @@ export async function sophiaChatRoutes(app: FastifyInstance, opts: SophiaChatRou
         }
         const fallbackCharacter = normalizeCharacter(appState.character);
         const payload = !consent
-          ? await rulesTurn(session, fresh.id, seq, text, "consent", fallbackCharacter)
+          ? await rulesTurn(session, fresh.id, seq, text, "consent", fallbackCharacter, appState.language ?? null)
           : (!opts.complete && !isSophiaModelConfigured(config()))
-            ? await rulesTurn(session, fresh.id, seq, text, "unconfigured", fallbackCharacter)
+            ? await rulesTurn(session, fresh.id, seq, text, "unconfigured", fallbackCharacter, appState.language ?? null)
             : await runTurn({ request, session, conversationId: fresh.id, appState, priorEvents: [], isAborted: () => clientAborted });
 
         if (clientMessageId && !clientAborted && payload && typeof payload === "object" && !("failure" in payload && (payload as { failure?: unknown }).failure)) {
