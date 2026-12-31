@@ -81,6 +81,7 @@ import { chatLabel, ConfirmGate, type ConfirmRequest, type ReadableMessage } fro
 import type { SophiaConductor } from "./sophia-conductor";
 import { friendlyCodeMessage, friendlySophiaError, isRouteMissing, SERVER_OUT_OF_DATE } from "./sophia-errors";
 import { SophiaHistoryDrawer } from "./sophia-history-drawer";
+import { useDismissKeyboardOnChange } from "./keyboard-dismiss";
 import { parsePerformance, type CameraCue, type GestureCue } from "./sophia-performance";
 import { encodeGeneratedMedia } from "./sophia-send-media";
 import { loadAutoSend, loadVoiceMuted, saveAutoSend, saveVoiceMuted, SOPHIA_RATE, speechEngine } from "./sophia-voice";
@@ -336,6 +337,18 @@ export function AvatarRoom({
   const activeMediaRef = useRef<string | null>(null);
   const [mediaSending, setMediaSending] = useState(false);
   const [pickingChat, setPickingChat] = useState<Conversation[] | null>(null);
+  useDismissKeyboardOnChange([
+    viewMode,
+    drawerOpen,
+    memoryOpen,
+    routinesOpen,
+    characterPickerOpen,
+    capabilitiesOpen,
+    moneyOpen,
+    Boolean(viewerDoc),
+    Boolean(paymentProposal),
+    Boolean(pickingChat),
+  ]);
   const polls = useRef(new Map<string, Promise<SophiaMedia>>());
   const seenEvents = useRef(new Set<string>());
   const chatCache = useRef<{ at: number; chats: Conversation[] } | null>(null);
