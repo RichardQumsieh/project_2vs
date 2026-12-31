@@ -155,12 +155,27 @@ export function buildToolHandlers<Chat extends ChatCandidate>(deps: ToolDeps<Cha
         deps.openMini(found.chat);
         return { ok: false, summary: "Secure messages need a one-time setup on this phone", error: "They need to finish setting up secure messages in the mini window first (or unlock, if they turned on App lock)." };
       }
-      const limit = typeof args.limit === "number" ? args.limit : 15;
-      const messages = recentForModel(await deps.readMessages(found.chat, limit), limit);
+      const since = str(args.since);
+      const until = str(args.until);
+      const limit = typeof args.limit === "number" ? Math.max(1, Math.min(150, Math.round(args.limit))) : since ? 120 : 25;
+      const fetchLimit = since || until ? Math.max(limit, 150) : limit;
+      const rawMessages = await deps.readMessages(found.chat, fetchLimit);
+      const messages = recentForModel(rawMessages, limit, { since, until });
+      const label = chatLabel(found.chat);
+      const rangeNote = since ? ` since ${since}` : "";
       return {
         ok: true,
-        summary: messages.length ? `Read the last ${messages.length} messages with ${chatLabel(found.chat)} (decrypted on the phone)` : `No messages yet with ${chatLabel(found.chat)}`,
-        data: { chat: chatLabel(found.chat), messages },
+        summary: messages.length
+          ? `Read ${messages.length} message${messages.length === 1 ? "" : "s"} in ${label}${rangeNote} (decrypted on the phone)`
+          : `No messages found in ${label}${rangeNote}`,
+        data: {
+          chat: label,
+          type: found.chat.type,
+          ...(since ? { since } : {}),
+          ...(until ? { until } : {}),
+          count: messages.length,
+          messages,
+        },
       };
     },
 

@@ -289,8 +289,13 @@ export const TOOL_SPECS = {
   },
   read_chat: {
     where: "client",
-    description: "Read the latest decrypted messages of a chat on the device. Only when the person asks you to read, summarise or reply to that chat.",
-    schema: z.object({ chat: chatRef.optional(), limit: z.number().int().min(1).max(30).optional() }).strict(),
+    description: "Read decrypted messages of a chat on the device (supports date ranges via since/until and up to 150 messages for briefs). Only when the person asks you to read, brief, summarise or reply to that chat.",
+    schema: z.object({
+      chat: chatRef.optional(),
+      limit: z.number().int().min(1).max(150).optional(),
+      since: z.string().trim().min(1).max(40).optional(),
+      until: z.string().trim().min(1).max(40).optional(),
+    }).strict(),
   },
   draft_message: {
     where: "client",

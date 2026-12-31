@@ -11,6 +11,9 @@ import type { Conversation } from "./api";
 import { t } from "./i18n";
 import { clusterSpacing, type MessageCluster } from "./thread-rows";
 import { NativeMessageBody } from "./message-body";
+import { HighlightedText } from "./chat-search-bar";
+import { matchesSearchQuery } from "./search-text";
+import { assistantVisibleText } from "../../frontend/lib/chat-payload";
 import { isMediaOnlyMessage } from "./media-viewer-model";
 import { InlineMetaText } from "./inline-meta-text";
 import { mightCollapse } from "./collapsible-text-model";
@@ -63,6 +66,8 @@ type Props = {
   onVote?: (message: LocalMessage, choices: number[]) => void;
   onToggleTranslation?: (message: LocalMessage) => void;
   onRetryTranslation?: (message: LocalMessage) => void;
+  onBetterTranslation?: (message: LocalMessage) => void;
+  searchQuery?: string;
 };
 
 function senderName(message: LocalMessage, conversation: Conversation) {
@@ -98,6 +103,8 @@ function SwipeableMessageRow({
   onVote,
   onToggleTranslation,
   onRetryTranslation,
+  onBetterTranslation,
+  searchQuery,
 }: Props) {
   const colors = useColors();
   const bubble = useBubbleStyle(message.fromMe);
@@ -290,6 +297,12 @@ function SwipeableMessageRow({
                 ? <PollCard plaintext={message.plaintext} tally={poll} fromMe={mine} ink={bubble?.color} onVote={(choices) => onVote?.(message, choices)} />
                 : isActivityPlaintext(message.plaintext)
                   ? <ChatActivityCard conversationId={conversation.id} plaintext={message.plaintext} />
+                  : translation?.status === "ready" && translation.showing && translation.text && !isPollPlaintext(message.plaintext)
+                ? (searchQuery?.trim() && matchesSearchQuery(translation.text, searchQuery)
+                  ? <HighlightedText text={translation.text} query={searchQuery} selectable style={{ fontSize: 15.5, lineHeight: 21, color: bubble?.color ?? (mine ? colors.mineInk : colors.ink) }} />
+                  : <Text selectable style={{ fontSize: 15.5, lineHeight: 21, color: bubble?.color ?? (mine ? colors.mineInk : colors.ink) }}>{translation.text}</Text>)
+                : searchQuery?.trim() && matchesSearchQuery(assistantVisibleText(message.plaintext), searchQuery) && !message.plaintext.startsWith("PM1")
+                  ? <HighlightedText text={assistantVisibleText(message.plaintext)} query={searchQuery} selectable style={{ fontSize: 15.5, lineHeight: 21, color: bubble?.color ?? (mine ? colors.mineInk : colors.ink) }} />
                   : <NativeMessageBody conversationId={conversation.id} plaintext={message.plaintext} fromMe={mine} onRetry={onRetry} color={bubble?.color} mediaWidth={mediaOnly ? Math.min(cardMaxWidth + 24, mediaWidth + 24) : mediaWidth} cardMaxWidth={cardMaxWidth} messageId={message.id} edgeToEdge={mediaOnly} onReact={onReact ? (emoji) => onReact(message, emoji) : undefined} reactions={group ? reactions : undefined} reactorName={group ? (actor) => {
                 if (actor === "me") return t("musicShare.you");
                 if (actor.startsWith("u:")) {
@@ -305,6 +318,12 @@ function SwipeableMessageRow({
                 ? <PollCard plaintext={message.plaintext} tally={poll} fromMe={mine} ink={bubble?.color} onVote={(choices) => onVote?.(message, choices)} />
                 : isActivityPlaintext(message.plaintext)
                   ? <ChatActivityCard conversationId={conversation.id} plaintext={message.plaintext} />
+                  : translation?.status === "ready" && translation.showing && translation.text && !isPollPlaintext(message.plaintext)
+                ? (searchQuery?.trim() && matchesSearchQuery(translation.text, searchQuery)
+                  ? <HighlightedText text={translation.text} query={searchQuery} selectable style={{ fontSize: 15.5, lineHeight: 21, color: bubble?.color ?? (mine ? colors.mineInk : colors.ink) }} />
+                  : <Text selectable style={{ fontSize: 15.5, lineHeight: 21, color: bubble?.color ?? (mine ? colors.mineInk : colors.ink) }}>{translation.text}</Text>)
+                : searchQuery?.trim() && matchesSearchQuery(assistantVisibleText(message.plaintext), searchQuery) && !message.plaintext.startsWith("PM1")
+                  ? <HighlightedText text={assistantVisibleText(message.plaintext)} query={searchQuery} selectable style={{ fontSize: 15.5, lineHeight: 21, color: bubble?.color ?? (mine ? colors.mineInk : colors.ink) }} />
                   : <NativeMessageBody conversationId={conversation.id} plaintext={message.plaintext} fromMe={mine} onRetry={onRetry} color={bubble?.color} mediaWidth={mediaOnly ? Math.min(cardMaxWidth + 24, mediaWidth + 24) : mediaWidth} cardMaxWidth={cardMaxWidth} messageId={message.id} edgeToEdge={mediaOnly} onReact={onReact ? (emoji) => onReact(message, emoji) : undefined} reactions={group ? reactions : undefined} reactorName={group ? (actor) => {
                 if (actor === "me") return t("musicShare.you");
                 if (actor.startsWith("u:")) {
@@ -328,7 +347,16 @@ function SwipeableMessageRow({
                 {mine && !pending && group ? <Ionicons name="checkmark" size={13} color={mediaOnly ? "#FFFFFF" : (bubble?.color ?? colors.mineInk)} accessibilityLabel={t("sent")} /> : null}
                 {readLabel ? <Text style={[styles.time, { color: mediaOnly ? "#FFFFFF" : (bubble?.color ?? (mine ? colors.mineInk : colors.faint)) }]}>{readLabel}</Text> : null}
               </View>}
-              {translation ? <TranslationBlock state={translation} ink={bubble?.color ?? (mine ? colors.mineInk : colors.ink)} onToggle={() => onToggleTranslation?.(message)} onRetry={() => onRetryTranslation?.(message)} /> : null}
+              {translation ? (
+                <TranslationBlock
+                  state={translation}
+                  ink={bubble?.color ?? (mine ? colors.mineInk : colors.ink)}
+                  inlinePrimary={Boolean(translation.status === "ready" && translation.showing && translation.text && !isPollPlaintext(message.plaintext))}
+                  onToggle={() => onToggleTranslation?.(message)}
+                  onRetry={() => onRetryTranslation?.(message)}
+                  onBetterTranslation={onBetterTranslation ? () => onBetterTranslation(message) : undefined}
+                />
+              ) : null}
             </View>
           </Pressable>
         </Animated.View>

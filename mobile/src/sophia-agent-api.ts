@@ -140,6 +140,27 @@ export type AgentTurnResponse = {
 
 export type ClientToolResult = { id: string; ok: boolean; summary: string; error?: string; data?: unknown };
 
+export type SophiaSearchConversationHit = {
+  id: string;
+  title: string;
+  updatedAt: string;
+};
+
+export type SophiaSearchMessageHit = {
+  conversationId: string;
+  conversationTitle: string;
+  seq: number;
+  role: "user" | "sophia";
+  character?: "sophia" | "oscar";
+  snippet: string;
+  createdAt: string;
+};
+
+export type SophiaSearchResult = {
+  conversations: SophiaSearchConversationHit[];
+  messages: SophiaSearchMessageHit[];
+};
+
 export type SophiaConversationSummary = { id: string; title: string; createdAt: string; updatedAt: string; messageCount: number };
 export type SophiaHistoryLine = { seq: number; role: "user" | "sophia" | "tool"; text: string; character?: "sophia" | "oscar"; tool?: string; ok?: boolean; figures?: SophiaFigure[] };
 
@@ -148,6 +169,8 @@ export const sophiaAgentApi = {
     request<AgentTurnResponse>("/sophia/chat/turn", { method: "POST", body: JSON.stringify(body) }, cookie),
   toolResults: (cookie: string, body: { conversationId: string; appState: SophiaAppState; results: ClientToolResult[] }) =>
     request<AgentTurnResponse>("/sophia/chat/tool-results", { method: "POST", body: JSON.stringify(body) }, cookie),
+  search: (cookie: string, query: string, limit = 20) =>
+    request<SophiaSearchResult>(`/sophia/search?q=${encodeURIComponent(query)}&limit=${limit}`, {}, cookie),
   conversations: (cookie: string) => request<{ conversations: SophiaConversationSummary[] }>("/sophia/conversations", {}, cookie),
   newConversation: (cookie: string) => request<SophiaConversationSummary>("/sophia/conversations", { method: "POST", body: "{}" }, cookie),
   history: (cookie: string, id: string) =>
