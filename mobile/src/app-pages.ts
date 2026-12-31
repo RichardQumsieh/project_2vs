@@ -26,7 +26,8 @@ export type Page =
   | "usage"
   | "capsules"
   | "saved"
-  | "my-files";
+  | "my-files"
+  | "daily-you";
 
 export const TABS: readonly Tab[] = ["inbox", "moments", "studio", "horizon", "pulse"];
 
@@ -41,7 +42,7 @@ export function isTab(page: string): page is Tab {
 /** Pages opened from You (or from another sub-page) that show a back button instead of the tab bar. */
 const SUBPAGES: ReadonlySet<string> = new Set<Page>([
   "you", "themes", "notifications", "sophia-memory", "connected-apps", "living",
-  "agent", "negotiations", "knowledge", "quests", "usage", "capsules", "saved", "my-files",
+  "agent", "negotiations", "knowledge", "quests", "usage", "capsules", "saved", "my-files", "daily-you",
 ]);
 
 export function isSubpage(page: string): boolean {
@@ -71,6 +72,7 @@ export const SUBPAGE_TITLES: Partial<Record<Page, string>> = {
   capsules: "Time capsules",
   saved: "Saved",
   "my-files": "My files",
+  "daily-you": "Daily You",
 };
 
 /**
@@ -88,6 +90,7 @@ export function pageForNavTarget(to: string): Page | "avatar" {
   if (to === "you" || to === "themes" || to === "notifications" || to === "agent" || to === "negotiations") return to;
   if (to === "memory" || to === "sophia-memory") return "sophia-memory";
   if (to === "capsules") return "capsules";
+  if (to === "daily-you" || to === "daily") return "daily-you";
   // "library" and anything unknown opened the Living canvas before; keep that.
   return "living";
 }
