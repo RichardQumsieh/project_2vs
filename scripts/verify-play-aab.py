@@ -5,6 +5,7 @@ import xml.etree.ElementTree as ET
 
 APK_KEY = "DB412EFA896ECB6F50DD86D34611FC317916C3B8"
 FORBIDDEN = [
+    "READ_MEDIA_IMAGES", "READ_MEDIA_VIDEO", "READ_MEDIA_VISUAL_USER_SELECTED", "READ_EXTERNAL_STORAGE",
     "SYSTEM_ALERT_WINDOW", "WRITE_CONTACTS", "QUERY_ALL_PACKAGES",
     "REQUEST_INSTALL_PACKAGES", "SCHEDULE_EXACT_ALARM", "USE_EXACT_ALARM",
     "ACCESS_BACKGROUND_LOCATION", "MANAGE_EXTERNAL_STORAGE",
@@ -71,6 +72,8 @@ def main():
     for p in FORBIDDEN:
         if "android.permission." + p in perms:
             errors.append("Forbidden permission present: " + p)
+    if "android.permission.READ_MEDIA_AUDIO" not in perms:
+        errors.append("READ_MEDIA_AUDIO is missing; the music library needs it.")
     app = root.find("application")
     if app is not None:
         if app.get(ns + "debuggable") == "true":

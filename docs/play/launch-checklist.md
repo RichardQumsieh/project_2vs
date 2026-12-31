@@ -39,7 +39,7 @@ Guide: [Create a payments profile](https://support.google.com/googleplay/android
 - [ ] **R — as soon as the account is verified:** Click **Create app**. App name: "Sophia: AI Assistant & Chat". Default language: English (United States). Choose **App** and **Free**. Accept the declarations.
 - [ ] **R + E — before releasing any build:** Set up Play App Signing. Export the existing key with Google's PEPK tool so Play updates install over the sideloaded APK, create a new upload key, and register its certificate. Follow [signing.md](signing.md).
 - [ ] **E:** After Richard approves, merge this release preparation together with the legal and Google Play billing work, and deploy the backend changes.
-- [ ] **E:** Resolve the photo and video permission risk described in [permissions.md](permissions.md), preferably by switching attachment pickers to the system photo picker.
+- [ ] **E:** Confirm the release bundle contains no broad photo or video permissions. Picking uses the Android system photo picker; test picking and saving a photo and a video on a phone.
 - [ ] **E:** Build the release .aab with scripts/build-play-aab.sh and the new upload key. Don't upload a test bundle signed with the old key.
 
 ## Week 1–2: declarations, internal testing and start of closed testing (January 2–4)
@@ -61,7 +61,7 @@ Fill these in under **Play Console → App content** (**R** submits; **E** prepa
 | News app | **No.** Sophia doesn't publish a news feed. Web search results on request don't make it a news app. |
 | Foreground service permissions | Microphone, camera, media playback, and data sync if listed. Use [permissions.md](permissions.md) and attach videos. |
 | Full-screen intent | Incoming voice and video calls only. |
-| Photo and video permissions | Complete if Play Console asks, or remove the permissions as described in permissions.md. |
+| Photo and video permissions | Not required. The app uses the system photo picker and doesn't request broad photo or video access. |
 
 Financial description:
 

@@ -15,6 +15,7 @@ Package: com.sophia.messenger. The Android project is generated from mobile/app.
 | --- | --- |
 | SYSTEM_ALERT_WINDOW | Removed with android.blockedPermissions. It came from Expo's default template. Sophia doesn't draw over other apps. |
 | WRITE_CONTACTS | Removed with android.blockedPermissions. expo-contacts added it, but Sophia never edits contacts. Sharing a contact now requests read access only. |
+| READ_MEDIA_IMAGES, READ_MEDIA_VIDEO, READ_MEDIA_VISUAL_USER_SELECTED, READ_EXTERNAL_STORAGE | Removed with android.blockedPermissions. Picking uses the Android system photo picker. |
 | QUERY_ALL_PACKAGES | Not requested. mobile/plugins/with-app-queries.js lists specific apps, including Uber (com.ubercab), Careem (com.careem.acma) and Talabat (com.talabat), plus the link types Sophia opens. Sophia opens ride and food services through https links and never lists all installed apps. |
 | SCHEDULE_EXACT_ALARM, USE_EXACT_ALARM | Not requested. Reminders use ordinary local notifications. |
 | REQUEST_INSTALL_PACKAGES | Not requested. Play builds open Google Play for updates. |
@@ -59,15 +60,13 @@ Disclose that voice or text sent to the AI assistant is processed by the AI serv
 
 > Used when the user takes a photo or video, scans a contact QR code, or joins a video call.
 
-### Photos and videos: READ_MEDIA_IMAGES, READ_MEDIA_VIDEO, READ_MEDIA_VISUAL_USER_SELECTED
+### Photos and videos
 
-**This is the main review risk.** Google's [Photo and Video Permissions policy](https://support.google.com/googleplay/android-developer/answer/14115180) allows broad photo and video access only when it is central to the app. Sophia uses these permissions before opening the picker to attach photos or videos to chats, set a profile picture, or add photos to a journey. That is one-time use. Users can limit access on Android 14 and later, which is why READ_MEDIA_VISUAL_USER_SELECTED is present.
+READ_MEDIA_IMAGES, READ_MEDIA_VIDEO, READ_MEDIA_VISUAL_USER_SELECTED and READ_EXTERNAL_STORAGE are removed with android.blockedPermissions. No photo and video declaration is needed. See [Google's Photo and Video Permissions policy](https://support.google.com/googleplay/android-developer/answer/14115180).
 
-Fill in the app content declaration honestly. Don't claim that Sophia is a gallery app. Suggested text if a declaration is requested:
+Choosing photos or videos opens Android's system photo picker, which gives Sophia access only to the items the user selects. This covers chat attachments, the profile picture, journeys, Glow posts, the studio and the avatar screen. Camera capture still asks for camera permission.
 
-> Sophia requests photo and video access only when the user chooses to attach media to a conversation, set a profile picture, or add photos to a personal journey. Partial access is supported.
-
-Before the closed test, prefer to migrate these flows to the Android system photo picker: remove the permission prompts on Android, then block READ_MEDIA_IMAGES, READ_MEDIA_VIDEO and READ_MEDIA_VISUAL_USER_SELECTED, and test saving media as well. Those flows haven't been changed in this release.
+Saving photos, videos and QR codes to the gallery writes new items through MediaStore and doesn't need read permission. This covers the media, image and journey photo viewers, My files, the studio and the contact QR screen.
 
 ### Audio files: READ_MEDIA_AUDIO
 
@@ -93,7 +92,7 @@ Before the closed test, prefer to migrate these flows to the Android system phot
 | POST_NOTIFICATIONS, VIBRATE | Message alerts, calls and reminders, with haptic feedback. |
 | WAKE_LOCK | Keeps the device active during an ongoing call or audio playback. |
 | RECEIVE_BOOT_COMPLETED | Added by notification libraries to restore scheduled local notifications after a restart. |
-| READ_EXTERNAL_STORAGE, WRITE_EXTERNAL_STORAGE | Legacy storage access, limited to Android 12 (API 32) and below. The app requires Android 13, so these have no effect on supported devices. |
+| WRITE_EXTERNAL_STORAGE | Legacy storage access, limited to Android 12 (API 32) and below. The app requires Android 13, so this has no effect on supported devices. |
 | USE_BIOMETRIC, USE_FINGERPRINT | Device authentication for secure storage and app lock. |
 | com.google.android.c2dm.permission.RECEIVE | Firebase messaging library used for push notifications. |
 | com.google.android.finsky.permission.BIND_GET_INSTALL_REFERRER_SERVICE | Added by expo-application's install referrer library. |
