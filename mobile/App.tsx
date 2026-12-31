@@ -104,6 +104,9 @@ import { TimeCapsulesScreen } from "./src/time-capsules-screen";
 import { SavedScreen } from "./src/saved-screen";
 import { MyFilesScreen } from "./src/my-files-screen";
 import { DailyYouScreen } from "./src/daily-you-screen";
+import { HelpSupportScreen } from "./src/help-support-screen";
+import { supportPushTarget } from "./src/help-support-model";
+import { requestSupportTicket } from "./src/support-nav";
 import { onOpenMyFilesRequest } from "./src/sophia-library-nav";
 import { importLocalSongsOnce } from "./src/sophia-library-import";
 import { SavedFeedbackHost } from "./src/saved-feedback-ui";
@@ -166,6 +169,7 @@ const SUBPAGE_TITLE_KEYS: Partial<Record<Page, CopyKey>> = {
   knowledge: "pages.knowledge",
   quests: "pages.quests",
   usage: "pages.usage",
+  help: "support.title",
 };
 
 /** Inbox · Glows · Studio · Horizon · Pulse. You opens from the top-right avatar. */
@@ -377,6 +381,8 @@ const token = currentPushToken();
       const data = response.notification.request.content.data as { conversationId?: unknown; kind?: unknown };
       const conversationId = typeof data.conversationId === "string" ? data.conversationId : "";
       if (data.kind === "app-update") { requestUpdateSheet(); return; }
+      const support = supportPushTarget(data);
+      if (support) { setChatOpen(false); setDeck("app"); navigate("help"); requestSupportTicket(support.ticketId); return; }
       const reply = typeof response.userText === "string" ? response.userText.trim() : "";
       if (conversationId && reply) rememberQuickReply(conversationId, reply);
       if (!conversationId || data.kind === "call") return;
@@ -634,11 +640,12 @@ const token = currentPushToken();
           {page === "usage" && <UsageScreen cookie={cookie} />}
           {page === "quests" && <QuestsScreen onGo={goQuest} />}
           {page === "negotiations" && <NegotiationsScreen onOpenChat={openConversationById} />}
-          {page === "you" && <You profile={profile} cookie={cookie} onSignOut={signOut} onThemes={() => navigate("themes")} onNotifications={() => navigate("notifications")} onAvatar={() => navigate("avatar")} onMemory={() => navigate("sophia-memory")} onConnectedApps={() => navigate("connected-apps")} onLiving={() => navigate("living")} onAgent={() => navigate("agent")} onQuests={() => navigate("quests")} onUsage={() => navigate("usage")} onCapsules={() => navigate("capsules")} onSaved={() => navigate("saved")} onMyFiles={() => { setLibraryFocus(null); navigate("my-files"); }} onDailyYou={() => navigate("daily-you")} />}
+          {page === "you" && <You profile={profile} cookie={cookie} onSignOut={signOut} onThemes={() => navigate("themes")} onNotifications={() => navigate("notifications")} onAvatar={() => navigate("avatar")} onMemory={() => navigate("sophia-memory")} onConnectedApps={() => navigate("connected-apps")} onLiving={() => navigate("living")} onAgent={() => navigate("agent")} onQuests={() => navigate("quests")} onUsage={() => navigate("usage")} onCapsules={() => navigate("capsules")} onSaved={() => navigate("saved")} onMyFiles={() => { setLibraryFocus(null); navigate("my-files"); }} onDailyYou={() => navigate("daily-you")} onHelp={() => navigate("help")} />}
           {page === "living" && <LivingStudio cookie={cookie} onNavigate={navigateTo} onOpenConversation={(conversation) => openConversation(conversation)} />}
           {page === "capsules" && <TimeCapsulesScreen />}
           {page === "my-files" && <MyFilesScreen cookie={cookie} focusId={libraryFocus} onFocusHandled={() => setLibraryFocus(null)} />}
           {page === "daily-you" && <DailyYouScreen cookie={cookie} />}
+          {page === "help" && <HelpSupportScreen cookie={cookie} userId={profile.id} />}
           {page === "saved" && <SavedScreen cookie={cookie} onOpenChat={(id) => { setDeck("app"); openConversationById(id); }} onOpenStudio={() => navigate("avatar")} />}
         </Animated.View> : null}
       </Animated.View>
@@ -1177,7 +1184,7 @@ function LanguageRow() {
   ])}><View style={[styles.settingIcon, { backgroundColor: sc.iconTile }]}><Ionicons name="language-outline" size={18} color={sc.icon} /></View><View style={{ flex: 1 }}><Text style={[styles.settingTitle, { color: sc.ink }]}>{t("settings.language")}</Text><Text style={[styles.settingMeta, { color: sc.secondary }]}>{languageLabel(current)}</Text></View><Ionicons name={dirIcon("chevron-forward")} size={17} color={sc.chevron} /></Pressable>;
 }
 
-function You({ profile, cookie, onSignOut, onThemes, onNotifications, onAvatar, onMemory, onConnectedApps, onLiving, onAgent, onQuests, onUsage, onCapsules, onSaved, onMyFiles, onDailyYou }: { profile: SessionUser; cookie: string; onSignOut: () => void; onThemes: () => void; onNotifications: () => void; onAvatar: () => void; onMemory: () => void; onConnectedApps: () => void; onLiving: () => void; onAgent: () => void; onQuests: () => void; onUsage: () => void; onCapsules: () => void; onSaved: () => void; onMyFiles: () => void; onDailyYou: () => void }) {
+function You({ profile, cookie, onSignOut, onThemes, onNotifications, onAvatar, onMemory, onConnectedApps, onLiving, onAgent, onQuests, onUsage, onCapsules, onSaved, onMyFiles, onDailyYou, onHelp }: { profile: SessionUser; cookie: string; onSignOut: () => void; onThemes: () => void; onNotifications: () => void; onAvatar: () => void; onMemory: () => void; onConnectedApps: () => void; onLiving: () => void; onAgent: () => void; onQuests: () => void; onUsage: () => void; onCapsules: () => void; onSaved: () => void; onMyFiles: () => void; onDailyYou: () => void; onHelp: () => void }) {
   const sc = useScreenColors();
   const [characterId, setCharacterId] = useAvatarCharacter();
   const activeCharacter = getCharacter(characterId);
@@ -1214,6 +1221,7 @@ function You({ profile, cookie, onSignOut, onThemes, onNotifications, onAvatar, 
       <Pressable accessibilityRole="button" hitSlop={4} style={({ pressed }) => [styles.settingRow, { borderBottomColor: sc.separator }, pressed && { backgroundColor: sc.pressed }]} onPress={() => requestWelcomeTour()}><View style={[styles.settingIcon,{backgroundColor:sc.iconTile}]}><Ionicons name="play-circle-outline" size={18} color={sc.icon} /></View><View style={{flex:1}}><Text style={[styles.settingTitle, { color: sc.ink }]}>{t("explore.appTour")}</Text><Text style={[styles.settingMeta, { color: sc.secondary }]}>{t("explore.appTourMeta")}</Text></View><Ionicons name={dirIcon("chevron-forward")} size={17} color={sc.chevron} /></Pressable>
       <AppLockRow />
       <SoundsRow />
+      <Pressable accessibilityRole="button" hitSlop={4} style={({ pressed }) => [styles.settingRow, { borderBottomColor: sc.separator }, pressed && { backgroundColor: sc.pressed }]} onPress={onHelp}><View style={[styles.settingIcon,{backgroundColor:sc.iconTile}]}><Ionicons name="help-buoy-outline" size={18} color={sc.icon} /></View><View style={{flex:1}}><Text style={[styles.settingTitle, { color: sc.ink }]}>{t("support.title")}</Text><Text style={[styles.settingMeta, { color: sc.secondary }]}>{t("support.entryMeta")}</Text></View><Ionicons name={dirIcon("chevron-forward")} size={17} color={sc.chevron} /></Pressable>
       <CheckForUpdatesRow />
       </SettingsGroup>
       <Card glassTint={sc.scheme === "dark" ? "dark" : "light"} style={{ ...styles.deviceInfo, backgroundColor: sc.deviceFill, borderColor: sc.cardBorder }}><Ionicons name="phone-portrait-outline" size={17} color={sc.secondary} /><Text style={[styles.deviceInfoText, { color: sc.secondary }]}>{t("app.thisAppIsSigned")}</Text></Card>

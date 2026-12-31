@@ -27,7 +27,8 @@ export type Page =
   | "capsules"
   | "saved"
   | "my-files"
-  | "daily-you";
+  | "daily-you"
+  | "help";
 
 export const TABS: readonly Tab[] = ["inbox", "moments", "studio", "horizon", "pulse"];
 
@@ -42,7 +43,7 @@ export function isTab(page: string): page is Tab {
 /** Pages opened from You (or from another sub-page) that show a back button instead of the tab bar. */
 const SUBPAGES: ReadonlySet<string> = new Set<Page>([
   "you", "themes", "notifications", "sophia-memory", "connected-apps", "living",
-  "agent", "negotiations", "knowledge", "quests", "usage", "capsules", "saved", "my-files", "daily-you",
+  "agent", "negotiations", "knowledge", "quests", "usage", "capsules", "saved", "my-files", "daily-you", "help",
 ]);
 
 export function isSubpage(page: string): boolean {
@@ -73,6 +74,7 @@ export const SUBPAGE_TITLES: Partial<Record<Page, string>> = {
   saved: "Saved",
   "my-files": "My files",
   "daily-you": "Daily You",
+  help: "Help & support",
 };
 
 /**

@@ -94,6 +94,7 @@ import { bookmarkRoutes } from "./routes/bookmarks.js";
 import { musicProfileRoutes, startWeeklyRecapScheduler } from "./routes/music-profile.js";
 import { tasteMatchRoutes } from "./routes/taste-match.js";
 import { horizonRoutes, startHorizonScheduler } from "./routes/horizon.js";
+import { supportRoutes, startSupportDigestScheduler } from "./routes/support.js";
 
 const app = Fastify({
   logger: createLoggerOptions(),
@@ -365,6 +366,10 @@ startPulseScheduler((fields) => {
 });
 await app.register(placesRoutes);
 await app.register(horizonRoutes);
+await app.register(supportRoutes);
+startSupportDigestScheduler((fields) => {
+  app.log.info(fields, "support digest");
+});
 await app.register(companionRoutes);
 await app.register(presenceRoutes);
   await app.register(musicShareRoutes);

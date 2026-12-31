@@ -212,6 +212,7 @@ model User {
   themeReports           ThemeReport[]
   themeApplications      ThemeApplication[]
   pushDevices            PushDevice[]
+  supportTickets         SupportTicket[]
   notificationPreference NotificationPreference?
   conversationMutes      ConversationMute[]
   notificationState      NotificationState?
@@ -2346,4 +2347,56 @@ model DailyLesson {
 
   @@unique([dayKey, language])
   @@index([language, dayKey(sort: Desc)])
+}
+
+/// Customer support ticket sent from the in-app Help center. Answered by an admin within 72 hours.
+model SupportTicket {
+  id                String    @id @default(uuid())
+  /// Short human reference number, shown as S-0001.
+  number            Int       @unique @default(autoincrement())
+  userId            String
+  /// "support" (in-app contact form). Reserved for later: "ai_report", "user_report".
+  type              String    @default("support") @db.VarChar(24)
+  category          String    @db.VarChar(40)
+  /// "open" (waiting on the admin) | "awaiting_user" (admin replied) | "resolved"
+  status            String    @default("open") @db.VarChar(24)
+  /// "en" | "ar": the app language when the ticket was sent.
+  language          String    @default("en") @db.VarChar(8)
+  appVersion        String?   @db.VarChar(40)
+  appBuild          String?   @db.VarChar(20)
+  device            String?   @db.VarChar(120)
+  platform          String?   @db.VarChar(20)
+  /// Id of a linked report (e.g. a future ContentReport). Not a foreign key, so it stays independent.
+  sourceReportId    String?   @db.VarChar(64)
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+  /// When the user last wrote. The 72-hour clock runs from here while status is "open".
+  lastUserMessageAt DateTime  @default(now())
+  lastAdminReplyAt  DateTime?
+  resolvedAt        DateTime?
+  /// When the user last opened the thread (for the unread dot).
+  userReadAt        DateTime?
+
+  user     User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  messages SupportMessage[]
+
+  @@index([status, lastUserMessageAt])
+  @@index([userId, updatedAt])
+  @@index([type, status])
+}
+
+model SupportMessage {
+  id              String   @id @default(uuid())
+  ticketId        String
+  /// "user" | "admin"
+  authorRole      String   @db.VarChar(16)
+  authorUserId    String?  @db.VarChar(64)
+  body            String   @db.VarChar(4000)
+  screenshotMime  String?  @db.VarChar(40)
+  screenshotBytes Bytes?
+  createdAt       DateTime @default(now())
+
+  ticket SupportTicket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+
+  @@index([ticketId, createdAt])
 }

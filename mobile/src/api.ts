@@ -558,6 +558,12 @@ export const api = {
     request<{ category: string; shareForDiscovery: boolean; updated: number }>(`/sophia/profile/category/${encodeURIComponent(category)}`, { method: "PATCH", body: JSON.stringify({ shareForDiscovery }) }, cookie),
   deleteSophiaProfile: (cookie: string, id?: string) =>
     request<{ deleted: number }>(id ? `/sophia/profile/${encodeURIComponent(id)}` : "/sophia/profile", { method: "DELETE" }, cookie),
+  supportCreateTicket: (body: { category: string; message: string; screenshot?: string; language: string; appVersion?: string; appBuild?: string; device?: string; platform?: string }, cookie?: string | null) =>
+    request<{ ticket: import("./support-api").SupportTicketDetail; replyWithinHours: number }>("/support/tickets", { method: "POST", body: JSON.stringify(body) }, cookie),
+  supportTickets: (cookie?: string | null) => request<{ tickets: import("./support-api").SupportTicketSummary[] }>("/support/tickets", {}, cookie),
+  supportTicket: (id: string, cookie?: string | null) => request<{ ticket: import("./support-api").SupportTicketDetail; replyWithinHours: number }>(`/support/tickets/${encodeURIComponent(id)}`, {}, cookie),
+  supportReply: (id: string, body: { message: string; screenshot?: string }, cookie?: string | null) =>
+    request<{ ticket: import("./support-api").SupportTicketDetail }>(`/support/tickets/${encodeURIComponent(id)}` + "/messages", { method: "POST", body: JSON.stringify(body) }, cookie),
 };
 
 export type SophiaMemoryItem = {
