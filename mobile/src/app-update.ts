@@ -92,3 +92,35 @@ export function shouldCheck(lastCheckedAt: number | null, now: number, reason: "
 export function installedLabel(installed: InstalledApp): string {
   return installed.build ? "Version " + installed.version + " (build " + installed.build + ")" : "Version " + installed.version;
 }
+
+/**
+ * Google Play distribution.
+ *
+ * Play's Device and Network Abuse policy forbids an app installed from Play from
+ * updating itself with an APK downloaded outside Play. The Play build is made with
+ * the EAS "production" profile, which sets EXPO_PUBLIC_PLAY_STORE=1 at bundle time.
+ * In that build every "Update" button opens Sophia's Google Play listing instead of
+ * the GitHub APK download. Sideloaded APK builds keep the current download notice.
+ */
+export const PLAY_PACKAGE = "com.sophia.messenger";
+export const PLAY_STORE_MARKET_URL = "market://details?id=" + PLAY_PACKAGE;
+export const PLAY_STORE_WEB_URL = "https://play.google.com/store/apps/details?id=" + PLAY_PACKAGE;
+export const SIDELOAD_FALLBACK_URL = "https://github.com/RichardQumsieh/project_2vs/releases/latest";
+
+/** True when this bundle was built for Google Play (EXPO_PUBLIC_PLAY_STORE=1). */
+export function isPlayStoreBuild(flag: string | undefined): boolean {
+  if (typeof flag !== "string") return false;
+  const value = flag.trim().toLowerCase();
+  return value === "1" || value === "true" || value === "yes";
+}
+
+/**
+ * Where the Update button should go, in order of preference.
+ * Play builds: the Play Store app, then the Play listing in a browser. Never an APK.
+ * Sideloaded builds: the published APK download, then the releases page.
+ */
+export function updateTargets(latest: LatestRelease | null, playBuild: boolean): string[] {
+  if (playBuild) return [PLAY_STORE_MARKET_URL, PLAY_STORE_WEB_URL];
+  const apk = latest?.downloadUrl?.trim();
+  return apk ? [apk] : [SIDELOAD_FALLBACK_URL];
+}

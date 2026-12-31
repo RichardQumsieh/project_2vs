@@ -57,7 +57,11 @@
       "splash": {
         "backgroundColor": "#05060F",
         "resizeMode": "contain"
-      }
+      },
+      "blockedPermissions": [
+        "android.permission.SYSTEM_ALERT_WINDOW",
+        "android.permission.WRITE_CONTACTS"
+      ]
     },
     "plugins": [
       "expo-system-ui",
