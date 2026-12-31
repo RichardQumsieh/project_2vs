@@ -144,7 +144,7 @@ export type SophiaConversationSummary = { id: string; title: string; createdAt: 
 export type SophiaHistoryLine = { seq: number; role: "user" | "sophia" | "tool"; text: string; character?: "sophia" | "oscar"; tool?: string; ok?: boolean; figures?: SophiaFigure[] };
 
 export const sophiaAgentApi = {
-  turn: (cookie: string, body: { conversationId?: string; text: string; appState: SophiaAppState }) =>
+  turn: (cookie: string, body: { conversationId?: string; text: string; appState: SophiaAppState; clientMessageId?: string }) =>
     request<AgentTurnResponse>("/sophia/chat/turn", { method: "POST", body: JSON.stringify(body) }, cookie),
   toolResults: (cookie: string, body: { conversationId: string; appState: SophiaAppState; results: ClientToolResult[] }) =>
     request<AgentTurnResponse>("/sophia/chat/tool-results", { method: "POST", body: JSON.stringify(body) }, cookie),

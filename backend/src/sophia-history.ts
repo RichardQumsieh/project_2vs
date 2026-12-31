@@ -12,7 +12,7 @@ import type { ChatMessage, ChatToolCall } from "./sophia-model.js";
 export type StoredCharacter = "sophia" | "oscar";
 
 export type StoredBody =
-  | { role: "user"; content: string }
+  | { role: "user"; content: string; clientMessageId?: string }
   | { role: "assistant"; content: string | null; toolCalls?: ChatToolCall[]; character?: StoredCharacter }
   | { role: "tool"; toolCallId: string; name: string; content: string };
 

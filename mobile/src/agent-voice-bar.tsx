@@ -22,7 +22,8 @@ import { ActivityIndicator, Pressable, StyleSheet, Text, View } from "react-nati
 import Animated, { Easing, useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
 import { api } from "./api";
 import { withAlpha } from "./color";
-import { appLocale } from "./i18n";
+import { appLocale, t } from "./i18n";
+import { connectivity, useConnectivity } from "./connectivity";
 import { useColors, type Palette } from "./theme";
 import {
   createVadTracker,
@@ -84,6 +85,12 @@ export function useAgentVoice({
   const [recording, setRecording] = useState(false);
   const [transcribing, setTranscribing] = useState(false);
   const [handsFree, setHandsFree] = useState(false);
+  const [pausedOffline, setPausedOffline] = useState(false);
+  const connectivityState = useConnectivity();
+  const isOffline = connectivityState === "offline";
+  const isOfflineRef = useRef(isOffline);
+  isOfflineRef.current = isOffline;
+  const pausedOfflineRef = useRef(false);
   const [levels, setLevels] = useState<number[]>(() => Array.from({ length: BAR_COUNT }, () => 0.08));
 
   const recordingRef = useRef(false);
@@ -256,10 +263,37 @@ export function useAgentVoice({
 
   startRecordingRef.current = startRecordingInternal;
 
+  // Pause hands-free listening quietly while offline (no repeated error toasts)
+  // and resume automatically after "Back online".
+  useEffect(() => {
+    if (isOffline) {
+      if (handsFreeRef.current) {
+        pausedOfflineRef.current = true;
+        setPausedOffline(true);
+        if (recordingRef.current) void stopAndTranscribe(false, false);
+      }
+      return;
+    }
+    if (pausedOfflineRef.current) {
+      pausedOfflineRef.current = false;
+      setPausedOffline(false);
+      if (handsFreeRef.current && mountedRef.current) {
+        const timer = setTimeout(() => {
+          if (handsFreeRef.current && !isOfflineRef.current && mountedRef.current && !recordingRef.current && !busyRef.current && !speakingRef.current) {
+            void startRecordingInternal();
+          }
+        }, 600);
+        return () => clearTimeout(timer);
+      }
+    }
+  }, [isOffline, startRecordingInternal, stopAndTranscribe]);
+
   const cancelAndExit = useCallback(() => {
     void Haptics.selectionAsync().catch(() => undefined);
     handsFreeRef.current = false;
+    pausedOfflineRef.current = false;
     setHandsFree(false);
+    setPausedOffline(false);
     if (recordingRef.current) void stopAndTranscribe(false, false);
   }, [stopAndTranscribe]);
 
@@ -272,6 +306,11 @@ export function useAgentVoice({
     handsFreeRef.current = true;
     setHandsFree(true);
     if (speakingRef.current) onInterrupt();
+    if (isOfflineRef.current || !connectivity.isOnline()) {
+      pausedOfflineRef.current = true;
+      setPausedOffline(true);
+      return;
+    }
     if (!busyRef.current) {
       void startRecordingInternal();
     }
@@ -290,8 +329,13 @@ export function useAgentVoice({
 
   const notifyReplyFinished = useCallback(() => {
     if (!handsFreeRef.current || !mountedRef.current) return;
+    if (isOfflineRef.current || !connectivity.isOnline()) {
+      pausedOfflineRef.current = true;
+      setPausedOffline(true);
+      return;
+    }
     setTimeout(() => {
-      if (handsFreeRef.current && mountedRef.current && !recordingRef.current && !busyRef.current && !speakingRef.current) {
+      if (handsFreeRef.current && !isOfflineRef.current && mountedRef.current && !recordingRef.current && !busyRef.current && !speakingRef.current) {
         void startRecordingInternal();
       }
     }, 350);
@@ -308,7 +352,9 @@ export function useAgentVoice({
           : "idle";
 
   const statusLabel =
-    modeState === "transcribing"
+    pausedOffline
+      ? t("connectivity.voicePausedOffline")
+      : modeState === "transcribing"
       ? "Transcribing speech…"
       : modeState === "listening"
         ? "Hands-free · Listening…"

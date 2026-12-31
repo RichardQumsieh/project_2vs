@@ -1829,10 +1829,10 @@ if (locked && !hasSession.current) return unlockView;
         onScroll={onScroll}
         scrollEventThrottle={16}
         removeClippedSubviews={false}
-        initialNumToRender={14}
-        maxToRenderPerBatch={8}
-        updateCellsBatchingPeriod={40}
-        windowSize={11}
+        initialNumToRender={12}
+        maxToRenderPerBatch={6}
+        updateCellsBatchingPeriod={50}
+        windowSize={7}
         viewabilityConfig={viewabilityConfig}
         onViewableItemsChanged={onViewableItemsChanged}
         onEndReachedThreshold={0.2}

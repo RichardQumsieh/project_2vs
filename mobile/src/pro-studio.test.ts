@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import { localCoproduce, localArrangement } from "./music-model";
 import { twinkleLeadNotes, matchPublicDomainMelody } from "./public-domain-melodies";
 import { coldStartAmbienceCommands, unhydratedAudioState } from "./cold-start-audio";
-import { nextRoom, roomSwipeDirection } from "./room-swipe";
 import { copyrightBadge, copyrightNotice } from "./reference-music";
 import { parseMusicPreferences } from "./music-prefs";
 import { renderArrangementWav } from "./studio-export";
@@ -33,12 +32,8 @@ describe("cold-start room audio", () => {
   });
 });
 
-describe("room swipe, reference badge, export", () => {
-  it("cycles rooms, formats copyright, and renders wav export", () => {
-    expect(nextRoom("loft", 1)).toBe("lounge");
-    expect(nextRoom("fireplace", -1)).toBe("observatory");
-    expect(roomSwipeDirection(-80, 10)).toBe(1);
-    expect(roomSwipeDirection(10, -80)).toBe(0);
+describe("reference badge, export", () => {
+  it("formats copyright and renders wav export", () => {
     expect(copyrightNotice("2023", "Ludwig Göransson")).toContain("© / ℗ 2023 Ludwig Göransson");
     expect(copyrightBadge({ artist: "Ludwig Göransson", album: "Oppenheimer", year: "2023", copyright: copyrightNotice("2023", "Ludwig Göransson") }).label).toBe("Copyright · Reference Only");
     const wav = renderArrangementWav(localArrangement("en", "ode to joy"), 1, 8000);

@@ -1460,6 +1460,12 @@ export const en = {
   "sophiaDocs.hideAnswerKey": "Hide Answer Key",
   "sophiaDocs.exportFormat": "Share {format}",
   "sophiaDocs.shareError": "Could not download or share this file.",
+  "connectivity.offline": "You're offline",
+  "connectivity.backOnline": "Back online",
+  "connectivity.waiting": "Waiting for connection",
+  "connectivity.cancelWaiting": "Cancel",
+  "connectivity.voicePausedOffline": "Voice paused while offline",
+  "connectivity.savedOffline": "Showing saved copy",
 };
 
 export type CopyKey = keyof typeof en;

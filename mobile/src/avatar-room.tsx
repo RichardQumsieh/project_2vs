@@ -36,8 +36,10 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { messagePreviewText } from "../../frontend/lib/chat-payload";
 import { memberLabel } from "../../frontend/lib/group-presentation";
 import { conversationPlaintext, isUnlocked } from "../../frontend/lib/session";
-import { normalizeScene, SCENE_PRESETS, type StudioScene } from "../../frontend/lib/sophia/studio-scene";
-import { api, type Conversation } from "./api";
+import { api, ApiError, type Conversation } from "./api";
+import { connectivity } from "./connectivity";
+import { makeClientMessageId, offlineOutbox, type QueuedSophiaMessage } from "./offline-outbox";
+import { loadSophiaChatCache, loadSophiaConversationsCache, saveSophiaChatCache, saveSophiaConversationsCache } from "./offline-cache";
 import { directiveFromSentiment, parseSophiaActions, type SophiaActionDirective } from "./avatar-motion";
 import { avatarChromeFrame } from "./avatar-tools";
 import { avatarRoomFrame, type AvatarFrame } from "./avatar-framing";
@@ -54,7 +56,6 @@ import { FigureCards } from "./sophia-figure-cards";
 import { historyToLines, MAX_LINES as HISTORY_MAX_LINES } from "./avatar-room-history";
 import { figuresOf } from "./sophia-figures";
 import { type SophiaFigure } from "./sophia-figures";
-import { ScenePanel } from "./scene-panel";
 import {
   sophiaAgentApi,
   type AgentTurnResponse,
@@ -117,7 +118,7 @@ import { AgentVoiceButton, AgentVoiceLiveBar, useAgentVoice } from "./agent-voic
 import type { SophiaViewMode } from "./chat-mode";
 import { NativeThread } from "./native-thread";
 
-type Line = { id: string; role: "user" | "sophia" | "event"; text: string; character?: CharacterId; performanceId?: number; ok?: boolean; figures?: SophiaFigure[] };
+type Line = { id: string; role: "user" | "sophia" | "event"; text: string; character?: CharacterId; performanceId?: number; ok?: boolean; figures?: SophiaFigure[]; pendingStatus?: "waiting"; clientMessageId?: string };
 type MiniChat = { conversation: Conversation; state: MiniWindowState };
 type ChatDraft = { conversation: Conversation; text: string };
 
@@ -169,8 +170,6 @@ export function AvatarRoom({
   onDirectives,
   onExit,
   conductor,
-  scene,
-  onSceneChange,
   onOpenConnectedApps,
   onOpenSaved,
   viewMode = "studio",
@@ -199,8 +198,6 @@ export function AvatarRoom({
   onOpenChat?: (conversation: Conversation) => void;
   onExit: () => void;
   /** Live 3D scene around her; null is the bare studio. */
-  scene: StudioScene | null;
-  onSceneChange: (scene: StudioScene | null) => void;
 }) {
   const insets = useSafeAreaInsets();
   const { width, height } = useWindowDimensions();
@@ -242,7 +239,6 @@ export function AvatarRoom({
   const [autoHint, setAutoHint] = useState("");
   const autoHintTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [speaking, setSpeaking] = useState(false);
-  const [sceneEditing, setSceneEditing] = useState<StudioScene | null>(null);
   const [sophiaFocused, setSophiaFocused] = useState(false);
   const [panelHeight, setPanelHeight] = useState(0);
   // Persistent conversation with Sophia (resumable from the drawer).
@@ -299,8 +295,6 @@ export function AvatarRoom({
   const turnToken = useRef(0);
   const alive = useRef(true);
   // Long turns outlive renders: read live values through refs.
-  const sceneRef = useRef(scene);
-  sceneRef.current = scene;
   const automaticRef = useRef(automatic);
   automaticRef.current = automatic;
   const panelX = useSharedValue(0);
@@ -346,16 +340,6 @@ export function AvatarRoom({
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [conductor]);
-
-  // Her saved studio scene follows the account across phones.
-  useEffect(() => {
-    let live = true;
-    void sophiaAgentApi.studio(cookie).then((result) => {
-      if (live) onSceneChange(normalizeScene(result.scene));
-    }).catch(() => undefined);
-    return () => { live = false; };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cookie]);
 
   // The send button turns into a stop button while she talks.
   useEffect(() => {
@@ -603,29 +587,6 @@ export function AvatarRoom({
     bottomInset: chrome.bottom,
   });
 
-  // ------------------------------------------------------------ scene panel --
-
-  function openSceneEditor() {
-    tap();
-    const start = scene ?? SCENE_PRESETS["studio-clean"]!;
-    setSceneEditing(start);
-    if (!scene) onSceneChange(start);
-  }
-
-  function finishScene(next: StudioScene) {
-    setSceneEditing(null);
-    onSceneChange(next);
-    void sophiaAgentApi.saveStudio(cookie, next).then((saved) => onSceneChange(normalizeScene(saved.scene))).catch((error: unknown) => {
-      setNotice(`The scene is showing but wasn't saved: ${friendlySophiaError(error)}`);
-    });
-  }
-
-  function cancelScene() {
-    const before = sceneEditing;
-    setSceneEditing(null);
-    if (before) onSceneChange(before);
-  }
-
   // -------------------------------------------------------------- mini chat --
 
   function openMini(conversation: Conversation, state: MiniWindowState = "open") {
@@ -823,7 +784,6 @@ export function AvatarRoom({
       chatOnly: isChatOnly,
       themeName: themes.theme?.name ?? null,
       scheme: themes.scheme,
-      sceneLabel: sceneRef.current?.label ?? null,
       openChat: open ? { id: open.conversation.id, name: chatLabel(open.conversation) } : null,
       miniWindow: open?.state ?? "closed",
       autoSend: autoSendRef.current,
@@ -921,7 +881,7 @@ export function AvatarRoom({
         void themes.refresh();
         setNotice(`"${effect.name}" is now your theme across Sophia.`);
       } else if (effect.type === "scene") {
-        onSceneChange(normalizeScene(effect.scene));
+        // Studio uses a single calm theme-matched backdrop; ignore legacy scene presets.
       } else if (effect.type === "media") {
         upsertMedia(effect.media);
         showMedia(effect.media.id);
@@ -963,15 +923,112 @@ export function AvatarRoom({
     return key ? t(key) : t("character.statusWorking");
   }
 
-  async function runTurn(text: string) {
+  const flushingOutboxRef = useRef(false);
+
+  const cancelQueuedMessage = useCallback((lineId: string) => {
+    tap();
+    setLines((current) => current.filter((item) => item.id !== lineId));
+    void offlineOutbox.cancel(lineId);
+  }, []);
+
+  async function flushOfflineOutbox() {
+    if (flushingOutboxRef.current || !connectivity.isOnline() || !alive.current) return;
+    flushingOutboxRef.current = true;
+    try {
+      await offlineOutbox.hydrate();
+      while (alive.current && connectivity.isOnline()) {
+        const next = offlineOutbox.peek();
+        if (!next) break;
+        // Only send messages belonging to the active conversation (or a new conversation).
+        if (next.conversationId && conversationRef.current && next.conversationId !== conversationRef.current) {
+          break;
+        }
+        const sent = await runTurn(next.text, {
+          existingLineId: next.id,
+          clientMessageId: next.clientMessageId,
+          retriesRemaining: next.retriesRemaining,
+          fromOutbox: true,
+        });
+        if (!sent) break;
+      }
+    } finally {
+      flushingOutboxRef.current = false;
+    }
+  }
+
+  // Hydrate persisted waiting messages on mount so queued sends survive app restarts,
+  // and flush them strictly in order on reconnect.
+  useEffect(() => {
+    let active = true;
+    void offlineOutbox.hydrate().then((queued) => {
+      if (!active || queued.length === 0) return;
+      const matching = queued.filter((q) => q.conversationId === conversationRef.current);
+      if (matching.length > 0) {
+        setLines((current) => {
+          const existingIds = new Set(current.map((l) => l.id));
+          const additions: Line[] = matching
+            .filter((q) => !existingIds.has(q.id))
+            .map((q) => ({ id: q.id, role: "user", text: q.text, pendingStatus: "waiting", clientMessageId: q.clientMessageId }));
+          return additions.length ? [...current, ...additions].slice(-MAX_LINES) : current;
+        });
+      }
+      if (connectivity.isOnline()) {
+        void flushOfflineOutbox();
+      }
+    });
+    const unsub = connectivity.onReconnect(() => {
+      void flushOfflineOutbox();
+      if (historyLastAt.current > 0) void refreshHistory(true);
+    });
+    return () => {
+      active = false;
+      unsub();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cookie]);
+
+  async function runTurn(
+    text: string,
+    opts?: { existingLineId?: string; clientMessageId?: string; retriesRemaining?: number; fromOutbox?: boolean },
+  ): Promise<boolean> {
+    const clientMessageId = opts?.clientMessageId ?? makeClientMessageId();
+    const id = opts?.existingLineId ?? `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const retriesRemaining = opts?.retriesRemaining ?? 1;
+
+    // Offline at send time: persist in FIFO outbox and display quietly as "waiting".
+    if (!connectivity.isOnline()) {
+      setNotice("");
+      setLines((current) => {
+        if (current.some((l) => l.id === id)) {
+          return current.map((l) => (l.id === id ? { ...l, pendingStatus: "waiting", clientMessageId } : l));
+        }
+        return [...current, { id, role: "user", text, pendingStatus: "waiting", clientMessageId } satisfies Line].slice(-MAX_LINES);
+      });
+      const queued: QueuedSophiaMessage = {
+        id,
+        clientMessageId,
+        conversationId: conversationRef.current,
+        text,
+        character: characterRef.current,
+        createdAt: Date.now(),
+        retriesRemaining: 1,
+      };
+      await offlineOutbox.enqueue(queued);
+      return false;
+    }
+
     // A new message supersedes a turn still waiting on tools or a tap.
     const token = ++turnToken.current;
     if (gate.current) gate.answer(false);
     setNotice("");
     setPickingChat(null);
     interrupt();
-    const id = `${Date.now()}`;
-    setLines((current) => [...current, { id, role: "user", text } satisfies Line].slice(-MAX_LINES));
+    setLines((current) => {
+      if (current.some((l) => l.id === id)) {
+        return current.map((l) => (l.id === id ? { ...l, pendingStatus: undefined, clientMessageId } : l));
+      }
+      return [...current, { id, role: "user", text, clientMessageId } satisfies Line].slice(-MAX_LINES);
+    });
     onDirectives([directiveFromSentiment(text)]);
     void import("./music-intent").then(({ parseMusicAction }) => {
       const music = parseMusicAction(text);
@@ -991,7 +1048,7 @@ export function AvatarRoom({
       setBookingCard((current) => (current && !isTravelBooking(current) ? current : null));
     }
     try {
-      const first = await sophiaAgentApi.turn(cookie, { conversationId: conversationRef.current ?? undefined, text, appState: appState() });
+      const first = await sophiaAgentApi.turn(cookie, { conversationId: conversationRef.current ?? undefined, text, appState: appState(), clientMessageId });
       const final: AgentTurnResponse = await driveTurn(first, {
         runTools: async (pending) => {
           setWorking(describeCalls(pending));
@@ -1009,7 +1066,7 @@ export function AvatarRoom({
         },
         cancelled: () => token !== turnToken.current || !alive.current,
       });
-      if (token !== turnToken.current || !alive.current) return;
+      if (token !== turnToken.current || !alive.current) return false;
       const reply = final.reply?.trim()
         || (final.status === "awaiting_client" ? "I stopped there because it was taking too many steps. Tell me what to do next." : "Done.");
       const actions = parseSophiaActions(final.actions);
@@ -1017,7 +1074,30 @@ export function AvatarRoom({
       const performanceId = perform(reply, actions[0]?.emotion, parsePerformance(final));
       const speakerChar: CharacterId = final.character === "oscar" ? "oscar" : characterRef.current;
       const figures = figuresOf(final);
-      setLines((current) => [...current, { id: `${id}-sophia`, role: "sophia", text: reply, character: speakerChar, performanceId, ...(figures.length > 0 ? { figures } : {}) } satisfies Line].slice(-MAX_LINES));
+      await offlineOutbox.remove(clientMessageId);
+      if (final.conversationId) {
+        await offlineOutbox.updateConversationId(final.conversationId);
+      }
+      setLines((current) => {
+        const nextLines = [...current, { id: `${id}-sophia`, role: "sophia", text: reply, character: speakerChar, performanceId, ...(figures.length > 0 ? { figures } : {}) } satisfies Line].slice(-MAX_LINES);
+        if (final.conversationId) {
+          const cachedMsgs = nextLines
+            .filter((l) => l.role === "user" || l.role === "sophia")
+            .map((l, idx) => ({
+              seq: idx + 1,
+              role: l.role as "user" | "sophia",
+              text: l.text,
+              character: l.character,
+              figures: l.figures,
+            }));
+          const nowIso = new Date().toISOString();
+          void saveSophiaChatCache(
+            { id: final.conversationId, title: final.title || text.slice(0, 40), createdAt: nowIso, updatedAt: nowIso, messageCount: cachedMsgs.length },
+            cachedMsgs,
+          );
+        }
+        return nextLines;
+      });
       setOfferCloud(final.reason === "consent");
       if (final.mode === "rules") {
         setNotice(final.reason === "consent"
@@ -1026,21 +1106,42 @@ export function AvatarRoom({
       } else if (final.memoryAvailable === false) {
         setNotice(t("avatarRoom.sophiaAnsweredButHer"));
       }
+      return true;
     } catch (error) {
-      if (token !== turnToken.current || !alive.current) return;
+      if (token !== turnToken.current || !alive.current) return false;
+      const isNetworkDrop = !connectivity.isOnline() || (error instanceof ApiError && error.status === 0);
+      if (isNetworkDrop && retriesRemaining > 0) {
+        // Cut-off reply: mark waiting and auto-retry once on reconnect with the same clientMessageId
+        // (server refunds 0 credits for aborted turns and dedupes the user message).
+        setLines((current) => current.map((l) => (l.id === id ? { ...l, pendingStatus: "waiting", clientMessageId } : l)));
+        await offlineOutbox.remove(clientMessageId);
+        await offlineOutbox.enqueue({
+          id,
+          clientMessageId,
+          conversationId: conversationRef.current,
+          text,
+          character: characterRef.current,
+          createdAt: Date.now(),
+          retriesRemaining: retriesRemaining - 1,
+        }, { front: true });
+        return false;
+      }
+      if (opts?.fromOutbox) {
+        await offlineOutbox.remove(clientMessageId);
+      }
       if (isRouteMissing(error)) {
         // The phone is newer than the API: the agent routes are not there yet. Answer
         // through the older avatar route so she still talks, and say what to update.
         try {
           const legacy = await api.avatarTurn(cookie, text, appLocale());
-          if (token !== turnToken.current || !alive.current) return;
+          if (token !== turnToken.current || !alive.current) return false;
           const reply = legacy.reply?.trim() || "I'm here.";
           const actions = parseSophiaActions(legacy.actions);
           onDirectives(actions.length > 0 ? actions : [directiveFromSentiment(text)]);
           const performanceId = perform(reply, actions[0]?.emotion, parsePerformance(legacy));
           setLines((current) => [...current, { id: `${id}-sophia`, role: "sophia", text: reply, performanceId } satisfies Line].slice(-MAX_LINES));
           setNotice(SERVER_OUT_OF_DATE);
-          return;
+          return true;
         } catch {
           // Fall through to the friendly failure below, still naming the out-of-date server.
         }
@@ -1051,6 +1152,7 @@ export function AvatarRoom({
       const performanceId = perform(reply, fallback.emotion, { gestures: [], camera: [] });
       setLines((current) => [...current, { id: `${id}-sophia`, role: "sophia", text: reply, performanceId } satisfies Line].slice(-MAX_LINES));
       setNotice(friendlySophiaError(error));
+      return false;
     } finally {
       if (token === turnToken.current) {
         setBusy(false);
@@ -1094,9 +1196,20 @@ export function AvatarRoom({
       setHistoryLoading(true);
       setHistoryError("");
       try {
-        setHistory((await sophiaAgentApi.conversations(cookie)).conversations);
+        const list = (await sophiaAgentApi.conversations(cookie)).conversations;
+        setHistory(list);
         historyLastAt.current = Date.now();
+        void saveSophiaConversationsCache(list);
       } catch (error) {
+        const isNet = !connectivity.isOnline() || (error instanceof ApiError && error.status === 0);
+        if (isNet) {
+          const cached = await loadSophiaConversationsCache();
+          if (cached) {
+            setHistory(cached);
+            setHistoryError("");
+            return;
+          }
+        }
         setHistoryError(friendlySophiaError(error));
       } finally {
         setHistoryLoading(false);
@@ -1139,7 +1252,18 @@ export function AvatarRoom({
       rememberConversation(id);
       setLines(historyToLines(result.messages));
       setNotice(`Back in "${result.conversation.title}". This conversation is remembered.`);
+      void saveSophiaChatCache(result.conversation, result.messages);
     } catch (error) {
+      const isNet = !connectivity.isOnline() || (error instanceof ApiError && error.status === 0);
+      if (isNet) {
+        const cached = await loadSophiaChatCache(id);
+        if (cached) {
+          rememberConversation(id);
+          setLines(historyToLines(cached.messages));
+          setNotice("");
+          return;
+        }
+      }
       setNotice(friendlySophiaError(error));
     }
   }
@@ -1307,6 +1431,21 @@ export function AvatarRoom({
                 )}
               </Pressable>
               <View style={styles.bubbleFooter}>
+                {line.role === "user" && line.pendingStatus === "waiting" ? (
+                  <View style={styles.waitingRow}>
+                    <Ionicons name="time-outline" size={12} color="rgba(255,255,255,0.82)" />
+                    <Text style={styles.waitingLabel}>{t("connectivity.waiting")}</Text>
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={t("connectivity.cancelWaiting")}
+                      hitSlop={8}
+                      onPress={() => cancelQueuedMessage(line.id)}
+                      style={({ pressed }) => [styles.cancelWaitBtn, pressed && { opacity: 0.65 }]}
+                    >
+                      <Text style={styles.cancelWaitText}>{t("connectivity.cancelWaiting")}</Text>
+                    </Pressable>
+                  </View>
+                ) : null}
                 <Pressable
                   accessibilityRole="button"
                   accessibilityLabel={copiedLineId === line.id ? "Copied" : "Copy message"}
@@ -1619,6 +1758,21 @@ export function AvatarRoom({
                   )}
                 </Pressable>
                 <View style={styles.bubbleFooter}>
+                  {line.role === "user" && line.pendingStatus === "waiting" ? (
+                    <View style={styles.waitingRow}>
+                      <Ionicons name="time-outline" size={12} color="rgba(255,255,255,0.82)" />
+                      <Text style={styles.waitingLabel}>{t("connectivity.waiting")}</Text>
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel={t("connectivity.cancelWaiting")}
+                        hitSlop={8}
+                        onPress={() => cancelQueuedMessage(line.id)}
+                        style={({ pressed }) => [styles.cancelWaitBtn, pressed && { opacity: 0.65 }]}
+                      >
+                        <Text style={styles.cancelWaitText}>{t("connectivity.cancelWaiting")}</Text>
+                      </Pressable>
+                    </View>
+                  ) : null}
                   <Pressable
                     accessibilityRole="button"
                     accessibilityLabel={copiedLineId === line.id ? "Copied" : "Copy message"}
@@ -2078,16 +2232,6 @@ export function AvatarRoom({
           <BlurView pointerEvents="none" intensity={42} tint={tint} style={StyleSheet.absoluteFill} />
           <Ionicons name={muted ? "volume-mute-outline" : "volume-high-outline"} size={19} color={muted ? colors.muted : colors.purple} />
         </Pressable>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={t("avatarRoom.changeTheStudioScene")}
-          hitSlop={4}
-          onPress={openSceneEditor}
-          style={({ pressed }) => [styles.railButton, pressed && styles.pressed]}
-        >
-          <BlurView pointerEvents="none" intensity={42} tint={tint} style={StyleSheet.absoluteFill} />
-          <Ionicons name="partly-sunny-outline" size={19} color={colors.purple} />
-        </Pressable>
         {onOpenSaved ? (
           <Pressable
             accessibilityRole="button"
@@ -2320,9 +2464,6 @@ export function AvatarRoom({
       )}
       {/* Whichever one has the keyboard draws on top. */}
       {sophiaFocused ? <>{window}{panel}</> : <>{panel}{window}</>}
-      {sceneEditing && scene ? (
-        <ScenePanel scene={scene} onPreview={onSceneChange} onDone={finishScene} onCancel={cancelScene} bottom={chrome.bottom} />
-      ) : null}
       {paymentProposal ? (
         <PaymentConfirmSheet
           proposal={paymentProposal.proposal}
@@ -2628,6 +2769,28 @@ function makeStyles(colors: Palette) {
       lineHeight: 20,
       backgroundColor: field,
       color: colors.ink,
+    },
+    waitingRow: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 6,
+      marginEnd: "auto",
+    },
+    waitingLabel: {
+      fontSize: 11,
+      color: "rgba(255,255,255,0.82)",
+      fontWeight: "500",
+    },
+    cancelWaitBtn: {
+      paddingHorizontal: 7,
+      paddingVertical: 2,
+      borderRadius: 999,
+      backgroundColor: "rgba(255,255,255,0.16)",
+    },
+    cancelWaitText: {
+      fontSize: 11,
+      color: "#FFFFFF",
+      fontWeight: "600",
     },
     bubbleFooter: {
       flexDirection: "row",

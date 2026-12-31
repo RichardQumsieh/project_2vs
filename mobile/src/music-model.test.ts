@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { chordTones, localArrangement, localCoproduce, localMusicPreset, noteFrequency, scaleNotes } from "./music-model";
 import { AMBIENT_ENGINE_HTML, ambientEngineCommand } from "./ambient-engine";
-import { capPixelRatio, createOrbit, orbitCamera, shouldDrawFrame, stepOrbit } from "./cozy-room-math";
 
 describe("music model", () => {
   it("maps scientific pitch and chord symbols", () => {
@@ -51,18 +50,3 @@ describe("ambient engine", () => {
   });
 });
 
-describe("cozy room math", () => {
-  it("caps pixel ratio and damps orbit without springs", () => {
-    expect(capPixelRatio(3)).toBe(1.5);
-    expect(capPixelRatio(1)).toBe(1);
-    const orbit = createOrbit();
-    orbit.targetYaw = 1;
-    stepOrbit(orbit, 0.016, 0, false);
-    expect(orbit.yaw).toBeGreaterThan(0.18);
-    expect(orbit.yaw).toBeLessThan(1);
-    const cam = orbitCamera(orbit);
-    expect(cam.z).toBeGreaterThan(0);
-    expect(shouldDrawFrame(100, 0, true)).toBe(false);
-    expect(shouldDrawFrame(100, 0, false)).toBe(true);
-  });
-});

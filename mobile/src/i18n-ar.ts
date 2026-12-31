@@ -1458,4 +1458,10 @@ export const ar: Record<CopyKey, string> = {
   "sophiaDocs.hideAnswerKey": "إخفاء مفتاح الإجابات",
   "sophiaDocs.exportFormat": "مشاركة {format}",
   "sophiaDocs.shareError": "تعذّر تنزيل الملف أو مشاركته.",
+  "connectivity.offline": "أنت غير متصل بالإنترنت",
+  "connectivity.backOnline": "عاد الاتصال بالإنترنت",
+  "connectivity.waiting": "بانتظار الاتصال",
+  "connectivity.cancelWaiting": "إلغاء",
+  "connectivity.voicePausedOffline": "توقف الصوت مؤقتاً بدون إنترنت",
+  "connectivity.savedOffline": "عرض النسخة المحفوظة",
 };
