@@ -33,6 +33,7 @@ import { ConnectivityBanner } from "./src/connectivity-banner";
 import * as SystemUI from "expo-system-ui";
 import Animated, { Easing, FadeIn as RFadeIn, useAnimatedStyle, useSharedValue, withTiming , withRepeat, cancelAnimation} from "react-native-reanimated";
 import { PageDeck, type DeckSide } from "./src/page-deck";
+import { dismissKeyboard, useDismissKeyboardOnChange } from "./src/keyboard-dismiss";
 import { ChatDive, useDiveBackdropStyle, useDiveProgress, type DiveOrigin } from "./src/chat-dive";
 import { PressableScale, useReduceMotion } from "./src/motion";
 import { playUi, prepareSounds, setSoundsEnabled, soundsEnabled, subscribeSounds } from "./src/sounds";
@@ -421,12 +422,13 @@ const token = currentPushToken();
   useEffect(() => {
     if (Platform.OS !== "android") return;
     const sub = BackHandler.addEventListener("hardwareBackPress", () => {
-      if (chatOpen) { setChatOpen(false); return true; }
+      if (chatOpen) { dismissKeyboard(); setChatOpen(false); return true; }
       if (deck === "home") return false;
-      if (isSubpage) { goBack(); return true; }
+      if (isSubpage) { dismissKeyboard(); goBack(); return true; }
       // Other tabs step back to Inbox first, like most apps with a bottom bar.
-      if (activeTab !== "inbox") { navigate("inbox"); return true; }
+      if (activeTab !== "inbox") { dismissKeyboard(); navigate("inbox"); return true; }
       // Top of chats: turn the page back to Sophia.
+      dismissKeyboard();
       setDeck("home");
       return true;
     });
@@ -508,6 +510,18 @@ const token = currentPushToken();
     });
   }, [profile?.id, viewMode]);
   const [contactLinkCode, setContactLinkCode] = useState<string | null>(null);
+  useDismissKeyboardOnChange([
+    effectivePage,
+    deck,
+    page,
+    activeTab,
+    chatOpen,
+    activeConversation?.id ?? null,
+    musicStudioOpen,
+    tourOpen,
+    contactLinkCode,
+    viewMode,
+  ]);
   useEffect(() => {
     const handle = (url: string | null | undefined) => {
       const code = parseContactLink(url);
