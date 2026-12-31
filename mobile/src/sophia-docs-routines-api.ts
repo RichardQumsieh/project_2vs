@@ -80,8 +80,10 @@ export type RoutineRunHistoryItem = {
   id: string;
   status: string;
   triggerKind: string;
+  eventKey?: string | null;
   summary: string;
   toolSteps: number;
+  notified?: boolean;
   ranAt: string;
 };
 
@@ -184,4 +186,18 @@ export const sophiaRoutinesApi = {
       method: "POST",
       body: JSON.stringify({}),
     }, cookie),
+
+  runNow: (cookie: string, id: string) =>
+    request<{ ok: boolean; run: RoutineRunHistoryItem; routine: SophiaRoutineItem | null }>(
+      `/sophia/routines/${encodeURIComponent(id)}/run`,
+      { method: "POST", body: JSON.stringify({}) },
+      cookie,
+    ),
+
+  listRuns: (cookie: string, id: string) =>
+    request<{ runs: RoutineRunHistoryItem[] }>(
+      `/sophia/routines/${encodeURIComponent(id)}/runs`,
+      {},
+      cookie,
+    ),
 };
