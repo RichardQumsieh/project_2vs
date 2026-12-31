@@ -129,7 +129,11 @@ import { subscribeOpenMusicInStudio } from "./src/music-share-nav";
 import { bootMusicRuntime, onMusicRuntime } from "./src/music-controller";
 import { LivingStudioBuilder } from "./src/studio-screen";
 import { requestOpenStudio, subscribeOpenStudio } from "./src/studio-nav";
-import { requestChatInfo, type InfoTabRequest } from "./src/chat-info-bridge";
+import { requestChatBrief, requestChatInfo, requestChatJump, requestChatSearch, type InfoTabRequest } from "./src/chat-info-bridge";
+import { clearLocalSearchIndex } from "./src/local-search";
+import { clearAutoTranslateCache, setGlobalAutoTranslate, useAutoTranslateSettings } from "./src/auto-translate";
+import { clearCloudTranslationCache } from "./src/chat-assist-api";
+import { InboxSearch, type AiSearchTarget } from "./src/inbox-search";
 import { headerActions, menuItems, type MenuItem } from "./src/chat-header-model";
 import { AgentPersonaScreen, NegotiationsScreen } from "./src/agent-screens";
 import { KnowledgeScreen } from "./src/knowledge-screen";
@@ -234,6 +238,7 @@ function AppContent() {
   const [chatOrigin, setChatOrigin] = useState<DiveOrigin | null>(null);
   // "My files" can be opened focused on one file from chat result cards or the music player.
   const [libraryFocus, setLibraryFocus] = useState<string | null>(null);
+  const [aiSearchTarget, setAiSearchTarget] = useState<AiSearchTarget | null>(null);
   const openMyFilesRef = useRef<(focusId: string | null) => void>(() => undefined);
   openMyFilesRef.current = (focusId) => { setLibraryFocus(focusId); setChatOpen(false); setDeck("app"); navigate("my-files"); };
   useEffect(() => onOpenMyFilesRequest((request) => openMyFilesRef.current(request.focusId)), []);
@@ -335,6 +340,9 @@ function AppContent() {
   useEffect(() => { if (profile) publishMyProfile(profile); else resetMyProfile(); }, [profile?.id]);
 
   const signOut = useCallback(async () => {
+    clearLocalSearchIndex();
+    clearAutoTranslateCache();
+    clearCloudTranslationCache();
     const session = cookie;
 const token = currentPushToken();
     await wipeDecryptedCache().catch(() => undefined);
@@ -550,6 +558,8 @@ const token = currentPushToken();
       viewMode={viewMode}
       onViewModeChange={setViewMode}
       onOpenMyFiles={() => { setLibraryFocus(null); navigate("my-files"); setDeck("app"); }}
+      initialTarget={aiSearchTarget}
+      onTargetHandled={() => setAiSearchTarget(null)}
     />
   </View>;
 
@@ -592,7 +602,7 @@ const token = currentPushToken();
 
       <Animated.View style={[styles.main, { backgroundColor: floating ? "transparent" : colors.bg }, tabBarInsetStyle]}>
         <Animated.View pointerEvents={isSubpage ? "none" : "auto"} accessibilityElementsHidden={isSubpage} importantForAccessibility={isSubpage ? "no-hide-descendants" : "auto"} style={[styles.fill, tabLayerStyle]}>
-          <TabPager active={activeTab} reduceMotion={reduceMotion} render={(tab) => tab === "inbox" ? <Inbox cookie={cookie} profile={profile} onOpen={openConversation} onQuest={goQuest} onQuests={() => navigate("quests")} onSeeAllGlows={() => navigate("moments")} />
+          <TabPager active={activeTab} reduceMotion={reduceMotion} render={(tab) => tab === "inbox" ? <Inbox cookie={cookie} profile={profile} onOpen={openConversation} onOpenAiChat={(target) => { setAiSearchTarget(target); setDeck("home"); }} onQuest={goQuest} onQuests={() => navigate("quests")} onSeeAllGlows={() => navigate("moments")} />
             : tab === "moments" ? <MomentsScreen cookie={cookie} profile={profile} />
             : tab === "studio" ? <LivingStudioBuilder cookie={cookie} onOpenConversation={(conversation) => openConversation(conversation)} />
             : tab === "horizon" ? <HorizonScreen />
@@ -690,7 +700,9 @@ function ChatHeader({ conversation, onBack }: { conversation: Conversation; onBa
   const openInfo = (tab: InfoTabRequest) => { requestChatInfo(conversation.id, tab); };
   const run = (item: MenuItem) => {
     setMenu(false);
-    if (item === "video") void calls.startCall(conversation, "video");
+    if (item === "search") requestChatSearch(conversation.id);
+    else if (item === "brief") requestChatBrief(conversation.id);
+    else if (item === "video") void calls.startCall(conversation, "video");
     else if (item === "info") openInfo("board");
     else if (item === "media") openInfo("media");
     else if (item === "members") openInfo("members");
@@ -713,6 +725,9 @@ function ChatHeader({ conversation, onBack }: { conversation: Conversation; onBa
       </View>
     </Pressable>
     <View style={styles.headerActions}>
+      {inline.includes("search") && <Pressable accessibilityRole="button" accessibilityLabel={t("search.inChatPlaceholder")} onPress={() => requestChatSearch(conversation.id)} style={styles.headerIcon}>
+        <Ionicons name="search-outline" size={20} color={colors.purple} />
+      </Pressable>}
       {inline.includes("info") && <Pressable accessibilityRole="button" accessibilityLabel={t("app.chatInfo")} onPress={() => openInfo("board")} style={styles.headerIcon}>
         <Ionicons name="information-circle-outline" size={21} color={colors.purple} />
       </Pressable>}
@@ -731,6 +746,8 @@ function ChatHeader({ conversation, onBack }: { conversation: Conversation; onBa
 }
 
 const MENU_COPY: Record<MenuItem, { label: string; icon: keyof typeof Ionicons.glyphMap }> = {
+  search: { label: t("search.inChatPlaceholder"), icon: "search-outline" },
+  brief: { label: t("chatBrief.menuItem"), icon: "sparkles-outline" },
   video: { label: t("app.videoCall"), icon: "videocam-outline" },
   info: { label: t("app.chatInfo"), icon: "information-circle-outline" },
   media: { label: t("app.sharedMedia"), icon: "images-outline" },
@@ -792,7 +809,7 @@ function ScrollPage({ children, refreshing, onRefresh, contentStyle, tab }: { ch
   return <KeyboardAwareScrollView ref={ref} bottomOffset={28} contentContainerStyle={[styles.pageContent, contentStyle]} keyboardShouldPersistTaps="handled" refreshControl={onRefresh ? <RefreshControl refreshing={!!refreshing} onRefresh={onRefresh} tintColor={C.purple} colors={[C.purple]} /> : undefined}>{children}</KeyboardAwareScrollView>;
 }
 
-function Inbox({ cookie, profile, onOpen, onQuest, onQuests, onSeeAllGlows }: { cookie: string; profile: SessionUser; onOpen: (conversation: Conversation, origin?: DiveOrigin) => void; onQuest: (id: QuestId) => void; onQuests: () => void; onSeeAllGlows: () => void }) {
+function Inbox({ cookie, profile, onOpen, onOpenAiChat, onQuest, onQuests, onSeeAllGlows }: { cookie: string; profile: SessionUser; onOpen: (conversation: Conversation, origin?: DiveOrigin) => void; onOpenAiChat: (target: AiSearchTarget) => void; onQuest: (id: QuestId) => void; onQuests: () => void; onSeeAllGlows: () => void }) {
   const colors = useColors();
   const sc = useScreenColors();
   const [rows, setRows] = useState<Conversation[]>([]);
@@ -881,6 +898,16 @@ function Inbox({ cookie, profile, onOpen, onQuest, onQuests, onSeeAllGlows }: { 
   return <View style={[styles.fill, { backgroundColor: sc.tone === "custom" ? colors.bg : sc.bg }]}>
     <ScrollPage refreshing={refreshing} onRefresh={() => { setRefreshing(true); setBriefRefresh((value) => value + 1); void load(true); }} contentStyle={styles.inboxPage} tab="inbox">
       <GlowsRow cookie={cookie} profile={profile} refreshKey={briefRefresh} variant="compact" onSeeAll={onSeeAllGlows} />
+      <InboxSearch
+        cookie={cookie}
+        conversations={rows}
+        onOpenChat={(conv) => onOpen(conv)}
+        onOpenMessage={(conv, msgId) => {
+          requestChatJump(conv.id, msgId);
+          onOpen(conv);
+        }}
+        onOpenAiChat={onOpenAiChat}
+      />
       <DailyBriefCard cookie={cookie} refreshKey={briefRefresh} />
       <QuestCard onGo={onQuest} onOpenAll={onQuests} />
       <FadeIn><Heading title={t("app.yourPeople")} subtitle={t("app.aQuieterPlaceFor")} titleColor={sc.ink} subtitleColor={sc.secondary} right={<View style={{ flexDirection: "row", gap: 8 }}><RoundAction icon="qr-code-outline" accessibilityLabel={t("app.myQrCode")} onPress={() => setQrView("mine")} tone={{ fill: sc.control, border: sc.controlBorder, icon: sc.controlIcon, activeFill: sc.accentSoft, activeBorder: sc.accentSoftBorder, activeIcon: sc.accent }} /><RoundAction icon="create-outline" accessibilityLabel={t("app.startAConversation")} active onPress={() => setShowPeople(true)} tone={{ fill: sc.control, border: sc.controlBorder, icon: sc.controlIcon, activeFill: sc.accentSoft, activeBorder: sc.accentSoftBorder, activeIcon: sc.accent }} /></View>} />
@@ -1078,6 +1105,37 @@ function ChromeThemeRow({ cookie }: { cookie: string }) {
 }
 
 /** Settings → Language. Saved per device; switching restarts Sophia so text and layout direction change together. */
+/** Settings → Auto-translate chats (100% on-device via Google ML Kit). */
+function AutoTranslateRow() {
+  const sc = useScreenColors();
+  const settings = useAutoTranslateSettings();
+  return (
+    <Pressable
+      accessibilityRole="switch"
+      accessibilityState={{ checked: settings.enabled }}
+      accessibilityLabel={t("autoTranslate.settingsTitle")}
+      accessibilityHint={t("autoTranslate.settingsDesc")}
+      style={({ pressed }) => [styles.settingRow, { borderBottomColor: sc.separator }, pressed && { backgroundColor: sc.pressed }]}
+      onPress={() => { void setGlobalAutoTranslate(!settings.enabled); }}
+    >
+      <View style={[styles.settingIcon, { backgroundColor: sc.iconTile }]}>
+        <Ionicons name="language-outline" size={18} color={sc.icon} />
+      </View>
+      <View style={{ flex: 1 }}>
+        <Text style={[styles.settingTitle, { color: sc.ink }]}>{t("autoTranslate.settingsTitle")}</Text>
+        <Text style={[styles.settingMeta, { color: sc.secondary }]}>
+          {settings.enabled ? t("autoTranslate.settingsOn") : t("autoTranslate.settingsOff")}
+        </Text>
+      </View>
+      <Ionicons
+        name={settings.enabled ? "checkmark-circle" : "ellipse-outline"}
+        size={21}
+        color={settings.enabled ? sc.accent : sc.chevron}
+      />
+    </Pressable>
+  );
+}
+
 function LanguageRow() {
   const sc = useScreenColors();
   const current = appLocale();
@@ -1129,6 +1187,7 @@ function You({ profile, cookie, onSignOut, onThemes, onNotifications, onAvatar, 
       <Pressable accessibilityRole="button" hitSlop={4} style={({ pressed }) => [styles.settingRow, { borderBottomColor: sc.separator }, pressed && { backgroundColor: sc.pressed }]} onPress={() => Alert.alert(t("app.yourPrivacy"), t("app.sophiaStoresEncryptedMessage"))}><View style={[styles.settingIcon,{backgroundColor:sc.privacyTile}]}><Ionicons name="lock-closed-outline" size={18} color={sc.privacy} /></View><View style={{flex:1}}><Text style={[styles.settingTitle, { color: sc.ink }]}>{t("app.privacySecurity")}</Text><Text style={[styles.settingMeta, { color: sc.secondary }]}>{t("app.endToEndEncrypted")}</Text></View><Ionicons name={dirIcon("chevron-forward")} size={17} color={sc.chevron} /></Pressable>
       <ChromeThemeRow cookie={cookie} />
       <LanguageRow />
+        <AutoTranslateRow />
       <Pressable accessibilityRole="button" hitSlop={4} style={({ pressed }) => [styles.settingRow, { borderBottomColor: sc.separator }, pressed && { backgroundColor: sc.pressed }]} onPress={onThemes}><View style={[styles.settingIcon,{backgroundColor:sc.iconTile}]}><Ionicons name="color-palette-outline" size={18} color={sc.icon} /></View><View style={{flex:1}}><Text style={[styles.settingTitle, { color: sc.ink }]}>{t("app.themes")}</Text><Text style={[styles.settingMeta, { color: sc.secondary }]}>{t("app.generateAPaletteAnd")}</Text></View><Ionicons name={dirIcon("chevron-forward")} size={17} color={sc.chevron} /></Pressable>
       <Pressable accessibilityRole="button" hitSlop={4} style={({ pressed }) => [styles.settingRow, { borderBottomColor: sc.separator }, pressed && { backgroundColor: sc.pressed }]} onPress={onNotifications}><View style={[styles.settingIcon,{backgroundColor:sc.privacyTile}]}><Ionicons name="notifications-outline" size={18} color={sc.privacy} /></View><View style={{flex:1}}><Text style={[styles.settingTitle, { color: sc.ink }]}>{t("app.notifications")}</Text><Text style={[styles.settingMeta, { color: sc.secondary }]}>{t("app.alertsWithoutMessageText")}</Text></View><Ionicons name={dirIcon("chevron-forward")} size={17} color={sc.chevron} /></Pressable>
       <Pressable accessibilityRole="button" hitSlop={4} style={({ pressed }) => [styles.settingRow, { borderBottomColor: sc.separator }, pressed && { backgroundColor: sc.pressed }]} onPress={onUsage}><View style={[styles.settingIcon,{backgroundColor:sc.iconTile}]}><Ionicons name="stats-chart-outline" size={18} color={sc.icon} /></View><View style={{flex:1}}><Text style={[styles.settingTitle, { color: sc.ink }]}>{t("app.usage")}</Text><Text style={[styles.settingMeta, { color: sc.secondary }]}>{t("app.howMuchYouUse")}</Text></View><Ionicons name={dirIcon("chevron-forward")} size={17} color={sc.chevron} /></Pressable>

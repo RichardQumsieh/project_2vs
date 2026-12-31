@@ -91,7 +91,7 @@
         {
           "android": {
             "minSdkVersion": 33,
-            "extraProguardRules": "-keep class org.webrtc.** { *; }\n-dontwarn org.webrtc.**\n-keep class expo.modules.gl.** { *; }\n-keep class expo.modules.speech.** { *; }\n-keep class com.sophia.messenger.call.** { *; }\n-keep class com.facebook.react.bridge.** { *; }\n-keep class com.sophia.messenger.icons.** { *; }"
+            "extraProguardRules": "-keep class org.webrtc.** { *; }\n-dontwarn org.webrtc.**\n-keep class expo.modules.gl.** { *; }\n-keep class expo.modules.speech.** { *; }\n-keep class com.sophia.messenger.call.** { *; }\n-keep class com.facebook.react.bridge.** { *; }\n-keep class com.sophia.messenger.icons.** { *; }\n-keep class com.sophia.messenger.translate.** { *; }"
           }
         }
       ],
@@ -103,7 +103,9 @@
         "expo-notifications",
         {
           "color": "#6D55A5",
-          "sounds": ["./assets/sounds/sophia_chime.wav"]
+          "sounds": [
+            "./assets/sounds/sophia_chime.wav"
+          ]
         }
       ],
       [
@@ -145,7 +147,8 @@
       ],
       "./plugins/with-app-queries.js",
       "./plugins/with-alternate-app-icons.js",
-      "./plugins/with-high-refresh-rate.js"
+      "./plugins/with-high-refresh-rate.js",
+      "./plugins/with-mlkit-translate.js"
     ],
     "locales": {
       "en": "./locales/en.json",

@@ -5,18 +5,18 @@
 
 export const HEADER = { touch: 44, padding: 8, gap: 4, avatar: 34, avatarGap: 8, minName: 96 } as const;
 
-export type HeaderAction = "info" | "audio" | "video" | "more";
-export type MenuItem = "info" | "media" | "members" | "video" | "delete";
+export type HeaderAction = "search" | "info" | "audio" | "video" | "more";
+export type MenuItem = "search" | "brief" | "info" | "media" | "members" | "video" | "delete";
 
 /** Actions shown inline, in order; "more" is always last and always present. */
 export function headerActions(width: number): HeaderAction[] {
   const fixed = HEADER.padding * 2 + HEADER.touch + HEADER.gap + HEADER.avatar + HEADER.avatarGap;
   const room = Math.max(0, width - fixed - HEADER.minName);
   const slots = Math.floor(room / HEADER.touch);
-  // Priority: more (always), audio, video, info.
-  const wanted: HeaderAction[] = ["audio", "video", "info"];
+  // Priority: more (always), search, audio, video, info.
+  const wanted: HeaderAction[] = ["search", "audio", "video", "info"];
   const inline = wanted.slice(0, Math.max(0, Math.min(wanted.length, slots - 1)));
-  const order: HeaderAction[] = ["info", "audio", "video"];
+  const order: HeaderAction[] = ["search", "info", "audio", "video"];
   return [...order.filter((a) => inline.includes(a)), "more"];
 }
 
@@ -24,6 +24,8 @@ export function headerActions(width: number): HeaderAction[] {
 export function menuItems(width: number, group: boolean): MenuItem[] {
   const inline = headerActions(width);
   const items: MenuItem[] = [];
+  if (!inline.includes("search")) items.push("search");
+  items.push("brief");
   if (!inline.includes("video")) items.push("video");
   items.push("info", "media");
   if (group) items.push("members");

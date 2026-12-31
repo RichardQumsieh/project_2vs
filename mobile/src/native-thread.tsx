@@ -79,7 +79,19 @@ import { dataUrlToBytes, extractChatMediaItems, findGalleryIndex, type MediaGall
 import { prepareNativeChatMediaPlaintext } from "./prepare-chat-media";
 import { sweepDecryptedCache, wipeDecryptedCache } from "./media-cache";
 import { ChatInfoScreen, type InfoTab } from "./chat-info";
-import { onChatInfoRequest } from "./chat-info-bridge";
+import { onChatCommand, onChatInfoRequest } from "./chat-info-bridge";
+import { ChatSearchBar } from "./chat-search-bar";
+import { ChatBriefSheet, type BriefScope, type ChatBriefState } from "./chat-brief-sheet";
+import { invalidateLocalSearchConversation, searchSingleConversation } from "./local-search";
+import {
+  isAutoTranslateActiveForChat,
+  isOnDeviceTranslateAvailable,
+  languageDisplayName,
+  translateMessageOnDevice,
+  useAutoTranslateSettings,
+  useModelDownloadState,
+} from "./auto-translate";
+import { chatLabel, parseReadChatRange } from "./sophia-client-tools";
 import { HIGHLIGHT_MS, planJump } from "./chat-info-model";
 import { MessageHighlight } from "./message-highlight";
 import { encodeTogetherPayload, type TogetherChatPayload } from "../../frontend/lib/together-payload";
@@ -1203,10 +1215,28 @@ export function NativeThread({ conversation, cookie, embedded = false }: Props) 
   const [translations, setTranslations] = useState<Record<string, TranslationState>>({});
   const [pendingConsent, setPendingConsent] = useState<null | (() => void)>(null);
   const [catchUp, setCatchUp] = useState<CatchUpState | null>(null);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [debouncedSearch, setDebouncedSearch] = useState("");
+  const [searchHits, setSearchHits] = useState<Array<{ messageId: string; createdAt: string; snippet: string }>>([]);
+  const [searchIndex, setSearchIndex] = useState(0);
+  const [briefState, setBriefState] = useState<ChatBriefState | null>(null);
+  const [allowCellularModel, setAllowCellularModel] = useState(false);
+  const autoTranslateSettings = useAutoTranslateSettings();
+  const modelDownload = useModelDownloadState();
+  const autoTranslateOn = isAutoTranslateActiveForChat(conversation.id, autoTranslateSettings);
+  const messagesRef = useRef(messages);
+  messagesRef.current = messages;
   const [catchUpDismissed, setCatchUpDismissed] = useState(false);
   useEffect(() => {
     setCatchUpDismissed(false);
     setCatchUp(null);
+    setSearchOpen(false);
+    setSearchQuery("");
+    setDebouncedSearch("");
+    setSearchHits([]);
+    setSearchIndex(0);
+    setBriefState(null);
     setTranslations({});
     setEditTarget(null);
   }, [conversation.id]);
@@ -1233,7 +1263,7 @@ export function NativeThread({ conversation, cookie, embedded = false }: Props) 
     return memberLabel(conversation.members?.find((member) => member.userId === message.senderUserId));
   }, [conversation]);
 
-  async function runTranslate(message: LocalMessage) {
+  async function runTranslate(message: LocalMessage, options?: { polishing?: boolean }) {
     const key = messageKey(message);
     const text = assistantVisibleText(message.plaintext).trim();
     if (!text) return;
@@ -1246,10 +1276,10 @@ export function NativeThread({ conversation, cookie, embedded = false }: Props) 
       setSendError(friendlyError(error));
       return;
     }
-    setTranslations((current) => ({ ...current, [key]: { status: "loading", showing: true } }));
+    setTranslations((current) => ({ ...current, [key]: { status: "loading", showing: true, polishing: options?.polishing, engine: "sophia" } }));
     try {
       const answer = await translateCached(key, appLocale(), text);
-      setTranslations((current) => ({ ...current, [key]: { status: "ready", text: answer.text, showing: true } }));
+      setTranslations((current) => ({ ...current, [key]: { status: "ready", text: answer.text, showing: true, engine: "sophia" } }));
     } catch (error) {
       if (isConsentRequired(error)) {
         setTranslations((current) => { const next = { ...current }; delete next[key]; return next; });
@@ -1266,6 +1296,7 @@ export function NativeThread({ conversation, cookie, embedded = false }: Props) 
     setTranslations((current) => current[key] ? { ...current, [key]: { ...current[key]!, showing: !current[key]!.showing } } : current);
   }, []);
   const retryTranslation = useCallback((message: LocalMessage) => { void translateRef.current(message); }, []);
+  const betterTranslation = useCallback((message: LocalMessage) => { void translateRef.current(message, { polishing: true }); }, []);
 
   async function allowCloud() {
     const next = pendingConsent;
@@ -1373,20 +1404,7 @@ export function NativeThread({ conversation, cookie, embedded = false }: Props) 
   /** Close the info screen, scroll the chat to a message and make it glow. */
   function showInChat(messageId: string) {
     setInfoOpen(false);
-    setTimeout(() => {
-      const plan = planJump(rowsRef.current, messageId);
-      if (plan.action === "not-loaded") {
-        Alert.alert(t("nativeThread.messageNotLoaded"), t("nativeThread.thatMessageIsOlder"), [
-          { text: t("app.cancel"), style: "cancel" },
-          { text: t("nativeThread.loadEarlier"), onPress: () => { void loadEarlier(); } },
-        ]);
-        return;
-      }
-      listRef.current?.scrollToIndex({ index: plan.index, viewPosition: 0.5, animated: true });
-      setHighlightId(messageId);
-      if (highlightTimer.current) clearTimeout(highlightTimer.current);
-      highlightTimer.current = setTimeout(() => setHighlightId(null), HIGHLIGHT_MS + 200);
-    }, 380);
+    setTimeout(() => { void jumpToMessage(messageId); }, 320);
   }
 
   useEffect(() => () => { if (highlightTimer.current) clearTimeout(highlightTimer.current); }, []);
@@ -1404,11 +1422,202 @@ export function NativeThread({ conversation, cookie, embedded = false }: Props) 
     return true;
   }
 
+  /** Scrolls to a message, automatically loading older local pages from SQLCipher if needed. */
+  const jumpToMessage = useCallback(async (messageId: string) => {
+    const scrollIfPresent = () => {
+      const plan = planJump(rowsRef.current, messageId);
+      if (plan.action === "not-loaded") return false;
+      try {
+        listRef.current?.scrollToIndex({ index: plan.index, viewPosition: 0.5, animated: true });
+      } catch {
+        // onScrollToIndexFailed handles unmeasured rows.
+      }
+      setHighlightId(messageId);
+      if (highlightTimer.current) clearTimeout(highlightTimer.current);
+      highlightTimer.current = setTimeout(() => setHighlightId(null), HIGHLIGHT_MS + 200);
+      return true;
+    };
+
+    if (scrollIfPresent()) return;
+
+    // Load older decrypted pages from SQLCipher until the target message is in the list (up to 10 pages).
+    let cursor = messagesRef.current[0];
+    for (let page = 0; page < 10 && cursor; page += 1) {
+      const older = await conversationPlaintext(conversation.id, 100, cursor).catch(() => [] as LocalMessage[]);
+      if (!older.length) break;
+      setMessages((current) => mergeMessages(older, current));
+      cursor = older[0];
+      const foundInBatch = older.some((m) => m.id === messageId || m.logicalMessageId === messageId);
+      await new Promise((resolve) => setTimeout(resolve, 90));
+      if (scrollIfPresent()) return;
+      if (foundInBatch) {
+        await new Promise((resolve) => setTimeout(resolve, 160));
+        if (scrollIfPresent()) return;
+      }
+    }
+  }, [conversation.id]);
+
+  // Debounce in-chat search query
+  useEffect(() => {
+    const trimmed = searchQuery.trim();
+    if (!trimmed) {
+      setDebouncedSearch("");
+      setSearchHits([]);
+      setSearchIndex(0);
+      return;
+    }
+    const timer = setTimeout(() => setDebouncedSearch(trimmed), 150);
+    return () => clearTimeout(timer);
+  }, [searchQuery]);
+
+  // Run full-conversation on-device search when debounced query or messages change
+  useEffect(() => {
+    if (!searchOpen || !debouncedSearch) return;
+    let alive = true;
+    void searchSingleConversation(conversation.id, debouncedSearch, messages).then((hits) => {
+      if (!alive) return;
+      setSearchHits(hits);
+      setSearchIndex(0);
+      if (hits[0]) void jumpToMessage(hits[0].messageId);
+    });
+    return () => { alive = false; };
+  }, [conversation.id, debouncedSearch, jumpToMessage, messages, searchOpen]);
+
+  // Invalidate global local search index for this conversation when messages update
+  useEffect(() => {
+    if (messages.length > 0) invalidateLocalSearchConversation(conversation.id);
+  }, [conversation.id, messages.length]);
+
+  const stepSearch = useCallback((delta: number) => {
+    if (searchHits.length === 0) return;
+    const next = (searchIndex + delta + searchHits.length) % searchHits.length;
+    setSearchIndex(next);
+    const hit = searchHits[next];
+    if (hit) void jumpToMessage(hit.messageId);
+  }, [jumpToMessage, searchHits, searchIndex]);
+
+  // On-device automatic translation via Google ML Kit (100% local; nothing leaves the phone)
+  const autoTranslatedKeysRef = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    autoTranslatedKeysRef.current.clear();
+  }, [conversation.id]);
+
+  useEffect(() => {
+    if (locked || !autoTranslateOn || !isOnDeviceTranslateAvailable()) return;
+    const targetLang = appLocale();
+    const candidates = folded.visible
+      .filter((m) => !m.fromMe && !isExtrasPlaintext(m.plaintext) && !m.plaintext.startsWith("PM1"))
+      .slice(-30);
+    let alive = true;
+    void (async () => {
+      for (const msg of candidates) {
+        if (!alive) return;
+        const key = messageKey(msg);
+        if (autoTranslatedKeysRef.current.has(key)) continue;
+        const text = assistantVisibleText(msg.plaintext).trim();
+        if (!text) continue;
+        autoTranslatedKeysRef.current.add(key);
+        const res = await translateMessageOnDevice(key, text, targetLang, { allowCellular: allowCellularModel });
+        if (!alive) return;
+        if (res) {
+          setTranslations((current) => {
+            if (current[key]?.engine === "sophia") return current;
+            return { ...current, [key]: { status: "ready", text: res.text, showing: true, engine: "mlkit" } };
+          });
+        }
+      }
+    })();
+    return () => { alive = false; };
+  }, [allowCellularModel, autoTranslateOn, folded.visible, locked]);
+
+  // "Brief this chat" runner
+  const runBrief = useCallback(async (scope: BriefScope, skipConsentCheck = false) => {
+    const raw = await conversationPlaintext(conversation.id, 150).catch(() => messagesRef.current);
+    const foldedAll = foldThread(raw);
+    const now = new Date();
+    const sinceKey = scope === "today" ? "today" : scope === "week" ? "this_week" : undefined;
+    const { sinceMs } = parseReadChatRange(sinceKey, undefined, now);
+    const limit = scope === "last100" ? 100 : scope === "last50" ? 50 : 150;
+    const filtered = foldedAll.visible
+      .filter((m) => !isExtrasPlaintext(m.plaintext))
+      .filter((m) => {
+        if (sinceMs === null) return true;
+        const ts = Date.parse(m.createdAt);
+        return !Number.isFinite(ts) || ts >= sinceMs;
+      })
+      .slice(-limit);
+    const lines = filtered
+      .map((m) => ({
+        from: m.fromMe ? "me" : nameOfMessage(m),
+        text: messagePreviewText(m.plaintext).trim(),
+        at: m.createdAt.slice(0, 16).replace("T", " "),
+      }))
+      .filter((l) => l.text.length > 0);
+    if (lines.length === 0) {
+      setBriefState({ status: "empty", scope });
+      return;
+    }
+    if (!skipConsentCheck) {
+      try {
+        if (!await hasCloudConsent(cookie)) {
+          setBriefState({ status: "consent", scope, count: lines.length });
+          return;
+        }
+      } catch (error) {
+        setBriefState({ status: "error", scope, error: friendlyError(error) });
+        return;
+      }
+    }
+    const rangeLabel =
+      scope === "today"
+        ? t("chatBrief.scopeToday")
+        : scope === "week"
+          ? t("chatBrief.scopeWeek")
+          : scope === "last100"
+            ? t("chatBrief.scope100")
+            : t("chatBrief.scope50");
+    setBriefState({ status: "loading", scope, count: lines.length });
+    try {
+      const answer = await chatAssistApi.brief({
+        language: appLocale(),
+        chat: chatLabel(conversation),
+        rangeLabel,
+        lines,
+      });
+      setBriefState({ status: "ready", scope, count: lines.length, answer });
+    } catch (error) {
+      if (isConsentRequired(error)) setBriefState({ status: "consent", scope, count: lines.length });
+      else setBriefState({ status: "error", scope, error: friendlyError(error) });
+    }
+  }, [conversation, cookie, nameOfMessage]);
+
   useEffect(() => onChatInfoRequest(conversation.id, (tab) => {
     if (locked) return;
     setInfoTab(tab);
     setInfoOpen(true);
   }), [conversation.id, locked]);
+
+  useEffect(() => onChatCommand(conversation.id, (cmd) => {
+    if (locked) return;
+    if (cmd.kind === "info") {
+      setInfoTab(cmd.tab);
+      setInfoOpen(true);
+    } else if (cmd.kind === "search") {
+      setSearchOpen((open) => {
+        if (open) {
+          setSearchQuery("");
+          setDebouncedSearch("");
+          setSearchHits([]);
+          setSearchIndex(0);
+        }
+        return !open;
+      });
+    } else if (cmd.kind === "brief") {
+      void runBrief("last50");
+    } else if (cmd.kind === "jump") {
+      setTimeout(() => { void jumpToMessage(cmd.messageId); }, 180);
+    }
+  }), [conversation.id, jumpToMessage, locked, runBrief]);
 
   const keyboardPad = useKeyboardState((state) => state.height);
   // Glass chrome floats over the thread: the header above, the composer below.
@@ -1614,6 +1823,49 @@ if (locked && !hasSession.current) return unlockView;
       }}
       style={[styles.topChrome, { top: headerInset }]}
     >
+    {searchOpen ? (
+      <ChatSearchBar
+        query={searchQuery}
+        onChangeQuery={setSearchQuery}
+        matchIndex={searchIndex}
+        matchCount={searchHits.length}
+        onPrev={() => stepSearch(1)}
+        onNext={() => stepSearch(-1)}
+        onClose={() => {
+          setSearchOpen(false);
+          setSearchQuery("");
+          setDebouncedSearch("");
+          setSearchHits([]);
+          setSearchIndex(0);
+        }}
+      />
+    ) : null}
+    {autoTranslateOn && modelDownload.status === "downloading" && modelDownload.lang ? (
+      <View style={styles.syncBanner}>
+        <ActivityIndicator color={colors.purple} size="small" />
+        <Text style={styles.syncBannerText}>
+          {t("autoTranslate.downloadingModel", { lang: languageDisplayName(modelDownload.lang, appLocale()) })}
+        </Text>
+      </View>
+    ) : null}
+    {autoTranslateOn && modelDownload.status === "error" && modelDownload.wifiBlocked && modelDownload.lang ? (
+      <View style={[styles.syncBanner, { justifyContent: "space-between" }]}>
+        <Text style={[styles.syncBannerText, { flex: 1 }]}>
+          {t("autoTranslate.downloadWifiFailed", { lang: languageDisplayName(modelDownload.lang, appLocale()) })}
+        </Text>
+        <Pressable
+          accessibilityRole="button"
+          onPress={() => {
+            autoTranslatedKeysRef.current.clear();
+            setAllowCellularModel(true);
+          }}
+        >
+          <Text style={{ color: colors.purple, fontSize: 12, fontWeight: "700" }}>
+            {t("autoTranslate.downloadOnCellular")}
+          </Text>
+        </Pressable>
+      </View>
+    ) : null}
     {!!recoveryCode && <View style={styles.recoveryCard}>
       <View style={styles.recoveryTitleRow}><Ionicons name="key-outline" size={17} color={colors.amber} /><Text style={styles.recoveryTitle}>{t("nativeThread.saveYourHistoryRecovery")}</Text></View>
       <Text style={styles.recoveryCopy}>{t("nativeThread.keepThisCodeSomewhere")}</Text>
@@ -1883,6 +2135,8 @@ if (locked && !hasSession.current) return unlockView;
             onReact={reactTo}
             onVote={voteOn}
             onToggleTranslation={toggleTranslation}
+            onBetterTranslation={betterTranslation}
+            searchQuery={searchOpen ? debouncedSearch : undefined}
             onRetryTranslation={retryTranslation}
           />
           </MessageHighlight>
@@ -1954,6 +2208,19 @@ if (locked && !hasSession.current) return unlockView;
     />
     <EditMessageSheet open={Boolean(editTarget)} initial={editTarget ? assistantVisibleText(editTarget.plaintext) : ""} onSave={saveEdit} onClose={() => setEditTarget(null)} />
     <AssistConsentSheet open={Boolean(pendingConsent)} onAllow={() => { void allowCloud(); }} onClose={() => setPendingConsent(null)} />
+    <ChatBriefSheet
+      state={briefState}
+      chatName={chatLabel(conversation)}
+      onSelectScope={(scope) => { void runBrief(scope); }}
+      onClose={() => setBriefState(null)}
+      onAllowCloud={() => {
+        const scope = briefState?.scope ?? "last50";
+        void chatAssistApi.allowCloud(cookie)
+          .then(() => { noteCloudConsentGranted(); return runBrief(scope, true); })
+          .catch((error) => setBriefState({ status: "error", scope, error: friendlyError(error) }));
+      }}
+      onRetry={() => { void runBrief(briefState?.scope ?? "last50"); }}
+    />
     <CatchUpSheet
       state={catchUp}
       onClose={() => { setCatchUp(null); setCatchUpDismissed(true); }}

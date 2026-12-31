@@ -36,6 +36,10 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { messagePreviewText } from "../../frontend/lib/chat-payload";
 import { memberLabel } from "../../frontend/lib/group-presentation";
 import { conversationPlaintext, isUnlocked } from "../../frontend/lib/session";
+import { foldThread, isExtrasPlaintext } from "../../frontend/lib/chat-extras";
+import { ChatSearchBar, HighlightedText } from "./chat-search-bar";
+import { MessageHighlight } from "./message-highlight";
+import { matchesSearchQuery } from "./search-text";
 import { api, ApiError, type Conversation } from "./api";
 import { connectivity } from "./connectivity";
 import { makeClientMessageId, offlineOutbox, type QueuedSophiaMessage } from "./offline-outbox";
@@ -175,6 +179,8 @@ export function AvatarRoom({
   viewMode = "studio",
   onViewModeChange,
   onOpenMyFiles,
+  initialTarget,
+  onTargetHandled,
 }: {
   /** Opens Settings > Connected apps (after a not-connected tool result). */
   onOpenConnectedApps?: () => void;
@@ -186,6 +192,8 @@ export function AvatarRoom({
   /** Deep-link wake trigger (e.g. sophia://wake?character=oscar&listen=1). */
   /** Opens "My files" (every presentation, document, image, video and song Sophia made). */
   onOpenMyFiles?: () => void;
+  initialTarget?: { conversationId: string; seq?: number } | null;
+  onTargetHandled?: () => void;
   /** Reports the band left for her face between the top bar and the panel. */
   onFrame?: (frame: AvatarFrame) => void;
   cookie: string;
@@ -229,6 +237,43 @@ export function AvatarRoom({
   const [memoryOpen, setMemoryOpen] = useState(false);
   const [routinesOpen, setRoutinesOpen] = useState(false);
   const [copiedLineId, setCopiedLineId] = useState<string | null>(null);
+  const [aiSearchOpen, setAiSearchOpen] = useState(false);
+  const [aiSearchQuery, setAiSearchQuery] = useState("");
+  const [aiSearchIndex, setAiSearchIndex] = useState(0);
+  const [aiHighlightId, setAiHighlightId] = useState<string | null>(null);
+  const aiHighlightTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lineOffsetsRef = useRef<Record<string, number>>({});
+
+  const aiSearchHits = useMemo(() => {
+    const q = aiSearchQuery.trim();
+    if (!aiSearchOpen || !q) return [] as Line[];
+    return lines.filter((line) => line.role !== "event" && matchesSearchQuery(line.text, q)).reverse();
+  }, [aiSearchOpen, aiSearchQuery, lines]);
+
+  const scrollToAiLine = useCallback((lineId: string) => {
+    const y = lineOffsetsRef.current[lineId];
+    if (typeof y === "number") {
+      messagesRef.current?.scrollTo({ y: Math.max(0, y - 60), animated: true });
+    }
+    setAiHighlightId(lineId);
+    if (aiHighlightTimer.current) clearTimeout(aiHighlightTimer.current);
+    aiHighlightTimer.current = setTimeout(() => setAiHighlightId(null), 1800);
+  }, []);
+
+  useEffect(() => () => { if (aiHighlightTimer.current) clearTimeout(aiHighlightTimer.current); }, []);
+
+  useEffect(() => {
+    setAiSearchIndex(0);
+    if (aiSearchHits[0]) scrollToAiLine(aiSearchHits[0].id);
+  }, [aiSearchHits, scrollToAiLine]);
+
+  const stepAiSearch = useCallback((delta: number) => {
+    if (aiSearchHits.length === 0) return;
+    const next = (aiSearchIndex + delta + aiSearchHits.length) % aiSearchHits.length;
+    setAiSearchIndex(next);
+    const hit = aiSearchHits[next];
+    if (hit) scrollToAiLine(hit.id);
+  }, [aiSearchHits, aiSearchIndex, scrollToAiLine]);
   const copiedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const interruptRef = useRef<() => void>(() => undefined);
   const runTurnRef = useRef<(spokenText: string) => void>(() => undefined);
@@ -617,9 +662,11 @@ export function AvatarRoom({
   }
 
   async function readMessages(conversation: Conversation, limit: number): Promise<ReadableMessage[]> {
-    const rows = await conversationPlaintext(conversation.id, Math.max(1, Math.min(30, limit)));
-    return [...rows]
-      .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+    const rows = await conversationPlaintext(conversation.id, Math.max(1, Math.min(150, limit)));
+    const ordered = [...rows].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+    const folded = foldThread(ordered);
+    return folded.visible
+      .filter((row) => !isExtrasPlaintext(row.plaintext))
       .map((row) => ({
         fromMe: row.fromMe,
         sender: row.fromMe
@@ -629,7 +676,8 @@ export function AvatarRoom({
             : chatLabel(conversation),
         text: messagePreviewText(row.plaintext),
         at: row.createdAt,
-      }));
+      }))
+      .filter((entry) => entry.text.trim().length > 0);
   }
 
   // ------------------------------------------------------------------ media --
@@ -1268,6 +1316,22 @@ export function AvatarRoom({
     }
   }
 
+  useEffect(() => {
+    if (!initialTarget) return;
+    const { conversationId: targetConvId, seq } = initialTarget;
+    onTargetHandled?.();
+    void (async () => {
+      if (targetConvId !== conversationRef.current) {
+        await resumeConversation(targetConvId);
+      }
+      if (typeof seq === "number") {
+        setTimeout(() => {
+          scrollToAiLine(`h-${seq}`);
+        }, 280);
+      }
+    })();
+  }, [initialTarget]);
+
   async function renameConversation(id: string, title: string) {
     setHistory((current) => current.map((item) => (item.id === id ? { ...item, title } : item)));
     try {
@@ -1692,6 +1756,22 @@ export function AvatarRoom({
             <Ionicons name="chatbubbles-outline" size={18} color={colors.purple} />
           </Pressable>
 
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={t("search.inChatPlaceholder")}
+            hitSlop={6}
+            onPress={() => {
+              tap();
+              setAiSearchOpen((open) => {
+                if (open) setAiSearchQuery("");
+                return !open;
+              });
+            }}
+            style={({ pressed }) => [styles.iconButton, pressed && styles.pressed]}
+          >
+            <Ionicons name="search-outline" size={18} color={aiSearchOpen ? colors.purple : colors.ink} />
+          </Pressable>
+
           <View style={{ flex: 1, alignItems: "center" }}>{modeToggle}</View>
 
 
@@ -1707,6 +1787,18 @@ export function AvatarRoom({
             <Ionicons name={characterPickerOpen ? "chevron-up" : "chevron-down"} size={13} color={colors.muted} />
           </Pressable>
         </View>
+
+        {aiSearchOpen ? (
+          <ChatSearchBar
+            query={aiSearchQuery}
+            onChangeQuery={setAiSearchQuery}
+            matchIndex={aiSearchIndex}
+            matchCount={aiSearchHits.length}
+            onPrev={() => stepAiSearch(1)}
+            onNext={() => stepAiSearch(-1)}
+            onClose={() => { setAiSearchOpen(false); setAiSearchQuery(""); }}
+          />
+        ) : null}
 
         {/* Full-screen message thread with all result cards inline */}
         <ScrollView
@@ -1732,7 +1824,7 @@ export function AvatarRoom({
               </Animated.View>
             ) : (
               <React.Fragment key={line.id}>
-              {line.text.trim() || line.role === "user" ? <Animated.View
+              {line.text.trim() || line.role === "user" ? <View onLayout={(e) => { lineOffsetsRef.current[line.id] = e.nativeEvent.layout.y; }}><MessageHighlight active={aiHighlightId === line.id}><Animated.View
                 entering={line.role === "user" ? USER_ENTER : SOPHIA_ENTER}
                 style={[styles.bubble, line.role === "user" ? styles.mine : styles.hers, styles.chatOnlyBubble, line.role === "sophia" && hasMath(line.text) && styles.mathBubble]}
               >
@@ -1746,7 +1838,14 @@ export function AvatarRoom({
                       <Text style={styles.speakerName}>{line.character === "oscar" ? "Oscar" : "Sophia"}</Text>
                     </View>
                   ) : null}
-                  {line.role === "sophia" ? (
+                  {aiSearchOpen && aiSearchQuery.trim() && matchesSearchQuery(line.text, aiSearchQuery) ? (
+                    <HighlightedText
+                      selectable
+                      text={line.text}
+                      query={aiSearchQuery}
+                      style={[styles.bubbleText, line.role === "user" && styles.mineText]}
+                    />
+                  ) : line.role === "sophia" ? (
                     <MathText selectable text={line.text} style={styles.bubbleText} toggleColor={colors.purple} />
                   ) : (
                     <CollapsibleText
@@ -1792,7 +1891,7 @@ export function AvatarRoom({
                     ) : null}
                   </Pressable>
                 </View>
-              </Animated.View> : null}
+              </Animated.View></MessageHighlight></View> : null}
               {line.role === "sophia" && line.figures?.length ? <FigureCards figures={line.figures} cookie={cookie} /> : null}
               </React.Fragment>
             )
@@ -2196,6 +2295,22 @@ export function AvatarRoom({
         {modeToggle}
         <Pressable
           accessibilityRole="button"
+          accessibilityLabel={t("search.inChatPlaceholder")}
+          hitSlop={6}
+          onPress={() => {
+            tap();
+            setAiSearchOpen((open) => {
+              if (open) setAiSearchQuery("");
+              return !open;
+            });
+          }}
+          style={({ pressed }) => [styles.iconButton, pressed && styles.pressed]}
+        >
+          <BlurView pointerEvents="none" intensity={42} tint={tint} style={StyleSheet.absoluteFill} />
+          <Ionicons name="search-outline" size={18} color={aiSearchOpen ? colors.purple : colors.ink} />
+        </Pressable>
+        <Pressable
+          accessibilityRole="button"
           accessibilityLabel={t("character.switchCharacter", { name: copy.name })}
           accessibilityState={{ expanded: characterPickerOpen }}
           hitSlop={6}
@@ -2208,6 +2323,20 @@ export function AvatarRoom({
           <Ionicons name={characterPickerOpen ? "chevron-up" : "chevron-down"} size={14} color={colors.muted} />
         </Pressable>
       </View>
+
+      {aiSearchOpen ? (
+        <View style={{ position: "absolute", left: 4, right: 4, top: chrome.topBarTop + 52, zIndex: 30 }}>
+          <ChatSearchBar
+            query={aiSearchQuery}
+            onChangeQuery={setAiSearchQuery}
+            matchIndex={aiSearchIndex}
+            matchCount={aiSearchHits.length}
+            onPrev={() => stepAiSearch(1)}
+            onNext={() => stepAiSearch(-1)}
+            onClose={() => { setAiSearchOpen(false); setAiSearchQuery(""); }}
+          />
+        </View>
+      ) : null}
 
       {/* Vertical left-edge studio rail: secondary controls with consistent 44px touch targets */}
       <View pointerEvents="box-none" style={[styles.sideRail, { top: chrome.topBarTop + 62 }]}>

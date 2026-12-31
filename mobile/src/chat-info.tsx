@@ -22,6 +22,7 @@ import {
   type InfoMember, type MediaFilter, type MediaItem, type MemberAction,
 } from "./chat-info-model";
 import { t, dirIcon } from "./i18n";
+import { setChatAutoTranslate, useAutoTranslateSettings, type ChatTranslateOverride } from "./auto-translate";
 import { NativeMessageBody } from "./message-body";
 import type { DeleteScope } from "./message-actions";
 import { PressableScale } from "./motion";
@@ -65,6 +66,8 @@ export function ChatInfoScreen({
   deleteScopesFor: (message: LocalMessage) => DeleteScope[];
 }) {
   const colors = useColors();
+  const autoTranslate = useAutoTranslateSettings();
+  const chatTranslateMode: ChatTranslateOverride = autoTranslate.perChat[conversation.id] ?? "inherit";
   const insets = useSafeAreaInsets();
   const [liveBg, setLiveBg] = useState<ChatWallpaperChoice | null>(() => getResolvedChatWallpaper(conversation.id));
   const [hasChatOverride, setHasChatOverride] = useState<boolean>(() => getChatWallpaperOverride(conversation.id) !== null);
@@ -274,6 +277,44 @@ export function ChatInfoScreen({
                   void setGlobalChatWallpaper(choice);
                 }}
               />
+              {/* Per-chat on-device auto-translate override (100% local via ML Kit) */}
+              <View style={{ marginTop: 14, gap: 6 }}>
+                <Text style={{ fontSize: 13, fontWeight: "700", color: colors.ink }}>{t("autoTranslate.chatTitle")}</Text>
+                <Text style={{ fontSize: 12, color: colors.muted }}>{t("autoTranslate.settingsDesc")}</Text>
+                <View style={{ flexDirection: "row", gap: 8, marginTop: 2 }}>
+                  {(["inherit", "on", "off"] as const).map((mode) => {
+                    const active = chatTranslateMode === mode;
+                    const label =
+                      mode === "inherit"
+                        ? t("autoTranslate.inherit", { state: autoTranslate.enabled ? t("autoTranslate.on") : t("autoTranslate.off") })
+                        : mode === "on"
+                          ? t("autoTranslate.on")
+                          : t("autoTranslate.off");
+                    return (
+                      <Pressable
+                        key={mode}
+                        accessibilityRole="radio"
+                        accessibilityState={{ selected: active }}
+                        onPress={() => { void setChatAutoTranslate(conversation.id, mode); }}
+                        style={{
+                          flex: 1,
+                          alignItems: "center",
+                          paddingVertical: 8,
+                          paddingHorizontal: 6,
+                          borderRadius: 12,
+                          borderWidth: 1,
+                          borderColor: active ? colors.purple : colors.line,
+                          backgroundColor: active ? colors.lilac : colors.paper,
+                        }}
+                      >
+                        <Text numberOfLines={1} style={{ fontSize: 12, fontWeight: "700", color: active ? colors.purple : colors.muted }}>
+                          {label}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              </View>
               {hasChatOverride ? (
                 <Pressable
                   accessibilityRole="button"

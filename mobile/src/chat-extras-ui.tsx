@@ -141,14 +141,41 @@ export function PollCard({ plaintext, tally, fromMe, ink, onVote }: { plaintext:
   );
 }
 
-export type TranslationState = { status: "loading" | "ready" | "error"; text?: string; showing: boolean; error?: string };
+export type TranslationState = {
+  status: "loading" | "ready" | "error";
+  text?: string;
+  showing: boolean;
+  error?: string;
+  engine?: "mlkit" | "sophia";
+  polishing?: boolean;
+};
 
-/** The translated text under the original, with a quiet toggle back. */
-export function TranslationBlock({ state, ink, onToggle, onRetry }: { state: TranslationState; ink: string; onToggle: () => void; onRetry: () => void }) {
+/** Translation footer/block with "Translated · Show original" toggle and opt-in "Better translation". */
+export function TranslationBlock({
+  state,
+  ink,
+  inlinePrimary = false,
+  onToggle,
+  onRetry,
+  onBetterTranslation,
+}: {
+  state: TranslationState;
+  ink: string;
+  inlinePrimary?: boolean;
+  onToggle: () => void;
+  onRetry: () => void;
+  onBetterTranslation?: () => void;
+}) {
+  const label = state.engine === "sophia" ? t("autoTranslate.polishedLabel") : t("autoTranslate.translatedLabel");
   return (
     <Animated.View entering={FadeIn.duration(200)} layout={extrasLayout} style={[styles.translation, { borderTopColor: withAlpha(ink, 0.18) }]}>
       {state.status === "loading" ? (
-        <View style={styles.translationRow}><ActivityIndicator size="small" color={ink} /><Text style={[styles.translationMeta, { color: withAlpha(ink, 0.75) }]}>{t("chatExtras.translating")}</Text></View>
+        <View style={styles.translationRow}>
+          <ActivityIndicator size="small" color={ink} />
+          <Text style={[styles.translationMeta, { color: withAlpha(ink, 0.75) }]}>
+            {state.polishing ? t("autoTranslate.polishing") : t("chatExtras.translating")}
+          </Text>
+        </View>
       ) : state.status === "error" ? (
         <Pressable accessibilityRole="button" onPress={onRetry} style={styles.translationRow}>
           <Ionicons name="refresh" size={13} color={ink} />
@@ -156,13 +183,23 @@ export function TranslationBlock({ state, ink, onToggle, onRetry }: { state: Tra
         </Pressable>
       ) : (
         <>
-          {state.showing ? <Text selectable style={[styles.translationText, { color: ink }]}>{state.text}</Text> : null}
-          <Pressable accessibilityRole="button" onPress={onToggle} hitSlop={6} style={styles.translationRow}>
-            <Ionicons name="language" size={13} color={withAlpha(ink, 0.75)} />
-            <Text style={[styles.translationMeta, { color: withAlpha(ink, 0.75) }]}>
-              {state.showing ? t("chatExtras.translated") + " · " + t("chatExtras.showOriginal") : t("chatExtras.showTranslation")}
-            </Text>
-          </Pressable>
+          {state.showing && !inlinePrimary ? <Text selectable style={[styles.translationText, { color: ink }]}>{state.text}</Text> : null}
+          <View style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 10 }}>
+            <Pressable accessibilityRole="button" onPress={onToggle} hitSlop={6} style={styles.translationRow}>
+              <Ionicons name="language" size={13} color={withAlpha(ink, 0.75)} />
+              <Text style={[styles.translationMeta, { color: withAlpha(ink, 0.75) }]}>
+                {state.showing ? `${label} · ${t("autoTranslate.showOriginal")}` : t("autoTranslate.showTranslation")}
+              </Text>
+            </Pressable>
+            {state.showing && state.engine === "mlkit" && onBetterTranslation ? (
+              <Pressable accessibilityRole="button" onPress={onBetterTranslation} hitSlop={6} style={styles.translationRow}>
+                <Ionicons name="sparkles-outline" size={12} color={withAlpha(ink, 0.8)} />
+                <Text style={[styles.translationMeta, { color: withAlpha(ink, 0.85) }]}>
+                  {t("autoTranslate.betterTranslation")}
+                </Text>
+              </Pressable>
+            ) : null}
+          </View>
         </>
       )}
     </Animated.View>

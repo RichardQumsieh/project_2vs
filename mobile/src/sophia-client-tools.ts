@@ -151,12 +151,85 @@ export async function runClientTools(calls: PendingClientCall[], handlers: Parti
 export type ReadableMessage = { fromMe: boolean; sender: string; text: string; at: string };
 
 /** The last N readable messages, trimmed for the model (only on request). */
-export function recentForModel(messages: ReadableMessage[], limit = 15) {
-  return messages.slice(-Math.max(1, Math.min(30, limit))).map((message) => ({
-    from: message.fromMe ? "me" : message.sender,
-    text: message.text.length > 400 ? `${message.text.slice(0, 399)}…` : message.text,
-    at: message.at,
-  }));
+/**
+ * Resolves a human or ISO `since` / `until` string into millisecond bounds for read_chat.
+ * Supports "today", "yesterday", "this_week" / "last_7_days", or ISO date/timestamp strings.
+ */
+export function parseReadChatRange(
+  since?: string,
+  until?: string,
+  now = new Date(),
+): { sinceMs: number | null; untilMs: number | null } {
+  const startOfDay = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  let sinceMs: number | null = null;
+  let untilMs: number | null = null;
+
+  if (since) {
+    const raw = since.trim().toLowerCase();
+    if (raw === "today") {
+      sinceMs = startOfDay(now);
+    } else if (raw === "yesterday") {
+      const y = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
+      sinceMs = y.getTime();
+      if (!until) untilMs = startOfDay(now) - 1;
+    } else if (raw === "this_week" || raw === "last_7_days" || raw === "week") {
+      sinceMs = now.getTime() - 7 * 86_400_000;
+    } else {
+      const parsed = Date.parse(since.trim());
+      if (Number.isFinite(parsed)) sinceMs = parsed;
+    }
+  }
+  if (until) {
+    const raw = until.trim().toLowerCase();
+    if (raw === "today") {
+      untilMs = now.getTime();
+    } else {
+      const parsed = Date.parse(until.trim());
+      if (Number.isFinite(parsed)) {
+        // Date-only ISO string (YYYY-MM-DD): include the full day.
+        untilMs = /^\d{4}-\d{2}-\d{2}$/.test(until.trim()) ? parsed + 86_400_000 - 1 : parsed;
+      }
+    }
+  }
+  return { sinceMs, untilMs };
+}
+
+/**
+ * Trim and optionally date-filter a decrypted message list for the model so briefs can cover
+ * up to 150 messages within a clean character budget without flooding the turn.
+ */
+export function recentForModel(
+  messages: ReadableMessage[],
+  limit = 20,
+  options?: { since?: string; until?: string; maxTotalChars?: number; now?: Date },
+) {
+  const count = Math.max(1, Math.min(150, Math.round(limit)));
+  const { sinceMs, untilMs } = parseReadChatRange(options?.since, options?.until, options?.now);
+  const filtered =
+    sinceMs !== null || untilMs !== null
+      ? messages.filter((entry) => {
+        const ts = Date.parse(entry.at);
+        if (!Number.isFinite(ts)) return true;
+        if (sinceMs !== null && ts < sinceMs) return false;
+        if (untilMs !== null && ts > untilMs) return false;
+        return true;
+      })
+      : messages;
+
+  const sliced = filtered.slice(-count);
+  const budget = options?.maxTotalChars ?? 22_000;
+  let total = 0;
+  const kept: Array<{ from: string; text: string; at: string }> = [];
+  for (let i = sliced.length - 1; i >= 0; i -= 1) {
+    const entry = sliced[i]!;
+    const from = entry.fromMe ? "me" : entry.sender;
+    const text = entry.text.slice(0, 600);
+    const cost = from.length + text.length + entry.at.length + 8;
+    if (kept.length > 0 && total + cost > budget) break;
+    total += cost;
+    kept.unshift({ from, text, at: entry.at });
+  }
+  return kept;
 }
 
 /** Delivery outcome from the E2EE send path, phrased for the model. */

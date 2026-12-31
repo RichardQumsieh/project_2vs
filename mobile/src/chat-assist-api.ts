@@ -1,8 +1,17 @@
-/** Client for Sophia's chat assist (catch-up summaries and translation) plus the cloud opt-in. */
+/** Client for Sophia's chat assist (catch-up summaries, chat briefs, and polished translation) plus the cloud opt-in. */
 import { ApiError, api, request } from "./api";
 import type { CatchUpLine } from "./chat-extras-model";
 
 export type CatchUpAnswer = { summary: string[]; replies: string[]; urgent: boolean };
+export type BriefLine = { from: string; text: string; at?: string };
+export type BriefAnswer = {
+  headline: string;
+  period: string | null;
+  keyPoints: string[];
+  decisions: string[];
+  openQuestions: string[];
+  forYou: string[];
+};
 export type TranslateAnswer = { text: string; from: string | null; to: string | null };
 
 export function isConsentRequired(error: unknown) {
@@ -12,6 +21,8 @@ export function isConsentRequired(error: unknown) {
 export const chatAssistApi = {
   catchUp: (body: { language: "en" | "ar"; chat: string; lines: CatchUpLine[] }) =>
     request<CatchUpAnswer & { task: "catchup" }>("/sophia/chat/assist", { method: "POST", body: JSON.stringify({ task: "catchup", ...body }) }),
+  brief: (body: { language: "en" | "ar"; chat: string; rangeLabel?: string; lines: BriefLine[] }) =>
+    request<BriefAnswer & { task: "brief" }>("/sophia/chat/assist", { method: "POST", body: JSON.stringify({ task: "brief", ...body }) }),
   translate: (body: { language: "en" | "ar"; text: string }) =>
     request<TranslateAnswer & { task: "translate" }>("/sophia/chat/assist", { method: "POST", body: JSON.stringify({ task: "translate", ...body }) }),
   /** Records the same cloud Sophia opt-in as the web setting and the Avatar Studio button. */
@@ -32,6 +43,10 @@ export async function translateCached(key: string, language: "en" | "ar", text: 
   if (translations.size > 300) translations.clear();
   translations.set(cacheKey, { text: answer.text, from: answer.from, to: answer.to });
   return answer;
+}
+
+export function clearCloudTranslationCache() {
+  translations.clear();
 }
 
 let consentConfirmed = false;

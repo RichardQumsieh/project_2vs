@@ -48,6 +48,7 @@ import {
   type StoredBody,
   type StoredItem,
 } from "../sophia-history.js";
+import { buildSearchSnippet, matchesSearchTokens, tokenizeSearchQuery } from "../sophia-search-text.js";
 import { MEDIA_LIMITS, MediaError, DiskMediaStore, XaiMediaProvider, type MediaProvider, type MediaStore } from "../sophia-media.js";
 import {
   deleteMedia,
@@ -1218,6 +1219,72 @@ export async function sophiaChatRoutes(app: FastifyInstance, opts: SophiaChatRou
       figures: [],
     };
   }
+
+  // ------------------------------------------------------- search AI chats
+  app.get("/sophia/search", { config: { rateLimit: { max: 120, timeWindow: "1 minute" } } }, async (request, reply) => {
+    const session = await authenticate(request, reply);
+    if (!session) return;
+    reply.header("Cache-Control", "no-store");
+    const queryObj = (request.query ?? {}) as { q?: unknown; limit?: unknown };
+    const rawQ = typeof queryObj.q === "string" ? queryObj.q.trim().slice(0, 120) : "";
+    const tokens = tokenizeSearchQuery(rawQ);
+    if (tokens.length === 0) {
+      return { conversations: [], messages: [] };
+    }
+    const maxHits = Math.max(1, Math.min(40, Number(queryObj.limit) || 20));
+    const convRows = await db.sophiaConversation.findMany({
+      where: { userId: session.sub },
+      orderBy: { updatedAt: "desc" },
+      take: 80,
+    });
+    const titlesById = new Map<string, string>();
+    const matchedConversations: Array<{ id: string; title: string; updatedAt: string }> = [];
+    for (const row of convRows) {
+      const view = conversationView(row);
+      titlesById.set(view.id, view.title);
+      if (matchesSearchTokens(view.title, tokens) && matchedConversations.length < maxHits) {
+        matchedConversations.push({ id: view.id, title: view.title, updatedAt: view.updatedAt });
+      }
+    }
+    const msgRows = await db.sophiaMessage.findMany({
+      where: {
+        userId: session.sub,
+        role: { in: ["user", "assistant"] },
+      },
+      orderBy: { createdAt: "desc" },
+      take: 1500,
+    });
+    const matchedMessages: Array<{
+      conversationId: string;
+      conversationTitle: string;
+      seq: number;
+      role: "user" | "sophia";
+      character?: CharacterId;
+      snippet: string;
+      createdAt: string;
+    }> = [];
+    for (const row of msgRows) {
+      if (matchedMessages.length >= maxHits) break;
+      try {
+        const body = JSON.parse(dec(row.ciphertext)) as StoredBody;
+        if (body.role !== "user" && body.role !== "assistant") continue;
+        const text = (body.content ?? "").trim();
+        if (!text || !matchesSearchTokens(text, tokens)) continue;
+        matchedMessages.push({
+          conversationId: row.conversationId,
+          conversationTitle: titlesById.get(row.conversationId) ?? "Sophia chat",
+          seq: row.seq,
+          role: body.role === "user" ? "user" : "sophia",
+          ...(body.role === "assistant" ? { character: (body.character ?? "sophia") as CharacterId } : {}),
+          snippet: buildSearchSnippet(text, rawQ, 140),
+          createdAt: row.createdAt.toISOString(),
+        });
+      } catch {
+        // Skip undecryptable rows safely.
+      }
+    }
+    return { conversations: matchedConversations, messages: matchedMessages };
+  });
 
   // ------------------------------------------------------- conversations
   app.get("/sophia/conversations", { config: { rateLimit: { max: 240, timeWindow: "1 minute" } } }, async (request, reply) => {
