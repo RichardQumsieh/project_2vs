@@ -7,6 +7,10 @@ import { env } from "../env.js";
 import type { ModelClientConfig } from "../model-provider.js";
 import { describeError, isSchemaMissing, sophiaErrorBody } from "../sophia-errors.js";
 import { completeAvatarTurn, screenAvatarRequest } from "../sophia-avatar.js";
+import { assessCrisis } from "../crisis-detection.js";
+import { buildCrisisCard, crisisFallbackReply, crisisSafetyPrompt, detectReplyLang, modelCrisisClassifier } from "../crisis-support.js";
+import { callSophiaModel } from "../sophia-model.js";
+import { isSophiaModelConfigured } from "../model-provider.js";
 import { profilePromptBlock } from "../sophia-interview.js";
 import { profileForPrompt } from "../sophia-profile-store.js";
 import { decryptMemoryText, encryptMemoryText, type MemoryKind, type MemoryNote } from "../sophia-memory.js";
@@ -110,6 +114,39 @@ export async function sophiaAvatarRoutes(app: FastifyInstance, opts: SophiaAvata
         if (!isSchemaMissing(error)) throw error;
         request.log.error({ detail: describeError(error) }, "[sophia] cloud consent table is missing. Run npx prisma db push in backend/");
         return reply.code(503).send(sophiaErrorBody("db_schema_missing"));
+      }
+
+      // Crisis safety: assess before answering; a crisis reply is written with strict safety rules.
+      const avatarCfg = opts.modelConfig ?? liveModelConfig();
+      const crisisModel = isSophiaModelConfigured(avatarCfg) && consent
+        ? async ({ purpose, system, user, maxTokens }: { purpose: string; system: string; user: string; maxTokens: number }) =>
+            (await callSophiaModel({ purpose, config: { ...avatarCfg, reasoningEffort: "low" }, messages: [{ role: "system", content: system }, { role: "user", content: user }], maxTokens, temperature: purpose.startsWith("safety:") ? 0 : 0.6, timeoutMs: purpose.startsWith("safety:") ? 6_000 : 30_000 })).text
+        : null;
+      const crisisAssessment = await assessCrisis(screened.text, modelCrisisClassifier(crisisModel), { timeoutMs: 6_000 });
+      if (crisisAssessment.severity !== "none") {
+        const level = crisisAssessment.severity;
+        const lang = detectReplyLang(screened.text, screened.language ?? null);
+        let replyText = crisisFallbackReply(level, lang);
+        if (crisisModel) {
+          try {
+            const out = (await crisisModel({ purpose: "avatar:crisis-support", system: ["You are Sophia, a warm AI companion.", crisisSafetyPrompt(level, lang, "sophia")].join("\n"), user: screened.text.slice(0, 1200), maxTokens: 420 })).trim();
+            if (out.length >= 20 && !out.startsWith("{")) replyText = out;
+          } catch {
+            // Fixed safety message stays.
+          }
+        }
+        return {
+          reply: replyText,
+          actions: [],
+          tools: [],
+          performance: { gestures: [], camera: [] },
+          mode: "model" as const,
+          reason: null,
+          failure: null,
+          memoryAvailable: true,
+          learned: 0,
+          crisis: buildCrisisCard(level, lang),
+        };
       }
 
       const turn = await completeAvatarTurn({

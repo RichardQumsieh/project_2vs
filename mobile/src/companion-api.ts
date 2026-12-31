@@ -35,6 +35,7 @@ export type CompanyReplyResponse = {
   crisis: boolean;
   reply: string;
   helplines?: CrisisHelpline[];
+  severity?: "concern" | "imminent";
 };
 
 export type LittleWinEntry = {
@@ -48,6 +49,7 @@ export type LittleWinsReflectResponse = {
   crisis: boolean;
   reflection: string;
   helplines?: CrisisHelpline[];
+  severity?: "concern" | "imminent";
 };
 
 export const companionApi = {

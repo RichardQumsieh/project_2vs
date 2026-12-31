@@ -6,7 +6,9 @@
  * never invents venues. AI is optional; every path has a grounded fallback.
  */
 
-import { isCrisisText, buildCrisisSupport, type CompanionModelFn, type CrisisHelpline } from "./companion-service.js";
+import { composeCrisisReply, type CompanionModelFn, type CrisisHelpline } from "./companion-service.js";
+import { assessCrisisWithModel } from "./crisis-support.js";
+import type { CrisisCard, CrisisLevel } from "./crisis-support.js";
 
 export const VOICE_TURN_DAILY_LIMIT = 20;
 export const CHECK_IN_DAILY_LIMIT = 3;
@@ -204,10 +206,11 @@ const VOICE_FALLBACK = {
 export async function generateVoiceTurn(
   input: { message: string; lang: "en" | "ar"; userName?: string | null; history?: Array<{ role: "user" | "sophia"; text: string }> },
   model?: CompanionModelFn | null,
-): Promise<{ crisis: boolean; reply: string; helplines?: CrisisHelpline[]; confidence: "grounded" | "low" }> {
-  if (isCrisisText(input.message)) {
-    const support = buildCrisisSupport(input.lang);
-    return { crisis: true, reply: support.reply, helplines: support.helplines, confidence: "grounded" };
+): Promise<{ crisis: boolean; reply: string; helplines?: CrisisHelpline[]; severity?: CrisisLevel; crisisCard?: CrisisCard; confidence: "grounded" | "low" }> {
+  const crisis = await assessCrisisWithModel(input.message, model);
+  if (crisis.severity !== "none") {
+    const support = await composeCrisisReply({ message: input.message, lang: input.lang, severity: crisis.severity, userName: input.userName }, model);
+    return { crisis: true, reply: support.reply, helplines: support.helplines, severity: support.severity, crisisCard: support.crisisCard, confidence: "grounded" };
   }
   if (model) {
     try {
