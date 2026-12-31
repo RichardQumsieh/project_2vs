@@ -217,6 +217,32 @@ export type SignInResult =
   | { mfaRequired: true; reason: "new_browser" | "network_changed" }
   | TotpSetup
   | { setupRequired: false; user: User };
+export type ContentReportTargetType = "ai_message" | "ai_media" | "user" | "p2p_message";
+export type ContentReportReason = "csae" | "harassment" | "hate" | "violence" | "self_harm" | "sexual" | "spam" | "inaccurate" | "other";
+export type LegalVersionsResponse = {
+  effectiveDate: string;
+  contactEmail: string;
+  minimumAgeYears: number;
+  creditTopupExpiryMonths: number;
+  versions: { terms: string; privacy: string; aiPolicy: string; childSafety: string; refunds: string };
+  urls: Record<string, string>;
+};
+export type LegalConsentResponse = {
+  current: { terms: string; privacy: string };
+  accepted: {
+    termsVersion: string | null;
+    termsAcceptedAt: string | null;
+    privacyVersion: string | null;
+    privacyAcceptedAt: string | null;
+    ageAttestedAt: string | null;
+    dateOfBirth: string | null;
+  };
+  needsReconsent: boolean;
+  needsAgeGate: boolean;
+  cloudSophiaConsentActive: boolean;
+};
+export type GdprExportResponse = Record<string, unknown>;
+
 export type GoogleSignInResult = SignInResult & { provider: "google"; isNewAccount: boolean; profile: { name: string | null; email: string | null } };
 
 export const api = {
@@ -230,8 +256,30 @@ export const api = {
     | TotpSetup
     | { setupRequired: false; user: User }
   >("/auth/login", { method: "POST", body: JSON.stringify(body) }),
-  register: (body: { username: string; displayName: string; email: string; password: string; passwordConfirm: string }) =>
+  register: (body: {
+    username: string;
+    displayName: string;
+    email: string;
+    password: string;
+    passwordConfirm: string;
+    dateOfBirth?: string;
+    ageAttested18Plus?: boolean;
+    termsAcceptedVersion?: string;
+    privacyAcceptedVersion?: string;
+    cloudSophiaConsent?: { accepted: true; purposeText: string; versionId: string };
+  }) =>
     request<TotpSetup>("/auth/register", { method: "POST", body: JSON.stringify(body) }),
+  legalVersions: () => request<LegalVersionsResponse>("/legal/versions"),
+  legalConsent: (cookie: string) => request<LegalConsentResponse>("/legal/consent", {}, cookie),
+  acceptLegalConsent: (body: { termsVersion: string; privacyVersion: string; dateOfBirth?: string; ageAttested18Plus?: boolean }, cookie: string) =>
+    request<{ ok: true; needsReconsent: boolean; needsAgeGate: boolean }>("/legal/consent", { method: "POST", body: JSON.stringify(body) }, cookie),
+  setCloudSophiaConsent: (body: { action: "grant" | "withdraw"; purposeText: string; versionId: string }, cookie: string) =>
+    request<{ consent: { active: boolean } }>("/sophia/cloud/consent", { method: "POST", body: JSON.stringify(body) }, cookie),
+  exportAccountData: (cookie: string) => request<GdprExportResponse>("/account/export", {}, cookie),
+  deleteAccount: (body: { confirm: "DELETE" }, cookie: string) =>
+    request<{ ok: true; deleted: true; deletedAt: string }>("/account", { method: "DELETE", body: JSON.stringify(body) }, cookie),
+  submitContentReport: (body: { targetType: ContentReportTargetType; targetId: string; targetUserId?: string; conversationId?: string; reason: ContentReportReason; details?: string; excerpt?: string }, cookie: string) =>
+    request<{ report: { id: string; status: string; createdAt: string } }>("/reports", { method: "POST", body: JSON.stringify(body) }, cookie),
   confirmTotp: (body: { setupToken: string; code: string }) =>
     request<{ user: User; recoveryCodes: string[] }>("/auth/totp/confirm", { method: "POST", body: JSON.stringify(body) }),
   me: (cookie: string) => request<{ user: SessionUser; devices: { id: string; deviceName: string }[] }>("/me", {}, cookie),
