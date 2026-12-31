@@ -289,7 +289,8 @@ export default function AdminSupportPage() {
     }
   }, [c.loadFailed]);
 
-  useEffect(() => {
+  function selectTicket(id: string | null) {
+    if (id === selected) return;
     setReply("");
     setActionError("");
     setNotice("");
@@ -297,7 +298,14 @@ export default function AdminSupportPage() {
     setFaqOpen(false);
     setFaq(null);
     setDetail(null);
-    if (selected) void loadDetail(selected);
+    setDetailError("");
+    setSelected(id);
+  }
+
+  useEffect(() => {
+    if (!selected) return;
+    const timer = setTimeout(() => { void loadDetail(selected); }, 0);
+    return () => clearTimeout(timer);
   }, [selected, loadDetail]);
 
   useEffect(() => {
@@ -418,7 +426,7 @@ export default function AdminSupportPage() {
         {rows && rows.length === 0 ? <p className="p-6 text-center text-sm text-neutral-500">{c.empty}</p> : null}
         <ul className="max-h-[70vh] divide-y divide-black/5 overflow-y-auto dark:divide-white/5">
           {(rows ?? []).map((row) => <li key={row.id}>
-            <button type="button" onClick={() => setSelected(row.id)} aria-current={selected === row.id} className={"block w-full px-4 py-3 text-start transition-colors hover:bg-black/[0.03] dark:hover:bg-white/[0.04] " + (selected === row.id ? "bg-black/[0.04] dark:bg-white/[0.06]" : "") + (row.sla.overdue ? " border-s-4 border-red-600" : "")}>
+            <button type="button" onClick={() => selectTicket(row.id)} aria-current={selected === row.id} className={"block w-full px-4 py-3 text-start transition-colors hover:bg-black/[0.03] dark:hover:bg-white/[0.04] " + (selected === row.id ? "bg-black/[0.04] dark:bg-white/[0.06]" : "") + (row.sla.overdue ? " border-s-4 border-red-600" : "")}>
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-semibold text-neutral-500">{row.reference} · {c.types[row.type] ?? row.type} · {categoryName(row.category)}</span>
                 <SlaBadge sla={row.sla} status={row.status} c={c} />
@@ -432,7 +440,7 @@ export default function AdminSupportPage() {
 
       <section className={card + " " + (selected ? "" : "hidden lg:block")}>
         {!selected ? <p className="p-10 text-center text-sm text-neutral-500">{c.pick}</p> : null}
-        {selected ? <div className="p-3 lg:hidden"><button type="button" onClick={() => setSelected(null)} className="text-sm font-semibold">← {c.back}</button></div> : null}
+        {selected ? <div className="p-3 lg:hidden"><button type="button" onClick={() => selectTicket(null)} className="text-sm font-semibold">{locale === "ar" ? "→" : "←"} {c.back}</button></div> : null}
         {detailError ? <div role="alert" className="m-3 rounded-xl bg-red-50 p-3 text-sm text-red-700 dark:bg-red-500/10 dark:text-red-300">{detailError}</div> : null}
         {selected && !detail && !detailError ? <div className="m-4 h-40 animate-pulse rounded-xl bg-black/5 dark:bg-white/10" /> : null}
         {detail ? <div className="flex flex-col gap-4 p-4">
