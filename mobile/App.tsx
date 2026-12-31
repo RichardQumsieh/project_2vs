@@ -87,7 +87,6 @@ import { getCharacter, useAvatarCharacter } from "./src/avatar-characters";
 import { DEFAULT_FILL_FRAME, type AvatarFrame } from "./src/avatar-framing";
 import { AvatarRoom } from "./src/avatar-room";
 import { sophiaViewModeStore, useSophiaViewMode } from "./src/chat-mode";
-import { parseWakeDeepLink } from "./src/voice-conversation";
 import { avatarCharacterStore, type CharacterId } from "./src/avatar-characters";
 import type { StudioScene } from "../frontend/lib/sophia/studio-scene";
 import { sophiaConductor } from "./src/sophia-conductor";
@@ -485,17 +484,9 @@ const token = currentPushToken();
     if (sophiaViewModeStore.loadForUser(profile.id) === "chat") return;
     preloadAvatar();
   }, [profile?.id, viewMode]);
-  const [wakeSignal, setWakeSignal] = useState<{ character: CharacterId; nonce: number } | null>(null);
   const [contactLinkCode, setContactLinkCode] = useState<string | null>(null);
   useEffect(() => {
     const handle = (url: string | null | undefined) => {
-      const wake = parseWakeDeepLink(url);
-      if (wake) {
-        avatarCharacterStore.set(wake.character);
-        setDeck("home");
-        if (wake.autoListen) setWakeSignal({ character: wake.character, nonce: Date.now() });
-        return;
-      }
       const code = parseContactLink(url);
       if (code) setContactLinkCode(code);
     };
@@ -545,7 +536,6 @@ const token = currentPushToken();
       onOpenSaved={() => { navigate("saved"); setDeck("app"); }}
       viewMode={viewMode}
       onViewModeChange={setViewMode}
-      wakeSignal={wakeSignal}
       onOpenMyFiles={() => { setLibraryFocus(null); navigate("my-files"); setDeck("app"); }}
     />
   </View>;
@@ -818,20 +808,32 @@ function Inbox({ cookie, profile, onOpen, onQuest, onQuests, onSeeAllGlows }: { 
   const deleteRow = useCallback((row: Conversation) => {
     confirmDeleteChat(row, () => { setRows((current) => current.filter((item) => item.id !== row.id)); });
   }, []);
-  const load = useCallback(async () => {
-    setError("");
-    try {
-      const [convos, reqs] = await Promise.all([
-        api.conversations(cookie),
-        api.messageRequests(cookie).catch(() => ({ requests: [] })),
-      ]);
-      // Keep the same array (and row objects) when nothing visible changed, so the 30 s reload
-      // does not re-render every row or decrypt the previews again.
-      setRows((current) => mergeInboxRows(current, convos.conversations));
-      setRequests((current) => mergeRequestRows(current, reqs.requests));
+  const loadInFlight = useRef<Promise<void> | null>(null);
+  const lastLoadAt = useRef(0);
+  const load = useCallback(async (force = false) => {
+    if (loadInFlight.current) return loadInFlight.current;
+    if (!force && Date.now() - lastLoadAt.current < 3_000) {
+      setRefreshing(false);
+      return;
     }
-    catch (e) { setError(message(e)); }
-    finally { setLoading(false); setRefreshing(false); }
+    const run = (async () => {
+      setError("");
+      try {
+        const [convos, reqs] = await Promise.all([
+          api.conversations(cookie),
+          api.messageRequests(cookie).catch(() => ({ requests: [] })),
+        ]);
+        lastLoadAt.current = Date.now();
+        // Keep the same array (and row objects) when nothing visible changed, so the 30 s reload
+        // does not re-render every row or decrypt the previews again.
+        setRows((current) => mergeInboxRows(current, convos.conversations));
+        setRequests((current) => mergeRequestRows(current, reqs.requests));
+      }
+      catch (e) { setError(message(e)); }
+      finally { setLoading(false); setRefreshing(false); }
+    })().finally(() => { loadInFlight.current = null; });
+    loadInFlight.current = run;
+    return run;
   }, [cookie]);
   useEffect(() => { void load(); }, [load]);
   // The Inbox tab badge: how many chats have unread messages.
@@ -864,7 +866,7 @@ function Inbox({ cookie, profile, onOpen, onQuest, onQuests, onSeeAllGlows }: { 
     return () => { alive = false; };
   }, [rows]);
   return <View style={[styles.fill, { backgroundColor: sc.tone === "custom" ? colors.bg : sc.bg }]}>
-    <ScrollPage refreshing={refreshing} onRefresh={() => { setRefreshing(true); setBriefRefresh((value) => value + 1); void load(); }} contentStyle={styles.inboxPage} tab="inbox">
+    <ScrollPage refreshing={refreshing} onRefresh={() => { setRefreshing(true); setBriefRefresh((value) => value + 1); void load(true); }} contentStyle={styles.inboxPage} tab="inbox">
       <GlowsRow cookie={cookie} profile={profile} refreshKey={briefRefresh} variant="compact" onSeeAll={onSeeAllGlows} />
       <DailyBriefCard cookie={cookie} refreshKey={briefRefresh} />
       <QuestCard onGo={onQuest} onOpenAll={onQuests} />

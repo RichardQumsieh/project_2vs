@@ -93,7 +93,7 @@ export async function conversationRoutes(app: FastifyInstance) {
     return serializeConversation(conversation, session.sub);
   });
 
-  app.get("/conversations", async (request, reply) => {
+  app.get("/conversations", { config: { rateLimit: { max: 240, timeWindow: "1 minute" } } }, async (request, reply) => {
     const session = await requireUser(request, reply);
     if (!session) return;
 

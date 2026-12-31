@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import Fastify from "fastify";
 import cors from "@fastify/cors";
 import cookie from "@fastify/cookie";
@@ -116,8 +117,16 @@ await app.register(websocket, {
   options: { maxPayload: 96 * 1024 },
 });
 await app.register(rateLimit, {
-  max: 120,
+  max: 300,
   timeWindow: "1 minute",
+  keyGenerator(request) {
+    const token = request.cookies?.[env.COOKIE_NAME];
+    if (typeof token === "string" && token.length > 0) {
+      const hash = createHash("sha256").update(token).digest("hex").slice(0, 20);
+      return `u:${hash}`;
+    }
+    return request.ip;
+  },
 });
 
 app.addHook("onRequest", async (request, reply) => {

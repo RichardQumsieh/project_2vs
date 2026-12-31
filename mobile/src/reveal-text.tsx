@@ -69,11 +69,11 @@ export function RevealText({
   const dirStyle = rtl ? directionStyle(text, I18nManager.isRTL) : null;
 
   if (rtl) {
-    if (reduceMotion || performanceId === null) return <Text style={[style, dirStyle]}>{display}</Text>;
+    if (reduceMotion || performanceId === null) return <Text selectable style={[style, dirStyle]}>{display}</Text>;
     return <ParagraphFade text={display} style={[style, dirStyle]} glow={glow} live={shown < words.length - 1} />;
   }
   if (reduceMotion || performanceId === null) {
-    return <Text style={style}>{text}</Text>;
+    return <Text selectable style={style}>{text}</Text>;
   }
   return (
     <View

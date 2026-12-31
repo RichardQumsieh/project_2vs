@@ -1,11 +1,7 @@
 /**
  * Pure voice-conversation state helpers:
  *  - Hands-free Voice Activity Detection (VAD) for automatic turn-taking
- *  - Wake-word matching ("Sophia" / "Oscar" in English & Arabic)
- *  - Deep-link parsing for sophia://wake?character=sophia|oscar
  */
-
-export type WakeCharacter = "sophia" | "oscar";
 
 export type VoiceModeState =
   | "idle"
@@ -66,47 +62,4 @@ export function stepVad(
   }
   if (elapsed >= config.idleTimeoutMs) return "restart_silent";
   return "continue";
-}
-
-const SOPHIA_PATTERNS = [
-  /\bsophia\b/i,
-  /\bsofia\b/i,
-  /\bsofea\b/i,
-  /\bsophie\b/i,
-  /صوفيا/,
-  /سوفيا/,
-];
-
-const OSCAR_PATTERNS = [
-  /\boscar\b/i,
-  /\boskar\b/i,
-  /\bosker\b/i,
-  /أوسكار/,
-  /اوسكار/,
-];
-
-/** Match a wake word in a recognized phrase; returns the named character or null. */
-export function matchWakeWord(transcript: string): WakeCharacter | null {
-  const clean = transcript.trim();
-  if (!clean) return null;
-  for (const re of OSCAR_PATTERNS) {
-    if (re.test(clean)) return "oscar";
-  }
-  for (const re of SOPHIA_PATTERNS) {
-    if (re.test(clean)) return "sophia";
-  }
-  return null;
-}
-
-/** Parse a wake-word deep link like sophia://wake?character=oscar&listen=1 */
-export function parseWakeDeepLink(url: string | null | undefined): { character: WakeCharacter; autoListen: boolean } | null {
-  if (!url) return null;
-  const trimmed = url.trim();
-  if (!/^(?:sophia|com\.sophia\.messenger):\/\/wake(?:\?|#|$)/i.test(trimmed)) return null;
-  const queryIndex = trimmed.indexOf("?");
-  const params = new URLSearchParams(queryIndex >= 0 ? trimmed.slice(queryIndex + 1) : "");
-  const rawChar = (params.get("character") ?? "sophia").toLowerCase();
-  const character: WakeCharacter = rawChar === "oscar" ? "oscar" : "sophia";
-  const autoListen = params.get("listen") !== "0";
-  return { character, autoListen };
 }

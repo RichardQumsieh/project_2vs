@@ -43,6 +43,7 @@ import {
   heuristicSummary,
   pendingToolCalls,
   planHistory,
+  sanitizeChatMessages,
   toChatMessage,
   type StoredBody,
   type StoredItem,
@@ -198,6 +199,17 @@ export async function sophiaChatRoutes(app: FastifyInstance, opts: SophiaChatRou
   const key = opts.encryptionKey ?? env.TOTP_ENCRYPTION_KEY;
   const themeBuckets = new Map<string, RateBucket>();
   const mediaBuckets = new Map<string, RateBucket>();
+  // Serialize turns per conversation so rapid back-to-back messages never collide on seq or double-hit the model.
+  const conversationLocks = new Map<string, Promise<unknown>>();
+  function withConversationLock<T>(conversationId: string, fn: () => Promise<T>): Promise<T> {
+    const prev = conversationLocks.get(conversationId) ?? Promise.resolve();
+    const next = prev.catch(() => undefined).then(fn);
+    const tracked = next.finally(() => {
+      if (conversationLocks.get(conversationId) === tracked) conversationLocks.delete(conversationId);
+    });
+    conversationLocks.set(conversationId, tracked);
+    return next;
+  }
   const mediaStore = opts.mediaStore ?? new DiskMediaStore(env.SOPHIA_MEDIA_DIR || undefined);
   const mediaProvider: MediaProvider | null = opts.mediaProvider !== undefined
     ? opts.mediaProvider
@@ -979,7 +991,7 @@ export async function sophiaChatRoutes(app: FastifyInstance, opts: SophiaChatRou
     const lastUser = [...items].reverse().find((item) => item.body.role === "user");
     const stem = isStemQuestion(lastUser && lastUser.body.role === "user" ? lastUser.body.content : null);
     const system = agentSystemPrompt({ voice: spoken, profile, checkIn, memory: memory.notes, summary, appState: state, mediaEnabled: Boolean(mediaProvider), searchEnabled: searchState.web || searchState.x, connectors: await connectorState(session.sub) });
-    const messages: ChatMessage[] = [{ role: "system", content: stem ? system + "\n\n" + STEM_SYSTEM_BLOCK : system }, ...plan.keep.map((item) => toChatMessage(item.body, { labelSpeaker: true }))];
+    const messages: ChatMessage[] = sanitizeChatMessages([{ role: "system", content: stem ? system + "\n\n" + STEM_SYSTEM_BLOCK : system }, ...plan.keep.map((item) => toChatMessage(item.body, { labelSpeaker: true }))]);
     const tools = sophiaTools({ media: Boolean(mediaProvider), search: searchState.web || searchState.x });
     const baseModelConfig = config();
     // Hard math/science questions get deep reasoning; everything else keeps the configured effort.
@@ -1043,7 +1055,7 @@ export async function sophiaChatRoutes(app: FastifyInstance, opts: SophiaChatRou
           log,
           temperature: 0.5,
           maxTokens: maxOutputTokens,
-          timeoutMs: 60_000,
+          timeoutMs: stem ? 120_000 : 90_000,
           messages: msgs,
           tools: toolList,
         });
@@ -1117,7 +1129,7 @@ export async function sophiaChatRoutes(app: FastifyInstance, opts: SophiaChatRou
     if (result.failure) {
       const code: SophiaErrorCode = result.failure instanceof SophiaModelError ? result.failure.code : "sophia_internal";
       failure = { code, message: sophiaErrorMessage(code) };
-      log.warn({ code, detail: describeError(result.failure) }, "[sophia] agent turn model call failed");
+      log.warn({ conversationId, steps: result.steps, code, detail: describeError(result.failure) }, "[sophia] agent turn model call failed");
     }
     log.info({ status: result.status, steps: result.steps, tools: result.events.map((event) => `${event.tool}:${event.ok ? "ok" : "fail"}`), pending: result.pending.map((call) => call.name) }, "[sophia] agent turn");
     return {
@@ -1168,7 +1180,7 @@ export async function sophiaChatRoutes(app: FastifyInstance, opts: SophiaChatRou
   }
 
   // ------------------------------------------------------- conversations
-  app.get("/sophia/conversations", async (request, reply) => {
+  app.get("/sophia/conversations", { config: { rateLimit: { max: 240, timeWindow: "1 minute" } } }, async (request, reply) => {
     const session = await authenticate(request, reply);
     if (!session) return;
     reply.header("Cache-Control", "no-store");
@@ -1193,7 +1205,7 @@ export async function sophiaChatRoutes(app: FastifyInstance, opts: SophiaChatRou
     return db.sophiaConversation.create({ data: { userId, titleCiphertext: enc(title) } });
   }
 
-  app.get("/sophia/conversations/:id/messages", async (request, reply) => {
+  app.get("/sophia/conversations/:id/messages", { config: { rateLimit: { max: 240, timeWindow: "1 minute" } } }, async (request, reply) => {
     const session = await authenticate(request, reply);
     if (!session) return;
     reply.header("Cache-Control", "no-store");
@@ -1259,27 +1271,32 @@ export async function sophiaChatRoutes(app: FastifyInstance, opts: SophiaChatRou
     if (parsed.data.conversationId && !conversation) return reply.code(404).send({ error: "That Sophia chat was not found." });
     if (!conversation) conversation = await createConversation(session.sub, draftTitle(text));
 
-    // A new message closes any phone tools that never reported back.
-    const open = pendingToolCalls(await loadItems(conversation.id, conversation.summarizedSeq));
-    const closing: StoredBody[] = open.map((call) => ({
-      role: "tool",
-      toolCallId: call.id,
-      name: call.function.name,
-      content: JSON.stringify({ ok: false, cancelled: true, summary: "Not done: they moved on before this finished." }),
-    }));
-    const seq = await append(conversation.id, session.sub, conversation.lastSeq, [...closing, { role: "user", content: text }]);
+    const convId = conversation.id;
+    return withConversationLock(convId, async () => {
+      const fresh = await ownedConversation(session.sub, convId);
+      if (!fresh) return reply.code(404).send({ error: "That Sophia chat was not found." });
+      // A new message closes any phone tools that never reported back.
+      const open = pendingToolCalls(await loadItems(fresh.id, fresh.summarizedSeq));
+      const closing: StoredBody[] = open.map((call) => ({
+        role: "tool",
+        toolCallId: call.id,
+        name: call.function.name,
+        content: JSON.stringify({ ok: false, cancelled: true, summary: "Not done: they moved on before this finished." }),
+      }));
+      const seq = await append(fresh.id, session.sub, fresh.lastSeq, [...closing, { role: "user", content: text }]);
 
-    let consent = false;
-    try {
-      consent = await hasConsent(session.sub);
-    } catch (error) {
-      if (!isSchemaMissing(error)) throw error;
-      return reply.code(503).send(sophiaErrorBody("db_schema_missing"));
-    }
-    const fallbackCharacter = normalizeCharacter(appState.character);
-    if (!consent) return rulesTurn(session, conversation.id, seq, text, "consent", fallbackCharacter);
-    if (!opts.complete && !isSophiaModelConfigured(config())) return rulesTurn(session, conversation.id, seq, text, "unconfigured", fallbackCharacter);
-    return runTurn({ request, session, conversationId: conversation.id, appState, priorEvents: [] });
+      let consent = false;
+      try {
+        consent = await hasConsent(session.sub);
+      } catch (error) {
+        if (!isSchemaMissing(error)) throw error;
+        return reply.code(503).send(sophiaErrorBody("db_schema_missing"));
+      }
+      const fallbackCharacter = normalizeCharacter(appState.character);
+      if (!consent) return rulesTurn(session, fresh.id, seq, text, "consent", fallbackCharacter);
+      if (!opts.complete && !isSophiaModelConfigured(config())) return rulesTurn(session, fresh.id, seq, text, "unconfigured", fallbackCharacter);
+      return runTurn({ request, session, conversationId: fresh.id, appState, priorEvents: [] });
+    });
   });
 
   app.post("/sophia/chat/tool-results", { bodyLimit: 96 * 1024, config: { rateLimit: { max: 60, timeWindow: "1 minute" } } }, async (request, reply) => {

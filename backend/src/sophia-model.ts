@@ -6,6 +6,9 @@
  *   seconds instead of timing out while the model reasons at its "high" default.
  * - Falls back to other documented model ids when the configured one is 404.
  * - Drops optional request fields the provider rejects and retries once.
+ * - Retries transient upstream failures (429 rate limits, 408/5xx, network
+ *   glitches, and empty replies) with exponential backoff + jitter and
+ *   Retry-After support so multi-step agent turns don't fail unnecessarily.
  * - Turns every failure into a SophiaModelError with a specific code, and logs
  *   the redacted upstream status and body with a [sophia] tag.
  */
@@ -33,10 +36,10 @@ export const consoleLogger: SophiaLogger = {
 
 export type ResponseFormat = { type: "json_object" } | { type: "json_schema"; json_schema: unknown } | null;
 
-/** OpenAI-compatible chat message, including native tool calls and tool results. */
 /** OpenAI-compatible multimodal content (text plus images as data: or https URLs). */
 export type ChatContentPart = { type: "text"; text: string } | { type: "image_url"; image_url: { url: string; detail?: "low" | "high" | "auto" } };
 
+/** OpenAI-compatible chat message, including native tool calls and tool results. */
 export type ChatMessage =
   | { role: "system"; content: string }
   | { role: "user"; content: string | ChatContentPart[] }
@@ -52,7 +55,7 @@ export type ChatTool = {
 };
 
 export type SophiaModelRequest = {
-  config: ModelClientConfig & { reasoningEffort?: string };
+  config: ModelClientConfig & { reasoningEffort?: string; retryBaseMs?: number };
   messages: ChatMessage[];
   /** Native function calling. When set, an empty text reply with tool calls is a valid answer. */
   tools?: ChatTool[];
@@ -60,6 +63,8 @@ export type SophiaModelRequest = {
   temperature?: number;
   maxTokens?: number;
   timeoutMs?: number;
+  /** Override max transient retries (defaults to 3; 0 disables retries). */
+  maxRetries?: number;
   log?: SophiaLogger;
   /** Short label for log lines, such as "avatar" or "theme". */
   purpose: string;
@@ -108,7 +113,33 @@ function fieldRejected(body: string, field: RegExp) {
   return field.test(body);
 }
 
-/** One completion with optional native tool calls, model fallback and specific error codes. */
+/** True when a 429 is a hard billing/credit exhaustion rather than a transient rate limit. */
+function isHardQuotaError(body: string): boolean {
+  return /no credits|out of credits|insufficient.*(credit|balance|funds)|spending limit|billing|account.*suspended/i.test(body);
+}
+
+function retryDelayMs(retryIndex: number, baseMs: number, retryAfterHeader?: string | null): number {
+  if (retryAfterHeader) {
+    const seconds = Number(retryAfterHeader.trim());
+    if (Number.isFinite(seconds) && seconds > 0) {
+      return Math.min(8_000, Math.max(200, Math.round(seconds * 1000)));
+    }
+    const when = Date.parse(retryAfterHeader);
+    if (Number.isFinite(when)) {
+      const delta = when - Date.now();
+      if (delta > 0) return Math.min(8_000, Math.max(200, delta));
+    }
+  }
+  const exp = baseMs * Math.pow(2, retryIndex);
+  const jitter = Math.round(exp * 0.25 * Math.random());
+  return Math.min(8_000, exp + jitter);
+}
+
+function sleep(ms: number) {
+  return ms > 0 ? new Promise((resolve) => setTimeout(resolve, ms)) : Promise.resolve();
+}
+
+/** One completion with optional native tool calls, model fallback, transient retries and specific error codes. */
 export async function callSophiaCompletion(input: SophiaModelRequest): Promise<SophiaCompletionResult> {
   const log = input.log ?? consoleLogger;
   const config = input.config;
@@ -123,13 +154,17 @@ export async function callSophiaCompletion(input: SophiaModelRequest): Promise<S
   const fetchImpl = config.fetchImpl ?? fetch;
   const configured = config.model || DEFAULT_MODEL;
   const cacheKey = `${url}|${configured}`;
+  const maxTransientRetries = input.maxRetries ?? 3;
+  const baseBackoffMs = config.retryBaseMs ?? (config.fetchImpl ? 10 : 450);
   let lastError: SophiaModelError | null = null;
 
   for (const model of modelCandidates(configured, cacheKey)) {
     let format: ResponseFormat = input.responseFormat ?? null;
     let useEffort = effortFor(config, model);
-    let transientRetried = false;
-    for (let attempt = 0; attempt < 5; attempt += 1) {
+    let transientRetries = 0;
+    let emptyRetried = false;
+    for (let attempt = 0; attempt < 8; attempt += 1) {
+      const startedAt = Date.now();
       const body: Record<string, unknown> = {
         model,
         temperature: input.temperature ?? 0.4,
@@ -155,17 +190,26 @@ export async function callSophiaCompletion(input: SophiaModelRequest): Promise<S
             "Content-Type": "application/json",
           },
           body: JSON.stringify(body),
-          signal: AbortSignal.timeout(input.timeoutMs ?? config.timeoutMs ?? 30_000),
+          signal: AbortSignal.timeout(input.timeoutMs ?? config.timeoutMs ?? 60_000),
         });
       } catch (error) {
         const name = error instanceof Error ? error.name : "Error";
         const detail = error instanceof Error ? `${name}: ${error.message}` : "network error";
         const cause = error instanceof Error && error.cause instanceof Error ? ` cause=${error.cause.message}` : "";
+        const elapsedMs = Date.now() - startedAt;
+        const canRetry = transientRetries < maxTransientRetries;
+        const delayMs = canRetry ? retryDelayMs(transientRetries, baseBackoffMs) : 0;
         log.warn(
-          { purpose: input.purpose, model, transport: redact(detail + cause) },
+          { purpose: input.purpose, model, attempt, elapsedMs, retryable: canRetry, delayMs, transport: redact(detail + cause) },
           "[sophia] model request did not complete",
         );
-        throw new SophiaModelError("model_unreachable", null, detail + cause);
+        lastError = new SophiaModelError("model_unreachable", null, detail + cause);
+        if (canRetry) {
+          transientRetries += 1;
+          await sleep(delayMs);
+          continue;
+        }
+        throw lastError;
       }
 
       if (response.ok) {
@@ -173,17 +217,32 @@ export async function callSophiaCompletion(input: SophiaModelRequest): Promise<S
         try {
           payload = await response.json();
         } catch {
-          throw new SophiaModelError("model_bad_response", response.status, "response was not JSON");
+          const canRetry = transientRetries < maxTransientRetries;
+          log.warn({ purpose: input.purpose, model, attempt, status: response.status, retryable: canRetry }, "[sophia] model response was not JSON");
+          lastError = new SophiaModelError("model_bad_response", response.status, "response was not JSON");
+          if (canRetry) {
+            transientRetries += 1;
+            await sleep(retryDelayMs(transientRetries - 1, baseBackoffMs));
+            continue;
+          }
+          throw lastError;
         }
         const choice = (payload as { choices?: { message?: { content?: unknown; tool_calls?: unknown }; finish_reason?: unknown }[] })?.choices?.[0];
         const text = readModelText(choice?.message?.content).trim();
         const toolCalls = input.tools ? readToolCalls(choice?.message?.tool_calls) : [];
         if (!text && toolCalls.length === 0) {
+          const finishReason = String(choice?.finish_reason ?? "none");
+          const canRetry = !emptyRetried && maxTransientRetries > 0;
           log.warn(
-            { purpose: input.purpose, model, finishReason: String(choice?.finish_reason ?? "none") },
+            { purpose: input.purpose, model, attempt, finishReason, retryable: canRetry },
             "[sophia] model returned an empty reply",
           );
-          throw new SophiaModelError("model_bad_response", response.status, `empty content finish_reason=${String(choice?.finish_reason ?? "none")}`);
+          if (canRetry) {
+            emptyRetried = true;
+            await sleep(retryDelayMs(0, baseBackoffMs));
+            continue;
+          }
+          throw new SophiaModelError("model_bad_response", response.status, `empty content finish_reason=${finishReason}`);
         }
         workingModels.set(cacheKey, model);
         meterUsage({ feature: "ai:" + input.purpose, kind: "ai", ...tokensFromPayload(payload, JSON.stringify(input.messages).length, text.length + JSON.stringify(toolCalls).length) });
@@ -192,8 +251,19 @@ export async function callSophiaCompletion(input: SophiaModelRequest): Promise<S
 
       const upstream = redact(await response.text().catch(() => ""), 400);
       const code: SophiaErrorCode = classifyUpstream(response.status, upstream);
+      const elapsedMs = Date.now() - startedAt;
+      const isTransientStatus =
+        response.status === 408 ||
+        response.status === 500 ||
+        response.status === 502 ||
+        response.status === 503 ||
+        response.status === 504 ||
+        (response.status === 429 && !isHardQuotaError(upstream));
+      const canRetry = isTransientStatus && transientRetries < maxTransientRetries;
+      const delayMs = canRetry ? retryDelayMs(transientRetries, baseBackoffMs, response.headers?.get?.("retry-after")) : 0;
+
       log.warn(
-        { purpose: input.purpose, model, upstreamStatus: response.status, upstreamBody: upstream, code },
+        { purpose: input.purpose, model, attempt, elapsedMs, upstreamStatus: response.status, upstreamBody: upstream, code, retryable: canRetry, delayMs },
         "[sophia] model request failed",
       );
       lastError = new SophiaModelError(code, response.status, upstream);
@@ -210,9 +280,9 @@ export async function callSophiaCompletion(input: SophiaModelRequest): Promise<S
         format = format.type === "json_schema" ? { type: "json_object" } : null;
         continue;
       }
-      if ((response.status === 502 || response.status === 503 || response.status === 504) && !transientRetried) {
-        transientRetried = true;
-        await new Promise((resolve) => setTimeout(resolve, 300));
+      if (canRetry) {
+        transientRetries += 1;
+        await sleep(delayMs);
         continue;
       }
       if (code === "model_not_found") break; // try the next model id

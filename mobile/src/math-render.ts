@@ -64,7 +64,7 @@ export function buildMathHtml(text: string, theme: MathHtmlTheme, layoutRtl = fa
 + "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'; font-src data:; script-src 'unsafe-inline'; img-src data:;\">\n"
 + "<style>" + KATEX_CSS + "</style>\n<style>\n"
 + "html,body{margin:0;padding:0;background:transparent;-webkit-text-size-adjust:100%;}\n"
-+ "body{color:" + theme.ink + ";font-family:-apple-system,Roboto,\"Noto Sans\",\"Noto Naskh Arabic\",\"Noto Sans Arabic\",sans-serif;font-size:" + fontSize + "px;line-height:" + lineHeight + "px;white-space:pre-wrap;overflow-wrap:anywhere;-webkit-tap-highlight-color:transparent;}\n"
++ "body{color:" + theme.ink + ";font-family:-apple-system,Roboto,\"Noto Sans\",\"Noto Naskh Arabic\",\"Noto Sans Arabic\",sans-serif;font-size:" + fontSize + "px;line-height:" + lineHeight + "px;white-space:pre-wrap;overflow-wrap:anywhere;-webkit-tap-highlight-color:transparent;user-select:text;-webkit-user-select:text;}\n"
 + "#c{padding:1px 0;}\n"
 + ".math-inline{display:inline-block;max-width:100%;overflow-x:auto;overflow-y:hidden;vertical-align:middle;unicode-bidi:isolate;white-space:nowrap;padding:1px 0;}\n"
 + ".math-inline .katex{font-size:1.06em;}\n"
