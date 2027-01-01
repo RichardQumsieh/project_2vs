@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { compareVersions, installedLabel, isNewer, parseLatestRelease, releaseKey, shouldCheck, updateStatus, CHECK_INTERVAL_MS } from "./app-update";
+import { readFileSync } from "node:fs";
+import { compareVersions, installedLabel, isNewer, parseLatestRelease, releaseKey, shouldCheck, updateStatus, CHECK_INTERVAL_MS, isPlayStoreBuild, updateTargets, PLAY_STORE_WEB_URL, SIDELOAD_FALLBACK_URL } from "./app-update";
 
 const latest = (over: Partial<ReturnType<typeof base>> = {}) => ({ ...base(), ...over });
 function base() {
@@ -49,5 +50,47 @@ describe("app update logic", () => {
     expect(shouldCheck(now - 60 * 60 * 1000, now, "interval")).toBe(false);
     expect(shouldCheck(now - CHECK_INTERVAL_MS, now, "interval")).toBe(true);
     expect(installedLabel({ version: "1.0.0", build: 44 })).toBe("Version 1.0.0 (build 44)");
+  });
+});
+
+describe("Google Play update routing", () => {
+  it("treats only explicit flags as a Play build", () => {
+    expect(isPlayStoreBuild("1")).toBe(true);
+    expect(isPlayStoreBuild("true")).toBe(true);
+    expect(isPlayStoreBuild(undefined)).toBe(false);
+    expect(isPlayStoreBuild("")).toBe(false);
+    expect(isPlayStoreBuild("0")).toBe(false);
+  });
+
+  it("sends Play builds to the Play listing and never to an APK", () => {
+    const targets = updateTargets(latest(), true);
+    expect(targets[0]).toBe("market://details?id=com.sophia.messenger");
+    expect(targets).toContain(PLAY_STORE_WEB_URL);
+    expect(targets.some((url) => /\.apk|github\.com/i.test(url))).toBe(false);
+    expect(updateTargets(null, true).some((url) => /\.apk|github\.com/i.test(url))).toBe(false);
+  });
+
+  it("keeps the APK download for sideloaded builds", () => {
+    expect(updateTargets(latest(), false)).toEqual(["https://x.test/a.apk"]);
+    expect(updateTargets(latest({ downloadUrl: "" }), false)).toEqual([SIDELOAD_FALLBACK_URL]);
+    expect(updateTargets(null, false)).toEqual([SIDELOAD_FALLBACK_URL]);
+  });
+});
+
+describe("Play build configuration", () => {
+  it("builds the production profile as an app bundle with the Play flag", () => {
+    const eas = JSON.parse(readFileSync(new URL("../eas.json", import.meta.url), "utf8"));
+    expect(eas.build.production.android.buildType).toBe("app-bundle");
+    expect(eas.build.production.env.EXPO_PUBLIC_PLAY_STORE).toBe("1");
+    expect(eas.build.preview.env.EXPO_PUBLIC_PLAY_STORE).toBeUndefined();
+    expect(eas.build.preview.android.buildType).toBe("apk");
+  });
+
+  it("blocks overlay and contacts-write permissions", () => {
+    const app = JSON.parse(readFileSync(new URL("../app.json", import.meta.url), "utf8"));
+    expect(app.expo.android.blockedPermissions).toEqual(expect.arrayContaining([
+      "android.permission.SYSTEM_ALERT_WINDOW",
+      "android.permission.WRITE_CONTACTS",
+    ]));
   });
 });
