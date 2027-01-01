@@ -1,6 +1,13 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { requireUser } from "../auth.js";
+import { prisma } from "../db.js";
+import {
+  CLOUD_SOPHIA_CONSENT_VERSION,
+  CLOUD_SOPHIA_PURPOSE,
+  consentIsActive,
+  type CloudConsentSnapshot,
+} from "../cloud-sophia-policy.js";
 import {
   TtsCache,
   TtsError,
@@ -24,7 +31,13 @@ export type VoiceRouteOptions = {
   config?: TtsConfig;
   sttConfig?: SttConfig;
   cache?: TtsCache;
+  /** Latest Cloud AI consent row for a user; speech-to-text sends audio to a cloud processor. */
+  loadConsent?: (userId: string) => Promise<CloudConsentSnapshot | null>;
 };
+
+async function latestConsent(userId: string): Promise<CloudConsentSnapshot | null> {
+  return prisma.cloudSophiaConsent.findFirst({ where: { userId }, orderBy: { grantedAt: "desc" } });
+}
 
 const ttsSchema = z.object({
   text: z.string().min(1).max(1_500),
@@ -47,6 +60,7 @@ export async function voiceRoutes(app: FastifyInstance, opts: VoiceRouteOptions 
   const cache = opts.cache ?? new TtsCache();
   const budget: DailyBudget = new Map();
   const sttBudget: DailySttBudget = new Map();
+  const loadConsent = opts.loadConsent ?? latestConsent;
 
   app.get("/voice/status", async (request, reply) => {
     const session = await authenticate(request, reply);
@@ -93,6 +107,17 @@ export async function voiceRoutes(app: FastifyInstance, opts: VoiceRouteOptions 
     if (!session) return;
     const parsed = sttSchema.safeParse(request.body);
     if (!parsed.success) return reply.code(400).send({ error: "Send a valid base64 audio recording.", code: "stt_bad_request" });
+    // Cloud speech-to-text sends the recording to ElevenLabs or OpenAI, so it needs the same
+    // Cloud AI consent as the other AI routes. Without it the audio is not forwarded.
+    const consent = await loadConsent(session.sub).catch(() => null);
+    if (!consentIsActive(consent, session.sub)) {
+      return reply.code(403).send({
+        error: "Turn on cloud Sophia to use voice transcription.",
+        code: "cloud_sophia_consent_required",
+        purposeText: CLOUD_SOPHIA_PURPOSE,
+        versionId: CLOUD_SOPHIA_CONSENT_VERSION,
+      });
+    }
     try {
       const result = await transcribeSpeech({ ...parsed.data, userId: session.sub, config: sttConfig, budget: sttBudget });
       return result;

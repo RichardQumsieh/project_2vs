@@ -127,6 +127,7 @@ function mount() {
     "./voice-conversation": conversation,
     "./voice-gesture": gesture,
     "./voice-levels": levels,
+    "./ai-upload-notice": { confirmAiUploadNotice: async () => true },
   };
   const source = readFileSync(new URL("./agent-voice-bar.tsx", import.meta.url), "utf8");
   const code = ts.transpileModule(source, {

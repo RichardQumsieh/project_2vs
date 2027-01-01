@@ -11,8 +11,7 @@ import {
   configErrorCode,
   redact,
   sophiaErrorBody,
-  type SophiaErrorCode,
-} from "./sophia-errors.js";
+  type SophiaErrorCode, logSafeUpstream } from "./sophia-errors.js";
 import { estimateTokens as estimateUsageTokens, meterUsage } from "./usage-meter.js";
 import { FALLBACK_MODELS, effortFor } from "./model-catalog.js";
 
@@ -187,7 +186,7 @@ async function completeReal(input: {
         const upstream = redact(await response.text().catch(() => ""), 400);
         console.warn(
           "[sophia] agent model request failed",
-          JSON.stringify({ model, upstreamStatus: response.status, upstreamBody: upstream }),
+          JSON.stringify({ model, upstreamStatus: response.status, upstreamBody: logSafeUpstream(upstream) }),
         );
         if ((response.status === 400 || response.status === 422) && effort && /reasoning/i.test(upstream)) {
           useEffort = false;

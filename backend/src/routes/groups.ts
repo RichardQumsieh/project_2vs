@@ -487,7 +487,7 @@ export async function groupRoutes(app: FastifyInstance) {
         .filter((row) =>
           canReadGroupBlob({
             kind: row.kind as GroupMlsBlobKind,
-            senderDeviceId: row.senderDeviceId,
+            senderDeviceId: row.senderDeviceId ?? "",
             recipientDeviceId: row.recipientDeviceId,
             viewerDeviceId: device.id,
             viewerIsMember: true,
@@ -740,7 +740,7 @@ function uniqueTarget(error: Prisma.PrismaClientKnownRequestError): string {
 function serializeBlob(blob: {
   id: string;
   kind: string;
-  senderDeviceId: string;
+  senderDeviceId: string | null;
   recipientDeviceId: string | null;
   payload: Uint8Array;
   bindingSignature: Uint8Array | null;

@@ -24,6 +24,7 @@ import { requireUser } from "../auth.js";
 import { DocGenerationError } from "../sophia-docs-planner.js";
 import { consentIsActive } from "../cloud-sophia-policy.js";
 import { prisma } from "../db.js";
+import { isMemoryEnabled, setMemoryEnabled } from "../sophia-memory-preference.js";
 import { env } from "../env.js";
 import { isSophiaModelConfigured, type ModelClientConfig } from "../model-provider.js";
 import { consumeRateLimit, pruneRateLimits, type RateBucket } from "../rate-limit.js";
@@ -400,6 +401,8 @@ export async function sophiaChatRoutes(app: FastifyInstance, opts: SophiaChatRou
   }
 
   async function listMemory(userId: string): Promise<{ notes: MemoryNote[]; available: boolean }> {
+    // Memory opt-out: Sophia answers without remembered notes while memory is off.
+    if (!(await isMemoryEnabled(userId, db))) return { notes: [], available: true };
     try {
       const rows = await db.sophiaMemory.findMany({ where: { userId }, orderBy: { createdAt: "desc" }, take: MEMORY_CAP });
       const notes: MemoryNote[] = [];
@@ -416,6 +419,7 @@ export async function sophiaChatRoutes(app: FastifyInstance, opts: SophiaChatRou
 
   async function saveMemory(userId: string, notes: MemoryNote[]) {
     if (notes.length === 0) return 0;
+    if (!(await isMemoryEnabled(userId, db))) return 0;
     try {
       await db.sophiaMemory.createMany({ data: notes.map((note) => ({ userId, kind: note.kind, ciphertext: enc(note.text) })) });
       const overflow = await db.sophiaMemory.findMany({ where: { userId }, orderBy: { createdAt: "desc" }, skip: MEMORY_CAP, select: { id: true } });

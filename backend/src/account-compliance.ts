@@ -4,6 +4,8 @@
  */
 
 import { prisma } from "./db.js";
+import { env } from "./env.js";
+import { decryptMemoryText } from "./sophia-memory.js";
 import { deleteMediaObject } from "./media-storage.js";
 import { createLiveMediaVault } from "./media-vault.js";
 import {
@@ -16,6 +18,8 @@ import {
 
 export type AccountComplianceDeps = {
   db?: typeof prisma;
+  /** Server key that protects Sophia content at rest (defaults to TOTP_ENCRYPTION_KEY). */
+  encryptionKey?: string;
   deleteB2Object?: (objectKey: string) => Promise<void>;
   deleteVaultObject?: (objectKey: string) => Promise<void>;
   revokeOAuthToken?: (provider: string, encryptedOrRawToken: string) => Promise<void>;
@@ -89,7 +93,9 @@ export type GdprExportPayload = {
     createdAt: string;
     updatedAt: string;
     messageCount: number;
-    messages: Array<{ id: string; role: string; seq: number; createdAt: string }>;
+    title: string | null;
+    summary: string | null;
+    messages: Array<{ id: string; role: string; seq: number; content: string | null; character?: string; createdAt: string }>;
   }>;
   sophiaRoutines: Array<{
     id: string;
@@ -100,7 +106,26 @@ export type GdprExportPayload = {
     createdAt: string;
     runs: Array<{ id: string; status: string; triggerKind: string; ranAt: string }>;
   }>;
-  sophiaMemories: Array<{ id: string; kind: string; createdAt: string }>;
+  sophiaMemories: Array<{ id: string; kind: string; text: string | null; createdAt: string }>;
+  sophiaProfileFacts: Array<{
+    id: string;
+    key: string;
+    category: string;
+    value: string | null;
+    question: string | null;
+    source: string;
+    share: string;
+    updatedAt: string;
+  }>;
+  dailyBriefs: Array<{ id: string; localDate: string; language: string; source: string; document: unknown; generatedAt: string }>;
+  supportTickets?: Array<{
+    id: string;
+    number: number;
+    category: string;
+    status: string;
+    createdAt: string;
+    messages: Array<{ authorRole: string; body: string; createdAt: string }>;
+  }>;
   sophiaArtifacts: Array<{ id: string; kind: string; title: string | null; filename: string; mimeType: string; createdAt: string }>;
   connectedApps: Array<{ id: string; provider: string; accountEmail: string | null; status: string; createdAt: string }>;
   blocks: Array<{ blockedUserId: string; createdAt: string }>;
@@ -113,16 +138,26 @@ export type GdprExportPayload = {
     createdAt: string;
   }>;
   bookmarks: Array<{ id: string; conversationId: string; createdAt: string }>;
-  tasks: Array<{ id: string; title: string; status: string; createdAt: string }>;
-  reminders: Array<{ id: string; status: string; remindAt: string; createdAt: string }>;
+  tasks: Array<{ id: string; title: string; status: string; dueAt: string | null; createdAt: string }>;
+  reminders: Array<{ id: string; taskId: string | null; status: string; remindAt: string; createdAt: string }>;
   accountActivity: Array<{ id: string; action: string; summary: string; occurredAt: string }>;
 };
 
 export async function exportUserData(
   userId: string,
-  deps: Pick<AccountComplianceDeps, "db" | "now"> = {},
+  deps: Pick<AccountComplianceDeps, "db" | "now" | "encryptionKey"> = {},
 ): Promise<GdprExportPayload> {
   const db = deps.db ?? prisma;
+  const keyHex = deps.encryptionKey ?? env.TOTP_ENCRYPTION_KEY;
+  /** Decrypt server-protected Sophia content for the user's own export; null if unreadable. */
+  const open = (ciphertext: string | null | undefined): string | null => {
+    if (!ciphertext) return null;
+    try {
+      return decryptMemoryText(ciphertext, keyHex);
+    } catch {
+      return null;
+    }
+  };
   const now = (deps.now ?? (() => new Date()))();
 
   const user = await db.user.findUnique({
@@ -173,6 +208,9 @@ export async function exportUserData(
     sophiaMessages,
     routines,
     memories,
+    profileFacts,
+    dailyBriefs,
+    supportTickets,
     artifacts,
     sophiaAccounts,
     integrations,
@@ -230,7 +268,7 @@ export async function exportUserData(
         db.sophiaConversation.findMany({
           where: { userId },
           orderBy: { createdAt: "desc" },
-          select: { id: true, lastSeq: true, createdAt: true, updatedAt: true },
+          select: { id: true, lastSeq: true, titleCiphertext: true, summaryCiphertext: true, createdAt: true, updatedAt: true },
         }),
       [],
     ),
@@ -239,7 +277,7 @@ export async function exportUserData(
         db.sophiaMessage.findMany({
           where: { userId },
           orderBy: { createdAt: "asc" },
-          select: { id: true, conversationId: true, role: true, seq: true, createdAt: true },
+          select: { id: true, conversationId: true, role: true, seq: true, ciphertext: true, createdAt: true },
         }),
       [],
     ),
@@ -269,10 +307,57 @@ export async function exportUserData(
         db.sophiaMemory.findMany({
           where: { userId },
           orderBy: { createdAt: "desc" },
-          select: { id: true, kind: true, createdAt: true },
+          select: { id: true, kind: true, ciphertext: true, createdAt: true },
         }),
       [],
     ),
+    safeQuery(
+      () =>
+        db.sophiaProfileFact.findMany({
+          where: { userId },
+          orderBy: { updatedAt: "desc" },
+          select: {
+            id: true,
+            key: true,
+            category: true,
+            valueCiphertext: true,
+            questionCiphertext: true,
+            source: true,
+            share: true,
+            updatedAt: true,
+          },
+        }),
+      [],
+    ),
+    safeQuery(
+      () =>
+        db.dailyBrief.findMany({
+          where: { ownerUserId: userId },
+          orderBy: { generatedAt: "desc" },
+          select: { id: true, localDate: true, language: true, source: true, document: true, generatedAt: true },
+        }),
+      [],
+    ),
+    // Support tickets arrive with #224; absent model -> undefined.
+    safeQuery(async () => {
+      const model = (db as unknown as Record<string, unknown>).supportTicket as
+        | { findMany: (args: unknown) => Promise<Array<{ id: string; number: number; category: string; status: string; createdAt: Date; messages: Array<{ authorRole: string; body: string; createdAt: Date }> }>> }
+        | undefined;
+      if (!model || typeof model.findMany !== "function") return undefined;
+      return model.findMany({
+        where: { userId },
+        orderBy: { createdAt: "desc" },
+        select: {
+          id: true,
+          number: true,
+          category: true,
+          status: true,
+          createdAt: true,
+          messages: { orderBy: { createdAt: "asc" }, select: { authorRole: true, body: true, createdAt: true } },
+        },
+      });
+    }, undefined),
+
     safeQuery(
       () =>
         db.sophiaArtifact.findMany({
@@ -327,7 +412,7 @@ export async function exportUserData(
       () =>
         db.task.findMany({
           where: { ownerUserId: userId },
-          select: { id: true, title: true, status: true, createdAt: true },
+          select: { id: true, title: true, status: true, dueAt: true, createdAt: true },
         }),
       [],
     ),
@@ -335,7 +420,7 @@ export async function exportUserData(
       () =>
         db.reminder.findMany({
           where: { ownerUserId: userId },
-          select: { id: true, status: true, remindAt: true, createdAt: true },
+          select: { id: true, taskId: true, status: true, remindAt: true, createdAt: true },
         }),
       [],
     ),
@@ -351,20 +436,37 @@ export async function exportUserData(
     ),
   ]);
 
-  const messagesByConvo = new Map<string, Array<{ id: string; role: string; seq: number; createdAt: string }>>();
+  type ExportSophiaMessage = { id: string; role: string; seq: number; content: string | null; character?: string; createdAt: string };
+  const messagesByConvo = new Map<string, ExportSophiaMessage[]>();
   for (const msg of sophiaMessages) {
     const list = messagesByConvo.get(msg.conversationId) ?? [];
+    const plain = open(msg.ciphertext);
+    let content: string | null = plain;
+    let character: string | undefined;
+    if (plain) {
+      try {
+        const body = JSON.parse(plain) as { content?: unknown; character?: unknown };
+        if (body && typeof body === "object" && "content" in body) {
+          content = typeof body.content === "string" ? body.content : null;
+          if (typeof body.character === "string") character = body.character;
+        }
+      } catch {
+        // Older rows may store plain text.
+      }
+    }
     list.push({
       id: msg.id,
       role: msg.role,
       seq: msg.seq,
+      content,
+      ...(character ? { character } : {}),
       createdAt: msg.createdAt.toISOString(),
     });
     messagesByConvo.set(msg.conversationId, list);
   }
 
   return {
-    exportVersion: "1.0",
+    exportVersion: "1.1",
     exportedAt: now.toISOString(),
     controller: {
       name: "Richard Qumsieh",
@@ -444,6 +546,8 @@ export async function exportUserData(
       return {
         id: c.id,
         lastSeq: c.lastSeq,
+        title: open(c.titleCiphertext),
+        summary: open(c.summaryCiphertext),
         createdAt: c.createdAt.toISOString(),
         updatedAt: c.updatedAt.toISOString(),
         messageCount: msgs.length,
@@ -467,8 +571,39 @@ export async function exportUserData(
     sophiaMemories: memories.map((m) => ({
       id: m.id,
       kind: m.kind,
+      text: open(m.ciphertext),
       createdAt: m.createdAt.toISOString(),
     })),
+    sophiaProfileFacts: profileFacts.map((f) => ({
+      id: f.id,
+      key: f.key,
+      category: f.category,
+      value: open(f.valueCiphertext),
+      question: open(f.questionCiphertext),
+      source: f.source,
+      share: f.share,
+      updatedAt: f.updatedAt.toISOString(),
+    })),
+    dailyBriefs: dailyBriefs.map((b) => ({
+      id: b.id,
+      localDate: b.localDate,
+      language: b.language,
+      source: b.source,
+      document: b.document,
+      generatedAt: b.generatedAt.toISOString(),
+    })),
+    ...(supportTickets
+      ? {
+          supportTickets: supportTickets.map((t) => ({
+            id: t.id,
+            number: t.number,
+            category: t.category,
+            status: t.status,
+            createdAt: t.createdAt.toISOString(),
+            messages: t.messages.map((m) => ({ authorRole: m.authorRole, body: m.body, createdAt: m.createdAt.toISOString() })),
+          })),
+        }
+      : {}),
     sophiaArtifacts: artifacts.map((f) => ({
       id: f.id,
       kind: f.kind,
@@ -514,10 +649,12 @@ export async function exportUserData(
       id: t.id,
       title: t.title,
       status: String(t.status),
+      dueAt: t.dueAt?.toISOString() ?? null,
       createdAt: t.createdAt.toISOString(),
     })),
     reminders: reminders.map((r) => ({
       id: r.id,
+      taskId: r.taskId,
       status: String(r.status),
       remindAt: r.remindAt.toISOString(),
       createdAt: r.createdAt.toISOString(),
@@ -565,7 +702,7 @@ export async function deleteUserAccountCascade(
   };
 
   // 1. Collect all storage object keys before DB rows are removed.
-  const [mediaObjs, profileImgs, glows, sophiaMedia, sophiaDocs, longVideos, artifacts] =
+  const [mediaObjs, profileImgs, glows, sophiaMedia, sophiaDocs, longVideos, artifacts, journeyPhotos, sharedTracks, groupImages] =
     await Promise.all([
       safe(() => db.mediaObject.findMany({ where: { uploaderUserId: userId }, select: { objectKey: true } }), []),
       safe(() => db.profileImage.findMany({ where: { userId }, select: { objectKey: true } }), []),
@@ -581,6 +718,17 @@ export async function deleteUserAccountCascade(
       ),
       safe(() => db.longVideoJob.findMany({ where: { userId }, select: { storageKey: true } }), []),
       safe(() => db.sophiaArtifact.findMany({ where: { userId }, select: { objectKey: true } }), []),
+      // Photos this user uploaded, including to journeys owned by someone else (no FK to User).
+      safe(() => db.journeyPhoto.findMany({ where: { uploaderId: userId }, select: { objectKey: true } }), []),
+      safe(() => db.sharedMusicTrack.findMany({ where: { ownerUserId: userId }, select: { objectKey: true } }), []),
+      // GroupImage arrives with the group chats PR (#226); skip quietly until that model exists.
+      safe(async () => {
+        const model = (db as unknown as Record<string, unknown>).groupImage as
+          | { findMany: (args: unknown) => Promise<Array<{ objectKey: string | null }>> }
+          | undefined;
+        if (!model || typeof model.findMany !== "function") return [];
+        return model.findMany({ where: { uploadedByUserId: userId }, select: { objectKey: true } });
+      }, []),
     ]);
 
   const b2Keys = new Set<string>();
@@ -595,6 +743,9 @@ export async function deleteUserAccountCascade(
   }
   for (const row of longVideos) if (row.storageKey) vaultKeys.add(row.storageKey);
   for (const row of artifacts) if (row.objectKey) vaultKeys.add(row.objectKey);
+  for (const row of journeyPhotos) if (row.objectKey) b2Keys.add(row.objectKey);
+  for (const row of sharedTracks) if (row.objectKey) b2Keys.add(row.objectKey);
+  for (const row of groupImages) if (row.objectKey) b2Keys.add(row.objectKey);
 
   let deletedMediaObjects = 0;
   for (const key of b2Keys) {
@@ -661,6 +812,15 @@ export async function deleteUserAccountCascade(
 
   await countDel(() => db.sophiaRoutinePendingAction.deleteMany({ where: { userId } }));
   await countDel(() => db.sophiaMessage.deleteMany({ where: { userId } }));
+  // Journey photos uploaded by this user survive deletion of journeys owned by others.
+  await countDel(() => db.journeyPhoto.deleteMany({ where: { uploaderId: userId } }));
+  await safe(async () => {
+    const model = (db as unknown as Record<string, unknown>).groupImage as
+      | { deleteMany: (args: unknown) => Promise<{ count: number }> }
+      | undefined;
+    if (!model || typeof model.deleteMany !== "function") return { count: 0 };
+    return model.deleteMany({ where: { uploadedByUserId: userId } });
+  }, { count: 0 });
   await countDel(() => db.mediaObject.deleteMany({ where: { uploaderUserId: userId } }));
   await countDel(() => db.glowView.deleteMany({ where: { viewerUserId: userId } }));
   await countDel(() => db.glowAudienceMember.deleteMany({ where: { userId } }));
@@ -686,6 +846,38 @@ export async function deleteUserAccountCascade(
   await countDel(() => db.pushDevice.deleteMany({ where: { userId } }));
   await countDel(() => db.sophiaConnectedAccount.deleteMany({ where: { userId } }));
   await countDel(() => db.integrationConnection.deleteMany({ where: { ownerUserId: userId } }));
+
+  // 3b. Keep ciphertext other people still need. Message and GroupMlsBlob rows point at the
+  // sending Device with ON DELETE RESTRICT, so deleting the user (which cascades to their
+  // devices) used to fail for anyone who had ever sent a message. The FKs are now
+  // ON DELETE SET NULL: envelopes and MLS commits/welcomes stay readable by the other members.
+  // Before the devices disappear, copy the sender's user id and public identity key onto their
+  // Message envelopes, so a recipient who has not fetched one yet can still open a session.
+  // Nothing is decrypted here; the server only ever holds ciphertext.
+  const devices = await safe(
+    () => db.device.findMany({ where: { userId }, select: { id: true, identityPublicKey: true } }),
+    [] as Array<{ id: string; identityPublicKey: Uint8Array }>,
+  );
+  for (const device of devices) {
+    await safe(
+      () =>
+        db.message.updateMany({
+          where: { senderDeviceId: device.id },
+          data: { senderUserId: userId, senderIdentityPublicKey: device.identityPublicKey as never },
+        }),
+      { count: 0 },
+    );
+  }
+
+  // 3c. Reports other people filed about this user keep no link to the deleted account.
+  await safe(() => db.contentReport.updateMany({ where: { targetUserId: userId }, data: { targetUserId: null } }), { count: 0 });
+  // Design-partner / waitlist sign-ups are keyed by email address only.
+  const account = await safe(() => db.user.findUnique({ where: { id: userId }, select: { email: true, pendingEmail: true } }), null);
+  const emails = [account?.email, account?.pendingEmail].filter((e): e is string => Boolean(e));
+  if (emails.length) {
+    await countDel(() => db.designPartnerRequest.deleteMany({ where: { OR: emails.map((email) => ({ email: { equals: email, mode: "insensitive" as const } })) } }));
+  }
+  await safe(() => db.conversation.updateMany({ where: { initiatedByUserId: userId }, data: { initiatedByUserId: null } }), { count: 0 });
 
   // 4. Delete the User record (cascades remaining FK relations).
   await db.user.delete({ where: { id: userId } });

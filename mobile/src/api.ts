@@ -668,6 +668,10 @@ export const api = {
     request<{ invite: { callId: string; conversationId: string; senderId: string; mode: "audio" | "video"; scope: "direct" | "group"; offer?: { type: "offer"; sdp: string } } }>(`/calls/${callId}/invite`, {}, cookie),
   avatarTurn: (cookie: string, text: string, language?: "en" | "ar") =>
     request<AvatarTurnResponse>("/sophia/avatar/turn", { method: "POST", body: JSON.stringify(language ? { text, language } : { text }) }, cookie),
+  sophiaMemorySettings: (cookie: string) =>
+    request<{ memoryEnabled: boolean }>("/sophia/memory/settings", {}, cookie),
+  setSophiaMemoryEnabled: (memoryEnabled: boolean, cookie: string) =>
+    request<{ memoryEnabled: boolean }>("/sophia/memory/settings", { method: "PUT", body: JSON.stringify({ memoryEnabled }) }, cookie),
   sophiaMemory: (cookie: string) => request<{ memories: SophiaMemoryItem[] }>("/sophia/memory", {}, cookie),
   deleteSophiaMemory: (cookie: string, id?: string) =>
     request<{ deleted: number }>(id ? `/sophia/memory/${encodeURIComponent(id)}` : "/sophia/memory", { method: "DELETE" }, cookie),

@@ -120,6 +120,7 @@ import * as DocumentPicker from "expo-document-picker";
 import * as FileSystem from "expo-file-system/legacy";
 import * as ImagePicker from "expo-image-picker";
 import { Alert } from "react-native";
+import { confirmAiUploadNotice } from "./ai-upload-notice";
 import { SophiaDocumentCard } from "./sophia-document-card";
 import { sophiaDocsApi, type SophiaDocumentItem } from "./sophia-docs-routines-api";
 import { SophiaMemoryModal } from "./sophia-memory-screen";
@@ -455,6 +456,7 @@ export function AvatarRoom({
 
   /** An example prompt lands in the composer, ready to edit or send. */
   async function uploadDocumentFromUri(uri: string, fileName: string, mime: string) {
+    if (!(await confirmAiUploadNotice("files"))) return;
     setDocUploading(true);
     setNotice(t("docsRoutines.analyzing"));
     try {

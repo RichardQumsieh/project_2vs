@@ -459,11 +459,12 @@ export async function conversationRoutes(app: FastifyInstance) {
     let deletableMessages: DeletableMessage[] = messages.map((message: {
       id: string;
       logicalMessageId: string | null;
-      senderDevice: { userId: string };
+      senderDevice: { userId: string } | null;
+      senderUserId?: string | null;
     }) => ({
       id: message.id,
       logicalMessageId: message.logicalMessageId,
-      senderUserId: message.senderDevice.userId,
+      senderUserId: message.senderDevice?.userId ?? message.senderUserId ?? "",
     }));
     // Group chats send end-to-end encrypted messages as MLS blobs, so a group message has no
     // Message rows: look it up by its blob id (this was the "Message not found" in groups).
@@ -1029,26 +1030,42 @@ function headerRecipientDeviceId(header: unknown): string | undefined {
   return typeof recipientDeviceId === "string" ? recipientDeviceId : undefined;
 }
 
+/**
+ * Stable placeholder device id for envelopes whose sending device was deleted with its account.
+ * Clients key sessions by sender device id; the placeholder is derived from the sender's user id so
+ * every envelope from that deleted sender maps to the same (already established) session key.
+ */
+function deletedSenderDeviceId(message: { id: string; senderUserId?: string | null }) {
+  return `deleted:${message.senderUserId ?? message.id}`;
+}
+
 function serializeMessage(message: {
   id: string;
   logicalMessageId: string | null;
   conversationId: string;
-  senderDeviceId: string;
+  senderDeviceId: string | null;
   recipientDeviceId: string | null;
   ciphertext: Uint8Array;
   nonce: Uint8Array;
   ratchetHeader: unknown;
   createdAt: Date;
-  senderDevice: { identityPublicKey: Uint8Array; userId: string };
+  senderDevice: { identityPublicKey: Uint8Array; userId: string } | null;
+  /** Copied from the sending device before its account was deleted (senderDevice is then null). */
+  senderUserId?: string | null;
+  senderIdentityPublicKey?: Uint8Array | null;
 }) {
   return {
     id: message.id,
     logicalMessageId: message.logicalMessageId ?? message.id,
     conversationId: message.conversationId,
-    senderDeviceId: message.senderDeviceId,
-    senderUserId: message.senderDevice.userId,
+    // A deleted sender's device is gone (senderDeviceId null). The snapshot keeps the sender's
+    // user id and public identity key so an envelope the recipient has not fetched yet still opens.
+    senderDeviceId: message.senderDeviceId ?? deletedSenderDeviceId(message),
+    senderUserId: message.senderDevice?.userId ?? message.senderUserId ?? "",
     recipientDeviceId: message.recipientDeviceId ?? undefined,
-    senderIdentityPublicKey: bytesToB64(message.senderDevice.identityPublicKey),
+    senderIdentityPublicKey: bytesToB64(
+      message.senderDevice?.identityPublicKey ?? message.senderIdentityPublicKey ?? new Uint8Array(),
+    ),
     ciphertext: bytesToB64(message.ciphertext),
     nonce: bytesToB64(message.nonce),
     ratchetHeader: message.ratchetHeader,

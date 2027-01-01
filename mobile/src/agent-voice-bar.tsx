@@ -30,6 +30,7 @@ import {
   type VoiceModeState,
 } from "./voice-conversation";
 import { meteringToLevel } from "./voice-gesture";
+import { confirmAiUploadNotice } from "./ai-upload-notice";
 import { createVoiceLevelsStore, type VoiceLevelsStore } from "./voice-levels";
 
 const EASE = Easing.bezier(0.22, 1, 0.36, 1);
@@ -226,6 +227,12 @@ export function useAgentVoice(options: UseAgentVoiceOptions): AgentVoiceControll
       try {
         if (!isActive(session)) return;
         if (!interrupt && (optionsRef.current.busy || optionsRef.current.speaking)) return;
+        if (!(await confirmAiUploadNotice("voice"))) {
+          handsFreeRef.current = false;
+          if (mountedRef.current) setHandsFree(false);
+          return;
+        }
+        if (!isActive(session)) return;
         const perm = await requestRecordingPermissionsAsync();
         if (!isActive(session)) return;
         if (!perm.granted) {
