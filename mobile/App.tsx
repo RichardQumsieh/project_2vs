@@ -64,6 +64,9 @@ import { draftPreview } from "./src/draft-model";
 import { NotificationSettings } from "./src/notification-settings";
 import { UsageMeterCard } from "./src/usage-meter-card";
 import { UsageScreen } from "./src/usage-screen";
+import { BillingPaywallScreen } from "./src/billing-paywall-screen";
+import { UpgradePromptModal } from "./src/upgrade-prompt-modal";
+import { subscribeBillingNav, type UpgradePromptReason } from "./src/billing-nav";
 import { EmailSecurityRow } from "./src/account-recovery";
 import { AuthStory } from "./src/auth-story";
 import { CheckForUpdatesRow, UpdateNoticeHost } from "./src/app-update-ui";
@@ -105,6 +108,14 @@ import { TimeCapsulesScreen } from "./src/time-capsules-screen";
 import { SavedScreen } from "./src/saved-screen";
 import { MyFilesScreen } from "./src/my-files-screen";
 import { DailyYouScreen } from "./src/daily-you-screen";
+import { HelpSupportScreen } from "./src/help-support-screen";
+import { supportPushTarget } from "./src/help-support-model";
+import { goBackWithinHelp, requestSupportTicket } from "./src/support-nav";
+import { tLegal } from "./src/i18n-legal";
+import { needsConsentPrompt } from "./src/legal-policies";
+import { LegalReconsentModal } from "./src/legal-reconsent-modal";
+import { PrivacyDataScreen } from "./src/privacy-data-screen";
+import { ReportContentModal, type ReportTarget } from "./src/report-content-modal";
 import { onOpenMyFilesRequest } from "./src/sophia-library-nav";
 import { importLocalSongsOnce } from "./src/sophia-library-import";
 import { SavedFeedbackHost } from "./src/saved-feedback-ui";
@@ -119,6 +130,8 @@ import { unreadTotal } from "./src/receipts-model";
 import { subscribeChatRead, subscribeInboxRefresh } from "./src/chat-events";
 import { ContactLinkPreview, MyQrSheet, QrScanner } from "./src/contact-qr-ui";
 import { AddPeopleSheet } from "./src/add-people-screen";
+import { NewGroupFlow } from "./src/new-group-flow";
+import { GroupAvatar } from "./src/group-avatar";
 import { MessageRequestsBanner, MessageRequestsSheet } from "./src/message-requests-sheet";
 import { parseContactLink } from "./src/contact-qr";
 import { ConnectedAppsScreen } from "./src/connected-apps-screen";
@@ -167,6 +180,8 @@ const SUBPAGE_TITLE_KEYS: Partial<Record<Page, CopyKey>> = {
   knowledge: "pages.knowledge",
   quests: "pages.quests",
   usage: "pages.usage",
+  help: "support.title",
+  billing: "billing.title",
 };
 
 /** Inbox · Glows · Studio · Horizon · Pulse. You opens from the top-right avatar. */
@@ -221,6 +236,22 @@ function AppContent() {
   const [profile, setProfile] = useState<SessionUser | null>(null);
   const [booting, setBooting] = useState(true);
   const [page, setPage] = useState<Page>("inbox");
+  const [legalPrompt, setLegalPrompt] = useState<{ visible: boolean; needsAgeGate: boolean }>({ visible: false, needsAgeGate: false });
+  useEffect(() => {
+    if (!cookie || !profile) {
+      setLegalPrompt({ visible: false, needsAgeGate: false });
+      return;
+    }
+    let active = true;
+    api.legalConsent(cookie)
+      .then((res) => {
+        if (active && needsConsentPrompt(res)) {
+          setLegalPrompt({ visible: true, needsAgeGate: Boolean(res.needsAgeGate) });
+        }
+      })
+      .catch(() => undefined);
+    return () => { active = false; };
+  }, [cookie, profile]);
   const [activeTab, setActiveTab] = useState<Tab>("inbox");
   // Sophia is the first page; chats lie underneath and are reached by turning her page.
   const [deck, setDeck] = useState<DeckSide>("home");
@@ -244,6 +275,24 @@ function AppContent() {
   const [chatOrigin, setChatOrigin] = useState<DiveOrigin | null>(null);
   // "My files" can be opened focused on one file from chat result cards or the music player.
   const [libraryFocus, setLibraryFocus] = useState<string | null>(null);
+  const [billingOpenTopup, setBillingOpenTopup] = useState(false);
+  const [upgradePrompt, setUpgradePrompt] = useState<UpgradePromptReason | null>(null);
+
+  useEffect(() => {
+    return subscribeBillingNav((ev) => {
+      if (ev.kind === "open_paywall") {
+        setBillingOpenTopup(false);
+        setDeck("app");
+        navigate("billing");
+      } else if (ev.kind === "open_topup") {
+        setBillingOpenTopup(true);
+        setDeck("app");
+        navigate("billing");
+      } else if (ev.kind === "prompt") {
+        setUpgradePrompt(ev.reason);
+      }
+    });
+  }, [navigate]);
   const [aiSearchTarget, setAiSearchTarget] = useState<AiSearchTarget | null>(null);
   const openMyFilesRef = useRef<(focusId: string | null) => void>(() => undefined);
   openMyFilesRef.current = (focusId) => { setLibraryFocus(focusId); setChatOpen(false); setDeck("app"); navigate("my-files"); };
@@ -381,6 +430,8 @@ const token = currentPushToken();
       const data = response.notification.request.content.data as { conversationId?: unknown; kind?: unknown };
       const conversationId = typeof data.conversationId === "string" ? data.conversationId : "";
       if (data.kind === "app-update") { requestUpdateSheet(); return; }
+      const support = supportPushTarget(data);
+      if (support) { setChatOpen(false); setDeck("app"); navigate("help"); requestSupportTicket(support.ticketId); return; }
       const reply = typeof response.userText === "string" ? response.userText.trim() : "";
       if (conversationId && reply) rememberQuickReply(conversationId, reply);
       if (!conversationId || data.kind === "call") return;
@@ -498,6 +549,8 @@ const token = currentPushToken();
 
   function goBack() {
     void Haptics.selectionAsync().catch(() => undefined);
+    // Help has its own views (contact form, My tickets, ticket thread). Leave Help only from its root.
+    if (goBackWithinHelp(page)) { dismissKeyboard(); return; }
     setDirection("back");
     // Sub-pages return to where they were opened from (the studio, Inbox for Quests, You for settings).
     const result = backFrom(navHistory.current, page, activeTab);
@@ -662,15 +715,25 @@ const token = currentPushToken();
           {page === "usage" && <UsageScreen cookie={cookie} />}
           {page === "quests" && <QuestsScreen onGo={goQuest} />}
           {page === "negotiations" && <NegotiationsScreen onOpenChat={openConversationById} />}
-          {page === "you" && <You profile={profile} cookie={cookie} onSignOut={signOut} onThemes={() => navigate("themes")} onNotifications={() => navigate("notifications")} onAvatar={() => navigate("avatar")} onMemory={() => navigate("sophia-memory")} onConnectedApps={() => navigate("connected-apps")} onLiving={() => navigate("living")} onAgent={() => navigate("agent")} onQuests={() => navigate("quests")} onUsage={() => navigate("usage")} onCapsules={() => navigate("capsules")} onSaved={() => navigate("saved")} onMyFiles={() => { setLibraryFocus(null); navigate("my-files"); }} onDailyYou={() => navigate("daily-you")} />}
+          {page === "you" && <You profile={profile} cookie={cookie} onSignOut={signOut} onThemes={() => navigate("themes")} onNotifications={() => navigate("notifications")} onAvatar={() => navigate("avatar")} onMemory={() => navigate("sophia-memory")} onConnectedApps={() => navigate("connected-apps")} onLiving={() => navigate("living")} onAgent={() => navigate("agent")} onQuests={() => navigate("quests")} onUsage={() => navigate("usage")} onBilling={() => { setBillingOpenTopup(false); navigate("billing"); }} onTopup={() => { setBillingOpenTopup(true); navigate("billing"); }} onCapsules={() => navigate("capsules")} onSaved={() => navigate("saved")} onMyFiles={() => { setLibraryFocus(null); navigate("my-files"); }} onDailyYou={() => navigate("daily-you")} onPrivacyData={() => navigate("privacy-data")} onHelp={() => navigate("help")} />}
           {page === "living" && <LivingStudio cookie={cookie} onNavigate={navigateTo} onOpenConversation={(conversation) => openConversation(conversation)} />}
           {page === "capsules" && <TimeCapsulesScreen />}
           {page === "my-files" && <MyFilesScreen cookie={cookie} focusId={libraryFocus} onFocusHandled={() => setLibraryFocus(null)} />}
           {page === "daily-you" && <DailyYouScreen cookie={cookie} />}
+          {page === "help" && <HelpSupportScreen cookie={cookie} userId={profile.id} />}
+          {page === "billing" && <BillingPaywallScreen cookie={cookie} initialOpenTopup={billingOpenTopup} />}
+          {page === "privacy-data" && <PrivacyDataScreen cookie={cookie} onAccountDeleted={signOut} />}
+          <LegalReconsentModal visible={legalPrompt.visible} cookie={cookie} needsAgeGate={legalPrompt.needsAgeGate} onAccepted={() => setLegalPrompt({ visible: false, needsAgeGate: false })} />
           {page === "saved" && <SavedScreen cookie={cookie} onOpenChat={(id) => { setDeck("app"); openConversationById(id); }} onOpenStudio={() => navigate("avatar")} />}
         </Animated.View> : null}
       </Animated.View>
 
+      <UpgradePromptModal
+        reason={upgradePrompt}
+        onClose={() => setUpgradePrompt(null)}
+        onViewPlans={() => { setBillingOpenTopup(false); setDeck("app"); navigate("billing"); }}
+        onBuyCredits={() => { setBillingOpenTopup(true); setDeck("app"); navigate("billing"); }}
+      />
       <GlobalMiniPlayer
         studioVisible={musicStudioOpen}
         bottomOffset={isSubpage ? insets.bottom + 14 : tabBarHeight + 10}
@@ -718,7 +781,7 @@ const token = currentPushToken();
         dive={dive}
         reduceMotion={reduceMotion}
         onClosed={() => setActiveConversation(null)}
-        header={<ChatHeader conversation={activeConversation} onBack={() => setChatOpen(false)} />}
+        header={<ChatHeader conversation={activeConversation} cookie={cookie} onBack={() => setChatOpen(false)} />}
       >
         <NativeChat conversation={activeConversation} cookie={cookie} />
       </ChatDive> : null}
@@ -734,11 +797,12 @@ const token = currentPushToken();
   </CallProvider></MobileThemeProvider>;
 }
 
-function ChatHeader({ conversation, onBack }: { conversation: Conversation; onBack: () => void }) {
+function ChatHeader({ conversation, cookie, onBack }: { conversation: Conversation; cookie: string; onBack: () => void }) {
   const colors = useColors();
   const calls = useCallControls();
   const { width } = useWindowDimensions();
   const [menu, setMenu] = useState(false);
+  const [reportTarget, setReportTarget] = useState<ReportTarget | null>(null);
   const name = conversationName(conversation);
   const group = conversation.type === "GROUP";
   const inline = headerActions(width);
@@ -751,14 +815,37 @@ function ChatHeader({ conversation, onBack }: { conversation: Conversation; onBa
     else if (item === "info") openInfo("board");
     else if (item === "media") openInfo("media");
     else if (item === "members") openInfo("members");
-    else if (item === "delete") confirmDeleteChat(conversation, onBack);
+    else if (item === "report" && conversation.peer) {
+      setReportTarget({
+        targetType: "user",
+        targetId: conversation.peer.id,
+        targetUserId: conversation.peer.id,
+        conversationId: conversation.id,
+        displayLabel: name,
+      });
+    } else if (item === "block" && conversation.peer) {
+      const peerId = conversation.peer.id;
+      Alert.alert(tLegal("blockConfirmTitle"), tLegal("blockConfirmBody"), [
+        { text: t("cancel"), style: "cancel" },
+        {
+          text: tLegal("menuBlockUser"),
+          style: "destructive",
+          onPress: () => {
+            void api.blockUser(peerId).then(() => {
+              Alert.alert(tLegal("blockSuccess"));
+              onBack();
+            }).catch(() => undefined);
+          },
+        },
+      ]);
+    } else if (item === "delete") confirmDeleteChat(conversation, onBack);
   };
   return <View style={styles.chatHeader}>
     <PressableScale accessibilityRole="button" accessibilityLabel={t("app.goBack")} haptic pressedScale={0.88} hitSlop={4} onPress={onBack} style={styles.chatBack}>
       <Ionicons name={dirIcon("chevron-back")} size={22} color={colors.ink} />
     </PressableScale>
     <Pressable accessibilityRole="button" accessibilityLabel={t("app.chatInfoA11y", { name })} onPress={() => openInfo("board")} style={styles.chatIdentity}>
-      {group ? <Avatar title={name} group size={34} /> : <PersonBadge person={conversation.peer} title={name} size={34} />}
+      {group ? <GroupAvatar conversationId={conversation.id} title={name} photoUrl={conversation.photoUrl} size={34} /> : <PersonBadge person={conversation.peer} title={name} size={34} />}
       <View style={styles.chatIdentityText}>
         <Text numberOfLines={1} ellipsizeMode="tail" style={[styles.chatHeaderTitle, { color: colors.ink }]}>{name}</Text>
         <View style={styles.chatSubtitle}>
@@ -787,6 +874,7 @@ function ChatHeader({ conversation, onBack }: { conversation: Conversation; onBa
       </Pressable>
     </View>
     <ChatHeaderMenu visible={menu} items={menuItems(width, group)} group={group} onClose={() => setMenu(false)} onPick={run} />
+    <ReportContentModal target={reportTarget} cookie={cookie} onClose={() => setReportTarget(null)} onBlocked={() => onBack()} />
   </View>;
 }
 
@@ -797,6 +885,8 @@ const MENU_COPY: Record<MenuItem, { label: string; icon: keyof typeof Ionicons.g
   info: { label: t("app.chatInfo"), icon: "information-circle-outline" },
   media: { label: t("app.sharedMedia"), icon: "images-outline" },
   members: { label: t("app.members"), icon: "people-outline" },
+  report: { label: tLegal("menuReportUser"), icon: "flag-outline" },
+  block: { label: tLegal("menuBlockUser"), icon: "ban-outline" },
   delete: { label: t("app.deleteChat"), icon: "trash-outline" },
 };
 
@@ -867,6 +957,7 @@ function Inbox({ cookie, profile, onOpen, onOpenAiChat, onQuest, onQuests, onSee
   const [showRequests, setShowRequests] = useState(false);
   const [showAddPeople, setShowAddPeople] = useState(false);
   const [showPeople, setShowPeople] = useState(false);
+  const [newGroupOpen, setNewGroupOpen] = useState(false);
   const [qrView, setQrView] = useState<"mine" | "scan" | null>(null);
   // Bumped on pull-to-refresh so the Daily brief card reloads with the conversations.
   const [briefRefresh, setBriefRefresh] = useState(0);
@@ -962,7 +1053,8 @@ function Inbox({ cookie, profile, onOpen, onOpenAiChat, onQuest, onQuests, onSee
         <Text style={[styles.inboxFootnote, { color: sc.tertiary }]}>{t("app.messagesAreEncryptedOn")}</Text>
       </FadeIn>
     </ScrollPage>
-    <PeopleSheet visible={showPeople} cookie={cookie} onClose={() => setShowPeople(false)} onOpen={(row) => { setShowPeople(false); onOpen(row); void load(); }} onQr={(view) => { setShowPeople(false); setTimeout(() => setQrView(view), 350); }} onAddPeople={() => { setShowPeople(false); setTimeout(() => setShowAddPeople(true), 280); }} />
+    <PeopleSheet visible={showPeople} cookie={cookie} onClose={() => setShowPeople(false)} onOpen={(row) => { setShowPeople(false); onOpen(row); void load(); }} onQr={(view) => { setShowPeople(false); setTimeout(() => setQrView(view), 350); }} onAddPeople={() => { setShowPeople(false); setTimeout(() => setShowAddPeople(true), 280); }} onNewGroup={() => { setShowPeople(false); setTimeout(() => setNewGroupOpen(true), 300); }} />
+    <NewGroupFlow visible={newGroupOpen} cookie={cookie} onClose={() => setNewGroupOpen(false)} onCreated={(row) => { setNewGroupOpen(false); onOpen(row); void load(); }} />
     <AddPeopleSheet visible={showAddPeople} cookie={cookie} profile={profile} onClose={() => setShowAddPeople(false)} onOpenConversation={(row) => { setShowAddPeople(false); onOpen(row); void load(); }} />
     <MessageRequestsSheet visible={showRequests} cookie={cookie} requests={requests} onClose={() => setShowRequests(false)} onAccepted={(row) => { setShowRequests(false); onOpen(row); void load(); }} onChanged={() => { void load(); }} />
     <MyQrSheet visible={qrView === "mine"} profile={profile} onClose={() => setQrView(null)} onScan={() => { setQrView(null); setTimeout(() => setQrView("scan"), 350); }} />
@@ -1048,19 +1140,17 @@ function ConversationRow({ conversation, preview, draft, onPress, onDelete }: { 
   const group = conversation.type === "GROUP";
   const subtitle = preview || (group ? "Family & team space" : conversation.peer?.username ? `@${conversation.peer.username}` : "Private conversation");
   return <View ref={rowRef} collapsable={false}><PressableScale accessibilityRole="button" accessibilityLabel={name} accessibilityHint={t("app.longPressToDelete")} haptic sound="open" pressedScale={0.97} onPress={open} onLongPress={onDelete} style={({ pressed }) => [styles.conversationRow, styles.conversationRowBleed, { borderBottomColor: sc.separator }, pressed && { backgroundColor: sc.pressed }]}>
-    {group ? <Avatar title={name} group size={52} /> : <PersonBadge person={conversation.peer} title={name} size={52} />}
+    {group ? <GroupAvatar conversationId={conversation.id} title={name} photoUrl={conversation.photoUrl} size={52} /> : <PersonBadge person={conversation.peer} title={name} size={52} />}
     <View style={styles.conversationCopy}><View style={styles.conversationTitleRow}><View style={styles.conversationNameRow}><Text numberOfLines={1} style={[styles.conversationTitle, styles.conversationTitleShrink, { color: sc.ink }]}>{name}</Text>{!group ? <StatusLine status={conversation.peer?.status} max={28} size={12} color={sc.tertiary} style={styles.conversationStatus} /> : null}</View><Text style={[styles.conversationTime, { color: unread ? sc.unreadTime : sc.tertiary }, unread && { fontWeight: "700" }]}>{conversation.lastMessageAt ? prettyTime(conversation.lastMessageAt) : ""}</Text></View>
       <View style={styles.conversationSubRow}><Text style={[styles.conversationSubtitle, { color: unread ? sc.unreadInk : sc.secondary }, unread && { fontWeight: "600" }]} numberOfLines={1}>{draft ? <><Text style={{ color: sc.danger, fontWeight: "700" }}>{t("drafts.label")}: </Text>{draftPreview(draft)}</> : subtitle}</Text>{unread && <View style={[styles.unreadBadge, { backgroundColor: sc.badge }]}><Text style={[styles.unreadText, { color: sc.badgeInk }]}>{(conversation.unreadCount ?? 0) > 99 ? "99+" : conversation.unreadCount}</Text></View>}</View>
     </View>
   </PressableScale></View>;
 }
 
-function PeopleSheet({ visible, cookie, onClose, onOpen, onQr, onAddPeople }: { visible: boolean; cookie: string; onClose: () => void; onOpen: (conversation: Conversation) => void; onQr: (view: "mine" | "scan") => void; onAddPeople?: () => void }) {
+function PeopleSheet({ visible, cookie, onClose, onOpen, onQr, onAddPeople, onNewGroup }: { visible: boolean; cookie: string; onClose: () => void; onOpen: (conversation: Conversation) => void; onQr: (view: "mine" | "scan") => void; onAddPeople?: () => void; onNewGroup: () => void }) {
   const [mode, setMode] = useState<"direct" | "group">("direct");
   const [query, setQuery] = useState("");
   const [people, setPeople] = useState<User[]>([]);
-  const [selectedPeople, setSelectedPeople] = useState<User[]>([]);
-  const [groupTitle, setGroupTitle] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [starting, setStarting] = useState("");
@@ -1080,40 +1170,23 @@ function PeopleSheet({ visible, cookie, onClose, onOpen, onQr, onAddPeople }: { 
     catch (e) { setError(message(e)); }
     finally { setStarting(""); }
   }
-  function toggleGroupMember(user: User) {
-    setSelectedPeople((current) => current.some((item) => item.id === user.id)
-      ? current.filter((item) => item.id !== user.id)
-      : current.length < 7 ? [...current, user] : current);
-  }
-  async function createGroup() {
-    if (selectedPeople.length < 2) return;
-    setStarting("group"); setError("");
-    try {
-      const conversation = await api.createGroup(cookie, {
-        memberUserIds: selectedPeople.map((person) => person.id),
-        ...(groupTitle.trim() ? { title: groupTitle.trim() } : {}),
-      });
-      onOpen(conversation);
-    } catch (e) { setError(message(e)); }
-    finally { setStarting(""); }
-  }
   return <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
     <KeyboardAvoidingView behavior="padding" style={styles.sheetScrim}><Pressable style={StyleSheet.absoluteFill} onPress={onClose} accessibilityLabel={t("app.close")} /><View style={styles.sheet}>
       <View style={styles.sheetHandle} /><View style={styles.sheetHeader}><View><Eyebrow>{t("app.makeAConnection")}</Eyebrow><Text style={styles.sheetTitle}>{t("app.findYourPeople")}</Text></View><RoundAction icon="close" accessibilityLabel={t("app.closeSearch")} onPress={onClose} /></View>
       <View style={styles.groupModeRow}>{(["direct", "group"] as const).map((choice) => <Pressable key={choice} onPress={() => { setMode(choice); setError(""); }} style={[styles.groupModeButton, mode === choice && styles.groupModeButtonActive]}><Ionicons name={choice === "direct" ? "person-outline" : "people-outline"} size={15} color={mode === choice ? C.purple : C.muted} /><Text style={[styles.groupModeText, mode === choice && styles.groupModeTextActive]}>{choice === "direct" ? t("app.oneToOne") : t("app.groupChat")}</Text></Pressable>)}</View>
-      {mode === "group" && <View style={{ flexDirection: "row", gap: 8, marginBottom: 10 }}>{[{ name: "Family 🏡", label: t("app.family"), icon: "home-outline" }, { name: "Work 💼", label: t("app.work"), icon: "briefcase-outline" }].map((idea) => <PressableScale key={idea.label} accessibilityRole="button" accessibilityLabel={`Create a ${idea.label} group`} pressedScale={0.94} onPress={() => setGroupTitle(idea.name)} style={[styles.groupModeButton, groupTitle === idea.name && styles.groupModeButtonActive, { flex: 1, flexDirection: "row", gap: 6, justifyContent: "center" }]}><Ionicons name={idea.icon as keyof typeof Ionicons.glyphMap} size={16} color={C.purple} /><Text style={{ color: C.purple, fontWeight: "700" }}>{idea.label}</Text></PressableScale>)}</View>}
-      {mode === "group" && <Input value={groupTitle} onChangeText={setGroupTitle} placeholder={t("app.groupNameOptional")} maxLength={80} />}
+      {mode === "group" && <View style={{ gap: 12, paddingVertical: 8 }}>
+        <Text style={styles.searchHint}>{t("groups.pickMembersHint")}</Text>
+        <ActionButton title={t("groups.newGroup")} icon="people-outline" onPress={() => { setMode("direct"); onNewGroup(); }} />
+      </View>}
       <View style={{ flexDirection: "row", gap: 8, marginBottom: 10 }}><Pressable accessibilityRole="button" accessibilityLabel={t("app.scanAQrCode")} onPress={() => onQr("scan")} style={styles.qrEntry}><Ionicons name="scan-outline" size={17} color={C.purple} /><Text style={styles.qrEntryText}>{t("app.scanQrCode")}</Text></Pressable><Pressable accessibilityRole="button" accessibilityLabel={t("app.myQrCode")} onPress={() => onQr("mine")} style={styles.qrEntry}><Ionicons name="qr-code-outline" size={17} color={C.purple} /><Text style={styles.qrEntryText}>{t("app.myQrCode")}</Text></Pressable>{onAddPeople ? <Pressable accessibilityRole="button" accessibilityLabel="Add people" onPress={onAddPeople} style={styles.qrEntry}><Ionicons name="sparkles-outline" size={17} color={C.purple} /><Text style={styles.qrEntryText}>Discover</Text></Pressable> : null}</View>
-      <Input autoFocus value={query} onChangeText={setQuery} placeholder={t("app.searchByNameOr")} autoCapitalize="none" returnKeyType="search" />
-      <View style={{ minHeight: 210, marginTop: 16 }}>
-        {busy ? <LoadingLine label={t("app.findingPeople")} /> : error ? <Notice text={error} /> : query.trim().length < 2 ? <Text style={styles.searchHint}>{mode === "group" ? t("app.chooseAtLeastTwo") : t("app.enterAtLeastTwo")}</Text> : people.length ? people.map((person) => {
-          const selected = selectedPeople.some((item) => item.id === person.id);
-          return <Pressable key={person.id} onPress={() => mode === "group" ? toggleGroupMember(person) : void start(person)} style={styles.personRow}>
-          <PersonBadge person={person} size={45} /><View style={{ flex: 1 }}><Text style={styles.personName}>{person.displayName || person.username}</Text><Text style={styles.personUsername} numberOfLines={1}>@{person.username}{statusLabel(person.status) ? "  ·  " + statusLabel(person.status, { max: 40 }) : ""}</Text></View>{mode === "group" ? <View style={[styles.memberCheck, selected && styles.memberCheckOn]}>{selected && <Ionicons name="checkmark" size={15} color="white" />}</View> : starting === person.id ? <ActivityIndicator color={C.purple} /> : <Ionicons name="arrow-forward-circle-outline" size={23} color={C.purple} />}
+      {mode === "direct" && <Input autoFocus value={query} onChangeText={setQuery} placeholder={t("app.searchByNameOr")} autoCapitalize="none" returnKeyType="search" />}
+      {mode === "direct" && <View style={{ minHeight: 210, marginTop: 16 }}>
+        {busy ? <LoadingLine label={t("app.findingPeople")} /> : error ? <Notice text={error} /> : query.trim().length < 2 ? <Text style={styles.searchHint}>{t("app.enterAtLeastTwo")}</Text> : people.length ? people.map((person) => {
+          return <Pressable key={person.id} onPress={() => void start(person)} style={styles.personRow}>
+          <PersonBadge person={person} size={45} /><View style={{ flex: 1 }}><Text style={styles.personName}>{person.displayName || person.username}</Text><Text style={styles.personUsername} numberOfLines={1}>@{person.username}{statusLabel(person.status) ? "  ·  " + statusLabel(person.status, { max: 40 }) : ""}</Text></View>{starting === person.id ? <ActivityIndicator color={C.purple} /> : <Ionicons name="arrow-forward-circle-outline" size={23} color={C.purple} />}
         </Pressable>;
         }) : <Text style={styles.searchHint}>{t("app.noOneFoundYet")}</Text>}
-      </View>
-      {mode === "group" && <View style={styles.groupCreateFooter}><Text style={styles.selectedCount}>{t("app.peopleSelected", { count: selectedPeople.length })}</Text><ActionButton title={t("app.createEncryptedGroup")} icon={dirIcon("arrow-forward")} onPress={() => void createGroup()} busy={starting === "group"} disabled={selectedPeople.length < 2} /></View>}
+      </View>}
     </View></KeyboardAvoidingView>
   </Modal>;
 }
@@ -1205,7 +1278,7 @@ function LanguageRow() {
   ])}><View style={[styles.settingIcon, { backgroundColor: sc.iconTile }]}><Ionicons name="language-outline" size={18} color={sc.icon} /></View><View style={{ flex: 1 }}><Text style={[styles.settingTitle, { color: sc.ink }]}>{t("settings.language")}</Text><Text style={[styles.settingMeta, { color: sc.secondary }]}>{languageLabel(current)}</Text></View><Ionicons name={dirIcon("chevron-forward")} size={17} color={sc.chevron} /></Pressable>;
 }
 
-function You({ profile, cookie, onSignOut, onThemes, onNotifications, onAvatar, onMemory, onConnectedApps, onLiving, onAgent, onQuests, onUsage, onCapsules, onSaved, onMyFiles, onDailyYou }: { profile: SessionUser; cookie: string; onSignOut: () => void; onThemes: () => void; onNotifications: () => void; onAvatar: () => void; onMemory: () => void; onConnectedApps: () => void; onLiving: () => void; onAgent: () => void; onQuests: () => void; onUsage: () => void; onCapsules: () => void; onSaved: () => void; onMyFiles: () => void; onDailyYou: () => void }) {
+function You({ profile, cookie, onSignOut, onThemes, onNotifications, onAvatar, onMemory, onConnectedApps, onLiving, onAgent, onQuests, onUsage, onBilling, onTopup, onCapsules, onSaved, onMyFiles, onDailyYou, onPrivacyData, onHelp }: { profile: SessionUser; cookie: string; onSignOut: () => void; onThemes: () => void; onNotifications: () => void; onAvatar: () => void; onMemory: () => void; onConnectedApps: () => void; onLiving: () => void; onAgent: () => void; onQuests: () => void; onUsage: () => void; onBilling: () => void; onTopup: () => void; onCapsules: () => void; onSaved: () => void; onMyFiles: () => void; onDailyYou: () => void; onPrivacyData: () => void; onHelp: () => void }) {
   const sc = useScreenColors();
   const [characterId, setCharacterId] = useAvatarCharacter();
   const activeCharacter = getCharacter(characterId);
@@ -1217,6 +1290,9 @@ function You({ profile, cookie, onSignOut, onThemes, onNotifications, onAvatar, 
   return <ScrollPage>
     <FadeIn><Heading title={t("app.aSpaceThatS")} subtitle={t("app.yourAccountPrivacyAnd")} titleColor={sc.ink} subtitleColor={sc.secondary} />
       <ProfileCard profile={profile} />
+      <View style={{ marginBottom: 12 }}>
+        <UsageMeterCard cookie={cookie} compact onPress={onBilling} onUpgrade={onBilling} onTopup={onTopup} />
+      </View>
       <Eyebrow color={sc.secondary}>{t("app.yourSophia")}</Eyebrow>
       <SettingsGroup sc={sc}>
       <PressableScale accessibilityRole="button" style={({ pressed }) => [styles.settingRow, { borderBottomColor: sc.separator }, pressed && { backgroundColor: sc.pressed }]} onPress={() => requestOpenStudio(null)}><View style={[styles.settingIcon,{backgroundColor:sc.iconTile}]}><Ionicons name="construct" size={18} color={sc.icon} /></View><View style={{flex:1}}><Text style={[styles.settingTitle, { color: sc.ink }]}>{t("app.livingStudio")}</Text><Text style={[styles.settingMeta, { color: sc.secondary }]}>{t("app.buildRealAppsWith")}</Text></View><Ionicons name={dirIcon("chevron-forward")} size={17} color={sc.chevron} /></PressableScale>
@@ -1227,7 +1303,9 @@ function You({ profile, cookie, onSignOut, onThemes, onNotifications, onAvatar, 
       <Pressable accessibilityRole="button" hitSlop={4} style={({ pressed }) => [styles.settingRow, { borderBottomColor: sc.separator }, pressed && { backgroundColor: sc.pressed }]} onPress={onMemory}><View style={[styles.settingIcon,{backgroundColor:sc.iconTile}]}><Ionicons name="book-outline" size={18} color={sc.icon} /></View><View style={{flex:1}}><Text style={[styles.settingTitle, { color: sc.ink }]}>{t("memory.timelineTitle")}</Text><Text style={[styles.settingMeta, { color: sc.secondary }]}>{t("memory.timelineHint")}</Text></View><Ionicons name={dirIcon("chevron-forward")} size={17} color={sc.chevron} /></Pressable>
       <Pressable accessibilityRole="button" hitSlop={4} style={({ pressed }) => [styles.settingRow, { borderBottomColor: sc.separator }, pressed && { backgroundColor: sc.pressed }]} onPress={onCapsules}><View style={[styles.settingIcon,{backgroundColor:sc.iconTile}]}><Ionicons name="hourglass-outline" size={18} color={sc.icon} /></View><View style={{flex:1}}><Text style={[styles.settingTitle, { color: sc.ink }]}>{t("capsule.title")}</Text><Text style={[styles.settingMeta, { color: sc.secondary }]}>{t("capsule.subtitle")}</Text></View><Ionicons name={dirIcon("chevron-forward")} size={17} color={sc.chevron} /></Pressable>
       <Pressable accessibilityRole="button" hitSlop={4} style={({ pressed }) => [styles.settingRow, { borderBottomColor: sc.separator }, pressed && { backgroundColor: sc.pressed }]} onPress={onSaved}><View style={[styles.settingIcon,{backgroundColor:sc.iconTile}]}><Ionicons name="bookmark-outline" size={18} color={sc.icon} /></View><View style={{flex:1}}><Text style={[styles.settingTitle, { color: sc.ink }]}>{t("saved.title")}</Text><Text style={[styles.settingMeta, { color: sc.secondary }]}>{t("saved.entryMeta")}</Text></View><Ionicons name={dirIcon("chevron-forward")} size={17} color={sc.chevron} /></Pressable>
+      <Pressable accessibilityRole="button" hitSlop={4} style={({ pressed }) => [styles.settingRow, { borderBottomColor: sc.separator }, pressed && { backgroundColor: sc.pressed }]} onPress={onBilling}><View style={[styles.settingIcon,{backgroundColor:sc.iconTile}]}><Ionicons name="card-outline" size={18} color={sc.icon} /></View><View style={{flex:1}}><Text style={[styles.settingTitle, { color: sc.ink }]}>{t("billing.title")}</Text><Text style={[styles.settingMeta, { color: sc.secondary }]}>{t("billing.entryMeta")}</Text></View><Ionicons name={dirIcon("chevron-forward")} size={17} color={sc.chevron} /></Pressable>
       <Pressable accessibilityRole="button" hitSlop={4} style={({ pressed }) => [styles.settingRow, { borderBottomColor: sc.separator }, pressed && { backgroundColor: sc.pressed }]} onPress={onDailyYou}><View style={[styles.settingIcon,{backgroundColor:sc.iconTile}]}><Ionicons name="sunny-outline" size={18} color={sc.icon} /></View><View style={{flex:1}}><Text style={[styles.settingTitle, { color: sc.ink }]}>{t("dailyYou.title")}</Text><Text style={[styles.settingMeta, { color: sc.secondary }]}>{t("dailyYou.entryMeta")}</Text></View><Ionicons name={dirIcon("chevron-forward")} size={17} color={sc.chevron} /></Pressable>
+      <Pressable accessibilityRole="button" hitSlop={4} style={({ pressed }) => [styles.settingRow, { borderBottomColor: sc.separator }, pressed && { backgroundColor: sc.pressed }]} onPress={onPrivacyData}><View style={[styles.settingIcon,{backgroundColor:sc.iconTile}]}><Ionicons name="shield-checkmark-outline" size={18} color={sc.icon} /></View><View style={{flex:1}}><Text style={[styles.settingTitle, { color: sc.ink }]}>{tLegal("entryTitle")}</Text><Text style={[styles.settingMeta, { color: sc.secondary }]}>{tLegal("entryMeta")}</Text></View><Ionicons name={dirIcon("chevron-forward")} size={17} color={sc.chevron} /></Pressable>
       <Pressable accessibilityRole="button" hitSlop={4} style={({ pressed }) => [styles.settingRow, { borderBottomColor: sc.separator }, pressed && { backgroundColor: sc.pressed }]} onPress={onMyFiles}><View style={[styles.settingIcon,{backgroundColor:sc.iconTile}]}><Ionicons name="folder-open-outline" size={18} color={sc.icon} /></View><View style={{flex:1}}><Text style={[styles.settingTitle, { color: sc.ink }]}>{t("myFiles.title")}</Text><Text style={[styles.settingMeta, { color: sc.secondary }]}>{t("myFiles.entryMeta")}</Text></View><Ionicons name={dirIcon("chevron-forward")} size={17} color={sc.chevron} /></Pressable>
       <Pressable accessibilityRole="button" hitSlop={4} style={({ pressed }) => [styles.settingRow, { borderBottomColor: sc.separator }, pressed && { backgroundColor: sc.pressed }]} onPress={onConnectedApps}><View style={[styles.settingIcon,{backgroundColor:sc.iconTile}]}><Ionicons name="apps-outline" size={18} color={sc.icon} /></View><View style={{flex:1}}><Text style={[styles.settingTitle, { color: sc.ink }]}>{t("app.connectedApps")}</Text><Text style={[styles.settingMeta, { color: sc.secondary }]}>{t("app.gmailOutlookAndCalendars")}</Text></View><Ionicons name={dirIcon("chevron-forward")} size={17} color={sc.chevron} /></Pressable>
       <Pressable accessibilityRole="button" hitSlop={4} style={({ pressed }) => [styles.settingRow, { borderBottomColor: sc.separator }, pressed && { backgroundColor: sc.pressed }]} onPress={() => Alert.alert(t("app.yourPrivacy"), t("app.sophiaStoresEncryptedMessage"))}><View style={[styles.settingIcon,{backgroundColor:sc.privacyTile}]}><Ionicons name="lock-closed-outline" size={18} color={sc.privacy} /></View><View style={{flex:1}}><Text style={[styles.settingTitle, { color: sc.ink }]}>{t("app.privacySecurity")}</Text><Text style={[styles.settingMeta, { color: sc.secondary }]}>{t("app.endToEndEncrypted")}</Text></View><Ionicons name={dirIcon("chevron-forward")} size={17} color={sc.chevron} /></Pressable>
@@ -1242,6 +1320,7 @@ function You({ profile, cookie, onSignOut, onThemes, onNotifications, onAvatar, 
       <Pressable accessibilityRole="button" hitSlop={4} style={({ pressed }) => [styles.settingRow, { borderBottomColor: sc.separator }, pressed && { backgroundColor: sc.pressed }]} onPress={() => requestWelcomeTour()}><View style={[styles.settingIcon,{backgroundColor:sc.iconTile}]}><Ionicons name="play-circle-outline" size={18} color={sc.icon} /></View><View style={{flex:1}}><Text style={[styles.settingTitle, { color: sc.ink }]}>{t("explore.appTour")}</Text><Text style={[styles.settingMeta, { color: sc.secondary }]}>{t("explore.appTourMeta")}</Text></View><Ionicons name={dirIcon("chevron-forward")} size={17} color={sc.chevron} /></Pressable>
       <AppLockRow />
       <SoundsRow />
+      <Pressable accessibilityRole="button" hitSlop={4} style={({ pressed }) => [styles.settingRow, { borderBottomColor: sc.separator }, pressed && { backgroundColor: sc.pressed }]} onPress={onHelp}><View style={[styles.settingIcon,{backgroundColor:sc.iconTile}]}><Ionicons name="help-buoy-outline" size={18} color={sc.icon} /></View><View style={{flex:1}}><Text style={[styles.settingTitle, { color: sc.ink }]}>{t("support.title")}</Text><Text style={[styles.settingMeta, { color: sc.secondary }]}>{t("support.entryMeta")}</Text></View><Ionicons name={dirIcon("chevron-forward")} size={17} color={sc.chevron} /></Pressable>
       <CheckForUpdatesRow />
       </SettingsGroup>
       <Card glassTint={sc.scheme === "dark" ? "dark" : "light"} style={{ ...styles.deviceInfo, backgroundColor: sc.deviceFill, borderColor: sc.cardBorder }}><Ionicons name="phone-portrait-outline" size={17} color={sc.secondary} /><Text style={[styles.deviceInfoText, { color: sc.secondary }]}>{t("app.thisAppIsSigned")}</Text></Card>

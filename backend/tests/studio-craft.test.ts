@@ -99,11 +99,12 @@ describe("sketch to 3D: prompt-only and quiet vision fallback", () => {
     assert.ok(seen!.startsWith("data:image/png;base64,iVBORw0KGgoAAAANSUhEUg=="), String(seen));
   });
 
-  it("without a model, Cinderella and basketball get ready-made realistic scenes", async () => {
-    const a = await generateSketch3d({ ...base(), prompt: "Cinderella", image: undefined, config: {} });
-    assert.ok(a.ok && a.name === "Cinderella");
-    const b = await generateSketch3d({ ...base(), prompt: "Mono Ball basketball", image: IMAGE, config: {} });
-    assert.ok(b.ok && b.name === "Basketball");
-    if (b.ok) assert.equal(b.notice, null);
+  it("without a model, 3D scene generation returns an honest 503 with no template fallback", async () => {
+    const c = await generateSketch3d({ ...base(), prompt: "Cinderella", image: null });
+    assert.equal(c.ok, false);
+    if (!c.ok) assert.equal(c.status, 503);
+    const b = await generateSketch3d({ ...base(), prompt: "a basketball", image: null });
+    assert.equal(b.ok, false);
+    if (!b.ok) assert.equal(b.status, 503);
   });
 });
