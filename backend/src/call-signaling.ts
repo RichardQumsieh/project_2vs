@@ -580,7 +580,9 @@ export async function relayCallSignal(
     signal.type === "call:group-leave" ||
     signal.type === "call:group-offer" ||
     signal.type === "call:group-answer" ||
-    signal.type === "call:group-ice"
+    signal.type === "call:group-ice" ||
+    signal.type === "call:group-media" ||
+    signal.type === "call:group-restart"
   ) {
     if (!isGroupCallRecord(state)) {
       throw new Error("This is not a group call.");
@@ -648,6 +650,17 @@ export async function relayCallSignal(
         joinedIds: result.state?.joinedIds ?? [],
       });
 
+      return;
+    }
+
+    if (signal.type === "call:group-media") {
+      if (!state.joinedIds.includes(userId)) {
+        throw new Error("Join the call before sending media.");
+      }
+      await publishToUsers(
+        state.joinedIds.filter((id) => id !== userId),
+        { ...signal, senderId: userId },
+      );
       return;
     }
 

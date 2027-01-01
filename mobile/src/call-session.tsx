@@ -12,7 +12,7 @@ import {
   type MediaStreamTrack,
 } from "react-native-webrtc";
 import { encodeCallPayload } from "../../frontend/lib/chat-payload";
-import { api, getApiCookie, openSignalingSocket, ApiError, type Conversation } from "./api";
+import { API_URL, api, getApiCookie, openSignalingSocket, ApiError, type Conversation } from "./api";
 import {
   signalingRetryDelay,
   sessionVerdict,
@@ -28,12 +28,28 @@ import { PressableScale } from "./motion";
 import { parseCallAction } from "./call-alert";
 import { rememberQuickReply } from "../../frontend/lib/notifications/reply-store";
 import { t } from "./i18n";
+import {
+  audioLevelsFromStats,
+  isSpeaking,
+  maxGroupCallParticipants,
+  mediaPermissionProblem,
+  mergePeople,
+  nextAudioRoute,
+  parseAudioRoutes,
+  parseIds,
+  parsePeople,
+  resolveCallAvatar,
+  shouldRestartIce,
+  meshVideoCaps,
+  type AudioRoute,
+  type CallPerson,
+} from "./group-call-logic";
+import type { GroupTile } from "./group-call-grid";
 
-const maxGroupCallParticipants = 4;
 
 type Mode = "audio" | "video";
 type Phase = "ringing" | "connecting" | "active";
-type Person = { id: string; username: string; displayName: string | null };
+type Person = CallPerson;
 type LiveCall = {
   callId: string;
   conversationId: string;
@@ -44,11 +60,15 @@ type LiveCall = {
   title: string;
   peerId?: string;
   participants: Person[];
+  /** Group calls: who is in the call right now (from the server). */
+  joinedIds?: string[];
 };
 type Description = { type: "offer" | "answer"; sdp: string };
 type Ice = { candidate: string; sdpMid?: string | null; sdpMLineIndex?: number | null };
 type CallContextValue = {
   startCall: (conversation: Conversation, mode: Mode) => Promise<void>;
+  /** Join a group call that is already going (late join or rejoin after a drop). */
+  joinGroupCall: (conversation: Conversation, call: { callId: string; mode: Mode; participants: Person[]; joinedIds: string[] }) => Promise<void>;
   /** A call screen or PiP window is up: chrome such as Sophia's bookmark steps aside. */
   inCall: boolean;
 };
@@ -130,6 +150,13 @@ export function CallProvider({ cookie, userId, children }: { cookie: string; use
   const [localUrl, setLocalUrl] = useState<string | null>(null);
   const [remoteUrl, setRemoteUrl] = useState<string | null>(null);
   const [groupTiles, setGroupTiles] = useState<{ id: string; url: string }[]>([]);
+  const [peerMedia, setPeerMedia] = useState<Record<string, { muted: boolean; cameraOff: boolean }>>({});
+  const [speakingIds, setSpeakingIds] = useState<string[]>([]);
+  const [audioRoute, setAudioRoute] = useState<AudioRoute>("EARPIECE");
+  const [appActive, setAppActive] = useState(AppState.currentState !== "background" && AppState.currentState !== "inactive");
+  const joinedGroupIdsRef = useRef<string[]>([]);
+  const restartTimersRef = useRef(new Map<string, ReturnType<typeof setTimeout>>());
+  const mediaStateRef = useRef({ muted: false, cameraOn: true });
   const [minimized, setMinimized] = useState(false);
   const [pip, setPip] = useState(false);
   const [connectedAt, setConnectedAt] = useState<number | null>(null);
@@ -209,6 +236,12 @@ export function CallProvider({ cookie, userId, children }: { cookie: string; use
     setLocalUrl(null);
     setRemoteUrl(null);
     setGroupTiles([]);
+    setPeerMedia({});
+    setSpeakingIds([]);
+    joinedGroupIdsRef.current = [];
+    for (const timer of restartTimersRef.current.values()) clearTimeout(timer);
+    restartTimersRef.current.clear();
+    mediaStateRef.current = { muted: false, cameraOn: true };
     setMuted(false);
     setCameraOn(true);
     try { inCallManager()?.stop(); } catch { /* native audio route is optional */ }
@@ -238,6 +271,78 @@ export function CallProvider({ cookie, userId, children }: { cookie: string; use
       candidate,
     }, current.callId);
   }, [sendSignal]);
+
+  /** Cap each outgoing video stream so a mesh of up to 8 phones stays within a sane uplink. */
+  const flushLocalRef = useRef<(current: LiveCall, peerId?: string) => Promise<void>>(async () => undefined);
+
+  const applyMeshCaps = useCallback(async () => {
+    const current = callRef.current;
+    if (!current || current.kind !== "group" || current.mode !== "video") return;
+    const peers = [...peersRef.current.values()];
+    const caps = meshVideoCaps(peers.length);
+    for (const connection of peers) {
+      for (const sender of connection.getSenders()) {
+        if (sender.track?.kind !== "video") continue;
+        try {
+          const params = sender.getParameters();
+          const encodings = params.encodings && params.encodings.length ? params.encodings : [{}];
+          params.encodings = encodings.map((encoding) => ({ ...encoding, active: (encoding as { active?: boolean }).active ?? true, maxBitrate: caps.maxBitrate, maxFramerate: caps.maxFramerate, scaleResolutionDownBy: caps.scaleResolutionDownBy }));
+          await sender.setParameters(params);
+        } catch {
+          // Older devices may not allow changing encodings; the call still works.
+        }
+      }
+    }
+  }, []);
+
+  const sendGroupOffer = useCallback(async (current: LiveCall, remoteId: string, connection: RTCPeerConnection, iceRestart: boolean) => {
+    const offer = await connection.createOffer(iceRestart ? { iceRestart: true } : {});
+    if (callRef.current?.callId !== current.callId) return;
+    await connection.setLocalDescription(offer);
+    if (callRef.current?.callId !== current.callId) return;
+    const local = connection.localDescription;
+    if (!local?.sdp || local.type !== "offer") throw new Error("Could not create a group call offer.");
+    assertDtlsSrtp(local.sdp);
+    await sendSignal({
+      type: "call:group-offer",
+      callId: current.callId,
+      conversationId: current.conversationId,
+      peerId: remoteId,
+      offer: { type: "offer", sdp: local.sdp },
+    }, current.callId);
+    if (callRef.current?.callId !== current.callId) return;
+    await flushLocalRef.current(current, remoteId);
+  }, [sendSignal]);
+
+  const restartPair = useCallback(async (current: LiveCall, peerId: string) => {
+    if (callRef.current?.callId !== current.callId) return;
+    if (current.kind === "group") {
+      const connection = peersRef.current.get(peerId);
+      if (!connection || connection.connectionState === "connected") return;
+      if (!shouldRestartIce(userId, peerId)) {
+        await sendSignal({ type: "call:group-restart", callId: current.callId, conversationId: current.conversationId, peerId }, current.callId);
+        return;
+      }
+      try { connection.restartIce(); } catch { /* createOffer with iceRestart still works */ }
+      await sendGroupOffer(current, peerId, connection, true);
+      return;
+    }
+    // Direct calls keep their existing behaviour; ICE restart is handled for the group mesh.
+  }, [sendGroupOffer, sendSignal, userId]);
+
+  const scheduleIceRestart = useCallback((current: LiveCall, peerId: string, connection: RTCPeerConnection, delay: number) => {
+    const existing = restartTimersRef.current.get(peerId);
+    if (existing) clearTimeout(existing);
+    const timer = setTimeout(() => {
+      restartTimersRef.current.delete(peerId);
+      if (callRef.current?.callId !== current.callId) return;
+      if (connection.connectionState === "connected" || connection.connectionState === "closed") return;
+      void restartPair(current, peerId).catch(() => undefined);
+      // Keep trying while the pair stays down (for example while switching Wi-Fi to mobile data).
+      scheduleIceRestart(current, peerId, connection, 8000);
+    }, delay);
+    restartTimersRef.current.set(peerId, timer);
+  }, [restartPair]);
 
   const attachPeer = useCallback((connection: RTCPeerConnection, current: LiveCall, peerId?: string) => {
     const key = peerId ?? "direct";
@@ -274,13 +379,25 @@ export function CallProvider({ cookie, userId, children }: { cookie: string; use
     connection.onconnectionstatechange = () => {
       if (callRef.current?.callId !== current.callId) return;
       if (connection.connectionState === "connected") {
+        if (peerId) {
+          const timer = restartTimersRef.current.get(peerId);
+          if (timer) clearTimeout(timer);
+          restartTimersRef.current.delete(peerId);
+          void applyMeshCaps();
+        }
         connectedRef.current = true;
         if (!startedAtRef.current) startedAtRef.current = Date.now();
         setConnectedAt(startedAtRef.current);
         const latest = callRef.current;
         if (latest) updateCall({ ...latest, phase: "active" });
-      } else if (connection.connectionState === "failed") {
-        showError("Could not establish the call. Try another network or configure a TURN relay.");
+      } else if (connection.connectionState === "failed" || connection.connectionState === "disconnected") {
+        if (current.kind === "group" && peerId) {
+          scheduleIceRestart(current, peerId, connection, connection.connectionState === "failed" ? 0 : 3000);
+          return;
+        }
+        if (connection.connectionState === "failed") {
+          showError(t("callSession.couldNotConnect"));
+        }
       }
     };
   }, [publishIce, showError, updateCall]);
@@ -293,7 +410,32 @@ export function CallProvider({ cookie, userId, children }: { cookie: string; use
     if (callRef.current?.callId !== callId) {
       throw new Error("The call has ended.");
     }
-    const stream = await withExternalActivity(() => mediaDevices.getUserMedia({ audio: true, video: mode === "video" }));
+    let stream: MediaStream;
+    try {
+      stream = await withExternalActivity(() => mediaDevices.getUserMedia({ audio: true, video: mode === "video" }));
+    } catch (cause) {
+      const problem = mediaPermissionProblem({ mode, error: cause });
+      if (problem === "both") throw new Error(t("callSession.micCameraDenied"));
+      if (problem === "microphone") throw new Error(t("callSession.micDenied"));
+      if (problem === "camera-missing") throw new Error(t("callSession.cameraUnavailable"));
+      if (problem === "microphone-missing") throw new Error(t("callSession.micUnavailable"));
+      throw cause;
+    }
+    const problem = mediaPermissionProblem({
+      mode,
+      hasAudio: stream.getAudioTracks().length > 0,
+      hasVideo: stream.getVideoTracks().length > 0,
+    });
+    if (problem === "microphone") {
+      stream.getTracks().forEach((track) => track.stop());
+      throw new Error(t("callSession.micDenied"));
+    }
+    if (problem === "camera") {
+      // Honest: the camera was refused, so this is a voice call now.
+      showError(t("callSession.cameraDeniedVoiceOnly"));
+      const latest = callRef.current;
+      if (latest && latest.callId === callId && latest.mode === "video") updateCall({ ...latest, mode: "audio" });
+    }
     if (callRef.current?.callId !== callId) {
       stream.getTracks().forEach((track) => track.stop());
       throw new Error("The call has ended.");
@@ -306,7 +448,8 @@ export function CallProvider({ cookie, userId, children }: { cookie: string; use
     } catch {
       await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
     }
-    const speakerDefault = mode === "video";
+    const speakerDefault = (callRef.current?.mode ?? mode) === "video";
+    setAudioRoute(speakerDefault ? "SPEAKER_PHONE" : "EARPIECE");
     setSpeakerOn(speakerDefault);
     await setSpeaker(speakerDefault);
     return stream;
@@ -319,6 +462,8 @@ export function CallProvider({ cookie, userId, children }: { cookie: string; use
     pendingLocalRef.current.delete(key);
     for (const candidate of queued) await publishIce(current, peerId, candidate);
   }, [publishIce]);
+
+  flushLocalRef.current = flushLocal;
 
   const makePeer = useCallback(async (current: LiveCall, peerId?: string) => {
     const { iceServers } = await api.callIceServers();
@@ -359,30 +504,43 @@ export function CallProvider({ cookie, userId, children }: { cookie: string; use
 
   const negotiateGroup = useCallback(async (remoteId: string) => {
     const current = callRef.current;
-    if (!current || current.kind !== "group" || remoteId === userId || peersRef.current.has(remoteId)) return;
+    if (!current || current.kind !== "group" || remoteId === userId) return;
+    const existing = peersRef.current.get(remoteId);
+    if (existing && existing.connectionState !== "closed" && existing.connectionState !== "failed") return;
+    if (existing) {
+      existing.close();
+      peersRef.current.delete(remoteId);
+      localReadyRef.current.delete(remoteId);
+    }
     if (!shouldCreateGroupOffer(userId, remoteId)) {
       await makePeer(current, remoteId);
       return;
     }
     const connection = await makePeer(current, remoteId);
-    if (callRef.current?.callId !== current.callId) return;
-    const offer = await connection.createOffer({});
-    if (callRef.current?.callId !== current.callId) return;
-    await connection.setLocalDescription(offer);
-    if (callRef.current?.callId !== current.callId) return;
-    const local = connection.localDescription;
-    if (!local?.sdp || local.type !== "offer") throw new Error("Could not create a group call offer.");
-    assertDtlsSrtp(local.sdp);
-    await sendSignal({
-      type: "call:group-offer",
+    await sendGroupOffer(current, remoteId, connection, false);
+  }, [makePeer, sendGroupOffer, userId]);
+
+  /** Connect to everyone the server says is in the call (except ourselves). */
+  const connectJoined = useCallback(async (joinedIds: readonly string[]) => {
+    for (const id of joinedIds) {
+      if (id === userId || callRef.current?.kind !== "group") continue;
+      await negotiateGroup(id).catch((cause: unknown) => {
+        if (callRef.current) showError(cause instanceof Error ? cause.message : t("callSession.couldNotConnectParticipant"));
+      });
+    }
+  }, [negotiateGroup, showError, userId]);
+
+  const broadcastMediaState = useCallback(() => {
+    const current = callRef.current;
+    if (!current || current.kind !== "group" || current.phase === "ringing") return;
+    void sendSignal({
+      type: "call:group-media",
       callId: current.callId,
       conversationId: current.conversationId,
-      peerId: remoteId,
-      offer: { type: "offer", sdp: local.sdp },
-    }, current.callId);
-    if (callRef.current?.callId !== current.callId) return;
-    await flushLocal(current, remoteId);
-  }, [flushLocal, makePeer, sendSignal, userId]);
+      muted: mediaStateRef.current.muted,
+      cameraOff: current.mode === "video" ? !mediaStateRef.current.cameraOn : true,
+    }, current.callId).catch(() => undefined);
+  }, [sendSignal]);
 
   const handleSignal = useCallback((value: unknown) => {
     if (!isRecord(value) || typeof value.type !== "string") return;
@@ -391,8 +549,19 @@ export function CallProvider({ cookie, userId, children }: { cookie: string; use
       return;
     }
     const current = callRef.current;
+    if (value.type === "call:group-existing" && typeof value.callId === "string" && typeof value.conversationId === "string") {
+      // We tried to start a group call, but one is already going: join that one instead.
+      if (current?.kind === "group" && current.conversationId === value.conversationId && current.direction === "outgoing") {
+        const existingId = value.callId;
+        updateCall({ ...current, callId: existingId, phase: "connecting", mode: value.mode === "video" ? "video" : current.mode });
+        if (timerRef.current) clearTimeout(timerRef.current);
+        timerRef.current = null;
+        void sendSignal({ type: "call:group-join", callId: existingId, conversationId: value.conversationId }, existingId).catch(() => undefined);
+      }
+      return;
+    }
     if (value.type === "call:group-leave") {
-      if (typeof value.callId === "string" && typeof value.senderId === "string") {
+      if (value.removedFromGroup === true && typeof value.callId === "string" && typeof value.senderId === "string") {
         const departures = departedGroupParticipantsRef.current;
         let departed = departures.get(value.callId);
         if (!departed) {
@@ -448,14 +617,17 @@ export function CallProvider({ cookie, userId, children }: { cookie: string; use
       return;
     }
     if (value.type === "call:group-invite" && Array.isArray(value.participants)) {
-      if (current || typeof value.callId !== "string" || typeof value.conversationId !== "string") return;
+      if (typeof value.callId !== "string" || typeof value.conversationId !== "string") return;
+      if (current) {
+        // Already on a call: decline so the caller isn't left ringing us, and we can join later from the group.
+        if (current.callId !== value.callId) {
+          void sendSignal({ type: "call:group-leave", callId: value.callId, conversationId: value.conversationId }).catch(() => undefined);
+        }
+        return;
+      }
       if (revokedGroupCallsRef.current.has(value.callId)) return;
       const departed = departedGroupParticipantsRef.current.get(value.callId);
-      const participants = value.participants.filter(isRecord).map((item) => ({
-        id: String(item.id ?? ""),
-        username: String(item.username ?? ""),
-        displayName: typeof item.displayName === "string" ? item.displayName : null,
-      })).filter((item) => item.id && !departed?.has(item.id));
+      const participants = parsePeople(value.participants).filter((item) => !departed?.has(item.id));
       const caller = participants.find((item) => item.id === value.senderId);
       updateCall({
         callId: value.callId,
@@ -514,9 +686,26 @@ export function CallProvider({ cookie, userId, children }: { cookie: string; use
       value.type === "call:group-join" &&
       typeof value.senderId === "string" &&
       value.senderId !== userId &&
-      current.kind === "group" &&
-      current.participants.some((participant) => participant.id === value.senderId)
+      current.kind === "group"
     ) {
+      const joinedIds = parseIds(value.joinedIds);
+      if (joinedIds) joinedGroupIdsRef.current = joinedIds;
+      if (timerRef.current && current.direction === "outgoing") {
+        // Someone answered: the outgoing ring timeout must not hang up a live group call.
+        clearTimeout(timerRef.current);
+        timerRef.current = null;
+      }
+      const latest = callRef.current;
+      if (latest && joinedIds) updateCall({ ...latest, joinedIds });
+      // Someone who rejoins gets a fresh connection.
+      const stale = peersRef.current.get(value.senderId);
+      if (stale && stale.connectionState !== "connected" && stale.connectionState !== "connecting") {
+        stale.close();
+        peersRef.current.delete(value.senderId);
+        localReadyRef.current.delete(value.senderId);
+        pendingRemoteRef.current.delete(value.senderId);
+      }
+      broadcastMediaState();
       void negotiateGroup(value.senderId).catch((cause: unknown) => {
         if (callRef.current?.callId === current.callId) {
           showError(cause instanceof Error ? cause.message : "Could not connect a group participant.");
@@ -526,14 +715,17 @@ export function CallProvider({ cookie, userId, children }: { cookie: string; use
     }
     if ((value.type === "call:group-offer" || value.type === "call:group-answer") && typeof value.senderId === "string") {
       const remoteId = value.senderId;
-      if (
-        current.kind !== "group" ||
-        !current.participants.some((participant) => participant.id === remoteId)
-      ) return;
+      if (current.kind !== "group" || remoteId === userId) return;
+      // Only negotiate with people the server lists as joined, when we know that list.
+      if (joinedGroupIdsRef.current.length && !joinedGroupIdsRef.current.includes(remoteId)) return;
       const sdp = description(value.type === "call:group-offer" ? value.offer : value.answer);
       if (!sdp) return;
       void (async () => {
         let connection = peersRef.current.get(remoteId);
+        if (connection && value.type === "call:group-offer" && connection.signalingState !== "stable" && connection.signalingState !== "have-remote-offer") {
+          // A restart offer while we were offering: the designated offer side wins.
+          if (shouldCreateGroupOffer(userId, remoteId)) return;
+        }
         if (!connection) connection = await makePeer(current, remoteId);
         if (callRef.current?.callId !== current.callId) return;
         await connection.setRemoteDescription(sdp);
@@ -570,11 +762,33 @@ export function CallProvider({ cookie, userId, children }: { cookie: string; use
       });
       return;
     }
+    if (value.type === "call:group-state" && current.kind === "group") {
+      const people = parsePeople(value.participants);
+      const joinedIds = parseIds(value.joinedIds) ?? [];
+      joinedGroupIdsRef.current = joinedIds;
+      const latest = callRef.current ?? current;
+      updateCall({ ...latest, participants: mergePeople(latest.participants, people), joinedIds, phase: latest.phase === "ringing" && latest.direction === "incoming" ? "ringing" : latest.phase });
+      if (!(latest.direction === "incoming" && latest.phase === "ringing")) {
+        void connectJoined(joinedIds);
+        broadcastMediaState();
+      }
+      return;
+    }
+    if (value.type === "call:group-media" && typeof value.senderId === "string" && current.kind === "group") {
+      const senderId = value.senderId;
+      setPeerMedia((state) => ({ ...state, [senderId]: { muted: value.muted === true, cameraOff: value.cameraOff === true } }));
+      return;
+    }
+    if (value.type === "call:group-restart" && typeof value.senderId === "string" && current.kind === "group") {
+      const remoteId = value.senderId;
+      const connection = peersRef.current.get(remoteId);
+      if (!connection || !shouldRestartIce(userId, remoteId)) return;
+      try { connection.restartIce(); } catch { /* ignore */ }
+      void sendGroupOffer(current, remoteId, connection, true).catch(() => undefined);
+      return;
+    }
     if (value.type === "call:group-ice" && typeof value.senderId === "string") {
-      if (
-        current.kind !== "group" ||
-        !current.participants.some((participant) => participant.id === value.senderId)
-      ) return;
+      if (current.kind !== "group" || value.senderId === userId) return;
       const candidate = iceCandidate(value.candidate);
       if (!candidate) return;
       const connection = peersRef.current.get(value.senderId);
@@ -590,16 +804,31 @@ export function CallProvider({ cookie, userId, children }: { cookie: string; use
     if (value.type === "call:group-leave") {
       if (current.kind !== "group") return;
       if (typeof value.senderId === "string") {
-        peersRef.current.get(value.senderId)?.close();
-        peersRef.current.delete(value.senderId);
-        setGroupTiles((tiles) => tiles.filter((tile) => tile.id !== value.senderId));
+        const senderId = value.senderId;
+        peersRef.current.get(senderId)?.close();
+        peersRef.current.delete(senderId);
+        localReadyRef.current.delete(senderId);
+        pendingRemoteRef.current.delete(senderId);
+        const timer = restartTimersRef.current.get(senderId);
+        if (timer) clearTimeout(timer);
+        restartTimersRef.current.delete(senderId);
+        setGroupTiles((tiles) => tiles.filter((tile) => tile.id !== senderId));
+        setPeerMedia((state) => { const next = { ...state }; delete next[senderId]; return next; });
+        const joinedIds = parseIds(value.joinedIds) ?? (current.joinedIds ?? []).filter((id) => id !== senderId);
+        joinedGroupIdsRef.current = joinedIds;
+        // Leaving keeps the person in the group, so keep their name for a later rejoin.
+        // Being removed from the group drops them from the call entirely.
         updateCall({
           ...current,
-          participants: current.participants.filter((participant) => participant.id !== value.senderId),
+          joinedIds,
+          participants: value.removedFromGroup === true
+            ? current.participants.filter((participant) => participant.id !== senderId)
+            : current.participants,
         });
+        void applyMeshCaps();
       }
       if (value.ended === true) {
-        showError("The group call ended.");
+        showError(t("callSession.groupCallEnded"));
         stopMedia();
       }
     }
@@ -657,7 +886,18 @@ export function CallProvider({ cookie, userId, children }: { cookie: string; use
       socket = openSignalingSocket(cookie);
       const current = socket;
       socketRef.current = current;
-      current.onopen = () => undefined;
+      current.onopen = () => {
+        // Signaling came back (often after a network change). If we are in a group call, re-announce
+        // ourselves so the server sends the current roster, and restart any pair that is down.
+        const live = callRef.current;
+        if (!live || live.kind !== "group" || (live.direction === "incoming" && live.phase === "ringing")) return;
+        try {
+          current.send(JSON.stringify({ type: "call:group-join", callId: live.callId, conversationId: live.conversationId }));
+        } catch { /* retried on the next reconnect */ }
+        for (const [peerId, connection] of peersRef.current) {
+          if (connection.connectionState !== "connected") scheduleIceRestart(live, peerId, connection, 1000);
+        }
+      };
       current.onmessage = (event) => {
         try { handleRef.current(JSON.parse(String(event.data))); }
         catch { showError("Could not read a call signaling message."); }
@@ -710,7 +950,7 @@ export function CallProvider({ cookie, userId, children }: { cookie: string; use
     setError("");
     const memberCount = conversation.members?.length ?? conversation.memberUserIds?.length ?? 0;
     if (conversation.type === "GROUP" && (memberCount < 2 || memberCount > maxGroupCallParticipants)) {
-      showError(`Group calls support 2 to ${maxGroupCallParticipants} people.`);
+      showError(t("callSession.groupSize", { max: maxGroupCallParticipants }));
       return;
     }
     if (conversation.type === "DIRECT" && !conversation.peer) {
@@ -729,7 +969,7 @@ export function CallProvider({ cookie, userId, children }: { cookie: string; use
         : personName(conversation.peer ?? { username: "Someone" }),
       peerId: conversation.peer?.id,
       participants: conversation.type === "GROUP"
-        ? (conversation.members ?? []).map((member) => ({ id: member.userId, username: member.username, displayName: member.displayName }))
+        ? (conversation.members ?? []).map((member) => ({ id: member.userId, username: member.username, displayName: member.displayName, avatarUrl: member.avatarUrl ?? null }))
         : conversation.peer ? [conversation.peer] : [],
     };
     updateCall(next);
@@ -758,12 +998,17 @@ export function CallProvider({ cookie, userId, children }: { cookie: string; use
         if (!isCallCurrent(callRef, next.callId)) return;
         await flushLocal(next);
       }
-      if (!isCallCurrent(callRef, next.callId)) return;
-      updateCall({ ...next, phase: "ringing" });
+      // Starting a group call may have switched us into a call that was already going.
+      const liveId = (callRef.current as LiveCall | null)?.callId;
+      if (!liveId || (liveId !== next.callId && next.kind !== "group")) return;
+      const placed = callRef.current as unknown as LiveCall;
+      if (placed.phase !== "active") updateCall({ ...placed, phase: "ringing" });
       if (timerRef.current) clearTimeout(timerRef.current);
       timerRef.current = setTimeout(() => {
         const latest = callRef.current;
-        if (!latest || latest.callId !== next.callId) return;
+        if (!latest || latest.callId !== placed.callId) return;
+        // Somebody joined or media connected: keep the call going.
+        if (latest.kind === "group" && (latest.phase === "active" || connectedRef.current || (latest.joinedIds ?? []).filter((id) => id !== userId).length > 0)) return;
         void sendSignal({
           type: latest.kind === "group" ? "call:group-leave" : "call:end",
           callId: latest.callId,
@@ -776,7 +1021,42 @@ export function CallProvider({ cookie, userId, children }: { cookie: string; use
       finish(null, null);
       showError(cause instanceof Error ? cause.message : "Could not start the call.");
     }
-  }, [finish, flushLocal, makePeer, openStream, sendSignal, showError, updateCall]);
+  }, [finish, flushLocal, makePeer, openStream, sendSignal, showError, updateCall, userId]);
+
+  const joinGroupCall = useCallback(async (conversation: Conversation, target: { callId: string; mode: Mode; participants: Person[]; joinedIds: string[] }) => {
+    if (callRef.current) {
+      if (callRef.current.callId === target.callId) { setMinimized(false); return; }
+      showError(t("callSession.finishCurrentCall"));
+      return;
+    }
+    setError("");
+    const next: LiveCall = {
+      callId: target.callId,
+      conversationId: conversation.id,
+      mode: target.mode,
+      direction: "incoming",
+      phase: "connecting",
+      kind: "group",
+      title: conversation.title || t("callSession.groupCall"),
+      participants: mergePeople(
+        (conversation.members ?? []).map((member) => ({ id: member.userId, username: member.username, displayName: member.displayName, avatarUrl: member.avatarUrl ?? null })),
+        target.participants,
+      ),
+      joinedIds: target.joinedIds,
+    };
+    updateCall(next);
+    try {
+      await openStream(target.mode, next.callId);
+      if ((callRef.current as LiveCall | null)?.callId !== next.callId) return;
+      await sendSignal({ type: "call:group-join", callId: next.callId, conversationId: next.conversationId }, next.callId);
+      // The server answers with call:group-state, which connects us to everyone already in the call.
+    } catch (cause) {
+      if ((callRef.current as LiveCall | null)?.callId !== next.callId) return;
+      void sendSignal({ type: "call:group-leave", callId: next.callId, conversationId: next.conversationId }).catch(() => undefined);
+      finish(null, null);
+      showError(cause instanceof Error ? cause.message : t("callSession.couldNotJoin"));
+    }
+  }, [finish, openStream, sendSignal, showError, updateCall]);
 
   const accept = useCallback(async () => {
     const current = callRef.current;
@@ -789,11 +1069,10 @@ export function CallProvider({ cookie, userId, children }: { cookie: string; use
       if (current.kind === "group") {
         await sendSignal({ type: "call:group-join", callId: current.callId, conversationId: current.conversationId }, current.callId);
         if (callRef.current?.callId !== current.callId) return;
-        for (const participant of current.participants) {
-          if (participant.id !== userId && callRef.current?.callId === current.callId) {
-            await negotiateGroup(participant.id);
-          }
-        }
+        // The server replies with call:group-state listing who is actually in the call.
+        // If that reply was missed, fall back to the people we already know joined.
+        const known = joinedGroupIdsRef.current;
+        if (known.length) await connectJoined(known);
         return;
       }
       const offer = incomingOfferRef.current;
@@ -826,7 +1105,7 @@ export function CallProvider({ cookie, userId, children }: { cookie: string; use
       finish(current, "declined");
       showError(cause instanceof Error ? cause.message : "Could not answer the call.");
     }
-  }, [finish, flushLocal, makePeer, negotiateGroup, openStream, sendSignal, showError, updateCall, userId]);
+  }, [connectJoined, finish, flushLocal, makePeer, openStream, sendSignal, showError, updateCall]);
 
   const decline = useCallback(() => {
     const current = callRef.current;
@@ -854,12 +1133,28 @@ export function CallProvider({ cookie, userId, children }: { cookie: string; use
   function toggleMute() {
     const next = !muted;
     localStreamRef.current?.getAudioTracks().forEach((track) => { track.enabled = !next; });
+    mediaStateRef.current.muted = next;
     setMuted(next);
+    broadcastMediaState();
   }
-  function toggleSpeaker() {
-    const next = !speaker;
-    setSpeakerOn(next);
-    void setSpeaker(next);
+  async function cycleAudioRoute() {
+    const manager = inCallManager() as (InCall & { chooseAudioRoute?: (route: string) => Promise<unknown> }) | null;
+    let available: string[] = [];
+    try {
+      if (manager?.chooseAudioRoute) available = parseAudioRoutes(await manager.chooseAudioRoute(audioRoute));
+    } catch { available = []; }
+    const mode = callRef.current?.mode ?? "audio";
+    const next = nextAudioRoute(audioRoute, available, mode);
+    if (next === audioRoute && mode === "video") return;
+    setAudioRoute(next);
+    setSpeakerOn(next === "SPEAKER_PHONE");
+    try {
+      if (manager?.chooseAudioRoute) {
+        await manager.chooseAudioRoute(next);
+        return;
+      }
+    } catch { /* fall back to the speaker toggle */ }
+    await setSpeaker(next === "SPEAKER_PHONE");
   }
   function flipCamera() {
     localStreamRef.current?.getVideoTracks().forEach((track) => track._switchCamera());
@@ -867,7 +1162,9 @@ export function CallProvider({ cookie, userId, children }: { cookie: string; use
   function toggleCamera() {
     const next = !cameraOn;
     localStreamRef.current?.getVideoTracks().forEach((track) => { track.enabled = next; });
+    mediaStateRef.current.cameraOn = next;
     setCameraOn(next);
+    broadcastMediaState();
   }
 
   useEffect(() => {
@@ -912,14 +1209,20 @@ export function CallProvider({ cookie, userId, children }: { cookie: string; use
         const tracks = localStreamRef.current?.getAudioTracks() ?? [];
         const enabled = tracks.some((track) => track.enabled);
         tracks.forEach((track) => { track.enabled = !enabled; });
+        mediaStateRef.current.muted = enabled;
         setMuted(enabled);
+        broadcastMediaState();
         return;
       }
       if (!callRef.current && pending.callId && (pending.action === "accept" || pending.action === "decline" || pending.action === "hangup")) {
         try {
           const loaded = await api.callInvite(pending.callId, cookie);
-          const invite = loaded.invite;
+          const invite = loaded.invite as typeof loaded.invite & { participants?: unknown; joinedIds?: unknown };
           if (invite.offer?.sdp) incomingOfferRef.current = { type: "offer", sdp: invite.offer.sdp };
+          const roster = parsePeople(invite.participants);
+          const joinedIds = parseIds(invite.joinedIds) ?? undefined;
+          if (joinedIds) joinedGroupIdsRef.current = joinedIds;
+          const caller = roster.find((person) => person.id === invite.senderId);
           updateCall({
             callId: invite.callId,
             conversationId: invite.conversationId,
@@ -927,9 +1230,10 @@ export function CallProvider({ cookie, userId, children }: { cookie: string; use
             direction: "incoming",
             phase: "ringing",
             kind: invite.scope === "group" ? "group" : "direct",
-            title: t("callSession.incomingCall"),
+            title: caller ? personName(caller) || t("callSession.incomingCall") : t("callSession.incomingCall"),
             peerId: invite.senderId,
-            participants: [{ id: invite.senderId, username: "call", displayName: null }],
+            participants: roster.length ? roster : [{ id: invite.senderId, username: "call", displayName: null }],
+            joinedIds,
           });
         } catch {
           return;
@@ -950,6 +1254,32 @@ export function CallProvider({ cookie, userId, children }: { cookie: string; use
       sub.remove();
     };
   }, [accept, cookie, decline, end, updateCall]);
+
+  useEffect(() => {
+    const sub = AppState.addEventListener("change", (state) => setAppActive(state === "active"));
+    return () => sub.remove();
+  }, []);
+
+  // Who is speaking: read audio levels from each connection about twice a second while the call is on screen.
+  useEffect(() => {
+    if (!call || call.kind !== "group" || call.phase !== "active" || !appActive || minimized) return;
+    let stopped = false;
+    const poll = async () => {
+      const speaking: string[] = [];
+      let localLevel: number | null = null;
+      for (const [peerId, connection] of peersRef.current) {
+        try {
+          const levels = audioLevelsFromStats(await connection.getStats());
+          if (isSpeaking(levels.inbound)) speaking.push(peerId);
+          if (levels.outbound !== null) localLevel = Math.max(localLevel ?? 0, levels.outbound);
+        } catch { /* stats are optional */ }
+      }
+      if (!mediaStateRef.current.muted && isSpeaking(localLevel)) speaking.push(userId);
+      if (!stopped) setSpeakingIds((prev) => (prev.length === speaking.length && prev.every((id) => speaking.includes(id)) ? prev : speaking));
+    };
+    const timer = setInterval(() => void poll(), 600);
+    return () => { stopped = true; clearInterval(timer); };
+  }, [appActive, call, minimized, userId]);
 
   // Ringback while we call out; in-app ringtone (with vibration) while a call rings in the foreground.
   // In the background the native call service rings instead, with the same tone.
@@ -1031,7 +1361,7 @@ export function CallProvider({ cookie, userId, children }: { cookie: string; use
       { id: "camera", icon: cameraOn ? "videocam" : "videocam-off", label: cameraOn ? t("callSession.camera") : t("callSession.cameraOff"), active: !cameraOn, onPress: toggleCamera } as CallControl,
       { id: "flip", icon: "camera-reverse", label: t("callSession.flip"), onPress: flipCamera } as CallControl,
     ] : []),
-    { id: "speaker", icon: speaker ? "volume-high" : "volume-medium", label: t("callSession.speaker"), active: speaker, onPress: toggleSpeaker },
+    { id: "speaker", icon: speaker ? "volume-high" : "volume-medium", label: t("callSession.speaker"), active: speaker, onPress: () => void cycleAudioRoute() },
   ] : [];
   const status = !call ? "" : call.direction === "incoming" && call.phase === "ringing"
     ? `Incoming ${call.mode === "video" ? "video" : "voice"} call`
@@ -1040,7 +1370,7 @@ export function CallProvider({ cookie, userId, children }: { cookie: string; use
   const clock = useCallClock(call?.phase === "active" ? connectedAt : null);
 
   return (
-    <CallContext.Provider value={{ startCall, inCall: Boolean(call) && (!minimized || pip) }}>
+    <CallContext.Provider value={{ startCall, joinGroupCall, inCall: Boolean(call) && (!minimized || pip) }}>
       {children}
       {call && minimized && !pip ? (
         <Animated.View entering={FadeIn} exiting={FadeOut} style={styles.mini}>
