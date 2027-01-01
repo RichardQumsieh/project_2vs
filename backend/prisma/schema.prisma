@@ -154,6 +154,14 @@ model User {
   // Opt-in: whether this user appears in mutual, interest, and Sophia suggestions.
   showInSuggestions Boolean @default(false)
 
+  // Legal compliance: 18+ age gate and versioned Terms/Privacy consent.
+  dateOfBirth            DateTime?
+  ageAttestedAt          DateTime?
+  termsAcceptedVersion   String?   @db.VarChar(32)
+  termsAcceptedAt        DateTime?
+  privacyAcceptedVersion String?   @db.VarChar(32)
+  privacyAcceptedAt      DateTime?
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -196,6 +204,7 @@ model User {
   writeApprovals       IntegrationWriteApproval[]
   dailyBriefPreference DailyBriefPreference?
   dailyBriefs          DailyBrief[]
+  contentReports       ContentReport[]
   workspaceMembers     WorkspaceMember[]
   invitesCreated       WorkspaceInvite[] @relation("InviteCreator")
   invitesRedeemed      WorkspaceInvite[] @relation("InviteRedeemer")
@@ -2397,4 +2406,29 @@ model DailyLesson {
 
   @@unique([dayKey, language])
   @@index([language, dayKey(sort: Desc)])
+}
+
+/// User-submitted safety reports for AI-generated messages/media and P2P users/messages
+/// (Google Play AI-Generated Content and CSAE/UGC policies).
+model ContentReport {
+  id             String   @id @default(uuid())
+  reporterUserId String
+  /// "ai_message" | "ai_media" | "user" | "p2p_message"
+  targetType     String   @db.VarChar(24)
+  targetId       String   @db.VarChar(160)
+  targetUserId   String?  @db.VarChar(64)
+  conversationId String?  @db.VarChar(64)
+  /// "csae" | "harassment" | "hate" | "violence" | "self_harm" | "sexual" | "spam" | "inaccurate" | "other"
+  reason         String   @db.VarChar(40)
+  details        String?  @db.VarChar(1000)
+  /// Optional excerpt for AI-generated output reports (never server-decrypted P2P plaintext).
+  excerpt        String?  @db.VarChar(600)
+  /// "open" | "reviewed" | "actioned" | "dismissed"
+  status         String   @default("open") @db.VarChar(24)
+  createdAt      DateTime @default(now())
+
+  reporter User @relation(fields: [reporterUserId], references: [id], onDelete: Cascade)
+
+  @@index([reporterUserId, createdAt])
+  @@index([status, createdAt])
 }
