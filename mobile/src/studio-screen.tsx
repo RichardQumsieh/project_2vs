@@ -92,7 +92,7 @@ function StudioHome({ cookie, onOpen }: { cookie: string; onOpen: (appId: string
   }
 
   function remove(app: StudioAppMeta) {
-    Alert.alert("Delete " + app.name + "?", t("studioScreen.itsVersionsChatsAnd"), [
+    Alert.alert(t("studioScreen.deleteTitle", { name: app.name }), t("studioScreen.itsVersionsChatsAnd"), [
       { text: t("app.cancel"), style: "cancel" },
       { text: t("knowledgeScreen.delete"), style: "destructive", onPress: () => void studioStore.deleteApp(app.id) },
     ]);
@@ -345,8 +345,8 @@ function SettingsSheet({ open, meta, onClose, onDeleted, onDataCleared }: { open
       </View>)}
       <Text style={[styles.tileMeta, { color: colors.muted }]}>{STUDIO_CAPABILITIES.filter((cap) => !STUDIO_PROMPTED_CAPABILITIES.includes(cap)).map((cap) => CAPABILITY_LABEL[cap]).join(", ")}{" "}{t("studioScreen.areAlwaysPrivateTo")}</Text>
       <View style={styles.row}>
-        <SmallButton icon="trash-bin-outline" label={t("studioScreen.clearSavedData")} onPress={() => Alert.alert("Clear " + meta.name + "'s data?", t("studioScreen.everythingTheAppSaved"), [{ text: t("app.cancel"), style: "cancel" }, { text: t("dateTimePicker.clear"), style: "destructive", onPress: () => void nativeStudioFs.remove(studioDataDir(meta.id)).then(() => { onDataCleared(); onClose(); }) }])} />
-        <SmallButton icon="trash" label={t("studioScreen.deleteApp")} danger onPress={() => Alert.alert("Delete " + meta.name + "?", t("studioScreen.itsVersionsChatsAnd2"), [{ text: t("app.cancel"), style: "cancel" }, { text: t("knowledgeScreen.delete"), style: "destructive", onPress: () => void studioStore.deleteApp(meta.id).then(onDeleted) }])} />
+        <SmallButton icon="trash-bin-outline" label={t("studioScreen.clearSavedData")} onPress={() => Alert.alert(t("studioScreen.clearTitle", { name: meta.name }), t("studioScreen.everythingTheAppSaved"), [{ text: t("app.cancel"), style: "cancel" }, { text: t("dateTimePicker.clear"), style: "destructive", onPress: () => void nativeStudioFs.remove(studioDataDir(meta.id)).then(() => { onDataCleared(); onClose(); }) }])} />
+        <SmallButton icon="trash" label={t("studioScreen.deleteApp")} danger onPress={() => Alert.alert(t("studioScreen.deleteTitle", { name: meta.name }), t("studioScreen.itsVersionsChatsAnd2"), [{ text: t("app.cancel"), style: "cancel" }, { text: t("knowledgeScreen.delete"), style: "destructive", onPress: () => void studioStore.deleteApp(meta.id).then(onDeleted) }])} />
       </View>
     </KeyboardAwareScrollView>
   </BottomSheet>;

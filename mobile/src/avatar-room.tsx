@@ -1742,7 +1742,7 @@ export function AvatarRoom({
       <Pressable
         accessibilityRole="tab"
         accessibilityState={{ selected: isChatOnly }}
-        accessibilityLabel="Chat-only mode"
+        accessibilityLabel={t("avatarRoom.chatOnlyMode")}
         onPress={() => { tap(); onViewModeChange("chat"); }}
         style={[styles.modeToggleBtn, isChatOnly && styles.modeToggleBtnActive]}
       >
@@ -2032,7 +2032,7 @@ export function AvatarRoom({
               </Pressable>
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel="Close chat snapshot"
+                accessibilityLabel={t("avatarRoom.closeChatSnapshot")}
                 hitSlop={8}
                 onPress={() => { tap(); closeMini(); }}
                 style={({ pressed }) => [styles.inlineChatBtn, pressed && styles.pressed]}
@@ -2461,7 +2461,7 @@ export function AvatarRoom({
         <View pointerEvents="box-none" style={StyleSheet.absoluteFill}>
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel="Close character picker"
+            accessibilityLabel={t("avatarRoom.closeCharacterPicker")}
             style={StyleSheet.absoluteFill}
             onPress={() => setCharacterPickerOpen(false)}
           />
@@ -2470,7 +2470,7 @@ export function AvatarRoom({
             style={[styles.characterSheet, { top: chrome.topBarTop + 56 }]}
           >
             <BlurView pointerEvents="none" intensity={56} tint={tint} style={StyleSheet.absoluteFill} />
-            <Text style={styles.characterSheetEyebrow}>STUDIO COMPANION</Text>
+            <Text style={styles.characterSheetEyebrow}>{t("avatarRoom.studioCompanion")}</Text>
             {CHARACTER_LIST.map((item) => {
               const selected = item.id === characterId;
               return (

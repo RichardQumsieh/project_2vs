@@ -413,7 +413,7 @@ export function AgentVoiceLiveBar({ voice }: { voice: AgentVoiceController }) {
           <Text numberOfLines={1} style={styles.statusText}>{voice.statusLabel}</Text>
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel="Send spoken message now"
+            accessibilityLabel={t("voice.sendSpokenNow")}
             onPress={voice.sendNow}
             style={({ pressed }) => [styles.miniSend, pressed && styles.pressed]}
           >
@@ -421,7 +421,7 @@ export function AgentVoiceLiveBar({ voice }: { voice: AgentVoiceController }) {
           </Pressable>
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel="Exit hands-free voice mode"
+            accessibilityLabel={t("voice.exitHandsFree")}
             onPress={voice.cancelAndExit}
             style={({ pressed }) => [styles.miniStop, pressed && styles.pressed]}
           >
@@ -434,7 +434,7 @@ export function AgentVoiceLiveBar({ voice }: { voice: AgentVoiceController }) {
           <Text numberOfLines={1} style={styles.statusText}>{voice.statusLabel}</Text>
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel="Exit hands-free voice mode"
+            accessibilityLabel={t("voice.exitHandsFree")}
             onPress={voice.cancelAndExit}
             style={({ pressed }) => [styles.miniStop, pressed && styles.pressed]}
           >
@@ -444,7 +444,7 @@ export function AgentVoiceLiveBar({ voice }: { voice: AgentVoiceController }) {
       ) : (
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={voice.modeState === "speaking" ? `Interrupt ${voice.characterName} and speak` : "Hands-free voice status"}
+          accessibilityLabel={voice.modeState === "speaking" ? t("voice.interruptAndSpeak", { name: voice.characterName }) : t("voice.handsFreeStatus")}
           onPress={voice.modeState === "speaking" ? voice.interruptAndListen : undefined}
           style={styles.statusRow}
         >
@@ -452,7 +452,7 @@ export function AgentVoiceLiveBar({ voice }: { voice: AgentVoiceController }) {
           <Text numberOfLines={1} style={styles.statusText}>{voice.statusLabel}</Text>
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel="Exit hands-free voice mode"
+            accessibilityLabel={t("voice.exitHandsFree")}
             onPress={voice.cancelAndExit}
             style={({ pressed }) => [styles.miniStop, pressed && styles.pressed]}
           >

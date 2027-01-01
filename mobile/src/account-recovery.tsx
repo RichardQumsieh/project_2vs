@@ -156,7 +156,7 @@ function EmailSecurityScreen({ cookie, onClose }: { cookie: string; onClose: () 
             {changing && <Input label={t("accountRecovery.newEmail")} value={newEmail} onChangeText={setNewEmail} autoCapitalize="none" keyboardType="email-address" editable={!busy} />}
             <ActionButton title={t("accountRecovery.sendCode")} icon="mail-outline" busy={busy} disabled={changing && !newEmail.includes("@")} onPress={() => run(async () => {
               const result = await api.requestEmailVerification(changing ? newEmail.trim() : undefined, cookie);
-              setSent(true); setNotice("We sent a 6-digit code to " + result.sentTo + ".");
+              setSent(true); setNotice(t("recovery.codeSent", { email: result.sentTo }));
               await load();
             })} />
             {sent && <>
