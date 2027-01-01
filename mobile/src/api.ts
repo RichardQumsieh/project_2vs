@@ -662,6 +662,8 @@ export const api = {
     request<{ badgeCount: number }>("/notifications/badge/clear", { method: "POST" }, cookie),
   setConversationMute: (conversationId: string, muted: boolean, cookie?: string | null) =>
     request<{ muted: boolean }>(`/notifications/mutes/${conversationId}`, { method: "PUT", body: JSON.stringify({ muted, mutedUntil: null }) }, cookie),
+  groupCall: (conversationId: string, cookie?: string | null) =>
+    request<{ call: null | { callId: string; conversationId: string; mode: "audio" | "video"; status: "ringing" | "active"; started: boolean; startedAt: number | null; callerId: string; participants: { id: string; username: string; displayName: string | null; avatarUrl: string | null }[]; joinedIds: string[]; joined: boolean } }>(`/conversations/${encodeURIComponent(conversationId)}/group-call`, {}, cookie),
   callInvite: (callId: string, cookie?: string | null) =>
     request<{ invite: { callId: string; conversationId: string; senderId: string; mode: "audio" | "video"; scope: "direct" | "group"; offer?: { type: "offer"; sdp: string } } }>(`/calls/${callId}/invite`, {}, cookie),
   avatarTurn: (cookie: string, text: string, language?: "en" | "ar") =>

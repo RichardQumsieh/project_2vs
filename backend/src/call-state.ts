@@ -30,7 +30,7 @@ export function parseCallState(value: unknown): CallState | null {
       !Array.isArray(record.participantIds) ||
       !Array.isArray(record.joinedIds) ||
       record.participantIds.length < 2 ||
-      record.participantIds.length > 4 ||
+      record.participantIds.length > 8 ||
       record.joinedIds.length < 1 ||
       record.participantIds.some(
         (id) => typeof id !== "string" || !uuidSchema.safeParse(id).success,
@@ -53,6 +53,16 @@ export function parseCallState(value: unknown): CallState | null {
     ) {
       return null;
     }
+
+    if (
+      record.declinedIds !== undefined &&
+      (!Array.isArray(record.declinedIds) ||
+        record.declinedIds.some((id) => typeof id !== "string" || !participantIds.includes(id)))
+    ) {
+      return null;
+    }
+    if (record.started !== undefined && typeof record.started !== "boolean") return null;
+    if (record.startedAt !== undefined && typeof record.startedAt !== "number") return null;
 
     return record as unknown as GroupCallRecord;
   }

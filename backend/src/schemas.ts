@@ -428,6 +428,27 @@ export const callSignalSchema = z.discriminatedUnion("type", [
       usernameFragment: z.string().max(256).nullable().optional(),
     }).strict(),
   }).strict(),
+  // Mute / camera state, relayed to the other people in the call.
+  z.object({
+    type: z.literal("call:group-media"),
+    callId: z.string().uuid(),
+    conversationId: z.string().uuid(),
+    muted: z.boolean(),
+    cameraOff: z.boolean(),
+  }).strict(),
+  // Asks the offer side of a pair to restart ICE after a network change or failure.
+  z.object({
+    type: z.literal("call:group-restart"),
+    callId: z.string().uuid(),
+    conversationId: z.string().uuid(),
+    peerId: z.string().uuid(),
+  }).strict(),
+  // Keep-alive from people in a group call, so phones that were killed stop lingering.
+  z.object({
+    type: z.literal("call:group-heartbeat"),
+    callId: z.string().uuid(),
+    conversationId: z.string().uuid(),
+  }).strict(),
   z.object({
     type: z.literal("call:group-leave"),
     callId: z.string().uuid(),

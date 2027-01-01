@@ -9,6 +9,8 @@ import { formatCallDuration, layoutControls } from "./call-controls-layout";
 import { PressableScale, useReduceMotion } from "./motion";
 import { NeonOrbs } from "./neon-orbs";
 import { t } from "./i18n";
+import { GroupCallGrid } from "./group-call-grid";
+import type { GroupTileModel } from "./group-call-logic";
 import { breathRing, breathRuns, BREATH_HALF_MS, callEnterSpec, callExitSpec } from "./call-motion";
 
 export type CallControl = {
@@ -29,12 +31,16 @@ type Props = {
   localUrl: string | null;
   cameraOn: boolean;
   groupTiles: { id: string; url: string }[];
+  /** Group calls: tiles with names, photos, mute/camera and speaking state. */
+  group?: { tiles: GroupTileModel[]; renderVideo: boolean } | null;
   controls: CallControl[];
   pip: boolean;
   onMinimize: () => void;
   onAnswer: () => void;
   onDecline: () => void;
   onEnd: () => void;
+  /** Group calls: "Leave" while others stay on the call. */
+  endLabel?: string;
 };
 
 function initials(title: string) {
@@ -150,13 +156,16 @@ export function CallScreen(props: Props) {
   const [moreOpen, setMoreOpen] = useState(false);
   const layout = useMemo(() => layoutControls(props.controls, width), [props.controls, width]);
   const status = clock ?? props.status;
-  const hasVideo = props.mode === "video" && (Boolean(props.remoteUrl) || props.groupTiles.length > 0);
+  const group = props.group ?? null;
+  const hasVideo = props.mode === "video" && (Boolean(props.remoteUrl) || props.groupTiles.length > 0 || Boolean(group));
 
   if (props.pip) {
     return (
       <View style={styles.pipRoot}>
         <NeonOrbs calm={reduce} count={3} />
-        {hasVideo && props.remoteUrl ? <RTCView streamURL={props.remoteUrl} style={StyleSheet.absoluteFill} objectFit="cover" /> : (
+        {group ? (
+          <GroupCallGrid tiles={group.tiles} video={props.mode === "video"} renderVideo={group.renderVideo} />
+        ) : hasVideo && props.remoteUrl ? <RTCView streamURL={props.remoteUrl} style={StyleSheet.absoluteFill} objectFit="cover" /> : (
           <View style={styles.pipCenter}>
             <Presence title={props.title} size={64} live={Boolean(props.connectedAt)} />
             <Text numberOfLines={1} style={styles.pipName}>{props.title}</Text>
@@ -179,7 +188,12 @@ export function CallScreen(props: Props) {
         <View style={styles.topButtonSpacer} />
       </View>
 
-      {hasVideo ? (
+      {group ? (
+        <View style={styles.videoStage}>
+          <GroupCallGrid tiles={group.tiles} video={props.mode === "video"} renderVideo={group.renderVideo} />
+          <View style={styles.groupCaption}><Text numberOfLines={1} style={styles.videoName}>{props.title}</Text><Text style={styles.videoStatus}>{status}</Text></View>
+        </View>
+      ) : hasVideo ? (
         <View style={styles.videoStage}>
           <View style={styles.videoFrame}>
             {props.remoteUrl ? <RTCView streamURL={props.remoteUrl} style={StyleSheet.absoluteFill} objectFit="cover" /> : null}
@@ -196,7 +210,7 @@ export function CallScreen(props: Props) {
           <Text style={styles.status} accessibilityLiveRegion="polite">{status}</Text>
         </View>
       )}
-      {props.mode === "video" && props.localUrl && props.cameraOn ? (
+      {!group && props.mode === "video" && props.localUrl && props.cameraOn ? (
         <Animated.View entering={FadeIn} style={[styles.self, { top: insets.top + 64 }]}>
           <RTCView streamURL={props.localUrl} style={StyleSheet.absoluteFill} objectFit="cover" mirror zOrder={1} />
         </Animated.View>
@@ -224,7 +238,7 @@ export function CallScreen(props: Props) {
           <View style={[styles.controlRow, { gap: layout.gap }]}>
             {layout.visible.map((control) => <ControlButton key={control.id} control={control} size={layout.size} />)}
             {layout.overflow.length ? <ControlButton control={more} size={layout.size} /> : null}
-            <ControlButton control={{ id: "end", icon: "call", label: t("callScreen.end"), onPress: props.onEnd }} size={layout.size} danger />
+            <ControlButton control={{ id: "end", icon: "call", label: props.endLabel ?? t("callScreen.end"), onPress: props.onEnd }} size={layout.size} danger />
           </View>
         )}
       </View>
@@ -254,6 +268,7 @@ const styles = StyleSheet.create({
   videoFrame: { flex: 1, borderRadius: 28, overflow: "hidden", backgroundColor: "rgba(16,22,42,0.6)", borderWidth: 1, borderColor: "rgba(103,232,249,0.45)" },
   grid: { flex: 1, flexDirection: "row", flexWrap: "wrap" },
   tile: { width: "50%", height: "50%" },
+  groupCaption: { alignItems: "center", paddingTop: 6 },
   videoCaption: { position: "absolute", left: 16, bottom: 14, right: 16 },
   videoName: { color: "#FFFFFF", fontSize: 18, fontWeight: "700", textShadowColor: "rgba(0,0,0,0.6)", textShadowRadius: 6 },
   videoStatus: { color: "#A5F3FC", fontSize: 12, fontVariant: ["tabular-nums"] },

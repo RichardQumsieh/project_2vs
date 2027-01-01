@@ -60,6 +60,7 @@ import {
 } from "../../frontend/lib/idb";
 import { api, openSignalingSocket, setApiCookie, type Conversation } from "./api";
 import { registerCallLogSender, takeQueuedCallLogs } from "./call-log-bridge";
+import { GroupCallBanner } from "./group-call-banner";
 import { consumeQuickReply } from "../../frontend/lib/notifications/reply-store";
 import { appLocale, t } from "./i18n";
 import { canEdit, encodeEdit, encodeReaction, encodeVote, foldThread, isExtrasPlaintext, isPollPlaintext, messageKey, nextReaction, type PollTally, type ReactionSummary } from "../../frontend/lib/chat-extras";
@@ -1961,6 +1962,7 @@ if (locked && !hasSession.current) return unlockView;
     {conversation.type === "GROUP" && groupStatus && !groupStatus.joined && <View style={styles.inlineNotice}><Notice text={t("nativeThread.thisDeviceIsWaiting")} tone="info" /></View>}
     {conversation.type === "GROUP" && groupStatus?.error && <View style={styles.inlineNotice}><Notice text={groupStatus.error} tone="info" /></View>}
     {!!leftNotice && <View style={styles.inlineNotice}><Notice text={leftNotice} tone="info" /></View>}
+    {conversation.type === "GROUP" ? <GroupCallBanner conversation={conversation} enabled={!locked} /> : null}
     {conversation.type === "GROUP" ? (
       <View style={{ flexDirection: "row", alignItems: "center", paddingRight: 12 }}>
         <Pressable accessibilityRole="button" accessibilityLabel={t("groupInfo")} onPress={() => { setInfoTab("board"); setInfoOpen(true); }} style={[styles.groupHeader, { flex: 1 }]}>
