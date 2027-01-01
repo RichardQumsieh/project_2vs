@@ -1537,6 +1537,19 @@ export const en = {
   "studioMore.chatTab": "Chat",
   "studioMore.studioTabA11y": "3D Studio mode",
   "studioMore.chatTabA11y": "Chat-only mode",
+  "handsFree.saveFailed": "The recording couldn't be saved, so nothing was sent. Please try again.",
+  "handsFree.transcriptionFailed": "Voice transcription failed. Please try again.",
+  "handsFree.permission": "Microphone permission is required to talk with {name}.",
+  "handsFree.meteringFailed": "The phone isn't reporting microphone levels, so hands-free listening stopped. Please try again.",
+  "handsFree.microphoneFailed": "Could not access the microphone.",
+  "handsFree.transcribing": "Transcribing speech…",
+  "handsFree.listening": "Hands-free · Listening…",
+  "handsFree.speaking": "{name} is speaking · Tap to interrupt",
+  "handsFree.thinking": "{name} is thinking…",
+  "handsFree.ready": "Hands-free ready",
+  "handsFree.interrupt": "Interrupt {name} and speak",
+  "handsFree.exit": "Stop hands-free voice conversation",
+  "handsFree.start": "Start hands-free voice conversation with {name}",
 };
 
 export type CopyKey = keyof typeof en;
