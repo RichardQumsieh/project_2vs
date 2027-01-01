@@ -6,8 +6,7 @@
  * email (list/read/draft/send_email), calendar (list_events, find_free_time,
  * create_event), live search (search_web, search_x, fetch_url), music
  * (control_music), media (generate_image, generate_video), chats and calls
- * (send_message, draft_message, start_call), studio and themes (set_studio_scene,
- * apply_theme) and other apps (open_app). Nothing here promises more than that.
+ * (send_message, draft_message, start_call), themes (apply_theme, modify_theme) and other apps (open_app). Nothing here promises more than that.
  */
 import * as SecureStore from "expo-secure-store";
 import type { ComponentProps } from "react";
@@ -56,7 +55,7 @@ export const CAPABILITY_TOOLS: Record<CapabilityId, readonly string[]> = {
   docs: ["create_presentation", "create_document"],
   media: ["generate_image", "generate_video"],
   messages: ["list_chats", "draft_message", "send_message", "start_call"],
-  look: ["set_studio_scene", "apply_theme"],
+  look: ["apply_theme", "modify_theme"],
   apps: ["open_app"],
   booking: ["search_booking_options"],
   payments: ["propose_payment"],

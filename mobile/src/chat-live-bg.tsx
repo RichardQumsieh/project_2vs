@@ -13,7 +13,6 @@ import {
   findChatLiveBg,
   findStaticWallpaper,
   wallpaperChoiceKey,
-  wallpaperChoiceLabel,
   type ChatLiveBgId,
   type ChatLiveBgStyle,
   type ChatWallpaperChoice,
@@ -22,6 +21,8 @@ import {
 } from "./chat-live-bg-model";
 import { PressableScale, useReduceMotion } from "./motion";
 import { useColors } from "./theme";
+import { t } from "./i18n";
+import { themeText, localizedWallpaperLabel } from "./theme-text";
 
 const STARS_NEAR = [
   { x: 14, y: 12, r: 1.9, o: 0.9 },
@@ -442,16 +443,16 @@ export function SampleChatPreview({
       <ChatWallpaperView choice={wallpaper} dark={dark} active={active} />
       <View style={styles.previewMessages}>
         <View style={[styles.sampleBubble, styles.sampleIn, { backgroundColor: incomingBg, borderRadius: radius }]}>
-          <Text style={[styles.sampleText, { color: incomingText }]}>Hey! How does this wallpaper look?</Text>
-          <Text style={[styles.sampleTime, { color: incomingText, opacity: 0.62 }]}>7:14 PM</Text>
+          <Text style={[styles.sampleText, { color: incomingText }]}>{t("themeLaunch.s1")}</Text>
+          <Text style={[styles.sampleTime, { color: incomingText, opacity: 0.62 }]}>{t("themeLaunch.s4")}</Text>
         </View>
         <View style={[styles.sampleBubble, styles.sampleOut, { backgroundColor: outgoingBg, borderRadius: radius }]}>
-          <Text style={[styles.sampleText, { color: outgoingText }]}>So smooth — love the motion and contrast.</Text>
-          <Text style={[styles.sampleTime, { color: outgoingText, opacity: 0.72 }]}>7:15 PM</Text>
+          <Text style={[styles.sampleText, { color: outgoingText }]}>{t("themeLaunch.s2")}</Text>
+          <Text style={[styles.sampleTime, { color: outgoingText, opacity: 0.72 }]}>{t("themeLaunch.s5")}</Text>
         </View>
         <View style={[styles.sampleBubble, styles.sampleIn, { backgroundColor: incomingBg, borderRadius: radius }]}>
-          <Text style={[styles.sampleText, { color: incomingText }]}>Apply it to all chats?</Text>
-          <Text style={[styles.sampleTime, { color: incomingText, opacity: 0.62 }]}>7:15 PM</Text>
+          <Text style={[styles.sampleText, { color: incomingText }]}>{t("themeLaunch.s3")}</Text>
+          <Text style={[styles.sampleTime, { color: incomingText, opacity: 0.62 }]}>{t("themeLaunch.s5")}</Text>
         </View>
       </View>
     </View>
@@ -484,7 +485,7 @@ export function WallpaperPreviewModal({
   }, [visible, colors.scheme]);
 
   if (!choice) return null;
-  const title = wallpaperChoiceLabel(choice);
+  const title = localizedWallpaperLabel(choice);
   const isLive = choice.kind === "live" || choice.kind === "custom-live";
 
   return (
@@ -495,21 +496,21 @@ export function WallpaperPreviewModal({
             <View style={{ flex: 1 }}>
               <Text style={[styles.modalTitle, { color: colors.ink }]}>{title}</Text>
               <Text style={{ color: colors.muted, fontSize: 12 }}>
-                {isLive ? "Live animated wallpaper" : choice.kind === "none" ? "Default theme background" : "Static wallpaper"}
+                {isLive ? t("themeLaunch.s6") : choice.kind === "none" ? t("themeLaunch.s7") : t("themeLaunch.s8")}
               </Text>
             </View>
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel="Toggle light or dark preview"
+              accessibilityLabel={t("themeLaunch.s9")}
               onPress={() => setPreviewDark((v) => !v)}
               style={[styles.schemeToggle, { borderColor: colors.line, backgroundColor: colors.bg }]}
             >
               <Ionicons name={previewDark ? "moon" : "sunny"} size={14} color={colors.purple} />
-              <Text style={{ color: colors.ink, fontSize: 12, fontWeight: "600" }}>{previewDark ? "Dark" : "Light"}</Text>
+              <Text style={{ color: colors.ink, fontSize: 12, fontWeight: "600" }}>{previewDark ? t("themeLaunch.s10") : t("themeLaunch.s11")}</Text>
             </Pressable>
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel="Close preview"
+              accessibilityLabel={t("themeLaunch.s12")}
               onPress={onClose}
               hitSlop={10}
               style={[styles.closeBtn, { backgroundColor: colors.bg }]}
@@ -524,7 +525,7 @@ export function WallpaperPreviewModal({
             {allowSingleChat && onApplyChat ? (
               <PressableScale
                 accessibilityRole="button"
-                accessibilityLabel="Apply to this chat only"
+                accessibilityLabel={t("themeLaunch.s13")}
                 onPress={() => {
                   void Haptics.selectionAsync().catch(() => undefined);
                   onApplyChat(choice);
@@ -532,12 +533,12 @@ export function WallpaperPreviewModal({
                 }}
                 style={[styles.actionBtn, { backgroundColor: colors.bg, borderColor: colors.line, borderWidth: 1 }]}
               >
-                <Text style={[styles.actionBtnText, { color: colors.ink }]}>This chat only</Text>
+                <Text style={[styles.actionBtnText, { color: colors.ink }]}>{t("themeLaunch.s14")}</Text>
               </PressableScale>
             ) : null}
             <PressableScale
               accessibilityRole="button"
-              accessibilityLabel="Apply to all chats"
+              accessibilityLabel={t("themeLaunch.s15")}
               onPress={() => {
                 void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => undefined);
                 onApplyAll(choice);
@@ -545,7 +546,7 @@ export function WallpaperPreviewModal({
               }}
               style={[styles.actionBtn, { backgroundColor: colors.purple }]}
             >
-              <Text style={[styles.actionBtnText, { color: "#FFFFFF" }]}>Apply to all chats</Text>
+              <Text style={[styles.actionBtnText, { color: "#FFFFFF" }]}>{t("themeLaunch.s15")}</Text>
             </PressableScale>
           </View>
         </View>
@@ -592,11 +593,11 @@ export function ChatLiveBgPicker({
         horizontal
         showsHorizontalScrollIndicator={false}
         contentContainerStyle={styles.gallery}
-        accessibilityLabel="Live and static chat wallpaper templates"
+        accessibilityLabel={t("themeLaunch.s16")}
       >
         <PressableScale
           accessibilityRole="button"
-          accessibilityLabel="Default chat background"
+          accessibilityLabel={t("themeLaunch.s17")}
           accessibilityState={{ selected: normalizedCurrent === null || normalizedCurrent.kind === "none" }}
           onPress={() => openPreview({ kind: "none" })}
           pressedScale={0.96}
@@ -612,7 +613,7 @@ export function ChatLiveBgPicker({
           <View style={styles.defaultIconWrap}>
             <Ionicons name="color-wand-outline" size={20} color={colors.muted} />
           </View>
-          <Text numberOfLines={1} style={[styles.tileName, { color: colors.ink }]}>Default</Text>
+          <Text numberOfLines={1} style={[styles.tileName, { color: colors.ink }]}>{t("themeLaunch.s18")}</Text>
           {normalizedCurrent === null || normalizedCurrent.kind === "none" ? (
             <View style={[styles.checkBadge, { backgroundColor: colors.purple }]}>
               <Ionicons name="checkmark" size={12} color="#FFFFFF" />
@@ -627,7 +628,7 @@ export function ChatLiveBgPicker({
             <PressableScale
               key={template.id}
               accessibilityRole="button"
-              accessibilityLabel={template.name + " live background"}
+              accessibilityLabel={t("wallpaperLaunch.liveBackground", { name: themeText(template.name) })}
               accessibilityState={{ selected }}
               onPress={() => openPreview(choice)}
               pressedScale={0.96}
@@ -644,7 +645,7 @@ export function ChatLiveBgPicker({
                 <Ionicons name="sparkles" size={9} color="#FFFFFF" />
               </View>
               <View style={styles.tileScrim}>
-                <Text numberOfLines={1} style={styles.tileNameLight}>{template.name}</Text>
+                <Text numberOfLines={1} style={styles.tileNameLight}>{themeText(template.name)}</Text>
               </View>
               {selected ? (
                 <View style={[styles.checkBadge, { backgroundColor: colors.purple }]}>
@@ -662,7 +663,7 @@ export function ChatLiveBgPicker({
             <PressableScale
               key={preset.id}
               accessibilityRole="button"
-              accessibilityLabel={preset.name + " static wallpaper"}
+              accessibilityLabel={t("wallpaperLaunch.staticWallpaper", { name: themeText(preset.name) })}
               accessibilityState={{ selected }}
               onPress={() => openPreview(choice)}
               pressedScale={0.96}
@@ -676,7 +677,7 @@ export function ChatLiveBgPicker({
             >
               <StaticPresetScene preset={preset} dark={dark} />
               <View style={styles.tileScrim}>
-                <Text numberOfLines={1} style={styles.tileNameLight}>{preset.name}</Text>
+                <Text numberOfLines={1} style={styles.tileNameLight}>{themeText(preset.name)}</Text>
               </View>
               {selected ? (
                 <View style={[styles.checkBadge, { backgroundColor: colors.purple }]}>

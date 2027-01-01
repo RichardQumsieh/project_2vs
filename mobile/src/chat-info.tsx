@@ -190,15 +190,15 @@ export function ChatInfoScreen({
 
   function confirmDeleteMedia(item: MediaItem) {
     const scopes = deleteScopesFor(item.message);
-    const noun = item.kind === "image" || item.kind === "album" ? "photo" : item.kind === "voice" ? "voice note" : item.kind;
+    const noun = item.kind === "image" || item.kind === "album" ? t("chatInfo.nounPhoto") : item.kind === "voice" ? t("chatInfo.nounVoice") : item.kind === "video" ? t("chatInfo.nounVideo") : t("chatInfo.nounFile");
     const after = neighbourMedia(allItems, item.message.id, 1) ?? neighbourMedia(allItems, item.message.id, -1);
     const run = (scope: DeleteScope) => {
       setError("");
       void onDeleteMedia(item.message, scope).then(() => {
         setViewerId((current) => current === item.message.id ? (after && indexAfterDelete(allItems.length, viewerIndex) >= 0 ? after.message.id : null) : current);
-      }).catch((cause) => setError(cause instanceof Error ? cause.message : "Could not delete that " + noun + "."));
+      }).catch((cause) => setError(cause instanceof Error ? cause.message : t("chatInfo.deleteMediaFailed", { noun })));
     };
-    Alert.alert("Delete this " + noun + "?", t("chatInfo.thisCanTBe"), [
+    Alert.alert(t("chatInfo.deleteTitle", { noun }), t("chatInfo.thisCanTBe"), [
       { text: t("app.cancel"), style: "cancel" },
       { text: t("deleteForMe"), style: "destructive", onPress: () => run("me") },
       ...(scopes.includes("everyone") ? [{ text: t("deleteForEveryone"), style: "destructive" as const, onPress: () => run("everyone") }] : []),
@@ -263,9 +263,9 @@ export function ChatInfoScreen({
               </PressableScale>)}
             </View>
             <GroupBlendCard conversationId={conversation.id} />
-            <Text style={[styles.section, { color: colors.muted }]}>Chat wallpaper</Text>
+            <Text style={[styles.section, { color: colors.muted }]}>{t("chatInfo.wallpaper")}</Text>
             <View style={[styles.box, card]}>
-              <Text style={{ color: colors.muted, fontSize: 12, lineHeight: 17 }}>Tap any live or static wallpaper to preview with sample bubbles, then apply to this chat or all chats.</Text>
+              <Text style={{ color: colors.muted, fontSize: 12, lineHeight: 17 }}>{t("chatInfo.wallpaperDetail")}</Text>
               <ChatLiveBgPicker
                 current={liveBg}
                 active={visible && tab === "board"}
@@ -328,7 +328,7 @@ export function ChatInfoScreen({
                   }}
                   style={{ alignSelf: "flex-start", paddingVertical: 4 }}
                 >
-                  <Text style={{ color: accent, fontSize: 12, fontWeight: "600" }}>Use global wallpaper for this chat</Text>
+                  <Text style={{ color: accent, fontSize: 12, fontWeight: "600" }}>{t("chatInfo.useGlobalWallpaper")}</Text>
                 </Pressable>
               ) : null}
             </View>

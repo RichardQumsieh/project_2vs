@@ -1,6 +1,7 @@
 import { Ionicons } from "@expo/vector-icons";
 import { BlurView } from "expo-blur";
 import * as Haptics from "expo-haptics";
+import { notePositiveMoment } from "./review-prompt";
 import { playUi } from "./sounds";
 import * as WebBrowser from "expo-web-browser";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -752,6 +753,8 @@ export function AvatarRoom({
           // A dropped poll is not a failure; try again on the next tick.
         }
       }
+      // A finished image or video is a positive moment; the review prompt decides if it may show.
+      if (item.status === "ready") notePositiveMoment();
       return item;
     })().finally(() => { polls.current.delete(id); });
     polls.current.set(id, run);
@@ -2162,7 +2165,7 @@ export function AvatarRoom({
               </Pressable>
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel="Close chat snapshot"
+                accessibilityLabel={t("avatarRoom.closeChatSnapshot")}
                 hitSlop={8}
                 onPress={() => { tap(); closeMini(); }}
                 style={({ pressed }) => [styles.inlineChatBtn, pressed && styles.pressed]}
@@ -2542,7 +2545,7 @@ export function AvatarRoom({
         <View pointerEvents="box-none" style={StyleSheet.absoluteFill}>
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel="Close character picker"
+            accessibilityLabel={t("avatarRoom.closeCharacterPicker")}
             style={StyleSheet.absoluteFill}
             onPress={() => setCharacterPickerOpen(false)}
           />
@@ -2551,7 +2554,7 @@ export function AvatarRoom({
             style={[styles.characterSheet, { top: chrome.topBarTop + 56 + STUDIO_STATUS_ROW }]}
           >
             <BlurView pointerEvents="none" intensity={56} tint={tint} style={StyleSheet.absoluteFill} />
-            <Text style={styles.characterSheetEyebrow}>STUDIO COMPANION</Text>
+            <Text style={styles.characterSheetEyebrow}>{t("avatarRoom.studioCompanion")}</Text>
             {CHARACTER_LIST.map((item) => {
               const selected = item.id === characterId;
               return (

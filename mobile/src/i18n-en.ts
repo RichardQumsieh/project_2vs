@@ -19,6 +19,8 @@ import { exploreEn } from "./i18n-explore";
 import { presenceEn } from "./i18n-presence";
 import { pinsEn } from "./i18n-pins";
 import { rtlEn } from "./i18n-rtl";
+import { crashEn } from "./i18n-crash";
+import { launchEn } from "./i18n-launch";
 import { musicProfileEn } from "./i18n-music-profile";
 import { tasteMatchEn } from "./i18n-taste-match";
 import { capabilitiesEn } from "./i18n-capabilities";
@@ -41,6 +43,8 @@ export const en = {
   ...tasteMatchEn,
   ...pinsEn,
   ...rtlEn,
+  ...crashEn,
+  ...launchEn,
   ...capabilitiesEn,
   ...savedEn,
   ...myFilesEn,
@@ -501,7 +505,6 @@ export const en = {
   "avatarRoom.cloudSophiaIsOff": "Cloud Sophia is off, so this reply stays on a simple reaction. Turn it on to get real answers from the AI.",
   "avatarRoom.sophiaAnsweredButHer": "Sophia answered, but her memory isn't set up on the server yet, so she can't remember this.",
   "avatarRoom.cloudSophiaIsOn": "Cloud Sophia is on. Say something and she'll answer with the AI.",
-  "avatarRoom.sayHelloAskHer": "Say hello, ask her to change the studio to a rainy night, make an image, or send a message to a friend.",
   "avatarRoom.openConnectedApps": "Open Connected apps",
   "avatarRoom.connectEmailAndCalendar": "Connect email and calendar",
   "avatarRoom.sendItTo": "Send it to…",
@@ -515,7 +518,6 @@ export const en = {
   "avatarRoom.pastChatsWithSophia": "Past chats with Sophia",
   "avatarRoom.unmuteSophiaSVoice": "Unmute Sophia's voice",
   "avatarRoom.muteSophiaSVoice": "Mute Sophia's voice",
-  "avatarRoom.changeTheStudioScene": "Change the studio scene",
   "avatarRoom.auto": "Auto",
   "avatarRoom.letSophiaMoveOn": "Let Sophia move on her own",
   "avatarStage.sophiaDragToTurn": "Sophia. Drag to turn her around, pinch to zoom, double-tap to recenter.",
@@ -1179,15 +1181,6 @@ export const en = {
   "roomUi.noDisagreements": "No disagreements.",
   "roomUi.noWebSources": "No web sources.",
   "roomUi.copyBrief": "Copy brief",
-  "scenePanel.weatherAmount": "Weather amount",
-  "scenePanel.wind": "Wind",
-  "scenePanel.fog": "Fog",
-  "scenePanel.clouds": "Clouds",
-  "scenePanel.wetFloor": "Wet floor",
-  "scenePanel.lightning": "Lightning",
-  "scenePanel.studioScene": "Studio scene",
-  "scenePanel.presets": "Presets",
-  "scenePanel.weather": "Weather",
   "sketchComposer.drawOrDescribeIt": "Draw or describe it",
   "sketchComposer.sketchYourIdeaOn": "Sketch your idea on the canvas, or tap “Describe it instead” and write what Sophia should make.",
   "sketchComposer.couldnTMakeThe": "Couldn't make the 3D scene",

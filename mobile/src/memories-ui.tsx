@@ -197,9 +197,9 @@ export function CalendarPicker({ value, onChange, min, max, colors }: { value: D
   const shift = (delta: number) => setView((v) => new Date(v.getFullYear(), v.getMonth() + delta, 1));
   return <View style={[styles.cal, { borderColor: colors.line, backgroundColor: colors.paper }]}>
     <View style={styles.calHead}>
-      <Pressable accessibilityRole="button" hitSlop={10} onPress={() => shift(-1)}><Ionicons name={isRTL() ? "chevron-forward" : "chevron-back"} size={18} color={colors.ink} /></Pressable>
+      <Pressable accessibilityLabel={t("a11yLaunch.previousMonth")} accessibilityRole="button" hitSlop={10} onPress={() => shift(-1)}><Ionicons name={isRTL() ? "chevron-forward" : "chevron-back"} size={18} color={colors.ink} /></Pressable>
       <Text style={{ color: colors.ink, fontWeight: "800", fontSize: 14 }}>{title}</Text>
-      <Pressable accessibilityRole="button" hitSlop={10} onPress={() => shift(1)}><Ionicons name={isRTL() ? "chevron-back" : "chevron-forward"} size={18} color={colors.ink} /></Pressable>
+      <Pressable accessibilityLabel={t("a11yLaunch.nextMonth")} accessibilityRole="button" hitSlop={10} onPress={() => shift(1)}><Ionicons name={isRTL() ? "chevron-back" : "chevron-forward"} size={18} color={colors.ink} /></Pressable>
     </View>
     <View style={styles.calRow}>{dayNames.map((name, i) => <Text key={i} style={[styles.calCell, { color: colors.faint, fontSize: 11 }]}>{name}</Text>)}</View>
     {weeks.map((week, w) => <View key={w} style={styles.calRow}>{week.map((day, i) => {

@@ -30,10 +30,10 @@ export function StudioMiniPlayer({
         <Text style={styles.title} numberOfLines={1}>{track.title}</Text>
         <Text style={styles.artist} numberOfLines={1}>{track.artist}</Text>
       </View>
-      <Pressable onPress={onToggle} hitSlop={8} style={styles.iconBtn}>
+      <Pressable accessibilityRole="button" accessibilityLabel={playing ? t("a11yLaunch.pause") : t("a11yLaunch.play")} onPress={onToggle} hitSlop={8} style={styles.iconBtn}>
         <Ionicons name={playing ? "pause" : "play"} size={18} color="#F7F1E6" />
       </Pressable>
-      <Pressable onPress={onNext} hitSlop={8} style={styles.iconBtn}>
+      <Pressable accessibilityRole="button" accessibilityLabel={t("a11yLaunch.next")} onPress={onNext} hitSlop={8} style={styles.iconBtn}>
         <Ionicons name="play-skip-forward" size={18} color="#F7F1E6" />
       </Pressable>
     </Pressable>

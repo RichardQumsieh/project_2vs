@@ -1086,10 +1086,10 @@ export function ChatPlaylistsSheet({
                             onSubmitEditing={() => void handleSaveRename()}
                             style={[styles.renameInput, { color: colors.ink, borderColor: colors.purple }]}
                           />
-                          <Pressable onPress={() => void handleSaveRename()} style={styles.iconTiny}>
+                          <Pressable accessibilityRole="button" accessibilityLabel={t("a11yLaunch.saveRename")} onPress={() => void handleSaveRename()} style={styles.iconTiny}>
                             <Ionicons name="checkmark" size={18} color={colors.purple} />
                           </Pressable>
-                          <Pressable onPress={() => setRenaming(false)} style={styles.iconTiny}>
+                          <Pressable accessibilityRole="button" accessibilityLabel={t("a11yLaunch.cancelRename")} onPress={() => setRenaming(false)} style={styles.iconTiny}>
                             <Ionicons name="close" size={18} color={colors.muted} />
                           </Pressable>
                         </View>
@@ -1131,7 +1131,7 @@ export function ChatPlaylistsSheet({
                           </Text>
                         </Pressable>
                         {activePlaylist.canManage ? (
-                          <Pressable
+                          <Pressable accessibilityRole="button" accessibilityLabel={t("a11yLaunch.deletePlaylist")}
                             onPress={confirmDeletePlaylist}
                             style={[styles.miniChip, { backgroundColor: isDark ? "rgba(239,68,68,0.14)" : "rgba(239,68,68,0.08)" }]}
                           >
@@ -1179,7 +1179,7 @@ export function ChatPlaylistsSheet({
                       </Text>
                     </Pressable>
 
-                    <Pressable
+                    <Pressable accessibilityRole="button" accessibilityLabel={t("a11yLaunch.addSongs")}
                       onPress={() => {
                         void Haptics.selectionAsync().catch(() => undefined);
                         setAddingMode(true);
@@ -1299,7 +1299,7 @@ export function ChatPlaylistsSheet({
                         {activePlayingItem.artist}
                       </Text>
                     </View>
-                    <Pressable
+                    <Pressable accessibilityRole="button" accessibilityLabel={t("a11yLaunch.shuffle")}
                       onPress={() => {
                         void Haptics.selectionAsync().catch(() => undefined);
                         shuffleQueue();
@@ -1312,10 +1312,10 @@ export function ChatPlaylistsSheet({
                         color={globalRuntime.queue.shuffle ? colors.purple : colors.faint}
                       />
                     </Pressable>
-                    <Pressable onPress={() => void skipPrevious()} hitSlop={6}>
+                    <Pressable accessibilityRole="button" accessibilityLabel={t("a11yLaunch.previous")} onPress={() => void skipPrevious()} hitSlop={6}>
                       <Ionicons name="play-skip-back" size={19} color={colors.ink} />
                     </Pressable>
-                    <Pressable
+                    <Pressable accessibilityRole="button" accessibilityLabel={globalRuntime.queue.playing ? t("a11yLaunch.pause") : t("a11yLaunch.play")}
                       onPress={() => void togglePlay()}
                       style={[styles.soloPlayBtn, { backgroundColor: colors.purple }]}
                     >
@@ -1325,7 +1325,7 @@ export function ChatPlaylistsSheet({
                         <Ionicons name={globalRuntime.queue.playing ? "pause" : "play"} size={16} color="#FFFFFF" />
                       )}
                     </Pressable>
-                    <Pressable onPress={() => void skipNext()} hitSlop={6}>
+                    <Pressable accessibilityRole="button" accessibilityLabel={t("a11yLaunch.next")} onPress={() => void skipNext()} hitSlop={6}>
                       <Ionicons name="play-skip-forward" size={19} color={colors.ink} />
                     </Pressable>
                     <Pressable onPress={() => repeatQueue()} hitSlop={6} style={styles.repeatBtn}>

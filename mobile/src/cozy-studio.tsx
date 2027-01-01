@@ -731,7 +731,7 @@ export function CozyStudio({
             ) : null}
 
             {!mediaPipActive ? <View style={ytFullscreen ? [styles.youtubeMetaFs, { paddingBottom: Math.max(insets.bottom, 12) }] : styles.youtubeMeta}>
-              <Pressable onPress={() => void toggleCurrent()} hitSlop={8} style={styles.ytPlayBtn} accessibilityLabel={playing ? t("studio.pause") : t("studio.playNow")}>
+              <Pressable accessibilityRole="button" onPress={() => void toggleCurrent()} hitSlop={8} style={styles.ytPlayBtn} accessibilityLabel={playing ? t("studio.pause") : t("studio.playNow")}>
                 <Ionicons name={playing ? "pause" : "play"} size={14} color="#F7F1E6" />
               </Pressable>
               <Pressable style={{ flex: 1 }} onPress={() => { if (!visible) onOpen?.(); else if (!ytFullscreen) setFlow("now"); }}>
@@ -748,7 +748,7 @@ export function CozyStudio({
                     <Text style={styles.focusText}>{ytMeta.rate}x</Text>
                   </Pressable>
                   {ytFullscreen ? (
-                    <Pressable
+                    <Pressable accessibilityRole="button"
                       onPress={() => setYtLandscape((v) => !v)}
                       hitSlop={6}
                       style={[styles.ytCtrlBtn, ytLandscape ? styles.ytCtrlBtnActive : null]}
@@ -757,7 +757,7 @@ export function CozyStudio({
                       <Ionicons name="phone-landscape-outline" size={14} color="#F7F1E6" />
                     </Pressable>
                   ) : null}
-                  <Pressable
+                  <Pressable accessibilityRole="button"
                     onPress={() => {
                       setYtMenu("none");
                       if (ytFullscreen) {
@@ -782,10 +782,10 @@ export function CozyStudio({
                 </>
               ) : (
                 <>
-                  <Pressable onPress={() => onOpen?.()} hitSlop={6} style={styles.focusBtn} accessibilityLabel={t("music.openStudio")}>
+                  <Pressable accessibilityRole="button" onPress={() => onOpen?.()} hitSlop={6} style={styles.focusBtn} accessibilityLabel={t("music.openStudio")}>
                     <Ionicons name="expand-outline" size={13} color="#F7F1E6" />
                   </Pressable>
-                  <Pressable onPress={() => { void pausePlayback(); setPipHidden(true); }} hitSlop={6} style={styles.focusBtn} accessibilityLabel={t("ambient.close")}>
+                  <Pressable accessibilityRole="button" onPress={() => { void pausePlayback(); setPipHidden(true); }} hitSlop={6} style={styles.focusBtn} accessibilityLabel={t("ambient.close")}>
                     <Ionicons name="close" size={13} color="#F7F1E6" />
                   </Pressable>
                 </>
@@ -804,7 +804,7 @@ export function CozyStudio({
           <>
             <Animated.View pointerEvents={showChrome ? "box-none" : "none"} style={[styles.chrome, chromeStyle]}>
               <View style={[styles.topBar, { paddingTop: insets.top + 8 }]}>
-                <Pressable accessibilityLabel={t("ambient.close")} onPress={close} style={styles.glassBtn}>
+                <Pressable accessibilityRole="button" accessibilityLabel={t("ambient.close")} onPress={close} style={styles.glassBtn}>
                   <Ionicons name={dirIcon("chevron-back")} size={22} color="#F7F1E6" />
                 </Pressable>
                 <Pressable
@@ -817,7 +817,7 @@ export function CozyStudio({
                     {detected || current?.title || t("studio.pickSong")}
                   </Text>
                 </Pressable>
-                <Pressable accessibilityLabel={t("ambient.saveSong")} onPress={() => void persist()} style={styles.glassBtn}>
+                <Pressable accessibilityRole="button" accessibilityLabel={t("ambient.saveSong")} onPress={() => void persist()} style={styles.glassBtn}>
                   <Ionicons name="bookmark-outline" size={18} color="#F7F1E6" />
                 </Pressable>
               </View>

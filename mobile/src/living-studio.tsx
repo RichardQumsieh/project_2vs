@@ -211,9 +211,9 @@ export function LivingStudio({ cookie, onNavigate, onOpenConversation, embedded 
     <View style={styles.grid}>
       {[...savedApps.map((item) => item.app), ...BUILTIN_MINI_APPS.filter((app) => !savedApps.some((item) => item.app.id === app.id))].map((app, index) => (
         <Animated.View key={app.id} entering={FadeInDown.delay(index * 40).duration(240)} style={styles.tileWrap}>
-          <PressableScale accessibilityRole="button" accessibilityLabel={"Open " + app.name} onPress={() => setOpenItem({ kind: "builtin", app })} onLongPress={() => {
+          <PressableScale accessibilityRole="button" accessibilityLabel={t("livingStudio.openNamed", { name: app.name })} onPress={() => setOpenItem({ kind: "builtin", app })} onLongPress={() => {
             if (app.author === "builtin" && !savedApps.some((item) => item.app.id === app.id)) return;
-            Alert.alert("Remove " + app.name + "?", t("livingStudio.itsSavedDataOn"), [{ text: t("app.cancel"), style: "cancel" }, { text: t("agentScreens.remove"), style: "destructive", onPress: () => void removeLibraryItem(nativeLivingKv, app.id) }]);
+            Alert.alert(t("livingStudio.removeTitle", { name: app.name }), t("livingStudio.itsSavedDataOn"), [{ text: t("app.cancel"), style: "cancel" }, { text: t("agentScreens.remove"), style: "destructive", onPress: () => void removeLibraryItem(nativeLivingKv, app.id) }]);
           }} style={[styles.tile, { borderColor: colors.line, backgroundColor: colors.paper }]}>
             <Text style={styles.tileEmoji}>{app.emoji}</Text>
             <Text numberOfLines={2} style={[styles.tileName, { color: colors.ink }]}>{app.name}</Text>

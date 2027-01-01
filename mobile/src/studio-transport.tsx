@@ -1,3 +1,4 @@
+import { t } from "./i18n";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
@@ -208,7 +209,7 @@ export const StudioTransport = React.memo(function StudioTransport({
         </View>
       </View>
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
-        <Pressable onPress={onToggle} style={{ width: 40, height: 40, borderRadius: 20, alignItems: "center", justifyContent: "center", backgroundColor: "#F3E6D0" }}>
+        <Pressable accessibilityRole="button" accessibilityLabel={playing ? t("a11yLaunch.pause") : t("a11yLaunch.play")} onPress={onToggle} style={{ width: 40, height: 40, borderRadius: 20, alignItems: "center", justifyContent: "center", backgroundColor: "#F3E6D0" }}>
           <Ionicons name={playing ? "pause" : "play"} size={18} color="#1A120C" />
         </Pressable>
         <Pressable onPress={onLoop} style={{ borderWidth: 1, borderColor: loop ? "#F0C27A" : "rgba(247,241,230,0.22)", borderRadius: 14, paddingHorizontal: 12, paddingVertical: 8 }}>

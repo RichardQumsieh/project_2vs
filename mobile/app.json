@@ -99,7 +99,7 @@
         "expo-build-properties",
         {
           "android": {
-            "minSdkVersion": 33,
+            "minSdkVersion": 29,
             "extraProguardRules": "-keep class org.webrtc.** { *; }\n-dontwarn org.webrtc.**\n-keep class expo.modules.gl.** { *; }\n-keep class expo.modules.speech.** { *; }\n-keep class com.sophia.messenger.call.** { *; }\n-keep class com.facebook.react.bridge.** { *; }\n-keep class com.sophia.messenger.icons.** { *; }\n-keep class com.sophia.messenger.translate.** { *; }"
           }
         }

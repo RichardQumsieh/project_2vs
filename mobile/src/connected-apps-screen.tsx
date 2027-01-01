@@ -16,15 +16,15 @@ WebBrowser.maybeCompleteAuthSession();
 
 const RETURN_URL = CONNECTED_APPS_RETURN_URL;
 
-const ABOUT: Record<string, { icon: keyof typeof Ionicons.glyphMap; what: string; envHint: string }> = {
+const ABOUT: Record<string, { icon: keyof typeof Ionicons.glyphMap; envHint: string }> = {
   google: {
     icon: "logo-google",
-    what: "Gmail and Google Calendar",
+    
     envHint: "GOOGLE_OAUTH_CLIENT_ID and GOOGLE_OAUTH_CLIENT_SECRET",
   },
   microsoft: {
     icon: "logo-microsoft",
-    what: "Outlook mail and calendar",
+    
     envHint: "MS_OAUTH_CLIENT_ID and MS_OAUTH_CLIENT_SECRET",
   },
 };
@@ -37,25 +37,25 @@ export function describeConnectError(
 ): string {
   const cb = redirectUri || "https://api.sophia-build.com/sophia/connections/callback";
   if (reason === "schema_missing" || detail === "schema_missing") {
-    return "Your Sophia server database needs an update before saving connected apps. Run npx prisma db push on the server, then try again.";
+    return t("connectedApps.schemaSave");
   }
   if (detail === "redirect_uri_mismatch") {
-    return label + " rejected the redirect URI. Add " + cb + " as an authorized redirect URI in your OAuth app settings.";
+    return t("connectedApps.redirect", { name: label, callback: cb });
   }
   if (detail === "invalid_client" || detail === "unauthorized_client") {
-    return label + " rejected the client ID or secret. Check /opt/sophia/.env for typos, extra quotes, or spaces, then recreate the backend container.";
+    return t("connectedApps.invalidClient", { name: label });
   }
   if (detail === "no_refresh_token") {
-    return label + " did not return offline access. Remove Sophia from your account permissions and connect again.";
+    return t("connectedApps.noRefresh", { name: label });
   }
   if (reason === "denied" || detail === "access_denied") {
-    return label + " sign-in was cancelled or blocked. If your Google OAuth app is in Testing mode, add your Google email under Test Users.";
+    return t("connectedApps.denied", { name: label });
   }
   if (reason === "expired") {
-    return "Sign-in session expired before returning to Sophia. Please try connecting again.";
+    return t("connectedApps.expired");
   }
   const suffix = detail ? " (" + detail + ")" : reason ? " (" + reason + ")" : "";
-  return label + " did not connect" + suffix + ".";
+  return t("connectedApps.didNotConnect", { name: label, detail: suffix });
 }
 
 export function ConnectedAppsScreen({ cookie }: { cookie: string }) {
@@ -108,7 +108,7 @@ export function ConnectedAppsScreen({ cookie }: { cookie: string }) {
       const cb = redirectUri || "https://api.sophia-build.com/sophia/connections/callback";
       setSetupHint(
         hint
-          ? provider.label + " needs " + hint + " in /opt/sophia/.env (not backend/.env) plus redirect URI " + cb + " registered with " + (provider.id === "microsoft" ? "Microsoft Entra" : "Google Cloud") + ". Then recreate the backend container."
+          ? t("connectedApps.setupNeeded", { name: provider.label, hint, callback: cb, provider: provider.id === "microsoft" ? "Microsoft Entra" : "Google Cloud" })
           : t("connectedAppsScreen.notSetUpOn"),
       );
       return;
@@ -122,7 +122,7 @@ export function ConnectedAppsScreen({ cookie }: { cookie: string }) {
         setError(describeConnectError(provider.label, outcome.reason, outcome.detail, redirectUri));
         await load();
       } else if (outcome?.ok) {
-        setNotice(provider.label + " is connected. Sophia can now read your mail and calendar there.");
+        setNotice(t("connectedApps.connectedNotice", { name: provider.label }));
         await load();
       } else {
         // No deep link came back. The server may still have finished the connection.
@@ -138,20 +138,20 @@ export function ConnectedAppsScreen({ cookie }: { cookie: string }) {
           await load().catch(() => undefined);
         }
         if (connectedMeanwhile(provider, after)) {
-          setNotice(provider.label + " is connected. Sophia can now read your mail and calendar there.");
+          setNotice(t("connectedApps.connectedNotice", { name: provider.label }));
         } else if (result.type === "cancel" || result.type === "dismiss") {
-          setNotice("Sign-in window closed before finishing. Tap Connect again to retry.");
+          setNotice(t("connectedApps.signInClosed"));
         }
       }
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : provider.label + " could not be connected.");
+      setError(cause instanceof Error ? cause.message : t("connectedApps.connectFailed", { name: provider.label }));
     } finally {
       setBusy(null);
     }
   }
 
   function disconnect(provider: ConnectionProvider) {
-    Alert.alert("Disconnect " + provider.label + "?", t("connectedAppsScreen.sophiaWillStopReading"), [
+    Alert.alert(t("connectedApps.disconnectTitle", { name: provider.label }), t("connectedAppsScreen.sophiaWillStopReading"), [
       { text: t("app.cancel"), style: "cancel" },
       {
         text: t("connectedAppsScreen.disconnect"),
@@ -162,8 +162,8 @@ export function ConnectedAppsScreen({ cookie }: { cookie: string }) {
           void sophiaAgentApi.disconnect(cookie, provider.id)
             .then((result) => {
               setNotice(result.revoked
-                ? provider.label + " is disconnected and access was revoked."
-                : provider.label + " is disconnected. To be thorough, also remove \"Sophia\" from the apps with access in your " + (provider.id === "microsoft" ? "Microsoft account (account.live.com/consent/Manage or myapps.microsoft.com)" : "Google account") + ".");
+                ? t("connectedApps.disconnectedRevoked", { name: provider.label })
+                : t("connectedApps.disconnectedManual", { name: provider.label, account: provider.id === "microsoft" ? t("connectedApps.msAccount") : t("connectedApps.googleAccount") }));
               return load();
             })
             .catch((cause: unknown) => setError(cause instanceof Error ? cause.message : t("connectedAppsScreen.couldNotDisconnect")))
@@ -191,7 +191,7 @@ export function ConnectedAppsScreen({ cookie }: { cookie: string }) {
       <Text style={[styles.subtitle, { color: colors.muted }]}>{t("connectedAppsScreen.letSophiaReadYour")}</Text>
 
       {providers === null && !error ? (
-        <View style={styles.skeletonGroup} accessibilityLabel="Loading connected apps">
+        <View style={styles.skeletonGroup} accessibilityLabel={t("connectedApps.loading")}>
           {[0, 1].map((idx) => (
             <View key={idx} style={[styles.card, { backgroundColor: colors.paper, borderColor: colors.line }]}>
               <View style={[styles.iconBox, { backgroundColor: colors.lilac, opacity: 0.6 }]} />
@@ -215,7 +215,7 @@ export function ConnectedAppsScreen({ cookie }: { cookie: string }) {
         <View style={[styles.banner, { backgroundColor: colors.paper, borderColor: colors.amber }]}>
           <Ionicons name="warning-outline" size={18} color={colors.amber} />
           <Text style={[styles.bannerText, { color: colors.ink }]}>
-            Your Sophia server database needs an update before Connected apps can save accounts. Run npx prisma db push on the server, then pull to refresh.
+            {t("connectedApps.schemaRefresh")}
           </Text>
         </View>
       ) : null}
@@ -238,7 +238,7 @@ export function ConnectedAppsScreen({ cookie }: { cookie: string }) {
                     ? t("connectedAppsScreen.accessExpiredReconnectTo")
                     : provider.connected
                       ? provider.email ?? t("connectedAppsScreen.connected")
-                      : about?.what ?? ""}
+                      : provider.id === "google" ? t("connectedApps.googleWhat") : provider.id === "microsoft" ? t("connectedApps.msWhat") : ""}
               </Text>
             </View>
             {busy === provider.id ? (
@@ -246,7 +246,7 @@ export function ConnectedAppsScreen({ cookie }: { cookie: string }) {
             ) : provider.connected && !needsReconnect ? (
               <PressableScale
                 accessibilityRole="button"
-                accessibilityLabel={"Disconnect " + provider.label}
+                accessibilityLabel={t("connectedApps.disconnectAction", { name: provider.label })}
                 onPress={() => disconnect(provider)}
                 hitSlop={10}
                 style={[styles.pillBtn, { borderColor: colors.red }]}
@@ -256,7 +256,7 @@ export function ConnectedAppsScreen({ cookie }: { cookie: string }) {
             ) : (
               <PressableScale
                 accessibilityRole="button"
-                accessibilityLabel={(needsReconnect ? "Reconnect " : "Connect ") + provider.label}
+                accessibilityLabel={t(needsReconnect ? "connectedApps.reconnectAction" : "connectedApps.connectAction", { name: provider.label })}
                 disabled={busy !== null}
                 onPress={() => void connect(provider)}
                 hitSlop={10}
@@ -269,7 +269,7 @@ export function ConnectedAppsScreen({ cookie }: { cookie: string }) {
               >
                 <Text style={[styles.pillBtnText, { color: ready ? (colors.scheme === "dark" ? accentLabelColor(colors.purple, colors.bg) : "#FFFFFF") : colors.muted }]}>
                   {!provider.configured
-                    ? "Setup info"
+                    ? t("connectedApps.setupInfo")
                     : needsReconnect
                       ? t("connectedAppsScreen.reconnect")
                       : t("connectedAppsScreen.connect")}
@@ -305,7 +305,7 @@ export function ConnectedAppsScreen({ cookie }: { cookie: string }) {
         <View style={[styles.banner, { backgroundColor: colors.paper, borderColor: colors.line }]}>
           <Ionicons name="shield-checkmark-outline" size={17} color={colors.muted} />
           <Text style={[styles.bannerText, { color: colors.muted }]}>
-            Cloud mail and calendar connections require OAuth credentials on the server. Tap "Setup info" for details, or enable your phone's calendar above for instant on-device scheduling.
+            {t("connectedApps.oauthRequired")}
           </Text>
         </View>
       ) : null}
@@ -324,11 +324,11 @@ export function ConnectedAppsScreen({ cookie }: { cookie: string }) {
             <Text style={[styles.bannerText, { color: colors.red }]}>{error}</Text>
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel="Retry loading connected apps"
+              accessibilityLabel={t("connectedApps.retryLoading")}
               hitSlop={8}
               onPress={() => void onRefresh()}
             >
-              <Text style={{ color: colors.purple, fontWeight: "700", fontSize: 13 }}>Try again</Text>
+              <Text style={{ color: colors.purple, fontWeight: "700", fontSize: 13 }}>{t("app.tryAgain")}</Text>
             </Pressable>
           </View>
         </View>

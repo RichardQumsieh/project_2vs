@@ -17,6 +17,8 @@ import { exploreAr } from "./i18n-explore";
 import { presenceAr } from "./i18n-presence";
 import { pinsAr } from "./i18n-pins";
 import { rtlAr } from "./i18n-rtl";
+import { crashAr } from "./i18n-crash";
+import { launchAr } from "./i18n-launch";
 import { capabilitiesAr } from "./i18n-capabilities";
 import { conciergeAr } from "./i18n-concierge";
 import { docsRoutinesAr } from "./i18n-docs-routines";
@@ -39,6 +41,8 @@ export const ar: Record<CopyKey, string> = {
   ...tasteMatchAr,
   ...pinsAr,
   ...rtlAr,
+  ...crashAr,
+  ...launchAr,
   ...capabilitiesAr,
   ...savedAr,
   ...myFilesAr,
@@ -499,7 +503,6 @@ export const ar: Record<CopyKey, string> = {
   "avatarRoom.cloudSophiaIsOff": "صوفيا السحابية متوقفة، لذا يقتصر هذا الرد على تفاعل بسيط. فعّلها لتحصل على إجابات حقيقية من الذكاء الاصطناعي.",
   "avatarRoom.sophiaAnsweredButHer": "أجابت صوفيا، لكن ذاكرتها لم تُعَدّ على الخادم بعد، فلن تتذكّر هذا.",
   "avatarRoom.cloudSophiaIsOn": "صوفيا السحابية مفعّلة. قل شيئًا وستجيبك بالذكاء الاصطناعي.",
-  "avatarRoom.sayHelloAskHer": "ألقِ التحية، أو اطلب منها تحويل الاستوديو إلى ليلة ماطرة، أو إنشاء صورة، أو إرسال رسالة إلى صديق.",
   "avatarRoom.openConnectedApps": "فتح التطبيقات المتصلة",
   "avatarRoom.connectEmailAndCalendar": "اربط البريد والتقويم",
   "avatarRoom.sendItTo": "أرسلها إلى…",
@@ -513,7 +516,6 @@ export const ar: Record<CopyKey, string> = {
   "avatarRoom.pastChatsWithSophia": "المحادثات السابقة مع صوفيا",
   "avatarRoom.unmuteSophiaSVoice": "إلغاء كتم صوت صوفيا",
   "avatarRoom.muteSophiaSVoice": "كتم صوت صوفيا",
-  "avatarRoom.changeTheStudioScene": "تغيير مشهد الاستوديو",
   "avatarRoom.auto": "تلقائي",
   "avatarRoom.letSophiaMoveOn": "اسمح لصوفيا بالتحرّك من تلقاء نفسها",
   "avatarStage.sophiaDragToTurn": "صوفيا. اسحب لتدويرها، وقرّب بإصبعين للتكبير، وانقر مرتين لإعادتها إلى المنتصف.",
@@ -1177,15 +1179,6 @@ export const ar: Record<CopyKey, string> = {
   "roomUi.noDisagreements": "لا خلافات.",
   "roomUi.noWebSources": "لا مصادر من الويب.",
   "roomUi.copyBrief": "نسخ الملخّص",
-  "scenePanel.weatherAmount": "شدّة الطقس",
-  "scenePanel.wind": "الرياح",
-  "scenePanel.fog": "الضباب",
-  "scenePanel.clouds": "الغيوم",
-  "scenePanel.wetFloor": "أرضية مبلّلة",
-  "scenePanel.lightning": "البرق",
-  "scenePanel.studioScene": "مشهد الاستوديو",
-  "scenePanel.presets": "إعدادات جاهزة",
-  "scenePanel.weather": "الطقس",
   "sketchComposer.drawOrDescribeIt": "ارسمها أو صِفها",
   "sketchComposer.sketchYourIdeaOn": "ارسم فكرتك على اللوحة، أو اضغط «صِفها بدلًا من ذلك» واكتب ما تريد أن تصنعه صوفيا.",
   "sketchComposer.couldnTMakeThe": "تعذّر إنشاء المشهد ثلاثي الأبعاد",
