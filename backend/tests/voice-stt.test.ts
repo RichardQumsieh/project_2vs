@@ -15,6 +15,14 @@ process.env.JWT_SECRET ??= "test-jwt-secret-test-jwt-secret-32";
 process.env.TOTP_ENCRYPTION_KEY ??= "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 process.env.FRONTEND_ORIGIN ??= "http://localhost:3000";
 const { voiceRoutes } = await import("../src/routes/voice.js");
+const { CLOUD_SOPHIA_CONSENT_VERSION, CLOUD_SOPHIA_PURPOSE } = await import("../src/cloud-sophia-policy.js");
+
+const grantedConsent = async (userId: string) => ({
+  userId,
+  versionId: CLOUD_SOPHIA_CONSENT_VERSION,
+  purposeText: CLOUD_SOPHIA_PURPOSE,
+  withdrawnAt: null,
+});
 
 const SAMPLE_AUDIO = Buffer.from("RIFF0000WAVEfmt mock-audio-payload-1234567890").toString("base64");
 
@@ -91,6 +99,7 @@ describe("voice STT config & transcription", () => {
     await voiceRoutes(app, {
       requireUser: async () => ({ sub: "user-1", username: "richard" } as never),
       sttConfig: { ...resolveSttConfig({ ELEVENLABS_API_KEY: "el_test" }), fetchImpl },
+      loadConsent: grantedConsent as never,
     });
 
     const statusRes = await app.inject({ method: "GET", url: "/voice/status" });
@@ -108,5 +117,35 @@ describe("voice STT config & transcription", () => {
     assert.equal(sttRes.json().text, "مرحبا صوفيا");
     assert.equal(sttRes.json().provider, "elevenlabs");
     await app.close();
+  });
+
+  it("refuses POST /voice/stt without Cloud AI consent and does not forward the audio", async () => {
+    const app = Fastify();
+    let forwarded = 0;
+    const fetchImpl = (async () => {
+      forwarded += 1;
+      return new Response(JSON.stringify({ text: "should not happen" }), { status: 200 });
+    }) as typeof fetch;
+    await voiceRoutes(app, {
+      requireUser: async () => ({ sub: "user-1", username: "richard" } as never),
+      sttConfig: { ...resolveSttConfig({ ELEVENLABS_API_KEY: "el_test" }), fetchImpl },
+      loadConsent: async () => null,
+    });
+    const res = await app.inject({ method: "POST", url: "/voice/stt", payload: { audio: SAMPLE_AUDIO, mime: "audio/m4a" } });
+    assert.equal(res.statusCode, 403);
+    assert.equal(res.json().code, "cloud_sophia_consent_required");
+    assert.equal(forwarded, 0);
+
+    const withdrawn = Fastify();
+    await voiceRoutes(withdrawn, {
+      requireUser: async () => ({ sub: "user-1", username: "richard" } as never),
+      sttConfig: { ...resolveSttConfig({ ELEVENLABS_API_KEY: "el_test" }), fetchImpl },
+      loadConsent: async (userId: string) => ({ ...(await grantedConsent(userId)), withdrawnAt: new Date() }) as never,
+    });
+    const res2 = await withdrawn.inject({ method: "POST", url: "/voice/stt", payload: { audio: SAMPLE_AUDIO, mime: "audio/m4a" } });
+    assert.equal(res2.statusCode, 403);
+    assert.equal(forwarded, 0);
+    await app.close();
+    await withdrawn.close();
   });
 });
