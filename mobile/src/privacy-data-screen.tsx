@@ -20,6 +20,8 @@ import { isUnlocked } from "../../frontend/lib/session";
 import { api } from "./api";
 import { appLocale, dirIcon, isRTL } from "./i18n";
 import { tLegal } from "./i18n-legal";
+import { t } from "./i18n";
+import { loadDeviceVoiceFallback, saveDeviceVoiceFallback } from "./voice-fallback-pref";
 import {
   ALL_POLICY_SLUGS,
   CLOUD_SOPHIA_CONSENT_VERSION,
@@ -48,6 +50,17 @@ export function PrivacyDataScreen({
   const [memoryOn, setMemoryOn] = useState<boolean>(true);
   const [memoryLoading, setMemoryLoading] = useState<boolean>(true);
   const [busyAction, setBusyAction] = useState<string | null>(null);
+  const [deviceVoiceOn, setDeviceVoiceOn] = useState<boolean>(false);
+
+  useEffect(() => {
+    let active = true;
+    void loadDeviceVoiceFallback().then((value) => {
+      if (active) setDeviceVoiceOn(value);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
   const [viewingSlug, setViewingSlug] = useState<LegalPolicySlug | null>(null);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deleteText, setDeleteText] = useState("");
@@ -207,6 +220,32 @@ export function PrivacyDataScreen({
           </Text>
         </View>
       ) : null}
+
+      {/* Accessibility: device-voice fallback, off by default */}
+      <Text style={[styles.sectionLabel, { color: colors.muted, textAlign: rtl ? "right" : "left" }]}>
+        {t("a11y.heading")}
+      </Text>
+      <View style={[styles.card, { backgroundColor: colors.paper, borderColor: colors.line }]}>
+        <View style={[styles.rowBetween, { flexDirection: rtl ? "row-reverse" : "row" }]}>
+          <View style={{ flex: 1, gap: 4 }}>
+            <Text style={[styles.rowTitle, { color: colors.ink, textAlign: rtl ? "right" : "left" }]}>
+              {t("a11y.deviceVoiceFallback")}
+            </Text>
+            <Text style={[styles.rowMeta, { color: colors.muted, textAlign: rtl ? "right" : "left" }]}>
+              {t("a11y.deviceVoiceFallbackBody")}
+            </Text>
+          </View>
+          <Switch
+            accessibilityLabel={t("a11y.deviceVoiceFallback")}
+            value={deviceVoiceOn}
+            onValueChange={(v) => {
+              setDeviceVoiceOn(v);
+              void saveDeviceVoiceFallback(v);
+            }}
+            trackColor={{ false: colors.line, true: colors.purple }}
+          />
+        </View>
+      </View>
 
       {/* Cloud AI consent (integrates with existing CloudSophiaConsent) */}
       <Text style={[styles.sectionLabel, { color: colors.muted, textAlign: rtl ? "right" : "left" }]}>

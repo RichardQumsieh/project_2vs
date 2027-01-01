@@ -131,6 +131,8 @@ import { StudioMoreSheet, StudioStatusPill } from "./studio-more-sheet";
 import { studioStatusKind } from "./studio-rail-model";
 import * as Clipboard from "expo-clipboard";
 import { AgentVoiceButton, AgentVoiceLiveBar, useAgentVoice } from "./agent-voice-bar";
+import { shouldEndOnAppState } from "./hands-free-guard";
+import { subscribeVoiceUnavailable } from "./cloud-voice-engine";
 import type { SophiaViewMode } from "./chat-mode";
 import { NativeThread } from "./native-thread";
 
@@ -237,6 +239,7 @@ export function AvatarRoom({
   const [working, setWorking] = useState("");
   const [notice, setNotice] = useState("");
   const [offerCloud, setOfferCloud] = useState(false);
+  const [voiceUnavailable, setVoiceUnavailable] = useState(false);
   const [muted, setMuted] = useState(false);
   const mutedRef = useRef(false);
   const [autoSend, setAutoSend] = useState(false);
@@ -525,14 +528,27 @@ export function AvatarRoom({
     onInterrupt: useCallback(() => interruptRef.current(), []),
     onTranscript: useCallback((spokenText: string) => { runTurnRef.current(spokenText); }, []),
     onError: useCallback((errMsg: string) => setNotice(errMsg), []),
+    onConsentRequired: useCallback(() => setOfferCloud(true), []),
   });
   const voiceRef = useRef(voice);
   voiceRef.current = voice;
 
+  // Small note when Sophia's cloud voice couldn't speak and the reply is shown as text only.
+  useEffect(() => subscribeVoiceUnavailable(() => setVoiceUnavailable(true)), []);
   useEffect(() => {
+    if (!voiceUnavailable) return;
+    const timer = setTimeout(() => setVoiceUnavailable(false), 4_000);
+    return () => clearTimeout(timer);
+  }, [voiceUnavailable]);
+
+  useEffect(() => {
+    // Only a real background ends hands-free. Android permission dialogs, alerts and the
+    // notification shade report "inactive", and a transition right after starting is ignored.
     const sub = AppState.addEventListener("change", (state) => {
-      if (state !== "active") {
-        voiceRef.current.cancelAndExit();
+      const voice = voiceRef.current;
+      if (!voice.handsFree) return;
+      if (shouldEndOnAppState(state, voice.startedAt ?? null, Date.now())) {
+        voice.cancelAndExit("background");
       }
     });
     return () => {
@@ -1747,6 +1763,7 @@ export function AvatarRoom({
         </View>
       ) : null}
       {notice ? <Text style={styles.notice}>{notice}</Text> : null}
+      {voiceUnavailable ? <Text style={styles.voiceUnavailableNote} accessibilityLiveRegion="polite">{t("voice.unavailableShowingText")}</Text> : null}
       {offerCloud ? (
         <Pressable
           accessibilityRole="button"
@@ -2250,6 +2267,7 @@ export function AvatarRoom({
             </Pressable>
           ) : null}
           {notice ? <Text style={styles.notice}>{notice}</Text> : null}
+      {voiceUnavailable ? <Text style={styles.voiceUnavailableNote} accessibilityLiveRegion="polite">{t("voice.unavailableShowingText")}</Text> : null}
           <AgentVoiceLiveBar voice={voice} />
           <View style={styles.composer}>
             <Pressable
@@ -3006,6 +3024,7 @@ function makeStyles(colors: Palette) {
     confirmYes: { minHeight: 36, justifyContent: "center", backgroundColor: colors.purple, borderRadius: 18, paddingHorizontal: 16 },
     confirmYesText: { color: colors.mineInk, fontWeight: "700" },
     notice: { color: colors.muted, fontSize: 11, lineHeight: 16, marginTop: 8 },
+    voiceUnavailableNote: { color: colors.muted, fontSize: 11, lineHeight: 15, marginTop: 4, opacity: 0.8 },
     cloudButton: {
       alignSelf: "flex-start",
       flexDirection: "row",

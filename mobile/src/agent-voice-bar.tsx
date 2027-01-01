@@ -31,6 +31,15 @@ import {
 } from "./voice-conversation";
 import { meteringToLevel } from "./voice-gesture";
 import { confirmAiUploadNotice } from "./ai-upload-notice";
+import {
+  RECORDER_START_TIMEOUT_MS,
+  classifyMetering,
+  isConsentRequiredError,
+  isDebouncedTap,
+  noteHandsFreeStop,
+  shouldIgnoreStopPress,
+  type HandsFreeStopReason,
+} from "./hands-free-guard";
 import { createVoiceLevelsStore, type VoiceLevelsStore } from "./voice-levels";
 
 const EASE = Easing.bezier(0.22, 1, 0.36, 1);
@@ -51,6 +60,8 @@ export type UseAgentVoiceOptions = {
   onInterrupt: () => void;
   /** Called with transcribed speech ready to send to the agent. */
   onTranscript: (text: string) => void;
+  /** Speech-to-text was refused because Cloud AI consent is off: show the consent prompt. */
+  onConsentRequired?: () => void;
   /** Honest error surface (zero fake fallback). */
   onError: (message: string) => void;
 };
@@ -66,11 +77,38 @@ export type AgentVoiceController = {
   characterName: string;
   toggleHandsFree: () => void;
   interruptAndListen: () => void;
-  cancelAndExit: () => void;
+  cancelAndExit: (reason?: HandsFreeStopReason) => void;
+  /** When hands-free was last switched on (ms), for the stop-press grace period. */
+  startedAt?: number | null;
   notifyReplyFinished: () => void;
 };
 
+/** Recording mode is set before every start, so playback or call code can't leave the mic routed away. */
+const recordingMode = () =>
+  setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true, interruptionMode: "doNotMix" });
 const playbackMode = () => setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => undefined);
+const delay = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+/**
+ * True once the native recorder reports it is recording. Right after record() some phones still
+ * report isRecording=false and durationMillis=0 for a moment; that is warm-up, not a stopped recording.
+ */
+async function waitUntilRecording(recorder: { getStatus: () => { isRecording?: boolean; metering?: number } }): Promise<boolean> {
+  const deadline = Date.now() + RECORDER_START_TIMEOUT_MS;
+  for (;;) {
+    let recording = false;
+    try {
+      const status = recorder.getStatus();
+      // A real level reading also proves the mic is capturing, even if isRecording lags.
+      recording = status.isRecording === true || classifyMetering(status.metering).kind === "level";
+    } catch {
+      recording = false;
+    }
+    if (recording) return true;
+    if (Date.now() >= deadline) return false;
+    await delay(50);
+  }
+}
 const removeFile = (uri: string | null | undefined) => {
   if (uri) void deleteAsync(uri, { idempotent: true }).catch(() => undefined);
 };
@@ -100,6 +138,9 @@ export function useAgentVoice(options: UseAgentVoiceOptions): AgentVoiceControll
   const vadRef = useRef<VadTracker | null>(null);
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const mountedRef = useRef(true);
+  /** When hands-free was last switched on; used to ignore stray stop presses right after starting. */
+  const startedAtRef = useRef<number | null>(null);
+  const lastTapAtRef = useRef<number | null>(null);
   /** Recorder start and stop never overlap, even when the user taps quickly. */
   const queueRef = useRef<Promise<void>>(Promise.resolve());
 
@@ -121,7 +162,8 @@ export function useAgentVoice(options: UseAgentVoiceOptions): AgentVoiceControll
     }
   }, []);
 
-  const fail = useCallback((message: string) => {
+  const fail = useCallback((message: string, reason: HandsFreeStopReason = "microphone_failed") => {
+    noteHandsFreeStop(reason);
     sessionRef.current += 1;
     handsFreeRef.current = false;
     if (mountedRef.current) {
@@ -172,7 +214,7 @@ export function useAgentVoice(options: UseAgentVoiceOptions): AgentVoiceControll
         await stopped;
         if (!isActive(session)) return;
         if (!captured.uri) {
-          fail(t("handsFree.saveFailed"));
+          fail(t("handsFree.saveFailed"), "save_failed");
           return;
         }
         if (!audio.base64 || audio.base64.length < 32) return;
@@ -185,7 +227,14 @@ export function useAgentVoice(options: UseAgentVoiceOptions): AgentVoiceControll
         // Empty transcription is room noise: the session simply listens again.
         if (text) optionsRef.current.onTranscript(text);
       } catch (err) {
-        if (isActive(session)) fail(err instanceof Error ? err.message : t("handsFree.transcriptionFailed"));
+        if (!isActive(session)) return;
+        if (isConsentRequiredError(err)) {
+          // Never stop silently: end the session with a clear reason and show the consent prompt.
+          fail(t("handsFree.consentRequired"), "consent_required");
+          optionsRef.current.onConsentRequired?.();
+          return;
+        }
+        fail(err instanceof Error ? err.message : t("handsFree.transcriptionFailed"), "transcription_failed");
       } finally {
         transcribingRef.current = false;
         idleSinceRef.current = null;
@@ -197,6 +246,7 @@ export function useAgentVoice(options: UseAgentVoiceOptions): AgentVoiceControll
   useEffect(() => {
     mountedRef.current = true;
     return () => {
+      if (handsFreeRef.current) noteHandsFreeStop("unmount");
       mountedRef.current = false;
       handsFreeRef.current = false;
       sessionRef.current += 1;
@@ -228,6 +278,7 @@ export function useAgentVoice(options: UseAgentVoiceOptions): AgentVoiceControll
         if (!isActive(session)) return;
         if (!interrupt && (optionsRef.current.busy || optionsRef.current.speaking)) return;
         if (!(await confirmAiUploadNotice("voice"))) {
+          noteHandsFreeStop("notice_declined");
           handsFreeRef.current = false;
           if (mountedRef.current) setHandsFree(false);
           return;
@@ -236,10 +287,10 @@ export function useAgentVoice(options: UseAgentVoiceOptions): AgentVoiceControll
         const perm = await requestRecordingPermissionsAsync();
         if (!isActive(session)) return;
         if (!perm.granted) {
-          fail(t("handsFree.permission", { name: optionsRef.current.characterName }));
+          fail(t("handsFree.permission", { name: optionsRef.current.characterName }), "permission_denied");
           return;
         }
-        await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
+        await recordingMode();
         if (isActive(session)) {
           await recorder.prepareToRecordAsync();
           prepared = true;
@@ -253,6 +304,21 @@ export function useAgentVoice(options: UseAgentVoiceOptions): AgentVoiceControll
           return;
         }
         recorder.record();
+        // Don't judge levels until the recorder is really capturing.
+        const live = await waitUntilRecording(recorder);
+        if (!isActive(session) || isOfflineRef.current) {
+          await recorder.stop().catch(() => undefined);
+          removeFile(recorder.uri);
+          await playbackMode();
+          return;
+        }
+        if (!live) {
+          await recorder.stop().catch(() => undefined);
+          removeFile(recorder.uri);
+          await playbackMode();
+          fail(t("handsFree.microphoneFailed"), "recorder_not_started");
+          return;
+        }
         recordingRef.current = true;
         const tracker = createVadTracker(Date.now());
         vadRef.current = tracker;
@@ -263,8 +329,8 @@ export function useAgentVoice(options: UseAgentVoiceOptions): AgentVoiceControll
         pollRef.current = setInterval(() => {
           if (!recordingRef.current || !isActive(session)) return;
           const status = recorder.getStatus();
-          const metering = status.metering;
-          const available = typeof metering === "number" && Number.isFinite(metering);
+          const reading = classifyMetering(status.metering);
+          const available = reading.kind === "level";
           const now = Date.now();
           if (available) {
             missingSince = null;
@@ -272,11 +338,13 @@ export function useAgentVoice(options: UseAgentVoiceOptions): AgentVoiceControll
             missingSince = now;
           } else if (now - missingSince >= 4000) {
             finishRecording(false);
-            fail(t("handsFree.meteringFailed"));
+            fail(t("handsFree.meteringFailed"), "metering_unavailable");
             return;
           }
-          // A missing reading is silence, never speech.
-          const level = available ? meteringToLevel(metering) : 0;
+          // A missing reading (undefined, or -160 dB while the mic warms up) is skipped, never speech
+          // and never counted as the silence that ends a turn.
+          if (!available) return;
+          const level = meteringToLevel(reading.kind === "level" ? reading.db : 0);
           levelsStore.push(level);
           const decision = stepVad(tracker, level, now);
           if (decision === "commit") finishRecording(true);
@@ -288,7 +356,7 @@ export function useAgentVoice(options: UseAgentVoiceOptions): AgentVoiceControll
         if (prepared) await recorder.stop().catch(() => undefined);
         await playbackMode();
         if (mountedRef.current) setRecording(false);
-        if (isActive(session)) fail(err instanceof Error ? err.message : t("handsFree.microphoneFailed"));
+        if (isActive(session)) fail(err instanceof Error ? err.message : t("handsFree.microphoneFailed"), "microphone_failed");
       } finally {
         startingRef.current = false;
       }
@@ -334,8 +402,10 @@ export function useAgentVoice(options: UseAgentVoiceOptions): AgentVoiceControll
     }
   }, [isOffline, finishRecording]);
 
-  const cancelAndExit = useCallback(() => {
+  const cancelAndExit = useCallback((reason: HandsFreeStopReason = "stop_button") => {
     const wasActive = handsFreeRef.current;
+    if (wasActive) noteHandsFreeStop(reason);
+    startedAtRef.current = null;
     sessionRef.current += 1;
     handsFreeRef.current = false;
     idleSinceRef.current = null;
@@ -354,11 +424,16 @@ export function useAgentVoice(options: UseAgentVoiceOptions): AgentVoiceControll
   }, [startRecording]);
 
   const toggleHandsFree = useCallback(() => {
+    const now = Date.now();
+    if (isDebouncedTap(lastTapAtRef.current, now)) return;
+    lastTapAtRef.current = now;
     if (handsFreeRef.current) {
-      cancelAndExit();
+      if (shouldIgnoreStopPress(startedAtRef.current, now)) return;
+      cancelAndExit("user_toggle");
       return;
     }
     void Haptics.selectionAsync().catch(() => undefined);
+    startedAtRef.current = now;
     sessionRef.current += 1;
     handsFreeRef.current = true;
     idleSinceRef.current = null;
@@ -412,8 +487,13 @@ export function useAgentVoice(options: UseAgentVoiceOptions): AgentVoiceControll
     toggleHandsFree,
     interruptAndListen,
     cancelAndExit,
+    startedAt: startedAtRef.current,
     notifyReplyFinished,
   };
+}
+
+function startedAtOf(voice: AgentVoiceController): number | null {
+  return voice.startedAt ?? null;
 }
 
 function WaveBar({ level, color }: { level: number; color: string }) {
@@ -437,6 +517,19 @@ export function AgentVoiceLiveBar({ voice }: { voice: AgentVoiceController }) {
   const canInterrupt = voice.modeState === "speaking";
   return (
     <View style={styles.liveStrip}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={t("handsFree.exit")}
+        hitSlop={8}
+        onPress={() => {
+          // The tap that started hands-free can land on this button as the bar appears: ignore it briefly.
+          if (shouldIgnoreStopPress(startedAtOf(voice), Date.now())) return;
+          voice.cancelAndExit("stop_button");
+        }}
+        style={({ pressed }) => [styles.miniStop, styles.miniStopApart, pressed && styles.pressed]}
+      >
+        <Ionicons name="stop" size={14} color={colors.red} />
+      </Pressable>
       {voice.recording ? (
         <>
           <View style={styles.waveRow}>
@@ -462,15 +555,6 @@ export function AgentVoiceLiveBar({ voice }: { voice: AgentVoiceController }) {
           <Text numberOfLines={1} style={styles.statusText} accessibilityLiveRegion="polite">{voice.statusLabel}</Text>
         </Pressable>
       )}
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={t("handsFree.exit")}
-        hitSlop={8}
-        onPress={voice.cancelAndExit}
-        style={({ pressed }) => [styles.miniStop, pressed && styles.pressed]}
-      >
-        <Ionicons name="stop" size={14} color={colors.red} />
-      </Pressable>
     </View>
   );
 }
@@ -557,6 +641,10 @@ function makeStyles(colors: Palette) {
       fontSize: 12.5,
       fontWeight: "600",
       color: colors.ink,
+    },
+    miniStopApart: {
+      // Kept at the start of the bar, away from the headphones button at the end of the composer.
+      marginEnd: 4,
     },
     miniStop: {
       width: 28,
