@@ -559,6 +559,12 @@ export async function sophiaChatRoutes(app: FastifyInstance, opts: SophiaChatRou
         }
         case "generate_image": {
           try {
+            if (ledger.checkFairUseDaily) {
+              const fairUse = await ledger.checkFairUseDaily(session.sub, "image", 1, new Date());
+              if (!fairUse.ok) {
+                return { ok: false, summary: fairUse.message, error: fairUse.message, data: { code: fairUse.code, upgrade_required: true } };
+              }
+            }
             const view = await generateImageMedia(media, session.sub, { prompt: String(args.prompt), aspectRatio: args.aspect_ratio as never });
             return { ok: true, summary: `Generated an image (media ${view.id})`, data: mediaToolData(view), effect: { type: "media", media: view as unknown as Record<string, unknown> } };
           } catch (error) {
@@ -592,12 +598,52 @@ export async function sophiaChatRoutes(app: FastifyInstance, opts: SophiaChatRou
                 effect: { type: "media", media: job as unknown as Record<string, unknown> },
               };
             }
-            const view = await startVideoMedia(media, session.sub, {
-              prompt: String(args.prompt),
-              durationSeconds: requestedDuration,
-              aspectRatio: args.aspect_ratio as never,
-              fromMediaId: typeof args.from_media_id === "string" ? args.from_media_id : undefined,
+            const shortDuration = Math.max(
+              MEDIA_LIMITS.minVideoSeconds,
+              Math.min(MEDIA_LIMITS.maxVideoSeconds, Math.round(requestedDuration ?? MEDIA_LIMITS.defaultVideoSeconds)),
+            );
+            const shortCost = estimateVideoCost({ durationSeconds: shortDuration, resolution: env.SOPHIA_VIDEO_RESOLUTION });
+            const shortReserve = await ledger.reserve({
+              userId: session.sub,
+              kind: "video",
+              referenceId: `short-video:${crypto.randomUUID()}`,
+              estimatedCredits: shortCost.estimatedCredits,
+              requestedVideoSeconds: shortDuration,
+              now: new Date(),
             });
+            if (!shortReserve.ok) {
+              return {
+                ok: false,
+                summary: shortReserve.message,
+                error: shortReserve.message,
+                data: { code: shortReserve.code, upgrade_required: true },
+              };
+            }
+            let view;
+            try {
+              view = await startVideoMedia(media, session.sub, {
+                prompt: String(args.prompt),
+                durationSeconds: shortDuration,
+                aspectRatio: args.aspect_ratio as never,
+                fromMediaId: typeof args.from_media_id === "string" ? args.from_media_id : undefined,
+              });
+              await ledger.settle({
+                reservationId: shortReserve.reservation.id,
+                actualCredits: shortCost.estimatedCredits,
+                status: "settled",
+                summary: `Short video (${shortDuration}s)`,
+                now: new Date(),
+              });
+            } catch (videoErr) {
+              await ledger.settle({
+                reservationId: shortReserve.reservation.id,
+                actualCredits: 0,
+                status: "refunded",
+                summary: "Short video failed to start",
+                now: new Date(),
+              }).catch(() => undefined);
+              throw videoErr;
+            }
             return {
               ok: true,
               summary: `Started a ${view.durationSeconds}s video (media ${view.id}); it is rendering`,
@@ -1683,7 +1729,7 @@ export async function sophiaChatRoutes(app: FastifyInstance, opts: SophiaChatRou
     const resolution = normalizeResolution(query.resolution ?? env.SOPHIA_VIDEO_RESOLUTION);
     const estimate = estimateVideoCost({ durationSeconds: duration, resolution });
     const account = await ledger.getOrCreateAccount(session.sub, new Date());
-    const allowed = duration <= account.maxVideoSeconds && account.balanceCredits >= estimate.estimatedCredits;
+    const allowed = account.maxVideoSeconds > 0 && duration <= account.maxVideoSeconds && account.balanceCredits >= estimate.estimatedCredits;
     return {
       ...estimate,
       tier: account.tier,

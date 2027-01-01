@@ -6,7 +6,7 @@
 export const HEADER = { touch: 44, padding: 8, gap: 4, avatar: 34, avatarGap: 8, minName: 96 } as const;
 
 export type HeaderAction = "search" | "info" | "audio" | "video" | "more";
-export type MenuItem = "search" | "brief" | "info" | "media" | "members" | "video" | "delete";
+export type MenuItem = "search" | "brief" | "info" | "media" | "members" | "video" | "report" | "block" | "delete";
 
 /** Actions shown inline, in order; "more" is always last and always present. */
 export function headerActions(width: number): HeaderAction[] {
@@ -29,6 +29,7 @@ export function menuItems(width: number, group: boolean): MenuItem[] {
   if (!inline.includes("video")) items.push("video");
   items.push("info", "media");
   if (group) items.push("members");
+  if (!group) items.push("report", "block");
   items.push("delete");
   return items;
 }
