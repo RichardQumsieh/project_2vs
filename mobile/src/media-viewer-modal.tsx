@@ -934,7 +934,7 @@ export function MediaViewerModal({
                     <Text style={styles.replyTitle} numberOfLines={1}>
                       {t("mediaViewer.replyToPhoto")} · {formatMediaCounter(index, items.length)}
                     </Text>
-                    <Pressable onPress={() => setReplyOpen(false)} style={styles.replyClose}>
+                    <Pressable accessibilityRole="button" accessibilityLabel={t("a11yLaunch.closeReply")} onPress={() => setReplyOpen(false)} style={styles.replyClose}>
                       <Ionicons name="close" size={18} color="#FFFFFF" />
                     </Pressable>
                   </View>
@@ -949,7 +949,7 @@ export function MediaViewerModal({
                       multiline
                       maxLength={2000}
                     />
-                    <Pressable
+                    <Pressable accessibilityRole="button" accessibilityLabel={t("a11yLaunch.sendReply")}
                       disabled={!replyText.trim() || replySending}
                       onPress={() => void handleSendReply()}
                       style={[styles.replySendBtn, (!replyText.trim() || replySending) && { opacity: 0.45 }]}

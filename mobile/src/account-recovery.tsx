@@ -73,7 +73,7 @@ export function ForgotPasswordModal({ visible, onClose }: { visible: boolean; on
       <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.content}>
         <View style={styles.header}>
           <Text style={[styles.title, { color: colors.ink }]}>{step === "done" ? t("accountRecovery.passwordChanged") : t("accountRecovery.resetYourPassword")}</Text>
-          <Pressable accessibilityLabel={t("app.close")} onPress={close} hitSlop={10}><Ionicons name="close" size={24} color={colors.ink} /></Pressable>
+          <Pressable accessibilityRole="button" accessibilityLabel={t("app.close")} onPress={close} hitSlop={10}><Ionicons name="close" size={24} color={colors.ink} /></Pressable>
         </View>
         {step === "request" && <>
           <Text style={[styles.copy, { color: colors.muted }]}>{t("accountRecovery.enterYourEmailOr")}</Text>
@@ -144,7 +144,7 @@ function EmailSecurityScreen({ cookie, onClose }: { cookie: string; onClose: () 
     <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.content}>
       <View style={styles.header}>
         <Text style={[styles.title, { color: colors.ink }]}>{t("accountRecovery.emailRecovery")}</Text>
-        <Pressable accessibilityLabel={t("app.close")} onPress={onClose} hitSlop={10}><Ionicons name="close" size={24} color={colors.ink} /></Pressable>
+        <Pressable accessibilityRole="button" accessibilityLabel={t("app.close")} onPress={onClose} hitSlop={10}><Ionicons name="close" size={24} color={colors.ink} /></Pressable>
       </View>
       {!info ? (error ? <Notice text={error} /> : <Text style={{ color: colors.muted }}>{t("accountRecovery.loading")}</Text>) : <>
         <Text style={[styles.copy, { color: colors.muted }]}>{t("accountRecovery.aVerifiedEmailLets")}</Text>
