@@ -90,7 +90,7 @@ function calendarConnector(events: Array<Record<string, unknown>>, opts: { fail?
     db: {
       sophiaConnectedAccount: {
         findMany: async () => [{ id: "a1", userId: "u-1", provider: "google", accountEmail: "me@example.com", scopes: ["https://www.googleapis.com/auth/calendar.readonly"], status: "connected", createdAt: now }],
-        findFirst: async () => ({ id: "a1", userId: "u-1", provider: "google", accountEmail: "me@example.com", scopes: ["https://www.googleapis.com/auth/calendar.readonly"], status: "connected", createdAt: now, accessCiphertext: encryptMemoryText("token", key), accessExpiresAt: new Date(now.getTime() + 3600_000), refreshCiphertext: encryptMemoryText("refresh", key) }),
+        findFirst: async () => ({ id: "a1", userId: "u-1", provider: "google", accountEmail: "me@example.com", scopes: ["https://www.googleapis.com/auth/calendar.readonly"], status: "connected", createdAt: now, accessCiphertext: encryptMemoryText("token", key), accessExpiresAt: new Date(Date.now() + 3600_000), refreshCiphertext: encryptMemoryText("refresh", key) }),
         update: async () => ({}),
       },
     },

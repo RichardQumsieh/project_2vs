@@ -1,5 +1,8 @@
+import { groupsEn } from "./i18n-groups";
+import { supportEn } from "./i18n-support";
 import { myFilesEn } from "./i18n-my-files";
 import { dailyYouEn } from "./i18n-daily-you";
+import { billingEn } from "./i18n-billing";
 import { savedEn } from "./i18n-saved";
 /**
  * English copy for the mobile app. Every key here has an Arabic twin in i18n-ar.ts
@@ -24,6 +27,8 @@ import { conciergeEn } from "./i18n-concierge";
 import { docsRoutinesEn } from "./i18n-docs-routines";
 
 export const en = {
+  ...groupsEn,
+  ...supportEn,
   ...chatExtrasEn,
   ...build51En,
   ...exploreEn,
@@ -40,6 +45,7 @@ export const en = {
   ...savedEn,
   ...myFilesEn,
   ...dailyYouEn,
+  ...billingEn,
   ...longVideoEn,
   ...conciergeEn,
   ...docsRoutinesEn,
@@ -1519,6 +1525,37 @@ export const en = {
   "autoTranslate.confirmBody": "This uses your AI usage. Proceed?",
   "autoTranslate.confirmAction": "Translate",
   "autoTranslate.cloudNote": "Better translation sends only this message to Sophia.",
+  "studioMore.title": "More options",
+  "studioMore.open": "More options",
+  "studioMore.close": "Close more options",
+  "studioMore.search": "Search in chat",
+  "studioMore.searchHint": "Find a message in this conversation",
+  "studioMore.saved": "Saved",
+  "studioMore.savedHint": "Messages and moments you saved",
+  "studioMore.dailyYou": "Daily You",
+  "studioMore.dailyYouHint": "Your daily lesson and reflection",
+  "studioMore.myFiles": "My files",
+  "studioMore.myFilesHint": "Documents and media Sophia made for you",
+  "studioMore.auto": "Auto motion",
+  "studioMore.money": "Money overview",
+  "studioMore.moneyHint": "Balances, spending and payments",
+  "studioMore.studioTab": "Studio",
+  "studioMore.chatTab": "Chat",
+  "studioMore.studioTabA11y": "3D Studio mode",
+  "studioMore.chatTabA11y": "Chat-only mode",
+  "handsFree.saveFailed": "The recording couldn't be saved, so nothing was sent. Please try again.",
+  "handsFree.transcriptionFailed": "Voice transcription failed. Please try again.",
+  "handsFree.permission": "Microphone permission is required to talk with {name}.",
+  "handsFree.meteringFailed": "The phone isn't reporting microphone levels, so hands-free listening stopped. Please try again.",
+  "handsFree.microphoneFailed": "Could not access the microphone.",
+  "handsFree.transcribing": "Transcribing speech…",
+  "handsFree.listening": "Hands-free · Listening…",
+  "handsFree.speaking": "{name} is speaking · Tap to interrupt",
+  "handsFree.thinking": "{name} is thinking…",
+  "handsFree.ready": "Hands-free ready",
+  "handsFree.interrupt": "Interrupt {name} and speak",
+  "handsFree.exit": "Stop hands-free voice conversation",
+  "handsFree.start": "Start hands-free voice conversation with {name}",
 };
 
 export type CopyKey = keyof typeof en;
