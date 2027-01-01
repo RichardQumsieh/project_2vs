@@ -39,6 +39,8 @@ export function backFrom(history: NavHistory, current: Page, activeTab: Tab): { 
   if (last) return { place: last, history: history.slice(0, -1) };
   // Nothing recorded (for example after a tab switch cleared it): the fixed parent.
   const parent = subpageParent(current);
+  // Settings screens belong to the You tab: with nothing recorded, Back lands on You.
+  if (parent === "you") return { place: { deck: "app", page: "you", tab: "you" }, history: [] };
   if (isTab(parent)) return { place: { deck: "app", page: activeTab, tab: activeTab }, history: [] };
   return { place: { deck: "app", page: parent, tab: activeTab }, history: [] };
 }

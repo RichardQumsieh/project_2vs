@@ -319,6 +319,8 @@ export const en = {
   "app.livingStudio": "Living Studio",
   "app.buildRealAppsWith": "Build real apps with Sophia: camera, mic, games and more",
   "app.livingCanvas": "Living canvas",
+  "livingStudio.screensMiniAppsThemes": "Screens, mini-apps and themes",
+  "livingStudio.screensMiniAppsThemesHint": "Your saved screens, mini-apps and themes from the earlier canvas live here.",
   "app.sophiaBuildsScreensThemes": "Sophia builds screens, themes and mini-apps on the fly",
   "app.negotiatingAgent": "Negotiating agent",
   "app.rulesForTimesAnd": "Rules for times and money; you approve anything binding",

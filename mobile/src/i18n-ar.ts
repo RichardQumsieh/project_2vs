@@ -317,6 +317,8 @@ export const ar: Record<CopyKey, string> = {
   "app.livingStudio": "استوديو الحياة",
   "app.buildRealAppsWith": "ابنِ تطبيقات حقيقية مع صوفيا: الكاميرا والميكروفون والألعاب وغيرها",
   "app.livingCanvas": "اللوحة الحيّة",
+  "livingStudio.screensMiniAppsThemes": "الشاشات والتطبيقات المصغّرة والسمات",
+  "livingStudio.screensMiniAppsThemesHint": "شاشاتك وتطبيقاتك المصغّرة وسماتك المحفوظة من اللوحة السابقة موجودة هنا.",
   "app.sophiaBuildsScreensThemes": "تبني صوفيا الشاشات والسمات والتطبيقات المصغّرة في لحظتها",
   "app.negotiatingAgent": "الوكيل المفاوض",
   "app.rulesForTimesAnd": "قواعد للمواعيد والمال؛ وأنت من يوافق على أي التزام",
