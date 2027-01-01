@@ -13,7 +13,7 @@ export const LEGAL_CONTACT_EMAIL =
 export const LEGAL_EFFECTIVE_DATE = "2027-01-25";
 
 export const TERMS_VERSION = "2027-01-25.v1";
-export const PRIVACY_VERSION = "2027-01-25.v1";
+export const PRIVACY_VERSION = "2027-01-25.v2";
 export const AI_POLICY_VERSION = "2027-01-25.v1";
 export const CHILD_SAFETY_VERSION = "2027-01-25.v1";
 export const REFUND_POLICY_VERSION = "2027-01-25.v1";
