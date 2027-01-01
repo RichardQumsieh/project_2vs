@@ -529,12 +529,23 @@ function EncryptedFileView({ conversationId, payload, fromMe, mediaWidth }: { co
   );
 }
 
+function localizedCallLogLabel(payload: CallChatPayload) {
+  const video = payload.mode === "video";
+  if (payload.outcome === "missed") return t(video ? "callLog.missedVideo" : "callLog.missedVoice");
+  if (payload.outcome === "declined") return t(video ? "callLog.declinedVideo" : "callLog.declinedVoice");
+  if (payload.outcome === "cancelled") return t(video ? "callLog.cancelledVideo" : "callLog.cancelledVoice");
+  const total = Math.max(0, Math.round(payload.durationSeconds));
+  const minutes = Math.floor(total / 60);
+  const seconds = total % 60;
+  return `${t(video ? "callLog.video" : "callLog.voice")} · ${minutes}:${String(seconds).padStart(2, "0")}`;
+}
+
 function CallView({ payload, fromMe }: { payload: CallChatPayload; fromMe: boolean }) {
   const colors = useColors();
   return (
     <View style={[styles.voiceBtn, { backgroundColor: fromMe ? "rgba(255,255,255,0.16)" : colors.lilac }]}>
       <Ionicons name={payload.mode === "video" ? "videocam" : "call"} size={16} color={fromMe ? "#FFFFFF" : colors.purple} />
-      <Text style={[styles.voiceLabel, { color: fromMe ? "#FFFFFF" : colors.ink }]}>{callLogLabel(payload)}</Text>
+      <Text style={[styles.voiceLabel, { color: fromMe ? "#FFFFFF" : colors.ink }]}>{localizedCallLogLabel(payload)}</Text>
     </View>
   );
 }

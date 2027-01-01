@@ -200,7 +200,14 @@ export function CallProvider({ cookie, userId, children }: { cookie: string; use
     socket.send(JSON.stringify(signal));
   }, []);
 
+  const loggedCallsRef = useRef(new Set<string>());
   const writeLog = useCallback(async (current: LiveCall, outcome: "completed" | "missed" | "declined" | "cancelled") => {
+    if (loggedCallsRef.current.has(current.callId)) return;
+    loggedCallsRef.current.add(current.callId);
+    if (loggedCallsRef.current.size > 64) {
+      const oldest = loggedCallsRef.current.values().next().value;
+      if (oldest) loggedCallsRef.current.delete(oldest);
+    }
     const durationSeconds = outcome === "completed" && startedAtRef.current
       ? Math.max(0, (Date.now() - startedAtRef.current) / 1000)
       : 0;
@@ -482,6 +489,15 @@ export function CallProvider({ cookie, userId, children }: { cookie: string; use
     else directRef.current = connection;
     return connection;
   }, [attachPeer, openStream]);
+
+  /** Group calls: write the shared history entry only when this leave ends the call for everyone. */
+  const groupLeaveOutcome = useCallback((current: LiveCall, fallback: "completed" | "missed" | "declined" | "cancelled") => {
+    if (current.kind !== "group") return fallback;
+    if (current.direction === "incoming" && current.phase === "ringing") return fallback;
+    const others = (current.joinedIds ?? joinedGroupIdsRef.current).filter((id) => id !== userId);
+    if (others.length > 0) return null;
+    return connectedRef.current || current.phase === "active" || startedAtRef.current ? "completed" : fallback;
+  }, [userId]);
 
   const finish = useCallback((current: LiveCall | null, outcome: "completed" | "missed" | "declined" | "cancelled" | null) => {
     if (current && outcome) void writeLog(current, outcome);
@@ -829,6 +845,9 @@ export function CallProvider({ cookie, userId, children }: { cookie: string; use
       }
       if (value.ended === true) {
         showError(t("callSession.groupCallEnded"));
+        // The last other person left: record the call in the group chat once.
+        if (connectedRef.current || current.phase === "active") void writeLog(current, "completed");
+        else if (current.direction === "outgoing") void writeLog(current, "cancelled");
         stopMedia();
       }
     }
@@ -1115,20 +1134,21 @@ export function CallProvider({ cookie, userId, children }: { cookie: string; use
       callId: current.callId,
       conversationId: current.conversationId,
     }).catch(() => undefined);
-    finish(current, current.direction === "incoming" ? "declined" : "cancelled");
-  }, [finish, sendSignal]);
+    const fallback = current.direction === "incoming" ? "declined" : "cancelled";
+    finish(current, groupLeaveOutcome(current, fallback));
+  }, [finish, groupLeaveOutcome, sendSignal]);
 
   const end = useCallback(() => {
     const current = callRef.current;
     if (!current) return;
-    const outcome = connectedRef.current || current.phase === "active" ? "completed" : "cancelled";
+    const outcome = groupLeaveOutcome(current, connectedRef.current || current.phase === "active" ? "completed" : "cancelled");
     void sendSignal({
       type: current.kind === "group" ? "call:group-leave" : "call:end",
       callId: current.callId,
       conversationId: current.conversationId,
     }).catch(() => undefined);
     finish(current, outcome);
-  }, [finish, sendSignal]);
+  }, [finish, groupLeaveOutcome, sendSignal]);
 
   function toggleMute() {
     const next = !muted;
