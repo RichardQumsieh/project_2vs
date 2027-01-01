@@ -184,7 +184,27 @@ export type GlowItem = {
   viewCount?: number;
 };
 export type GlowPersonRow = { person: GlowPerson; glows: GlowItem[]; allSeen: boolean; latestAt: string | null };
-export type GlowFeed = { mine: GlowItem[]; people: GlowPersonRow[] };
+export type GlowFeed = { mine: GlowItem[]; people: GlowPersonRow[]; me?: GlowPerson };
+
+/** Resolve uploaded profile photos and support existing external avatar URLs. */
+export function resolveGlowAvatarUrl(value: string | null | undefined, base: string): string | null {
+  const url = typeof value === "string" ? value.trim() : "";
+  if (!url) return null;
+  if (url.startsWith("/") && !url.startsWith("//") && !url.includes("\\")) return base.replace(/\/$/, "") + url;
+  if (/^https?:\/\/[^\s]+$/i.test(url)) {
+    try {
+      const parsed = new URL(url);
+      return parsed.username || parsed.password ? null : url;
+    } catch { return null; }
+  }
+  if (/^data:image\/(png|jpe?g|webp);base64,[A-Za-z0-9+/=]+$/i.test(url)) return url;
+  return null;
+}
+
+export function glowAvatarInitial(person: { displayName?: string | null; username?: string | null }): string {
+  const name = (person.displayName || person.username || "").trim();
+  return (Array.from(name)[0] ?? "?").toUpperCase();
+}
 
 /** Writing styles. Font families are picked per platform from what ships on every phone. */
 export type GlowFontPreset = {
