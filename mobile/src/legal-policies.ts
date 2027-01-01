@@ -239,6 +239,7 @@ export function getMobileLegalPolicy(
                 "سجلات رسائل البريد الصادرة من الخدمة: تُحذف بعد 90 يومًا.",
                 "رسائل الدردشة أثناء الاستماع معًا (Listen together): تُحفظ على الخادم وتُحذف بعد 30 يومًا.",
                 "التسجيلات الصوتية المرسلة للتحويل إلى نص: تُعالج لحظيًا ولا تُحفظ على خادمنا، ويُحذف الملف المؤقت من هاتفك بعد الإرسال.",
+                "تقارير الأعطال المجهولة: تُنقّى من البيانات الشخصية، ولا تتضمن أي محتوى رسائل، وتُكتب فقط في سجلات الخادم (ولا تُحفظ في قاعدة البيانات أبدًا)، وتُحفظ السجلات لمدة 30 يومًا.",
               ],
             },
             {
@@ -371,6 +372,7 @@ export function getMobileLegalPolicy(
                 "Records of emails sent by the service: deleted after 90 days.",
                 "Listen-together chat messages: stored on the server and deleted after 30 days.",
                 "Voice recordings sent for transcription: processed immediately, not stored on our server, and the temporary file on your phone is deleted after sending.",
+                "Anonymous crash reports: scrubbed of personal details, contain no message content, are written only to server logs (never stored in the database), and logs are kept for 30 days.",
               ],
             },
             {

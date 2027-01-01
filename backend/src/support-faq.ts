@@ -7,7 +7,7 @@
  * Placeholders: {email} is replaced with SUPPORT_EMAIL.
  */
 
-export const FAQ_VERSION = 1;
+export const FAQ_VERSION = 2;
 
 /** Public support email shown as the fallback contact. Tickets still go through the in-app form. */
 export const SUPPORT_EMAIL = "sophia.app.team@gmail.com";
@@ -269,10 +269,10 @@ export const FAQ_ENTRIES: readonly FaqEntry[] = [
   {
     id: "privacy-delete",
     category: "privacy",
-    question: { en: "How do I ask for my account and data to be deleted?", ar: "كيف أطلب حذف حسابي وبياناتي؟" },
+    question: { en: "How do I export my data or delete my account?", ar: "كيف أصدّر بياناتي أو أحذف حسابي؟" },
     answer: {
-      en: "Send a ticket from Help & support, choose Privacy & data deletion, and write that you want your account deleted. We reply within 72 hours. You can also email {email} from the address on your account.",
-      ar: "أرسل تذكرة من «المساعدة والدعم»، واختر «الخصوصية وحذف البيانات»، واكتب أنك تريد حذف حسابك. نرد خلال 72 ساعة. يمكنك أيضًا مراسلة {email} من البريد المرتبط بحسابك.",
+      en: "Open You, then Privacy & data. Tap Export my data to download a copy of your account data (including your profile, Sophia chats, memories, and support tickets), or tap Delete my account to permanently erase your account, media, and server data right away. You can also request deletion at sophia.apps.grok.bot/account-deletion or by emailing {email}.",
+      ar: "افتح «أنت» ثم «الخصوصية والبيانات». اضغط «تصدير بياناتي» لتنزيل نسخة من بيانات حسابك (بما في ذلك ملفك الشخصي ومحادثات Sophia وذكرياتها وتذاكر الدعم)، أو اضغط «حذف حسابي» لمسح حسابك ووسائطك وبياناتك على الخادم نهائيًا على الفور. يمكنك أيضًا طلب الحذف عبر sophia.apps.grok.bot/account-deletion أو بمراسلة {email}.",
     },
   },
   {

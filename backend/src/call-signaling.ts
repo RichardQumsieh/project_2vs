@@ -18,6 +18,7 @@ import {
   createGroupCall,
   isGroupCallRecord,
   joinGroupCall,
+  groupCallHeartbeatTimeoutMs,
   leaveGroupCall,
   removeGroupCallParticipant,
   type GroupCallRecord,
@@ -246,7 +247,7 @@ async function findLiveGroupCall(conversationId: string): Promise<{ callId: stri
 
 const seenKey = (callId: string) => `call-seen:${callId}`;
 /** A joined phone that has sent heartbeats but then went quiet this long is treated as gone. */
-const heartbeatTimeoutMs = 45_000;
+const heartbeatTimeoutMs = groupCallHeartbeatTimeoutMs;
 
 /**
  * Remove joined participants whose heartbeats stopped (app killed, battery died, no network).

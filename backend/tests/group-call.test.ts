@@ -122,3 +122,9 @@ test("someone added to the group after the call began can join if there is room"
   assert.equal(joined.participantIds.includes(dan), true);
   assert.equal(joined.status, "active");
 });
+
+import { groupCallHeartbeatTimeoutMs } from "../src/group-call.js";
+
+test("group-call heartbeat timeout tolerates Android background timer throttling (~90s)", () => {
+  assert.equal(groupCallHeartbeatTimeoutMs, 90_000);
+});

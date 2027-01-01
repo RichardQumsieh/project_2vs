@@ -1,4 +1,6 @@
 export const maxGroupCallParticipants = 8;
+/** A joined phone that has sent heartbeats but then went quiet this long is treated as gone (tolerates Android background timer throttling). */
+export const groupCallHeartbeatTimeoutMs = 90_000;
 
 export type GroupCallMode = "audio" | "video";
 
