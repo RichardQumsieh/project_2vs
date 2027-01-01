@@ -8,6 +8,8 @@
  */
 
 import { prisma } from "./db.js";
+import { routineBlockMessage, isArabicText } from "./sophia-routine-sources.js";
+import type { PhoneCalendarStep } from "./sophia-routine-runner.js";
 import { env } from "./env.js";
 import { decryptMemoryText, encryptMemoryText } from "./sophia-memory.js";
 import { callSophiaModel, consoleLogger, type ChatMessage, type SophiaLogger } from "./sophia-model.js";
@@ -17,6 +19,7 @@ import type { PlannedDelivery } from "./notifications-policy.js";
 import { defaultWebPushSender, sendExpoPush, sendWebPush } from "./push-delivery.js";
 import type { StoredBody } from "./sophia-history.js";
 import {
+  parkPhoneCalendarStep,
   evaluateEventTrigger,
   parseEventTrigger,
   runRoutineWithTools,
@@ -829,7 +832,7 @@ async function defaultRunPrompt(
 export type RoutineRunRecord = {
   id: string;
   routineId: string;
-  status: "ok" | "skipped" | "error" | "awaiting_approval";
+  status: "ok" | "skipped" | "error" | "awaiting_approval" | "needs_phone" | "needs_connection";
   triggerKind: "schedule" | "watch" | "event" | "manual";
   eventKey: string | null;
   summary: string;
@@ -839,6 +842,80 @@ export type RoutineRunRecord = {
 };
 
 type RoutineRow = NonNullable<Awaited<ReturnType<typeof prisma.sophiaRoutine.findUnique>>>;
+
+/**
+ * Records a routine that could not finish on the server: either parked until the
+ * app supplies the phone calendar (needs_phone), or ended with an honest message
+ * (needs_connection / error). No generic output is produced.
+ */
+async function parkRoutineOutcome(input: {
+  db: typeof prisma;
+  key: string;
+  now: Date;
+  routine: RoutineRow;
+  triggerKind: "schedule" | "watch" | "event" | "manual";
+  eventKey: string | null;
+  toolSteps: number;
+  log: SophiaLogger;
+  needsPhone: PhoneCalendarStep | null;
+  blocked: { reason: string; message: string; connect: "calendar" | "mail" | null } | null;
+  sendPush?: RoutineExecutionDeps["sendPush"];
+}): Promise<{ notified: boolean; skipped: boolean; errored: boolean; run: RoutineRunRecord | null }> {
+  const { db, key, now, routine, triggerKind, eventKey, toolSteps, log } = input;
+  const arabic = isArabicText(`${routine.title}`);
+  const waiting = Boolean(input.needsPhone);
+  const status: "needs_phone" | "needs_connection" | "error" = waiting
+    ? "needs_phone"
+    : input.blocked?.connect
+      ? "needs_connection"
+      : "error";
+  const text = waiting
+    ? routineBlockMessage("calendar_waiting_phone", arabic || isArabicText(input.needsPhone!.prompt))
+    : input.blocked?.message ?? "Routine run failed";
+  const created = await db.sophiaRoutineRun.create({
+    data: {
+      routineId: routine.id,
+      userId: routine.userId,
+      status,
+      triggerKind,
+      eventKey,
+      summaryCiphertext: encryptMemoryText(text, key),
+      toolSteps,
+      notified: false,
+      ranAt: now,
+    },
+  });
+  if (input.needsPhone) {
+    await parkPhoneCalendarStep(db, key, {
+      routineId: routine.id,
+      userId: routine.userId,
+      conversationId: routine.conversationId,
+      step: { ...input.needsPhone, runId: created.id, triggerKind },
+      now,
+    });
+  }
+  let conversationId = routine.conversationId;
+  let notified = false;
+  try {
+    conversationId = await appendRoutineChatMessage({ db, userId: routine.userId, conversationId: routine.conversationId, title: routine.title, text, encryptionKey: key });
+    const pushFn = input.sendPush ?? ((p) => sendRoutinePushNotification({ ...p, db }));
+    await pushFn({ userId: routine.userId, title: routine.title, body: text, routineId: routine.id, conversationId }).catch(() => undefined);
+    notified = true;
+  } catch (err) {
+    log.warn({ routineId: routine.id, err: err instanceof Error ? err.message : String(err) }, "[sophia-routines] could not deliver routine notice");
+  }
+  await db.sophiaRoutine.update({
+    where: { id: routine.id },
+    data: { conversationId, lastRunAt: now, lastStatus: status, lastResultCiphertext: encryptMemoryText(text, key), runCount: { increment: 1 } },
+  });
+  if (notified) await db.sophiaRoutineRun.update({ where: { id: created.id }, data: { notified: true } }).catch(() => undefined);
+  return {
+    notified,
+    skipped: false,
+    errored: !waiting,
+    run: { id: created.id, routineId: routine.id, status, triggerKind, eventKey, summary: text, toolSteps, notified, ranAt: now.toISOString() },
+  };
+}
 
 async function executeRoutineRecord(
   routine: RoutineRow,
@@ -982,6 +1059,7 @@ async function executeRoutineRecord(
           prompt,
           memories,
           eventContext,
+          timeZone: routine.timeZone,
         },
         {
           db,
@@ -993,6 +1071,14 @@ async function executeRoutineRecord(
         },
       );
       toolSteps = agentRes.toolSteps;
+      if (agentRes.needsPhone || agentRes.blocked) {
+        return parkRoutineOutcome({
+          db, key, now, routine, triggerKind, eventKey, toolSteps, log,
+          needsPhone: agentRes.needsPhone ?? null,
+          blocked: agentRes.blocked ?? null,
+          sendPush: deps.sendPush,
+        });
+      }
       awaitingApproval = agentRes.pendingActions.length > 0;
       const approvalNotice = awaitingApproval
         ? `\n\nAction awaiting your approval (expires in 24h): ${agentRes.pendingActions.map((a) => a.title).join(", ")}. Open Routines to Approve or Decline.`
