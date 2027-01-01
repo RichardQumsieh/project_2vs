@@ -45,6 +45,8 @@ export function PrivacyDataScreen({
 
   const [cloudAiOn, setCloudAiOn] = useState<boolean>(false);
   const [cloudLoading, setCloudLoading] = useState<boolean>(true);
+  const [memoryOn, setMemoryOn] = useState<boolean>(true);
+  const [memoryLoading, setMemoryLoading] = useState<boolean>(true);
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [viewingSlug, setViewingSlug] = useState<LegalPolicySlug | null>(null);
   const [deleteOpen, setDeleteOpen] = useState(false);
@@ -62,10 +64,33 @@ export function PrivacyDataScreen({
       .finally(() => {
         if (active) setCloudLoading(false);
       });
+    api
+      .sophiaMemorySettings(cookie)
+      .then((res) => {
+        if (active) setMemoryOn(res.memoryEnabled !== false);
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        if (active) setMemoryLoading(false);
+      });
     return () => {
       active = false;
     };
   }, [cookie]);
+
+  async function toggleMemory(next: boolean) {
+    setBusyAction("memory");
+    setNotice(null);
+    try {
+      const res = await api.setSophiaMemoryEnabled(next, cookie);
+      setMemoryOn(res.memoryEnabled);
+      setNotice(tLegal("memoryUpdated"));
+    } catch {
+      Alert.alert(tLegal("exportFailed"));
+    } finally {
+      setBusyAction(null);
+    }
+  }
 
   async function toggleCloudAi(next: boolean) {
     setBusyAction("cloud");
@@ -203,6 +228,29 @@ export function PrivacyDataScreen({
             <Switch
               value={cloudAiOn}
               onValueChange={(v) => void toggleCloudAi(v)}
+              trackColor={{ false: colors.line, true: colors.purple }}
+            />
+          )}
+        </View>
+      </View>
+
+      {/* AI memory opt-out */}
+      <View style={[styles.card, { backgroundColor: colors.paper, borderColor: colors.line }]}>
+        <View style={[styles.rowBetween, { flexDirection: rtl ? "row-reverse" : "row" }]}>
+          <View style={{ flex: 1, gap: 4 }}>
+            <Text style={[styles.rowTitle, { color: colors.ink, textAlign: rtl ? "right" : "left" }]}>
+              {tLegal("memoryTitle")}
+            </Text>
+            <Text style={[styles.rowMeta, { color: colors.muted, textAlign: rtl ? "right" : "left" }]}>
+              {tLegal("memoryBody")}
+            </Text>
+          </View>
+          {memoryLoading || busyAction === "memory" ? (
+            <ActivityIndicator size="small" color={colors.purple} />
+          ) : (
+            <Switch
+              value={memoryOn}
+              onValueChange={(v) => void toggleMemory(v)}
               trackColor={{ false: colors.line, true: colors.purple }}
             />
           )}

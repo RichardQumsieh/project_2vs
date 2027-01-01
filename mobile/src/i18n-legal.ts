@@ -19,6 +19,9 @@ const EN = {
   aiConsentOn: "Enabled",
   aiConsentOff: "Paused",
   aiConsentUpdated: "Cloud AI preference updated.",
+  memoryTitle: "Let Sophia remember things about me",
+  memoryBody: "When on, Sophia saves short notes from your chats to personalize replies. Turn off to stop saving and using them. Notes already saved stay until you delete them.",
+  memoryUpdated: "Memory preference updated.",
 
   // Data Export
   exportHeading: "Your data (GDPR)",
@@ -108,6 +111,9 @@ const AR: Record<keyof typeof EN, string> = {
   aiConsentOn: "مفعّل",
   aiConsentOff: "متوقف",
   aiConsentUpdated: "تم تحديث تفضيل الذكاء الاصطناعي السحابي.",
+  memoryTitle: "السماح لصوفيا بتذكّر أشياء عني",
+  memoryBody: "عند التفعيل تحفظ صوفيا ملاحظات قصيرة من محادثاتك لتخصيص ردودها. أوقفه لتتوقف عن حفظها واستخدامها. تبقى الملاحظات المحفوظة سابقًا حتى تحذفها.",
+  memoryUpdated: "تم تحديث تفضيل الذاكرة.",
 
   exportHeading: "بياناتك (GDPR)",
   exportServerTitle: "تنزيل بياناتي من الخادم",

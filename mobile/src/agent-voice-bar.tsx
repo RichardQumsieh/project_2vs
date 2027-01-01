@@ -32,6 +32,7 @@ import {
   type VoiceModeState,
 } from "./voice-conversation";
 import { meteringToLevel } from "./voice-gesture";
+import { confirmAiUploadNotice } from "./ai-upload-notice";
 
 const EASE = Easing.bezier(0.22, 1, 0.36, 1);
 const BAR_COUNT = 12;
@@ -216,6 +217,11 @@ export function useAgentVoice({
 
   const startRecordingInternal = useCallback(async () => {
     if (recordingRef.current || transcribing) return;
+    if (!(await confirmAiUploadNotice("voice"))) {
+      handsFreeRef.current = false;
+      setHandsFree(false);
+      return;
+    }
     if (speakingRef.current) {
       onInterrupt();
     }

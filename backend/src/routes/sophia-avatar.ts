@@ -3,6 +3,7 @@ import { tryRecordAccountActivity } from "../account-activity-store.js";
 import { requireUser } from "../auth.js";
 import { consentIsActive } from "../cloud-sophia-policy.js";
 import { prisma } from "../db.js";
+import { isMemoryEnabled, setMemoryEnabled } from "../sophia-memory-preference.js";
 import { env } from "../env.js";
 import type { ModelClientConfig } from "../model-provider.js";
 import { describeError, isSchemaMissing, sophiaErrorBody } from "../sophia-errors.js";
@@ -59,6 +60,24 @@ export async function sophiaAvatarRoutes(app: FastifyInstance, opts: SophiaAvata
     return { memories: await listMemory(db, session.sub) };
   });
 
+  app.get("/sophia/memory/settings", async (request, reply) => {
+    const session = await authenticate(request, reply);
+    if (!session) return;
+    reply.header("Cache-Control", "no-store");
+    return { memoryEnabled: await isMemoryEnabled(session.sub, db) };
+  });
+
+  app.put("/sophia/memory/settings", async (request, reply) => {
+    const session = await authenticate(request, reply);
+    if (!session) return;
+    reply.header("Cache-Control", "no-store");
+    const body = request.body as { memoryEnabled?: unknown } | null;
+    if (!body || typeof body.memoryEnabled !== "boolean") {
+      return reply.code(400).send({ error: "Send { memoryEnabled: true | false }." });
+    }
+    return { memoryEnabled: await setMemoryEnabled(session.sub, body.memoryEnabled, db) };
+  });
+
   app.delete("/sophia/memory", async (request, reply) => {
     const session = await authenticate(request, reply);
     if (!session) return;
@@ -97,7 +116,7 @@ export async function sophiaAvatarRoutes(app: FastifyInstance, opts: SophiaAvata
       let memoryAvailable = true;
       let memory: Awaited<ReturnType<typeof listMemory>> = [];
       try {
-        memory = await listMemory(db, session.sub);
+        memory = (await isMemoryEnabled(session.sub, db)) ? await listMemory(db, session.sub) : [];
       } catch (error) {
         if (!isSchemaMissing(error)) throw error;
         memoryAvailable = false;
@@ -160,7 +179,7 @@ export async function sophiaAvatarRoutes(app: FastifyInstance, opts: SophiaAvata
       });
 
       let learned = 0;
-      if (turn.learned.length > 0 && memoryAvailable) {
+      if (turn.learned.length > 0 && memoryAvailable && (await isMemoryEnabled(session.sub, db))) {
         try {
           await db.sophiaMemory.createMany({
             data: turn.learned.map((note) => ({
