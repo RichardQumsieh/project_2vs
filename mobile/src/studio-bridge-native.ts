@@ -8,32 +8,31 @@ import { Alert, Vibration } from "react-native";
 import type { StudioCapability } from "../../frontend/lib/studio/spec";
 import { API_URL } from "./api";
 import { withExternalActivity } from "./app-lock";
+import { t, type CopyKey } from "./i18n";
 import { encodeCacheBytes } from "./media-bytes";
-import type { StudioBridgeDeps, StudioNetRequest, StudioNetResponse, StudioPhoto } from "./studio-bridge";
+import { studioNetAllowed, type StudioBridgeDeps, type StudioNetRequest, type StudioNetResponse, type StudioPhoto } from "./studio-bridge";
 
-const WHY: Record<StudioCapability, string> = {
-  camera: "use your camera",
-  microphone: "use your microphone",
-  photos: "save to and pick from your photos",
-  storage: "store data on this phone",
-  files: "store files on this phone",
-  haptics: "vibrate",
-  clipboard: "read your clipboard",
-  sensors: "read the motion sensors",
-  network: "connect to the internet (without your Sophia account)",
+const WHY_KEY: Record<StudioCapability, CopyKey> = {
+  camera: "studioPerm.why.camera",
+  microphone: "studioPerm.why.microphone",
+  photos: "studioPerm.why.photos",
+  storage: "studioPerm.why.storage",
+  files: "studioPerm.why.files",
+  haptics: "studioPerm.why.haptics",
+  clipboard: "studioPerm.why.clipboard",
+  sensors: "studioPerm.why.sensors",
+  network: "studioPerm.why.network",
 };
 
 /** The first-use prompt for one capability of one app. */
 export function askStudioPermission(appName: string, capability: StudioCapability): Promise<boolean> {
   return new Promise((resolve) => {
     Alert.alert(
-      "Allow “" + appName + "” to " + WHY[capability] + "?",
-      capability === "network"
-        ? "The app could send what it has to any website. Only allow apps you trust."
-        : "Only this app gets access. You can turn it off any time in the app's settings in Studio.",
+      t("studioPerm.allowTitle", { app: appName, why: t(WHY_KEY[capability]) }),
+      capability === "network" ? t("studioPerm.networkBody") : t("studioPerm.defaultBody"),
       [
-        { text: "Don't allow", style: "cancel", onPress: () => resolve(false) },
-        { text: "Allow", onPress: () => resolve(true) },
+        { text: t("studioPerm.dontAllow"), style: "cancel", onPress: () => resolve(false) },
+        { text: t("studioPerm.allow"), onPress: () => resolve(true) },
       ],
       { cancelable: true, onDismiss: () => resolve(false) },
     );
@@ -66,7 +65,7 @@ async function pickPhotos(multiple: boolean): Promise<StudioPhoto[]> {
   }));
   if (result.canceled) return [];
   return result.assets.filter((asset) => asset.base64).map((asset, index) => ({
-    base64: asset.base64!, mime: "image/jpeg", width: asset.width, height: asset.height, name: asset.fileName ?? "photo-" + (index + 1) + ".jpg",
+    base64: asset.base64!, mime: asset.mimeType || "image/jpeg", width: asset.width, height: asset.height, name: asset.fileName ?? "photo-" + (index + 1) + ".jpg",
   }));
 }
 
@@ -78,8 +77,15 @@ async function netFetch(request: StudioNetRequest): Promise<StudioNetResponse> {
   try {
     // credentials "omit": React Native then sends no cookies at all (no Sophia session).
     const response = await fetch(request.url, { method: request.method, headers: request.headers, body: request.method === "GET" || request.method === "HEAD" ? undefined : request.body ?? undefined, credentials: "omit", signal: controller.signal });
+    // Defense-in-depth: if the server redirected, verify the final URL is still allowed (never Sophia's API, localhost or private IPs).
+    if (response.url && response.url !== request.url) {
+      const blocked = studioNetAllowed(response.url, [apiHost()]);
+      if (blocked) throw new Error(blocked);
+    }
     const headers: Record<string, string> = {};
-    response.headers.forEach((value, key) => { if (!/^set-cookie/i.test(key)) headers[key] = value; });
+    response.headers.forEach((value, key) => {
+      if (!/^(set-cookie|authorization)$/i.test(key)) headers[key] = value;
+    });
     const length = Number(response.headers.get("content-length") ?? "0");
     if (length > NET_MAX_BYTES) throw new Error("The response is larger than 10 MB.");
     let body: string;
