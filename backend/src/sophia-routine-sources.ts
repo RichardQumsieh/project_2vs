@@ -190,7 +190,7 @@ export function isArabicText(text: string): boolean {
   return /[\u0600-\u06FF]/.test(text);
 }
 
-export type RoutineBlockReason = "calendar_waiting_phone" | "calendar_unavailable" | "mail_unavailable" | "chats_phone_only" | "phone_only";
+export type RoutineBlockReason = "calendar_waiting_phone" | "calendar_unavailable" | "mail_unavailable" | "chats_phone_only" | "payment_phone_only" | "phone_only";
 
 export function routineBlockMessage(reason: RoutineBlockReason, arabic: boolean, tool?: string): string {
   switch (reason) {
@@ -210,22 +210,15 @@ export function routineBlockMessage(reason: RoutineBlockReason, arabic: boolean,
       return arabic
         ? "لم يكتمل هذا الروتين لأنه يحتاج إلى محادثاتك المشفرة على هاتفك، ولا يمكن قراءتها أو الإرسال فيها أثناء تشغيل الروتين في الخلفية. افتح المحادثة واطلب ذلك من Sophia مباشرة. لم يتم خصم أي رصيد."
         : "This routine didn't finish because it needs your encrypted chats, which only your phone can read and which can't be used while a routine runs in the background. Open the chat and ask Sophia directly. No credits were charged.";
+    case "payment_phone_only":
+      return arabic
+        ? "لم يكتمل هذا الروتين لأنه طلب دفعاً أو حجزاً، وهذا يحتاج إلى مراجعتك وتأكيدك داخل التطبيق. افتح Sophia واطلب ذلك مباشرة. لم يتم خصم أي رصيد."
+        : "This routine didn't finish because it asked for a payment or booking, which needs you to review and confirm it in the app. Open Sophia and ask for it directly. No credits were charged.";
     case "phone_only":
       return arabic
         ? `لم يكتمل هذا الروتين لأنه يحتاج إلى إجراء على الهاتف (${tool ?? "phone"}) لا يمكن تنفيذه أثناء تشغيل الروتين في الخلفية. لم يتم خصم أي رصيد.`
         : `This routine didn't finish because it needs a phone action (${tool ?? "phone"}) that can't run while a routine runs in the background. No credits were charged.`;
   }
-}
-
-const CALENDAR_NEED = /\b(calendar|agenda|meetings?|appointments?|events? (today|tomorrow|this week)|my (day|schedule|week)|schedule for|free time|availability|plan my (day|week)|daily brief)\b|تقويم|مواعيد|موعد|اجتماع|أجندة|اجندة|جدولي|يومي|خطتي لليوم|وقت فراغ/i;
-const MAIL_NEED = /\b(e-?mails?|inbox|gmail|outlook mail|unread mail)\b|بريد|إيميل|ايميل|الإيميلات|رسائلي/i;
-
-export function routineMentionsCalendar(text: string): boolean {
-  return CALENDAR_NEED.test(text);
-}
-
-export function routineMentionsMail(text: string): boolean {
-  return MAIL_NEED.test(text);
 }
 
 /** Default window for a parked calendar step: start of yesterday to 7 days ahead. */

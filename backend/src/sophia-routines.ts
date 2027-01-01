@@ -8,7 +8,8 @@
  */
 
 import { prisma } from "./db.js";
-import { routineBlockMessage, isArabicText } from "./sophia-routine-sources.js";
+import { routineBlockMessage, isArabicText, routineSources } from "./sophia-routine-sources.js";
+import { liveConnectorConfig } from "./routes/sophia-connections.js";
 import type { PhoneCalendarStep } from "./sophia-routine-runner.js";
 import { env } from "./env.js";
 import { decryptMemoryText, encryptMemoryText } from "./sophia-memory.js";
@@ -20,6 +21,7 @@ import { defaultWebPushSender, sendExpoPush, sendWebPush } from "./push-delivery
 import type { StoredBody } from "./sophia-history.js";
 import {
   parkPhoneCalendarStep,
+  RoutineSourceMissingError,
   evaluateEventTrigger,
   parseEventTrigger,
   runRoutineWithTools,
@@ -1157,13 +1159,20 @@ async function executeRoutineRecord(
       },
     };
   } catch (error) {
-    const msg = (error instanceof Error ? error.message : "Routine run failed").slice(0, 2000);
+    let msg = (error instanceof Error ? error.message : "Routine run failed").slice(0, 2000);
+    let failStatus: "error" | "needs_connection" = "error";
+    if (error instanceof RoutineSourceMissingError) {
+      failStatus = "needs_connection";
+      let promptText = "";
+      try { promptText = decryptMemoryText(routine.promptCiphertext, key); } catch { /* ignore */ }
+      msg = routineBlockMessage(error.reason, isArabicText(`${routine.title} ${promptText}`));
+    }
     log.warn({ routineId: routine.id, triggerKind, err: msg }, "[sophia-routines] run failed");
     await db.sophiaRoutine.update({
       where: { id: routine.id },
       data: {
         lastRunAt: now,
-        lastStatus: "error",
+        lastStatus: failStatus,
         lastResultCiphertext: encryptMemoryText(msg, key),
       },
     }).catch(() => undefined);
@@ -1171,7 +1180,7 @@ async function executeRoutineRecord(
       data: {
         routineId: routine.id,
         userId: routine.userId,
-        status: "error",
+        status: failStatus,
         triggerKind,
         eventKey,
         summaryCiphertext: encryptMemoryText(msg, key),
@@ -1188,7 +1197,7 @@ async function executeRoutineRecord(
         ? {
             id: createdRun.id,
             routineId: routine.id,
-            status: "error",
+            status: failStatus,
             triggerKind,
             eventKey,
             summary: msg,

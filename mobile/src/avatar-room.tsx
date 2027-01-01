@@ -119,6 +119,7 @@ import { SophiaDocumentCard } from "./sophia-document-card";
 import { sophiaDocsApi, type SophiaDocumentItem } from "./sophia-docs-routines-api";
 import { SophiaMemoryModal } from "./sophia-memory-screen";
 import { SophiaRoutinesModal } from "./sophia-routines-screen";
+import { finishRoutinePhoneSteps } from "./routine-phone-steps";
 import { GlassOrbs } from "./chat-glass";
 import * as Clipboard from "expo-clipboard";
 import { AgentVoiceButton, AgentVoiceLiveBar, useAgentVoice } from "./agent-voice-bar";
@@ -328,7 +329,11 @@ export function AvatarRoom({
       .then((info) => { if (live) connectedRef.current = info.providers.filter((provider) => provider.connected && provider.status === "connected").map((provider) => provider.id); })
       .catch(() => undefined);
     void deviceCalendarEnabled().then((on) => { if (live) deviceCalendarRef.current = on; });
-    return () => { live = false; };
+    // Routines parked for the phone calendar finish when the app opens or returns to the foreground.
+    const finishSteps = () => { if (cookie) void finishRoutinePhoneSteps(cookie).catch(() => undefined); };
+    finishSteps();
+    const sub = AppState.addEventListener("change", (state) => { if (state === "active") finishSteps(); });
+    return () => { live = false; sub.remove(); };
   }, [cookie]);
   const [confirm, setConfirm] = useState<ConfirmRequest | null>(null);
   const [chatDraft, setChatDraft] = useState<ChatDraft | null>(null);
@@ -2226,7 +2231,7 @@ export function AvatarRoom({
           />
         ) : null}
         <SophiaMemoryModal visible={memoryOpen} cookie={cookie} characterName={copy.name} onClose={() => { tap(); setMemoryOpen(false); }} />
-        <SophiaRoutinesModal visible={routinesOpen} cookie={cookie} conversationId={conversationId} onClose={() => { tap(); setRoutinesOpen(false); }} />
+        <SophiaRoutinesModal visible={routinesOpen} cookie={cookie} conversationId={conversationId} onClose={() => { tap(); setRoutinesOpen(false); }} onOpenConnectedApps={onOpenConnectedApps ? () => { setRoutinesOpen(false); onOpenConnectedApps(); } : undefined} />
         <SophiaDocViewer
           visible={Boolean(viewerDoc)}
           summary={viewerDoc?.doc ?? null}
@@ -2550,6 +2555,7 @@ export function AvatarRoom({
       <SophiaRoutinesModal
         visible={routinesOpen}
         cookie={cookie}
+        onOpenConnectedApps={onOpenConnectedApps ? () => { setRoutinesOpen(false); onOpenConnectedApps(); } : undefined}
         conversationId={conversationId}
         onClose={() => { tap(); setRoutinesOpen(false); }}
       />

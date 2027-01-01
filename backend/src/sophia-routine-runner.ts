@@ -18,7 +18,7 @@ import { callSophiaCompletion, consoleLogger, type ChatMessage, type ChatTool, t
 import { sophiaTools, type ToolName } from "./sophia-tools.js";
 import { isSophiaModelConfigured, type ModelClientConfig } from "./model-provider.js";
 import { searchWeb, type SearchConfig } from "./sophia-search.js";
-import { listEmails, listEvents, readEmail, sendEmail, createEvent, type ConnectorDeps } from "./sophia-connectors.js";
+import { listEmails, listEvents, readEmail, sendEmail, createEvent, updateEvent, type ConnectorDeps } from "./sophia-connectors.js";
 import {
   PHONE_CALENDAR_ACTION,
   PHONE_STEP_EXPIRY_HOURS,
@@ -28,8 +28,6 @@ import {
   listMirrorEmails,
   listMirrorEvents,
   routineBlockMessage,
-  routineMentionsCalendar,
-  routineMentionsMail,
   routineSources,
   type RoutineSources,
 } from "./sophia-routine-sources.js";
@@ -182,6 +180,14 @@ export function parseEventTrigger(raw: string): { eventConfig: EventConfig; sche
   return null;
 }
 
+/** An event-triggered routine can't be checked because the needed account isn't connected. */
+export class RoutineSourceMissingError extends Error {
+  constructor(public readonly reason: "mail_unavailable" | "calendar_unavailable", message: string) {
+    super(message);
+    this.name = "RoutineSourceMissingError";
+  }
+}
+
 export type TriggeredEvent = {
   eventKey: string;
   summary: string;
@@ -219,6 +225,17 @@ export async function evaluateEventTrigger(
     return Boolean(existing);
   };
 
+  // Without a connected account the poll can't see anything; say so instead of silently never firing.
+  if (!deps.listEmailsFn && !deps.listEventsFn && (cfg.eventType === "email" || cfg.eventType === "calendar")) {
+    const sources = await routineSources(db, routine.userId, connDeps);
+    if (cfg.eventType === "email" && !sources.mail) {
+      throw new RoutineSourceMissingError("mail_unavailable", routineBlockMessage("mail_unavailable", false));
+    }
+    if (cfg.eventType === "calendar" && !sources.calendar) {
+      throw new RoutineSourceMissingError("calendar_unavailable", routineBlockMessage("calendar_unavailable", false));
+    }
+  }
+
   if (cfg.eventType === "email") {
     const queryParts = [cfg.sender, cfg.subject, ...(cfg.keywords ?? [])].filter((s): s is string => Boolean(s && s.trim()));
     const query = queryParts.join(" ").trim() || undefined;
@@ -226,10 +243,12 @@ export async function evaluateEventTrigger(
     try {
       emails = deps.listEmailsFn
         ? await deps.listEmailsFn(routine.userId, query)
-        : await listEmails(connDeps, routine.userId, { query, max: 6 });
+        : (await routineSources(db, routine.userId, connDeps)).mailBody
+          ? await listEmails(connDeps, routine.userId, { query, max: 6 })
+          : await listMirrorEmails(db, routine.userId, { query, max: 6 });
     } catch (err) {
       log.warn({ routineId: routine.id, eventType: "email", err: err instanceof Error ? err.message : String(err) }, "[sophia-routines] event email poll failed");
-      return null;
+      throw new Error(`Your connected email couldn't be checked: ${err instanceof Error ? err.message : String(err)}`);
     }
     for (const msg of emails) {
       const hay = `${msg.from} ${msg.subject} ${msg.snippet}`.toLowerCase();
@@ -261,10 +280,17 @@ export async function evaluateEventTrigger(
     try {
       events = deps.listEventsFn
         ? await deps.listEventsFn(routine.userId, fromIso, toIso)
-        : (await listEvents(connDeps, routine.userId, fromIso, toIso)).events;
+        : await (async () => {
+            if ((await routineSources(db, routine.userId, connDeps)).calendar === "integration_mirror") {
+              return (await listMirrorEvents(db, routine.userId, fromIso, toIso)).map((e) => ({ id: e.id, title: e.title, start: e.start, end: e.end }));
+            }
+            const res = await listEvents(connDeps, routine.userId, fromIso, toIso);
+            if (res.errors.length > 0) throw new Error(res.errors.map((e) => `${e.provider}: ${e.error}`).join("; "));
+            return res.events;
+          })();
     } catch (err) {
       log.warn({ routineId: routine.id, eventType: "calendar", err: err instanceof Error ? err.message : String(err) }, "[sophia-routines] event calendar poll failed");
-      return null;
+      throw new Error(`Your connected calendar couldn't be checked: ${err instanceof Error ? err.message : String(err)}`);
     }
     for (const ev of events) {
       const startMs = Date.parse(ev.start);
@@ -322,7 +348,6 @@ export const ROUTINE_SERVER_TOOLS: readonly string[] = [
   "search_booking_options",
   "search_web",
   "list_routines",
-  "propose_payment",
   "forget_memory",
 ];
 
@@ -333,9 +358,11 @@ export function routineToolNames(sources: RoutineSources): Set<string> {
     names.add("read_email");
     names.add("send_email");
   }
+  // Calendar reads are always offered: when no account is connected, the model's
+  // actual request for them is what parks the step for the phone calendar.
+  names.add("list_events");
+  names.add("find_free_time");
   if (sources.calendar) {
-    names.add("list_events");
-    names.add("find_free_time");
     names.add("create_event");
   }
   return names;
@@ -631,8 +658,19 @@ async function runRoutineLoop(
           return { ok: false, summary: "Not available in routines", error: "Encrypted chats are phone-only." };
         }
         if (name === "update_event") {
-          blocked = { reason: "phone_only", message: routineBlockMessage("phone_only", arabic, name), connect: null };
-          return { ok: false, summary: "Not available in routines", error: "update_event isn't available in routines." };
+          if (!sources.calendar) {
+            blocked = { reason: "calendar_unavailable", message: routineBlockMessage("calendar_unavailable", arabic), connect: "calendar" };
+            return { ok: false, summary: "Calendar not available", error: "No connected calendar." };
+          }
+          if (String(args.id ?? "").startsWith("device:")) {
+            blocked = { reason: "phone_only", message: routineBlockMessage("phone_only", arabic, name), connect: null };
+            return { ok: false, summary: "Not available in routines", error: "Phone calendar events can't be changed in the background." };
+          }
+          return queueApproval(name, args);
+        }
+        if (name === "propose_payment") {
+          blocked = { reason: "payment_phone_only", message: routineBlockMessage("payment_phone_only", arabic), connect: null };
+          return { ok: false, summary: "Not available in routines", error: "Payments and bookings need the person in the app." };
         }
         return queueApproval(name, args);
       }
@@ -773,39 +811,8 @@ export async function runRoutineWithTools(input: RoutineRunInput, deps: RoutineR
   }
 
   const sources = deps.sources ?? await routineSources(db, input.userId, connDeps);
-  const arabic = isArabicText(`${input.title} ${input.prompt}`);
-  const intentText = `${input.title}\n${input.prompt}`;
-
-  // Pre-flight honesty: a routine that asks about the calendar or mail with no
-  // server source is never handed to the model, which could otherwise guess.
-  if (!sources.calendar && routineMentionsCalendar(intentText)) {
-    const userContent = input.eventContext
-      ? `Triggered event:\n${input.eventContext}\n\nRoutine instruction:\n${input.prompt}`
-      : input.prompt;
-    return {
-      text: "",
-      toolSteps: 0,
-      pendingActions: [],
-      needsPhone: {
-        title: input.title,
-        prompt: input.prompt,
-        memories: input.memories,
-        eventContext: input.eventContext ?? null,
-        timeZone: input.timeZone ?? "UTC",
-        messages: [
-          { role: "system", content: routineSystemPrompt(input.memories, sources, true) },
-          { role: "user", content: userContent },
-        ],
-        pending: [],
-        window: defaultCalendarWindow(now),
-        toolSteps: 0,
-      },
-    };
-  }
-  if (!sources.mail && !input.eventContext && routineMentionsMail(intentText)) {
-    return { text: "", toolSteps: 0, pendingActions: [], blocked: { reason: "mail_unavailable", message: routineBlockMessage("mail_unavailable", arabic), connect: "mail" } };
-  }
-
+  // No keyword pre-check: the routine always runs, and whether it needs the
+  // calendar or mail is decided only by the tools the model actually requests.
   const userContent = input.eventContext
     ? `Triggered event:\n${input.eventContext}\n\nRoutine instruction:\n${input.prompt}`
     : input.prompt;
@@ -885,8 +892,32 @@ export async function resolvePendingRoutineAction(
         attendees: Array.isArray(args.attendees) ? args.attendees.map(String) : undefined,
       });
       resultMsg = `Calendar event created: ${created.title}.`;
+    } else if (payload.tool === "update_event" && action.actionType === "create_calendar_event") {
+      const updated = await updateEvent(connDeps, input.userId, String(args.id ?? ""), {
+        ...(typeof args.title === "string" ? { title: args.title } : {}),
+        ...(typeof args.start === "string" ? { start: args.start } : {}),
+        ...(typeof args.end === "string" ? { end: args.end } : {}),
+        ...(typeof args.location === "string" ? { location: args.location } : {}),
+        ...(typeof args.description === "string" ? { description: args.description } : {}),
+        ...(Array.isArray(args.attendees) ? { attendees: args.attendees.map(String) } : {}),
+      });
+      resultMsg = `Calendar event updated: ${updated.title}.`;
+    } else if (payload.tool === "forget_memory" && action.actionType === "delete") {
+      const q = String(args.query ?? "").trim().toLowerCase();
+      if (q.length < 2) throw new Error("Nothing to forget: the approved action had no memory text.");
+      const rows = await db.sophiaMemory.findMany({ where: { userId: input.userId }, orderBy: { createdAt: "desc" }, take: 500 });
+      const matches: string[] = [];
+      for (const row of rows) {
+        if (row.id.toLowerCase() === q) { matches.push(row.id); continue; }
+        try {
+          if (decryptMemoryText(row.ciphertext, key).toLowerCase().includes(q)) matches.push(row.id);
+        } catch { /* skip unreadable */ }
+      }
+      if (matches.length === 0) throw new Error("No saved memory matched, so nothing was forgotten.");
+      await db.sophiaMemory.deleteMany({ where: { id: { in: matches }, userId: input.userId } });
+      resultMsg = `Forgot ${matches.length} memory note${matches.length === 1 ? "" : "s"}.`;
     } else {
-      resultMsg = `Approved ${action.actionType}.`;
+      throw new Error(`Approving "${action.actionType}" isn't supported from routines, so nothing was done.`);
     }
 
     await db.sophiaRoutinePendingAction.update({
