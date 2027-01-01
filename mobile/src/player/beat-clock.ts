@@ -180,6 +180,22 @@ export class BeatClock {
     if (status !== "playing") {
       // Buffering or paused: freeze the clock where it is shown right now.
       const frozen = Math.max(predicted, this.lastOutputMs);
+      // The app may return from the background long after the last report.
+      // Resync directly to the player instead of freezing at an old extrapolation.
+      if (this.started && this.advancing && now - this.at > this.opts.forwardJumpMs
+          && Math.abs(reported - frozen) > this.opts.forwardJumpMs
+          && (reported >= (this.lastReportMs ?? 0) || isLoopWrap(this.lastReportMs, reported, this.durationMs))) {
+        this.wantsPlay = status === "buffering";
+        this.seekSeq += 1;
+        this.lastOutputMs = reported;
+        this.anchor(reported, now, false);
+        this.stalled = false;
+        this.lastReportMs = reported;
+        this.lastReportAt = now;
+        this.lastAdvanceReportAt = now;
+        this.resetBackCandidate();
+        return;
+      }
       this.wantsPlay = status === "buffering";
       if (status === "paused") {
         // While paused the master can be scrubbed with YouTube's own controls.
@@ -252,6 +268,13 @@ export class BeatClock {
       }
       this.stalled = false;
       const frozen = Math.max(predicted, this.lastOutputMs);
+      if (reported - frozen > this.opts.forwardJumpMs) {
+        this.seekSeq += 1;
+        this.lastOutputMs = reported;
+        this.resetBackCandidate();
+        this.anchor(reported, now, true);
+        return;
+      }
       this.anchor(Math.max(frozen, Math.min(reported, frozen + this.opts.jitterMs)), now, true);
       return;
     }

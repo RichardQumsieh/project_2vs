@@ -9,11 +9,14 @@ import Animated, {
   useAnimatedReaction,
   useAnimatedStyle,
   useSharedValue,
+  withSequence,
   withTiming,
   runOnJS,
 } from "react-native-reanimated";
 import { formatTimecode, waveformBars } from "./neural-audio-model";
-import { estimatedPositionMs, isSmoothAdvance, onPlayerClock, playerClockSample } from "./player/player-clock";
+import { monotonicNow } from "./player/beat-clock";
+import { estimatedPositionMs, onPlayerClock, playerClockSample, type PlayerClockSample } from "./player/player-clock";
+import { sameTimecode, ScrubThrottle, transportRatio as ratioOf, TransportTimeline } from "./player/transport-timeline";
 
 const EASE = Easing.bezier(0.22, 1, 0.36, 1);
 
@@ -59,8 +62,6 @@ export const StudioTransport = React.memo(function StudioTransport({
   const [scrubMs, setScrubMs] = useState<number | null>(null);
   const [labelMs, setLabelMs] = useState(() => estimatedPositionMs(playerClockSample()) || positionMs);
   const scrubRef = useRef<number | null>(null);
-  const lastClockMs = useRef(playerClockSample().positionMs);
-  const lastSeekSeq = useRef(playerClockSample().seekSeq);
   const dragging = useRef(false);
 
   const progress = useSharedValue(0);
@@ -69,52 +70,82 @@ export const StudioTransport = React.memo(function StudioTransport({
   const bars = useMemo(() => waveformBars(seed || "studio", 32), [seed]);
   const durationSV = useSharedValue(playerClockSample().durationMs || durationMs);
   const draggingSV = useSharedValue(false);
+  const generationSV = useSharedValue(0);
 
-  function ratioOf(ms: number, duration: number) {
-    return duration > 0 ? Math.max(0, Math.min(1, ms / duration)) : 0;
+  function sameDisplay(prev: number, ms: number) {
+    if (!sameTimecode(prev, ms)) return false;
+    if (durationMs <= 0) return true;
+    const bar = (value: number) => Math.floor(ratioOf(value, durationMs) * bars.length);
+    return bar(prev) === bar(ms);
   }
 
-  useEffect(() => onPlayerClock((sample) => {
-    if (dragging.current) {
-      lastClockMs.current = sample.positionMs;
-      return;
-    }
-    const duration = sample.durationMs || durationMs;
-    durationSV.value = duration;
-    const now = estimatedPositionMs(sample);
-    const target = ratioOf(now, duration);
-    const smooth = sample.seekSeq === lastSeekSeq.current && isSmoothAdvance(lastClockMs.current, sample.positionMs);
-    lastSeekSeq.current = sample.seekSeq;
-    lastClockMs.current = sample.positionMs;
-    cancelAnimation(progress);
-    if (!sample.playing || duration <= 0) {
-      // Paused or buffering: the beat clock is frozen, so hold the bar where the clock is.
-      progress.value = smooth ? withTiming(target, { duration: 160, easing: EASE }) : target;
-    } else {
-      if (!smooth) progress.value = target;
-      // Glide at the beat clock's slewed rate so the bar follows the master without jumping.
-      const rate = sample.rate && sample.rate > 0 ? sample.rate : 1;
-      const remaining = Math.max(0, duration - now) / rate;
-      progress.value = withTiming(1, { duration: Math.max(1, remaining), easing: Easing.linear });
-    }
-    setLabelMs((prev) => {
-      const next = Math.round(now);
-      // A loop wrap (repeat) snaps back to the start even when the jump is under 3 s.
-      if (duration > 0 && prev >= duration - 2500 && next <= 2000) return next;
-      return smooth && sample.playing ? Math.max(prev, next) : next;
-    });
-  }), [durationMs, progress]);
+  function showLabel(ms: number) {
+    setLabelMs((prev) => (sameDisplay(prev, ms) ? prev : ms));
+  }
 
-  // The bar and the clock ticks both feed the label; never let the label step backwards
-  // during normal playback (only a user seek or track change may move it back).
-  function updateLabelFromBar(ms: number) {
-    if (dragging.current) return;
-    const seq = playerClockSample().seekSeq;
-    setLabelMs((prev) => {
-      const duration = durationSV.value;
-      if (duration > 0 && prev >= duration - 2500 && ms <= 2000) return ms;
-      return seq === lastSeekSeq.current && ms < prev && prev - ms < 3000 ? prev : ms;
+  const timelineRef = useRef<TransportTimeline | null>(null);
+  if (timelineRef.current === null) {
+    timelineRef.current = new TransportTimeline({
+      snap: (ratio) => {
+        cancelAnimation(progress);
+        progress.value = ratio;
+      },
+      settle: (ratio) => {
+        cancelAnimation(progress);
+        progress.value = withTiming(ratio, { duration: 160, easing: EASE });
+      },
+      glide: (duration) => {
+        progress.value = withTiming(1, { duration, easing: Easing.linear });
+      },
+      correct: (ratio, correctionMs, remainingMs) => {
+        progress.value = withSequence(
+          withTiming(ratio, { duration: correctionMs, easing: Easing.linear }),
+          withTiming(1, { duration: remainingMs, easing: Easing.linear }),
+        );
+      },
+    }, labelMs);
+  }
+  const timeline = timelineRef.current;
+
+  const scrubThrottleRef = useRef<ScrubThrottle | null>(null);
+  if (scrubThrottleRef.current === null) {
+    scrubThrottleRef.current = new ScrubThrottle((ms) => {
+      setScrubMs((prev) => (prev !== null && sameTimecode(prev, ms) ? prev : ms));
+    }, monotonicNow);
+  }
+  const scrubThrottle = scrubThrottleRef.current;
+
+  function applyClock(sample: PlayerClockSample) {
+    const duration = sample.durationMs || durationMs;
+    if (durationSV.value !== duration) durationSV.value = duration;
+    const result = timeline.update(sample, monotonicNow(), durationMs);
+    if (generationSV.value !== result.generation) generationSV.value = result.generation;
+    showLabel(result.labelMs);
+  }
+
+  useEffect(() => {
+    timeline.invalidate();
+    const off = onPlayerClock((sample) => {
+      if (dragging.current) return;
+      const duration = sample.durationMs || durationMs;
+      if (durationSV.value !== duration) durationSV.value = duration;
+      const result = timeline.update(sample, monotonicNow(), durationMs);
+      if (generationSV.value !== result.generation) generationSV.value = result.generation;
+      setLabelMs((prev) => (sameDisplay(prev, result.labelMs) ? prev : result.labelMs));
     });
+    return () => {
+      off();
+      timeline.invalidate();
+      cancelAnimation(progress);
+    };
+  }, [durationMs, progress, timeline]);
+
+  useEffect(() => () => scrubThrottle.cancel(), [scrubThrottle]);
+
+  function updateLabelFromBar(ms: number, generation: number) {
+    if (dragging.current) return;
+    const next = timeline.frame(ms, generation, playerClockSample(), monotonicNow());
+    if (next !== null) showLabel(next);
   }
 
   // Keep the label in sync about once a second while playing, from the UI-thread value.
@@ -122,7 +153,7 @@ export const StudioTransport = React.memo(function StudioTransport({
     () => Math.floor((progress.value * durationSV.value) / 1000),
     (second, previous) => {
       if (second !== previous && !draggingSV.value) {
-        runOnJS(updateLabelFromBar)(Math.round(progress.value * durationSV.value));
+        runOnJS(updateLabelFromBar)(Math.round(progress.value * durationSV.value), generationSV.value);
       }
     },
     [durationMs],
@@ -139,8 +170,7 @@ export const StudioTransport = React.memo(function StudioTransport({
   const shownRatio = ratioOf(shownMs, duration);
 
   function msFromX(x: number) {
-    const ratio = trackWidth > 0 ? Math.max(0, Math.min(1, x / trackWidth)) : 0;
-    return Math.round(ratio * Math.max(duration, 1));
+    return Math.round(ratioOf(x, trackWidth) * Math.max(duration, 1));
   }
 
   function handleTouchStart(x: number) {
@@ -148,37 +178,46 @@ export const StudioTransport = React.memo(function StudioTransport({
     dragging.current = true;
     draggingSV.value = true;
     scrubRef.current = target;
-    setScrubMs(target);
+    timeline.invalidate();
+    generationSV.value = timeline.generation;
     cancelAnimation(progress);
     progress.value = ratioOf(target, duration);
+    scrubThrottle.begin(target);
     pressScale.value = withTiming(1.06, { duration: 110, easing: EASE });
     pressOpacity.value = withTiming(0.88, { duration: 110, easing: EASE });
     void Haptics.selectionAsync().catch(() => undefined);
   }
 
   function handleTouchMove(x: number) {
+    if (!dragging.current) return;
     // Visual preview only: no seek is sent to YouTube until the finger lifts.
     const target = msFromX(x);
     scrubRef.current = target;
-    setScrubMs(target);
     progress.value = ratioOf(target, duration);
+    scrubThrottle.push(target);
   }
 
   function handleTouchRelease(x?: number, cancelled = false) {
+    if (!dragging.current) return;
     // A cancelled gesture (e.g. the scroll view took over) must never seek the video.
     const target = cancelled ? null : typeof x === "number" ? msFromX(x) : scrubRef.current;
+    scrubThrottle.cancel();
     scrubRef.current = null;
-    setScrubMs(null);
     dragging.current = false;
     draggingSV.value = false;
     pressScale.value = withTiming(1, { duration: 140, easing: EASE });
     pressOpacity.value = withTiming(1, { duration: 140, easing: EASE });
+    timeline.invalidate();
+    generationSV.value = timeline.generation;
+    const before = timeline.generation;
     if (typeof target === "number") {
-      setLabelMs(target);
       progress.value = ratioOf(target, duration);
       onSeek(target);
       void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => undefined);
     }
+    // Cancelled drags, or a seek handler that published nothing, restore the actual clock.
+    if (timeline.generation === before) applyClock(playerClockSample());
+    setScrubMs(null);
   }
 
   return (

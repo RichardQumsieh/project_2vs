@@ -152,6 +152,7 @@ export class YoutubeBeatClock {
     const shown = this.position(now);
     const previousStatus = this.status;
     this.status = status;
+    const gapMs = now - this.lastReportAt;
     this.lastReportAt = now;
     this.silent = false;
 
@@ -186,6 +187,7 @@ export class YoutubeBeatClock {
     if (status !== "playing") {
       // Frozen at YouTube's real time.
       if (Math.abs(accepted - shown) > 40 && accepted < shown) snapped = true;
+      if (accepted - shown > this.opts.backwardJumpMs) snapped = true;
       if (snapped) this.seekSeq += 1;
       this.anchor(accepted, now, false);
       return;
@@ -194,7 +196,12 @@ export class YoutubeBeatClock {
     const resumed = previousStatus !== "playing" || !this.advancing;
     if (snapped || (resumed && accepted < shown - 40) || accepted > shown + this.opts.backwardJumpMs) {
       this.seekSeq += 1;
+    } else if (this.started && gapMs >= 2000 && Math.abs(accepted - shown) > 250) {
+      // A long gap between reports (app resume or a delayed bridge) starts a new timeline.
+      this.seekSeq += 1;
+      snapped = true;
     }
+
     if (resumed && !snapped && accepted >= shown - 40 && accepted < shown) {
       // Slightly behind the glide: keep the display monotonic, YouTube catches up within a tick.
       this.anchor(shown, now, true);

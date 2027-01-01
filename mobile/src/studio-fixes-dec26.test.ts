@@ -14,6 +14,7 @@ vi.mock("./app-lock", () => ({ withExternalActivity: (work: () => Promise<unknow
 import { audioPermissionGranted, shouldRequestAudioPermission } from "./device-library";
 import { BeatClock, isLoopWrap } from "./player/beat-clock";
 import { sceneTapShouldToggle } from "./studio-gestures";
+import { TransportTimeline } from "./player/transport-timeline";
 
 const read = (name: string) => readFileSync(join(__dirname, name), "utf8");
 
@@ -127,8 +128,14 @@ describe("beat sync on repeat / loop", () => {
   });
 
   it("lets the transport label step back on a short loop wrap", () => {
-    const transport = read("studio-transport.tsx");
-    expect(transport.match(/prev >= duration - 2500 && (next|ms) <= 2000/g)?.length).toBe(2);
+    const snap = vi.fn();
+    const timeline = new TransportTimeline({ snap, settle: vi.fn(), glide: vi.fn(), correct: vi.fn() });
+    const base = { durationMs: 2800, playing: true, seekSeq: 1, started: true };
+    timeline.update({ ...base, positionMs: 2700, at: 0 }, 0);
+    const result = timeline.update({ ...base, positionMs: 100, at: 200, seekSeq: 2 }, 200);
+    expect(result.labelMs).toBe(100);
+    expect(result.snapped).toBe(true);
+    expect(snap).toHaveBeenLastCalledWith(100 / 2800);
   });
 });
 
