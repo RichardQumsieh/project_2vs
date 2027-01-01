@@ -52,7 +52,6 @@ import {
   CHAT_LIVE_BG_TEMPLATES,
   STATIC_WALLPAPER_PRESETS,
   wallpaperChoiceKey,
-  wallpaperChoiceLabel,
   type ChatWallpaperChoice,
   type CustomLiveBgSpec,
 } from "./chat-live-bg-model";
@@ -65,6 +64,7 @@ import {
   subscribeGlobalChatWallpaper,
 } from "./chat-live-bg-store";
 import { t } from "./i18n";
+import { themeText, localizedWallpaperLabel } from "./theme-text";
 import { PressableScale } from "./motion";
 import { markQuest } from "./quest-store";
 import { withExternalActivity } from "./app-lock";
@@ -110,10 +110,10 @@ const BUBBLE_SHAPES: readonly { id: ChatBubbleStyleId; label: string }[] = [
 
 function errorMessage(error: unknown) {
   if (error instanceof ApiError && error.code === "theme_storage") {
-    return "Themes are not ready on the server yet. Run npx prisma db push on the server, then try again.";
+    return t("themeLaunch.s34");
   }
   if (error instanceof Error && error.message) return error.message;
-  return "Something went wrong. Please try again.";
+  return t("themeLaunch.s35");
 }
 
 function defaultColorConfig(): ChatColorConfig {
@@ -198,13 +198,13 @@ export function ThemeStudio({ cookie }: { cookie: string }) {
     const next = choice && choice.kind !== "none" ? choice : null;
     await setGlobalChatWallpaper(next);
     setGlobalWallpaperState(next);
-    setNotice(next ? `"${wallpaperChoiceLabel(next)}" applied to all chats.` : "Restored default chat background for all chats.");
+    setNotice(next ? t("wallpaperLaunch.appliedAll", { name: localizedWallpaperLabel(next) }) : t("themeLaunch.s36"));
   }
 
   async function updateColors(next: ChatColorConfig | null) {
     void Haptics.selectionAsync().catch(() => undefined);
     await setChatColors(next);
-    setNotice(next ? "Chat colours updated across all chats." : "Restored default chat colours.");
+    setNotice(next ? t("themeLaunch.s37") : t("themeLaunch.s38"));
   }
 
   async function pickLauncherIcon(id: AppIconId) {
@@ -226,7 +226,7 @@ export function ThemeStudio({ cookie }: { cookie: string }) {
   async function runAiDesign(refineText?: string) {
     const trimmedPrompt = aiPrompt.trim();
     if (trimmedPrompt.length < 2) {
-      setAiError("Describe a mood, scene, or colour palette first.");
+      setAiError(t("themeLaunch.s39"));
       return;
     }
     setAiBusy(true);
@@ -296,12 +296,12 @@ export function ThemeStudio({ cookie }: { cookie: string }) {
         matchedLauncherIcon: aiDraft.matchedLauncherIcon,
       });
       setTab("icons");
-      setNotice(`"${aiDraft.name}" is now your AI icon inside Sophia. Android can't swap the home-screen app icon for an AI image, so use "Add to home screen" on the Icons tab to place it there as a shortcut.`);
+      setNotice(t("wallpaperLaunch.iconSaved", { name: aiDraft.name }));
       setAiOpen(false);
       return;
     }
 
-    setNotice(`Applied "${aiDraft.name}" to your chats.`);
+    setNotice(t("wallpaperLaunch.appliedChats", { name: aiDraft.name }));
     setAiOpen(false);
   }
 
@@ -325,7 +325,7 @@ export function ThemeStudio({ cookie }: { cookie: string }) {
         });
       }
       await loadAll();
-      setNotice(`Saved "${aiDraft.name}" to My themes.`);
+      setNotice(t("wallpaperLaunch.savedThemes", { name: aiDraft.name }));
       setAiOpen(false);
     } catch (cause) {
       setAiError(errorMessage(cause));
@@ -370,12 +370,12 @@ export function ThemeStudio({ cookie }: { cookie: string }) {
 
   async function toggleAiIconInApp(show: boolean) {
     await setCustomIconShownInApp(show);
-    setNotice(show ? "Your AI icon now shows on the launch screen and in the header." : "Sophia's default mark is back inside the app. Your AI icon stays saved.");
+    setNotice(show ? t("themeLaunch.s40") : t("themeLaunch.s41"));
   }
 
   async function removeAiIcon() {
     await clearCustomIconBadge();
-    setNotice("AI icon removed. A shortcut already on your home screen can be removed there like any other shortcut.");
+    setNotice(t("themeLaunch.s42"));
   }
 
   async function restoreAllDefaults() {
@@ -389,7 +389,7 @@ export function ThemeStudio({ cookie }: { cookie: string }) {
     } catch {
       // ignore if server has no applied theme
     }
-    setNotice("Restored Sophia's default wallpaper and colours.");
+    setNotice(t("themeLaunch.s43"));
   }
 
   const aiPreviewWallpaper: ChatWallpaperChoice | null = useMemo(() => {
@@ -415,18 +415,18 @@ export function ThemeStudio({ cookie }: { cookie: string }) {
           <View style={{ flex: 1 }}>
             <Text style={[styles.heading, { color: colors.ink }]}>{t("app.themes")}</Text>
             <Text style={{ color: colors.muted, fontSize: 13 }}>
-              Wallpapers, app icons, chat colours, and AI design
+              {t("themeLaunch.s44")}
             </Text>
           </View>
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel="Toggle light or dark preview"
+            accessibilityLabel={t("themeLaunch.s9")}
             onPress={() => setPreviewDark((v) => !v)}
             style={[styles.pillToggle, { backgroundColor: cardBg, borderColor: borderCol }]}
           >
             <Ionicons name={previewDark ? "moon" : "sunny"} size={14} color={colors.purple} />
             <Text style={{ color: colors.ink, fontSize: 12, fontWeight: "600" }}>
-              {previewDark ? "Dark" : "Light"}
+              {previewDark ? t("themeLaunch.s10") : t("themeLaunch.s11")}
             </Text>
           </Pressable>
         </View>
@@ -434,7 +434,7 @@ export function ThemeStudio({ cookie }: { cookie: string }) {
         {/* Prominent AI Designer CTA */}
         <PressableScale
           accessibilityRole="button"
-          accessibilityLabel="Open AI Theme Designer"
+          accessibilityLabel={t("themeLaunch.s45")}
           onPress={() => {
             void Haptics.selectionAsync().catch(() => undefined);
             setAiError("");
@@ -446,9 +446,9 @@ export function ThemeStudio({ cookie }: { cookie: string }) {
             <Ionicons name="sparkles" size={20} color="#FFFFFF" />
           </View>
           <View style={{ flex: 1 }}>
-            <Text style={styles.aiBannerTitle}>AI Theme Designer</Text>
+            <Text style={styles.aiBannerTitle}>{t("themeLaunch.s46")}</Text>
             <Text style={styles.aiBannerSub}>
-              Generate live or static wallpapers, icons & custom chat palettes
+              {t("themeLaunch.s47")}
             </Text>
           </View>
           <Ionicons name="chevron-forward" size={18} color="rgba(255,255,255,0.88)" />
@@ -480,10 +480,10 @@ export function ThemeStudio({ cookie }: { cookie: string }) {
         <View style={[styles.tabBar, { backgroundColor: cardBg, borderColor: borderCol }]}>
           {(
             [
-              { id: "wallpapers", label: "Wallpapers", icon: "image-outline" },
-              { id: "colors", label: "Colours", icon: "color-palette-outline" },
-              { id: "icons", label: "Icons", icon: "apps-outline" },
-              { id: "saved", label: "My Themes", icon: "bookmark-outline" },
+              { id: "wallpapers", label: t("themeLaunch.s48"), icon: "image-outline" },
+              { id: "colors", label: t("themeLaunch.s49"), icon: "color-palette-outline" },
+              { id: "icons", label: t("themeLaunch.s50"), icon: "apps-outline" },
+              { id: "saved", label: t("themeLaunch.s51"), icon: "bookmark-outline" },
             ] as const
           ).map((item) => {
             const active = tab === item.id;
@@ -511,15 +511,15 @@ export function ThemeStudio({ cookie }: { cookie: string }) {
         {tab === "wallpapers" && (
           <View style={{ gap: 16 }}>
             <View style={styles.sectionHeader}>
-              <Text style={[styles.sectionTitle, { color: colors.ink }]}>Live Animated Wallpapers</Text>
+              <Text style={[styles.sectionTitle, { color: colors.ink }]}>{t("themeLaunch.s52")}</Text>
               {globalWallpaper ? (
                 <Pressable onPress={() => void applyGlobalWallpaper(null)}>
-                  <Text style={{ color: colors.purple, fontSize: 12, fontWeight: "600" }}>Reset default</Text>
+                  <Text style={{ color: colors.purple, fontSize: 12, fontWeight: "600" }}>{t("themeLaunch.s53")}</Text>
                 </Pressable>
               ) : null}
             </View>
             <Text style={{ color: colors.muted, fontSize: 12, marginTop: -10 }}>
-              Tap any wallpaper to preview with sample bubbles and apply to all chats.
+              {t("themeLaunch.s54")}
             </Text>
 
             <View style={styles.grid}>
@@ -530,7 +530,7 @@ export function ThemeStudio({ cookie }: { cookie: string }) {
                   <PressableScale
                     key={tpl.id}
                     accessibilityRole="button"
-                    accessibilityLabel={tpl.name + " live wallpaper"}
+                    accessibilityLabel={t("wallpaperLaunch.liveWallpaper", { name: themeText(tpl.name) })}
                     onPress={() => setPreviewChoice(choice)}
                     style={[
                       styles.gridTile,
@@ -543,7 +543,7 @@ export function ThemeStudio({ cookie }: { cookie: string }) {
                     <LiveScene spec={tpl} dark={previewDark} active={!aiOpen && previewChoice === null} preview />
                     <View style={styles.liveChip}>
                       <Ionicons name="sparkles" size={10} color="#FFFFFF" />
-                      <Text style={styles.liveChipText}>Live</Text>
+                      <Text style={styles.liveChipText}>{t("themeLaunch.s55")}</Text>
                     </View>
                     {selected ? (
                       <View style={[styles.checkBadge, { backgroundColor: colors.purple }]}>
@@ -551,7 +551,7 @@ export function ThemeStudio({ cookie }: { cookie: string }) {
                       </View>
                     ) : null}
                     <View style={styles.gridScrim}>
-                      <Text numberOfLines={1} style={styles.gridTitle}>{tpl.name}</Text>
+                      <Text numberOfLines={1} style={styles.gridTitle}>{themeText(tpl.name)}</Text>
                       <Text numberOfLines={1} style={styles.gridSub}>{tpl.subtitle}</Text>
                     </View>
                   </PressableScale>
@@ -559,7 +559,7 @@ export function ThemeStudio({ cookie }: { cookie: string }) {
               })}
             </View>
 
-            <Text style={[styles.sectionTitle, { color: colors.ink }]}>Static Wallpapers</Text>
+            <Text style={[styles.sectionTitle, { color: colors.ink }]}>{t("themeLaunch.s56")}</Text>
             <View style={styles.grid}>
               {STATIC_WALLPAPER_PRESETS.map((preset) => {
                 const choice: ChatWallpaperChoice = { kind: "static-preset", presetId: preset.id };
@@ -568,7 +568,7 @@ export function ThemeStudio({ cookie }: { cookie: string }) {
                   <PressableScale
                     key={preset.id}
                     accessibilityRole="button"
-                    accessibilityLabel={preset.name + " static wallpaper"}
+                    accessibilityLabel={t("wallpaperLaunch.staticWallpaper", { name: themeText(preset.name) })}
                     onPress={() => setPreviewChoice(choice)}
                     style={[
                       styles.gridTile,
@@ -585,8 +585,8 @@ export function ThemeStudio({ cookie }: { cookie: string }) {
                       </View>
                     ) : null}
                     <View style={styles.gridScrim}>
-                      <Text numberOfLines={1} style={styles.gridTitle}>{preset.name}</Text>
-                      <Text numberOfLines={1} style={styles.gridSub}>{preset.subtitle}</Text>
+                      <Text numberOfLines={1} style={styles.gridTitle}>{themeText(preset.name)}</Text>
+                      <Text numberOfLines={1} style={styles.gridSub}>{themeText(preset.subtitle)}</Text>
                     </View>
                   </PressableScale>
                 );
@@ -599,10 +599,10 @@ export function ThemeStudio({ cookie }: { cookie: string }) {
         {tab === "colors" && (
           <View style={{ gap: 16 }}>
             <View style={styles.sectionHeader}>
-              <Text style={[styles.sectionTitle, { color: colors.ink }]}>Colour Presets</Text>
+              <Text style={[styles.sectionTitle, { color: colors.ink }]}>{t("themeLaunch.s57")}</Text>
               {chatColors ? (
                 <Pressable onPress={() => void updateColors(null)}>
-                  <Text style={{ color: colors.purple, fontSize: 12, fontWeight: "600" }}>Reset default</Text>
+                  <Text style={{ color: colors.purple, fontSize: 12, fontWeight: "600" }}>{t("themeLaunch.s53")}</Text>
                 </Pressable>
               ) : null}
             </View>
@@ -631,15 +631,15 @@ export function ThemeStudio({ cookie }: { cookie: string }) {
                       <View style={[styles.swatchDot, { backgroundColor: inBg, borderWidth: 1, borderColor: borderCol }]} />
                       <View style={[styles.swatchDot, { backgroundColor: acc }]} />
                     </View>
-                    <Text numberOfLines={1} style={[styles.presetName, { color: colors.ink }]}>{preset.name}</Text>
-                    <Text numberOfLines={1} style={{ color: colors.muted, fontSize: 11 }}>{preset.subtitle}</Text>
+                    <Text numberOfLines={1} style={[styles.presetName, { color: colors.ink }]}>{themeText(preset.name)}</Text>
+                    <Text numberOfLines={1} style={{ color: colors.muted, fontSize: 11 }}>{themeText(preset.subtitle)}</Text>
                   </PressableScale>
                 );
               })}
             </View>
 
             <View style={[styles.panel, { backgroundColor: cardBg, borderColor: borderCol }]}>
-              <Text style={[styles.panelTitle, { color: colors.ink }]}>Outgoing bubble</Text>
+              <Text style={[styles.panelTitle, { color: colors.ink }]}>{t("themeLaunch.s58")}</Text>
               <View style={styles.swatchRow}>
                 {OUTGOING_SWATCHES.map((hex) => {
                   const selected = (previewDark ? activeColors.outgoingDark : activeColors.outgoingLight) === hex;
@@ -662,7 +662,7 @@ export function ThemeStudio({ cookie }: { cookie: string }) {
                 })}
               </View>
 
-              <Text style={[styles.panelTitle, { color: colors.ink, marginTop: 10 }]}>Incoming bubble</Text>
+              <Text style={[styles.panelTitle, { color: colors.ink, marginTop: 10 }]}>{t("themeLaunch.s59")}</Text>
               <View style={styles.swatchRow}>
                 {(previewDark ? INCOMING_DARK_SWATCHES : INCOMING_LIGHT_SWATCHES).map((hex) => {
                   const selected = (previewDark ? activeColors.incomingDark : activeColors.incomingLight) === hex;
@@ -685,7 +685,7 @@ export function ThemeStudio({ cookie }: { cookie: string }) {
                 })}
               </View>
 
-              <Text style={[styles.panelTitle, { color: colors.ink, marginTop: 10 }]}>Accent colour</Text>
+              <Text style={[styles.panelTitle, { color: colors.ink, marginTop: 10 }]}>{t("themeLaunch.s60")}</Text>
               <View style={styles.swatchRow}>
                 {ACCENT_SWATCHES.map((hex) => {
                   const selected = (previewDark ? activeColors.accentDark : activeColors.accentLight) === hex;
@@ -708,7 +708,7 @@ export function ThemeStudio({ cookie }: { cookie: string }) {
                 })}
               </View>
 
-              <Text style={[styles.panelTitle, { color: colors.ink, marginTop: 10 }]}>Bubble shape</Text>
+              <Text style={[styles.panelTitle, { color: colors.ink, marginTop: 10 }]}>{t("themeLaunch.s61")}</Text>
               <View style={styles.shapeRow}>
                 {BUBBLE_SHAPES.map((shape) => {
                   const selected = (activeColors.bubbleStyle ?? "rounded") === shape.id;
@@ -725,7 +725,7 @@ export function ThemeStudio({ cookie }: { cookie: string }) {
                       ]}
                     >
                       <Text style={{ color: selected ? "#FFFFFF" : colors.ink, fontSize: 12, fontWeight: "600" }}>
-                        {shape.label}
+                        {themeText(shape.label)}
                       </Text>
                     </Pressable>
                   );
@@ -738,9 +738,9 @@ export function ThemeStudio({ cookie }: { cookie: string }) {
         {/* TAB 3: APP ICONS */}
         {tab === "icons" && (
           <View style={{ gap: 14 }}>
-            <Text style={[styles.sectionTitle, { color: colors.ink }]}>Android Launcher Icons</Text>
+            <Text style={[styles.sectionTitle, { color: colors.ink }]}>{t("themeLaunch.s62")}</Text>
             <Text style={{ color: colors.muted, fontSize: 12, marginTop: -8 }}>
-              Choose how Sophia appears on your home screen. Switching updates the Android launcher icon via activity-alias.
+              {t("themeLaunch.s63")}
             </Text>
 
             <View style={styles.iconGrid}>
@@ -765,8 +765,8 @@ export function ThemeStudio({ cookie }: { cookie: string }) {
                         <Ionicons name="sparkles" size={20} color={variant.fg} />
                       </View>
                     </View>
-                    <Text numberOfLines={1} style={[styles.iconName, { color: colors.ink }]}>{variant.name}</Text>
-                    <Text numberOfLines={1} style={{ color: colors.muted, fontSize: 11 }}>{variant.subtitle}</Text>
+                    <Text numberOfLines={1} style={[styles.iconName, { color: colors.ink }]}>{themeText(variant.name)}</Text>
+                    <Text numberOfLines={1} style={{ color: colors.muted, fontSize: 11 }}>{themeText(variant.subtitle)}</Text>
                     {selected ? (
                       <View style={[styles.checkBadge, { backgroundColor: colors.purple }]}>
                         <Ionicons name="checkmark" size={12} color="#FFFFFF" />
@@ -788,15 +788,15 @@ export function ThemeStudio({ cookie }: { cookie: string }) {
             >
               <GlassOrbs variant={1} />
               <BlurView pointerEvents="none" intensity={isDark ? 36 : 48} tint={isDark ? "dark" : "light"} style={StyleSheet.absoluteFill} />
-              <Text style={[styles.panelTitle, { color: colors.ink }]}>Your AI icon</Text>
+              <Text style={[styles.panelTitle, { color: colors.ink }]}>{t("themeLaunch.s64")}</Text>
               {customBadge ? (
                 <>
                   <View style={styles.aiIconRow}>
                     <Image source={{ uri: customIconDisplayUri(customBadge) ?? customBadge.uri }} style={styles.aiIconPreview} resizeMode="cover" />
                     <View style={{ flex: 1, gap: 4 }}>
-                      <Text numberOfLines={1} style={{ color: colors.ink, fontWeight: "700", fontSize: 15 }}>{customBadge.name}</Text>
+                      <Text numberOfLines={1} style={{ color: colors.ink, fontWeight: "700", fontSize: 15 }}>{customBadge.name === "Custom emblem" ? t("appIconLaunch.customEmblem") : customBadge.name}</Text>
                       <Text style={{ color: colors.muted, fontSize: 12, lineHeight: 17 }}>
-                        Android only lets an app use the icons built into it as its home-screen icon, so your AI icon can't replace the launcher icon above. Instead, add it to your home screen as a shortcut that opens Sophia, and show it inside Sophia.
+                        {t("themeLaunch.s65")}
                       </Text>
                     </View>
                   </View>
@@ -808,31 +808,31 @@ export function ThemeStudio({ cookie }: { cookie: string }) {
                       style={[styles.aiIconPrimary, { backgroundColor: colors.purple, opacity: pinBusy ? 0.6 : 1 }]}
                     >
                       {pinBusy ? <ActivityIndicator color="#FFFFFF" size="small" /> : <Ionicons name="add-circle-outline" size={18} color="#FFFFFF" />}
-                      <Text style={{ color: "#FFFFFF", fontWeight: "700", fontSize: 14 }}>Add to home screen</Text>
+                      <Text style={{ color: "#FFFFFF", fontWeight: "700", fontSize: 14 }}>{t("themeLaunch.s66")}</Text>
                     </PressableScale>
                   ) : null}
 
                   <View style={[styles.aiIconToggleRow, { borderColor: isDark ? "rgba(255,255,255,0.08)" : "rgba(39,36,51,0.07)" }]}>
                     <View style={{ flex: 1 }}>
-                      <Text style={{ color: colors.ink, fontWeight: "600", fontSize: 14 }}>Show inside Sophia</Text>
-                      <Text style={{ color: colors.muted, fontSize: 12 }}>On the launch screen and in the header.</Text>
+                      <Text style={{ color: colors.ink, fontWeight: "600", fontSize: 14 }}>{t("themeLaunch.s67")}</Text>
+                      <Text style={{ color: colors.muted, fontSize: 12 }}>{t("themeLaunch.s68")}</Text>
                     </View>
                     <Switch
                       value={customBadge.showInApp !== false}
                       onValueChange={(value) => void toggleAiIconInApp(value)}
                       trackColor={{ true: colors.purple }}
-                      accessibilityLabel="Show AI icon inside Sophia"
+                      accessibilityLabel={t("themeLaunch.s69")}
                     />
                   </View>
 
                   <PressableScale onPress={() => void removeAiIcon()} style={styles.aiIconRemove}>
                     <Ionicons name="trash-outline" size={16} color={colors.muted} />
-                    <Text style={{ color: colors.muted, fontWeight: "600", fontSize: 13 }}>Remove AI icon</Text>
+                    <Text style={{ color: colors.muted, fontWeight: "600", fontSize: 13 }}>{t("themeLaunch.s70")}</Text>
                   </PressableScale>
                 </>
               ) : (
                 <Text style={{ color: colors.muted, fontSize: 12, lineHeight: 17 }}>
-                  Open the AI Theme Designer above and choose Icon to create an icon of Sophia in your own style. It can live on your home screen as a shortcut and appear inside Sophia.
+                  {t("themeLaunch.s71")}
                 </Text>
               )}
             </View>
@@ -843,16 +843,16 @@ export function ThemeStudio({ cookie }: { cookie: string }) {
         {tab === "saved" && (
           <View style={{ gap: 14 }}>
             <View style={styles.sectionHeader}>
-              <Text style={[styles.sectionTitle, { color: colors.ink }]}>Saved AI Wallpapers</Text>
+              <Text style={[styles.sectionTitle, { color: colors.ink }]}>{t("themeLaunch.s72")}</Text>
               <Pressable onPress={() => void restoreAllDefaults()}>
-                <Text style={{ color: colors.purple, fontSize: 12, fontWeight: "600" }}>Restore defaults</Text>
+                <Text style={{ color: colors.purple, fontSize: 12, fontWeight: "600" }}>{t("themeLaunch.s73")}</Text>
               </Pressable>
             </View>
 
             {savedWallpapers.length === 0 ? (
               <View style={[styles.panel, { backgroundColor: cardBg, borderColor: borderCol }]}>
                 <Text style={{ color: colors.muted, fontSize: 13 }}>
-                  No custom AI wallpapers saved yet. Tap "AI Theme Designer" above to create one!
+                  {t("themeLaunch.s74")}
                 </Text>
               </View>
             ) : (
@@ -877,7 +877,7 @@ export function ThemeStudio({ cookie }: { cookie: string }) {
                         <Image source={{ uri: wp.uri }} style={StyleSheet.absoluteFill} resizeMode="cover" />
                       ) : null}
                       <View style={styles.gridScrim}>
-                        <Text numberOfLines={1} style={styles.gridTitle}>{wallpaperChoiceLabel(wp)}</Text>
+                        <Text numberOfLines={1} style={styles.gridTitle}>{localizedWallpaperLabel(wp)}</Text>
                       </View>
                     </PressableScale>
                   );
@@ -885,9 +885,9 @@ export function ThemeStudio({ cookie }: { cookie: string }) {
               </View>
             )}
 
-            <Text style={[styles.sectionTitle, { color: colors.ink }]}>My Cloud Themes</Text>
+            <Text style={[styles.sectionTitle, { color: colors.ink }]}>{t("themeLaunch.s75")}</Text>
             {mine.length === 0 ? (
-              <Text style={{ color: colors.muted, fontSize: 13 }}>No saved cloud themes yet.</Text>
+              <Text style={{ color: colors.muted, fontSize: 13 }}>{t("themeLaunch.s76")}</Text>
             ) : (
               mine.map((item) => (
                 <View key={item.id} style={[styles.savedRow, { backgroundColor: cardBg, borderColor: borderCol }]}>
@@ -897,14 +897,14 @@ export function ThemeStudio({ cookie }: { cookie: string }) {
                   <View style={{ flex: 1 }}>
                     <Text style={{ color: colors.ink, fontWeight: "700", fontSize: 14 }}>{item.name}</Text>
                     <Text numberOfLines={1} style={{ color: colors.muted, fontSize: 12 }}>
-                      {item.prompt || "Custom theme"}
+                      {item.prompt || themeText("Custom theme")}
                     </Text>
                   </View>
                   <PressableScale
                     onPress={() => void applySavedCloudTheme(item.id)}
                     style={[styles.smallBtn, { backgroundColor: colors.purple }]}
                   >
-                    <Text style={{ color: "#FFFFFF", fontSize: 12, fontWeight: "700" }}>Apply</Text>
+                    <Text style={{ color: "#FFFFFF", fontSize: 12, fontWeight: "700" }}>{t("themeLaunch.s78")}</Text>
                   </PressableScale>
                 </View>
               ))
@@ -912,7 +912,7 @@ export function ThemeStudio({ cookie }: { cookie: string }) {
 
             {gallery.length > 0 ? (
               <>
-                <Text style={[styles.sectionTitle, { color: colors.ink, marginTop: 6 }]}>Community Gallery</Text>
+                <Text style={[styles.sectionTitle, { color: colors.ink, marginTop: 6 }]}>{t("themeLaunch.s79")}</Text>
                 {gallery.slice(0, 8).map((item) => (
                   <View key={item.id} style={[styles.savedRow, { backgroundColor: cardBg, borderColor: borderCol }]}>
                     <View style={[styles.savedSwatch, { backgroundColor: item.tokens.dark.accent }]}>
@@ -920,13 +920,13 @@ export function ThemeStudio({ cookie }: { cookie: string }) {
                     </View>
                     <View style={{ flex: 1 }}>
                       <Text style={{ color: colors.ink, fontWeight: "700", fontSize: 14 }}>{item.name}</Text>
-                      <Text style={{ color: colors.muted, fontSize: 12 }}>{item.likeCount} likes</Text>
+                      <Text style={{ color: colors.muted, fontSize: 12 }}>{t("wallpaperLaunch.likes", { count: item.likeCount })}</Text>
                     </View>
                     <PressableScale
                       onPress={() => void applySavedCloudTheme(item.id)}
                       style={[styles.smallBtn, { backgroundColor: colors.bg, borderColor: borderCol, borderWidth: 1 }]}
                     >
-                      <Text style={{ color: colors.ink, fontSize: 12, fontWeight: "700" }}>Apply</Text>
+                      <Text style={{ color: colors.ink, fontSize: 12, fontWeight: "700" }}>{t("themeLaunch.s78")}</Text>
                     </PressableScale>
                   </View>
                 ))}
@@ -950,14 +950,14 @@ export function ThemeStudio({ cookie }: { cookie: string }) {
         <View style={{ flex: 1, backgroundColor: colors.bg, paddingTop: Math.max(16, insets.top) }}>
           <View style={[styles.aiModalHeader, { borderBottomColor: borderCol }]}>
             <View style={{ flex: 1 }}>
-              <Text style={[styles.modalTitle, { color: colors.ink }]}>AI Theme Designer</Text>
+              <Text style={[styles.modalTitle, { color: colors.ink }]}>{t("themeLaunch.s46")}</Text>
               <Text style={{ color: colors.muted, fontSize: 12 }}>
-                Describe your look — Sophia builds live motion, art, icons & colours
+                {t("themeLaunch.s80")}
               </Text>
             </View>
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel="Close AI Designer"
+              accessibilityLabel={t("themeLaunch.s81")}
               onPress={() => setAiOpen(false)}
               style={[styles.closeCircle, { backgroundColor: cardBg }]}
             >
@@ -970,11 +970,11 @@ export function ThemeStudio({ cookie }: { cookie: string }) {
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
               {(
                 [
-                  { id: "full", label: "Full Theme" },
-                  { id: "live-wallpaper", label: "Live Wallpaper" },
-                  { id: "static-wallpaper", label: "Static Art" },
-                  { id: "icon", label: "Icon Emblem" },
-                  { id: "colors", label: "Chat Colours" },
+                  { id: "full", label: t("themeLaunch.s82") },
+                  { id: "live-wallpaper", label: t("themeLaunch.s83") },
+                  { id: "static-wallpaper", label: t("themeLaunch.s84") },
+                  { id: "icon", label: t("themeLaunch.s85") },
+                  { id: "colors", label: t("themeLaunch.s86") },
                 ] as const
               ).map((item) => {
                 const active = aiKind === item.id;
@@ -1002,7 +1002,7 @@ export function ThemeStudio({ cookie }: { cookie: string }) {
             <TextInput
               value={aiPrompt}
               onChangeText={setAiPrompt}
-              placeholder="e.g. Northern lights over dark water with emerald bubbles..."
+              placeholder={t("themeLaunch.s87")}
               placeholderTextColor={colors.muted}
               multiline
               maxLength={220}
@@ -1014,10 +1014,10 @@ export function ThemeStudio({ cookie }: { cookie: string }) {
               {AI_PROMPTS.map((idea) => (
                 <Pressable
                   key={idea}
-                  onPress={() => setAiPrompt(idea)}
+                  onPress={() => setAiPrompt(themeText(idea))}
                   style={[styles.ideaChip, { backgroundColor: cardBg, borderColor: borderCol }]}
                 >
-                  <Text style={{ color: colors.muted, fontSize: 12 }}>{idea}</Text>
+                  <Text style={{ color: colors.muted, fontSize: 12 }}>{themeText(idea)}</Text>
                 </Pressable>
               ))}
             </ScrollView>
@@ -1033,7 +1033,7 @@ export function ThemeStudio({ cookie }: { cookie: string }) {
                 <Ionicons name="sparkles" size={16} color="#FFFFFF" />
               )}
               <Text style={styles.generateBtnText}>
-                {aiBusy ? "Designing with AI..." : aiDraft ? "Regenerate" : "Generate"}
+                {aiBusy ? t("themeLaunch.s88") : aiDraft ? t("themeLaunch.s89") : t("themeLaunch.s90")}
               </Text>
             </PressableScale>
 
@@ -1061,7 +1061,7 @@ export function ThemeStudio({ cookie }: { cookie: string }) {
                           { backgroundColor: aiPreviewMode === "live" ? colors.purple : cardBg, borderColor: borderCol },
                         ]}
                       >
-                        <Text style={{ color: aiPreviewMode === "live" ? "#FFFFFF" : colors.ink, fontSize: 11, fontWeight: "700" }}>Live</Text>
+                        <Text style={{ color: aiPreviewMode === "live" ? "#FFFFFF" : colors.ink, fontSize: 11, fontWeight: "700" }}>{t("themeLaunch.s55")}</Text>
                       </Pressable>
                       <Pressable
                         onPress={() => setAiPreviewMode("static")}
@@ -1070,7 +1070,7 @@ export function ThemeStudio({ cookie }: { cookie: string }) {
                           { backgroundColor: aiPreviewMode === "static" ? colors.purple : cardBg, borderColor: borderCol },
                         ]}
                       >
-                        <Text style={{ color: aiPreviewMode === "static" ? "#FFFFFF" : colors.ink, fontSize: 11, fontWeight: "700" }}>Static AI</Text>
+                        <Text style={{ color: aiPreviewMode === "static" ? "#FFFFFF" : colors.ink, fontSize: 11, fontWeight: "700" }}>{t("themeLaunch.s91")}</Text>
                       </Pressable>
                     </View>
                   ) : null}
@@ -1087,7 +1087,7 @@ export function ThemeStudio({ cookie }: { cookie: string }) {
                   <View style={[styles.panel, { backgroundColor: cardBg, borderColor: borderCol, alignItems: "center", gap: 10 }]}>
                     <Image source={{ uri: aiDraft.iconAssetUri }} style={{ width: 112, height: 112, borderRadius: 28 }} />
                     <Text style={{ color: colors.muted, fontSize: 12, textAlign: "center" }}>
-                      Sophia stars in every AI icon. Use it inside Sophia and add it to your home screen as a shortcut; Android keeps the launcher icon itself among the built-in ones.
+                      {t("themeLaunch.s92")}
                     </Text>
                   </View>
                 ) : (
@@ -1101,7 +1101,7 @@ export function ThemeStudio({ cookie }: { cookie: string }) {
                 )}
 
                 {/* Refine / Iterate bar */}
-                <Text style={{ color: colors.muted, fontSize: 12, fontWeight: "600" }}>Refine this design</Text>
+                <Text style={{ color: colors.muted, fontSize: 12, fontWeight: "600" }}>{t("themeLaunch.s93")}</Text>
                 <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
                   {AI_REFINES.map((chip) => (
                     <Pressable
@@ -1110,7 +1110,7 @@ export function ThemeStudio({ cookie }: { cookie: string }) {
                       onPress={() => void runAiDesign(chip)}
                       style={[styles.ideaChip, { backgroundColor: cardBg, borderColor: borderCol }]}
                     >
-                      <Text style={{ color: colors.ink, fontSize: 12, fontWeight: "600" }}>{chip}</Text>
+                      <Text style={{ color: colors.ink, fontSize: 12, fontWeight: "600" }}>{themeText(chip)}</Text>
                     </Pressable>
                   ))}
                 </ScrollView>
@@ -1118,7 +1118,7 @@ export function ThemeStudio({ cookie }: { cookie: string }) {
                   <TextInput
                     value={aiRefine}
                     onChangeText={setAiRefine}
-                    placeholder="Custom tweak (e.g. softer teal glow)..."
+                    placeholder={t("themeLaunch.s94")}
                     placeholderTextColor={colors.muted}
                     maxLength={120}
                     style={[styles.refineInput, { backgroundColor: cardBg, borderColor: borderCol, color: colors.ink }]}
@@ -1128,7 +1128,7 @@ export function ThemeStudio({ cookie }: { cookie: string }) {
                     onPress={() => void runAiDesign(aiRefine)}
                     style={[styles.smallBtn, { backgroundColor: colors.purple, opacity: aiBusy || !aiRefine.trim() ? 0.5 : 1 }]}
                   >
-                    <Text style={{ color: "#FFFFFF", fontSize: 12, fontWeight: "700" }}>Refine</Text>
+                    <Text style={{ color: "#FFFFFF", fontSize: 12, fontWeight: "700" }}>{t("themeLaunch.s95")}</Text>
                   </PressableScale>
                 </View>
 
@@ -1139,14 +1139,14 @@ export function ThemeStudio({ cookie }: { cookie: string }) {
                     onPress={() => void saveAiDraftToMyThemes()}
                     style={[styles.actionBtn, { backgroundColor: cardBg, borderColor: borderCol, borderWidth: 1 }]}
                   >
-                    <Text style={{ color: colors.ink, fontWeight: "700", fontSize: 14 }}>Save to My themes</Text>
+                    <Text style={{ color: colors.ink, fontWeight: "700", fontSize: 14 }}>{t("themeLaunch.s96")}</Text>
                   </PressableScale>
                   <PressableScale
                     disabled={aiBusy}
                     onPress={() => void applyAiDraft()}
                     style={[styles.actionBtn, { backgroundColor: colors.purple }]}
                   >
-                    <Text style={{ color: "#FFFFFF", fontWeight: "700", fontSize: 14 }}>{aiDraft?.kind === "icon" ? "Use this icon" : "Apply now"}</Text>
+                    <Text style={{ color: "#FFFFFF", fontWeight: "700", fontSize: 14 }}>{aiDraft?.kind === "icon" ? t("themeLaunch.s97") : t("themeLaunch.s98")}</Text>
                   </PressableScale>
                 </View>
               </View>
