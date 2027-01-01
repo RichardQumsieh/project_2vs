@@ -100,7 +100,7 @@ export async function unreadCountsFor(
     conversationId: blob.conversationId,
     kind: blob.kind,
     createdAt: blob.createdAt.toISOString(),
-    senderUserId: blob.senderDevice.userId,
+    senderUserId: blob.senderDevice?.userId ?? "",
   }));
   for (const conversationId of conversationIds) {
     const cursor = cursorByConversation.get(conversationId);

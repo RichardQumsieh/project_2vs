@@ -687,6 +687,28 @@ export async function deleteUserAccountCascade(
   await countDel(() => db.sophiaConnectedAccount.deleteMany({ where: { userId } }));
   await countDel(() => db.integrationConnection.deleteMany({ where: { ownerUserId: userId } }));
 
+  // 3b. Keep ciphertext other people still need. Message and GroupMlsBlob rows point at the
+  // sending Device with ON DELETE RESTRICT, so deleting the user (which cascades to their
+  // devices) used to fail for anyone who had ever sent a message. The FKs are now
+  // ON DELETE SET NULL: envelopes and MLS commits/welcomes stay readable by the other members.
+  // Before the devices disappear, copy the sender's user id and public identity key onto their
+  // Message envelopes, so a recipient who has not fetched one yet can still open a session.
+  // Nothing is decrypted here; the server only ever holds ciphertext.
+  const devices = await safe(
+    () => db.device.findMany({ where: { userId }, select: { id: true, identityPublicKey: true } }),
+    [] as Array<{ id: string; identityPublicKey: Uint8Array }>,
+  );
+  for (const device of devices) {
+    await safe(
+      () =>
+        db.message.updateMany({
+          where: { senderDeviceId: device.id },
+          data: { senderUserId: userId, senderIdentityPublicKey: device.identityPublicKey as never },
+        }),
+      { count: 0 },
+    );
+  }
+
   // 4. Delete the User record (cascades remaining FK relations).
   await db.user.delete({ where: { id: userId } });
 

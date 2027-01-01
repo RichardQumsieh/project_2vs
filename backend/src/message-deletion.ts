@@ -19,10 +19,10 @@ export function canDeleteMessages(
  * schedule in step); the tombstone makes every member's app drop the message.
  */
 export function deletableGroupBlob(
-  blob: { id: string; kind: string; senderDevice: { userId: string } } | null,
+  blob: { id: string; kind: string; senderDevice: { userId: string } | null } | null,
 ): DeletableMessage[] {
   if (!blob || blob.kind !== "application") return [];
-  return [{ id: blob.id, logicalMessageId: blob.id, senderUserId: blob.senderDevice.userId }];
+  return [{ id: blob.id, logicalMessageId: blob.id, senderUserId: blob.senderDevice?.userId ?? "" }];
 }
 
 export function messageDeletionRecordIds(

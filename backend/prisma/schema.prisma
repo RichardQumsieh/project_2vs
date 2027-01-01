@@ -484,7 +484,8 @@ model Conversation {
 model GroupMlsBlob {
   id                String   @id @default(uuid())
   conversationId    String
-  senderDeviceId    String
+  /// Null once the sending device's account has been deleted (device row removed, blob kept for other members).
+  senderDeviceId    String?
   kind              String
   recipientDeviceId String?
   payload           Bytes
@@ -496,7 +497,7 @@ model GroupMlsBlob {
   createdAt         DateTime @default(now())
 
   conversation    Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
-  senderDevice    Device       @relation("GroupMlsBlobSender", fields: [senderDeviceId], references: [id])
+  senderDevice    Device?      @relation("GroupMlsBlobSender", fields: [senderDeviceId], references: [id], onDelete: SetNull)
   recipientDevice Device?      @relation("GroupMlsBlobRecipient", fields: [recipientDeviceId], references: [id], onDelete: SetNull)
   commit          GroupMlsCommit?
 
@@ -555,7 +556,12 @@ model Message {
   logicalMessageId String?
 
   conversationId    String
-  senderDeviceId    String
+  /// Null once the sending device's account has been deleted. The ciphertext envelope is kept
+  /// so a recipient who has not fetched it yet can still decrypt it (see senderUserId / senderIdentityPublicKey).
+  senderDeviceId    String?
+  /// Sender attribution copied from the sending device before that device is deleted with its account.
+  senderUserId      String?
+  senderIdentityPublicKey Bytes?
   recipientDeviceId String?
 
   ciphertext    Bytes
@@ -567,7 +573,7 @@ model Message {
   createdAt DateTime @default(now())
 
   conversation    Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
-  senderDevice    Device       @relation(fields: [senderDeviceId], references: [id])
+  senderDevice    Device?      @relation(fields: [senderDeviceId], references: [id], onDelete: SetNull)
   recipientDevice Device?      @relation("MessageRecipientDevice", fields: [recipientDeviceId], references: [id], onDelete: SetNull)
 
   @@index([conversationId, createdAt])
