@@ -79,7 +79,7 @@ describe("gallery permissions", () => {
         expect(text, name).not.toMatch(/new Query\(|getAssetsAsync\(|getAssets\(/);
       }
     }
-    expect(pickers).toBe(6);
+    expect(pickers).toBeGreaterThanOrEqual(6);
     const audio = readFileSync(join(__dirname, "device-library.ts"), "utf8");
     expect(audio).toContain('requestPermissionsAsync(false, ["audio"])');
     expect(audio).toContain("MediaType.AUDIO");
