@@ -1,7 +1,8 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
-import { parseCallState } from "../src/call-state.js";
+import { readFileSync } from "node:fs";
+import { missingCallSignalAction, parseCallState } from "../src/call-state.js";
 
 const conversationId = "cc1bebdc-bf72-47fd-a15b-4c357d01b220";
 const caller = "11111111-1111-4111-8111-111111111111";
@@ -69,5 +70,34 @@ test("call state validation", async (t) => {
       joinedIds: [caller],
       status: "ringing",
     }), null);
+  });
+});
+
+test("missing call signal policy only errors on active answer/join attempts", async (t) => {
+  await t.test("errors when answering or joining an ended call", () => {
+    assert.equal(missingCallSignalAction("call:answer"), "error");
+    assert.equal(missingCallSignalAction("call:group-join"), "error");
+  });
+
+  await t.test("ignores teardown, heartbeat, ICE, media, and negotiation signals for missing calls", () => {
+    for (const type of [
+      "call:end",
+      "call:reject",
+      "call:group-leave",
+      "call:group-heartbeat",
+      "call:ice",
+      "call:group-ice",
+      "call:group-media",
+      "call:group-restart",
+      "call:group-offer",
+      "call:group-answer",
+    ]) {
+      assert.equal(missingCallSignalAction(type), "ignore", `expected ${type} to be ignored`);
+    }
+  });
+
+  await t.test("call-signaling consults missingCallSignalAction before throwing expired error", () => {
+    const src = readFileSync(new URL("../src/call-signaling.ts", import.meta.url), "utf8");
+    assert.ok(src.includes('missingCallSignalAction(signal.type) === "ignore"'));
   });
 });

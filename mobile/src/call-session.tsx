@@ -2,7 +2,8 @@ import { Ionicons } from "@expo/vector-icons";
 import { setAudioModeAsync } from "expo-audio";
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { AppState, BackHandler, Platform, Pressable, StyleSheet, Text, View } from "react-native";
-import Animated, { FadeIn, FadeOut } from "react-native-reanimated";
+import Animated, { Easing, FadeIn, FadeOut } from "react-native-reanimated";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import {
   MediaStream,
   RTCIceCandidate,
@@ -45,6 +46,14 @@ import {
   type CallPerson,
 } from "./group-call-logic";
 import { buildGroupTiles } from "./group-call-logic";
+import {
+  CALL_ERROR_TOAST_MS,
+  callErrorToastBottom,
+  shouldRejoinGroupOnReconnect,
+  shouldSendGroupHeartbeat,
+  shouldSendTeardownSignal,
+  shouldShowServerCallError,
+} from "./call-error-policy";
 
 
 type Mode = "audio" | "video";
@@ -142,7 +151,9 @@ export function useCallControls() {
 }
 
 export function CallProvider({ cookie, userId, children }: { cookie: string; userId: string; children: React.ReactNode }) {
+  const insets = useSafeAreaInsets();
   const [call, setCall] = useState<LiveCall | null>(null);
+  const [registeredCallId, setRegisteredCallId] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [muted, setMuted] = useState(false);
   const [speaker, setSpeakerOn] = useState(false);
@@ -161,6 +172,8 @@ export function CallProvider({ cookie, userId, children }: { cookie: string; use
   const [pip, setPip] = useState(false);
   const [connectedAt, setConnectedAt] = useState<number | null>(null);
   const callRef = useRef<LiveCall | null>(null);
+  const registeredCallIdRef = useRef<string | null>(null);
+  const errorTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const socketRef = useRef<WebSocket | null>(null);
   const directRef = useRef<RTCPeerConnection | null>(null);
   const peersRef = useRef(new Map<string, RTCPeerConnection>());
@@ -185,8 +198,31 @@ export function CallProvider({ cookie, userId, children }: { cookie: string; use
     setCall(next);
   }, []);
 
+  const markCallRegistered = useCallback((callId: string | null) => {
+    registeredCallIdRef.current = callId;
+    setRegisteredCallId(callId);
+  }, []);
+
+  const dismissError = useCallback(() => {
+    if (errorTimerRef.current) clearTimeout(errorTimerRef.current);
+    errorTimerRef.current = null;
+    setError("");
+  }, []);
+
   const showError = useCallback((message: string) => {
-    setError(message);
+    if (errorTimerRef.current) clearTimeout(errorTimerRef.current);
+    errorTimerRef.current = null;
+    const trimmed = message.trim();
+    setError(trimmed);
+    if (!trimmed) return;
+    errorTimerRef.current = setTimeout(() => {
+      errorTimerRef.current = null;
+      setError("");
+    }, CALL_ERROR_TOAST_MS);
+  }, []);
+
+  useEffect(() => () => {
+    if (errorTimerRef.current) clearTimeout(errorTimerRef.current);
   }, []);
 
   const sendSignal = useCallback(async (signal: Record<string, unknown>, expectedCallId?: string) => {
@@ -256,8 +292,9 @@ export function CallProvider({ cookie, userId, children }: { cookie: string; use
     setMinimized(false);
     setPip(false);
     setConnectedAt(null);
+    markCallRegistered(null);
     updateCall(null);
-  }, [updateCall]);
+  }, [markCallRegistered, updateCall]);
 
   const publishIce = useCallback(async (current: LiveCall, peerId: string | undefined, candidate: Ice) => {
     if (current.kind === "group") {
@@ -459,6 +496,11 @@ export function CallProvider({ cookie, userId, children }: { cookie: string; use
     setAudioRoute(speakerDefault ? "SPEAKER_PHONE" : "EARPIECE");
     setSpeakerOn(speakerDefault);
     await setSpeaker(speakerDefault);
+    // InCallManager.start() changes Android AudioManager mode/focus, which can pause expo-audio.
+    // Restart ringback on the active call audio route so outgoing calls ring straight away.
+    if (callRef.current?.callId === callId && callRef.current.direction === "outgoing" && callRef.current.phase !== "active") {
+      startCallLoop("ringback", true);
+    }
     return stream;
   }, []);
 
@@ -472,8 +514,8 @@ export function CallProvider({ cookie, userId, children }: { cookie: string; use
 
   flushLocalRef.current = flushLocal;
 
-  const makePeer = useCallback(async (current: LiveCall, peerId?: string) => {
-    const { iceServers } = await api.callIceServers();
+  const makePeer = useCallback(async (current: LiveCall, peerId?: string, icePromise?: ReturnType<typeof api.callIceServers>) => {
+    const { iceServers } = await (icePromise ?? api.callIceServers());
     if (callRef.current?.callId !== current.callId) {
       throw new Error("The call has ended.");
     }
@@ -561,7 +603,9 @@ export function CallProvider({ cookie, userId, children }: { cookie: string; use
   const handleSignal = useCallback((value: unknown) => {
     if (!isRecord(value) || typeof value.type !== "string") return;
     if (value.type === "call:error" && typeof value.message === "string") {
-      showError(value.message);
+      const verdict = shouldShowServerCallError(value.message, callRef.current);
+      if (verdict.closeCall) finish(null, null);
+      if (verdict.show) showError(value.message);
       return;
     }
     const current = callRef.current;
@@ -572,6 +616,7 @@ export function CallProvider({ cookie, userId, children }: { cookie: string; use
         updateCall({ ...current, callId: existingId, phase: "connecting", mode: value.mode === "video" ? "video" : current.mode });
         if (timerRef.current) clearTimeout(timerRef.current);
         timerRef.current = null;
+        markCallRegistered(existingId);
         void sendSignal({ type: "call:group-join", callId: existingId, conversationId: value.conversationId }, existingId).catch(() => undefined);
       }
       return;
@@ -909,7 +954,7 @@ export function CallProvider({ cookie, userId, children }: { cookie: string; use
         // Signaling came back (often after a network change). If we are in a group call, re-announce
         // ourselves so the server sends the current roster, and restart any pair that is down.
         const live = callRef.current;
-        if (!live || live.kind !== "group" || (live.direction === "incoming" && live.phase === "ringing")) return;
+        if (!live || !shouldRejoinGroupOnReconnect(live, registeredCallIdRef.current)) return;
         try {
           current.send(JSON.stringify({ type: "call:group-join", callId: live.callId, conversationId: live.conversationId }));
         } catch { /* retried on the next reconnect */ }
@@ -966,7 +1011,7 @@ export function CallProvider({ cookie, userId, children }: { cookie: string; use
       showError("Finish the current call before starting another.");
       return;
     }
-    setError("");
+    dismissError();
     const memberCount = conversation.members?.length ?? conversation.memberUserIds?.length ?? 0;
     if (conversation.type === "GROUP" && (memberCount < 2 || memberCount > maxGroupCallParticipants)) {
       showError(t("callSession.groupSize", { max: maxGroupCallParticipants }));
@@ -993,12 +1038,16 @@ export function CallProvider({ cookie, userId, children }: { cookie: string; use
     };
     updateCall(next);
     try {
+      const icePromise = next.kind === "direct" ? api.callIceServers() : undefined;
+      if (icePromise) void icePromise.catch(() => undefined);
       await openStream(mode, next.callId);
       if (!isCallCurrent(callRef, next.callId)) return;
       if (next.kind === "group") {
         await sendSignal({ type: "call:group-invite", callId: next.callId, conversationId: next.conversationId, mode }, next.callId);
+        if (!isCallCurrent(callRef, next.callId)) return;
+        markCallRegistered(next.callId);
       } else {
-        const connection = await makePeer(next);
+        const connection = await makePeer(next, undefined, icePromise);
         if (!isCallCurrent(callRef, next.callId)) return;
         const offer = await connection.createOffer({});
         if (!isCallCurrent(callRef, next.callId)) return;
@@ -1015,6 +1064,7 @@ export function CallProvider({ cookie, userId, children }: { cookie: string; use
           offer: { type: "offer", sdp: local.sdp },
         }, next.callId);
         if (!isCallCurrent(callRef, next.callId)) return;
+        markCallRegistered(next.callId);
         await flushLocal(next);
       }
       // Starting a group call may have switched us into a call that was already going.
@@ -1048,7 +1098,7 @@ export function CallProvider({ cookie, userId, children }: { cookie: string; use
       showError(t("callSession.finishCurrentCall"));
       return;
     }
-    setError("");
+    dismissError();
     const next: LiveCall = {
       callId: target.callId,
       conversationId: conversation.id,
@@ -1068,6 +1118,7 @@ export function CallProvider({ cookie, userId, children }: { cookie: string; use
       await openStream(target.mode, next.callId);
       if ((callRef.current as LiveCall | null)?.callId !== next.callId) return;
       await sendSignal({ type: "call:group-join", callId: next.callId, conversationId: next.conversationId }, next.callId);
+      if ((callRef.current as LiveCall | null)?.callId === next.callId) markCallRegistered(next.callId);
       // The server answers with call:group-state, which connects us to everyone already in the call.
     } catch (cause) {
       if ((callRef.current as LiveCall | null)?.callId !== next.callId) return;
@@ -1088,6 +1139,7 @@ export function CallProvider({ cookie, userId, children }: { cookie: string; use
       if (current.kind === "group") {
         await sendSignal({ type: "call:group-join", callId: current.callId, conversationId: current.conversationId }, current.callId);
         if (callRef.current?.callId !== current.callId) return;
+        markCallRegistered(current.callId);
         // The server replies with call:group-state listing who is actually in the call.
         // If that reply was missed, fall back to the people we already know joined.
         const known = joinedGroupIdsRef.current;
@@ -1129,11 +1181,13 @@ export function CallProvider({ cookie, userId, children }: { cookie: string; use
   const decline = useCallback(() => {
     const current = callRef.current;
     if (!current) return;
-    void sendSignal({
-      type: current.kind === "group" ? "call:group-leave" : "call:reject",
-      callId: current.callId,
-      conversationId: current.conversationId,
-    }).catch(() => undefined);
+    if (shouldSendTeardownSignal(current, registeredCallIdRef.current)) {
+      void sendSignal({
+        type: current.kind === "group" ? "call:group-leave" : "call:reject",
+        callId: current.callId,
+        conversationId: current.conversationId,
+      }).catch(() => undefined);
+    }
     const fallback = current.direction === "incoming" ? "declined" : "cancelled";
     finish(current, groupLeaveOutcome(current, fallback));
   }, [finish, groupLeaveOutcome, sendSignal]);
@@ -1142,11 +1196,13 @@ export function CallProvider({ cookie, userId, children }: { cookie: string; use
     const current = callRef.current;
     if (!current) return;
     const outcome = groupLeaveOutcome(current, connectedRef.current || current.phase === "active" ? "completed" : "cancelled");
-    void sendSignal({
-      type: current.kind === "group" ? "call:group-leave" : "call:end",
-      callId: current.callId,
-      conversationId: current.conversationId,
-    }).catch(() => undefined);
+    if (shouldSendTeardownSignal(current, registeredCallIdRef.current)) {
+      void sendSignal({
+        type: current.kind === "group" ? "call:group-leave" : "call:end",
+        callId: current.callId,
+        conversationId: current.conversationId,
+      }).catch(() => undefined);
+    }
     finish(current, outcome);
   }, [finish, groupLeaveOutcome, sendSignal]);
 
@@ -1282,11 +1338,11 @@ export function CallProvider({ cookie, userId, children }: { cookie: string; use
 
   // Heartbeat while we are in a group call, so the server can drop phones that were killed.
   useEffect(() => {
-    if (!call || call.kind !== "group" || (call.direction === "incoming" && call.phase === "ringing")) return;
+    if (!shouldSendGroupHeartbeat(call, registeredCallId)) return;
     const beat = () => {
       const live = callRef.current;
       const socket = socketRef.current;
-      if (!live || live.kind !== "group" || !socket || socket.readyState !== WebSocket.OPEN) return;
+      if (!live || !shouldSendGroupHeartbeat(live, registeredCallIdRef.current) || !socket || socket.readyState !== WebSocket.OPEN) return;
       try {
         socket.send(JSON.stringify({ type: "call:group-heartbeat", callId: live.callId, conversationId: live.conversationId }));
       } catch { /* next beat retries */ }
@@ -1294,7 +1350,7 @@ export function CallProvider({ cookie, userId, children }: { cookie: string; use
     beat();
     const timer = setInterval(beat, 15_000);
     return () => clearInterval(timer);
-  }, [call?.callId, call?.kind, call?.phase, call?.direction]);
+  }, [call?.callId, call?.kind, call?.phase, call?.direction, registeredCallId]);
 
   // Who is speaking: read audio levels from each connection about twice a second while the call is on screen.
   useEffect(() => {
@@ -1462,13 +1518,36 @@ export function CallProvider({ cookie, userId, children }: { cookie: string; use
           endLabel={call.kind === "group" && (call.joinedIds ?? []).filter((id) => id !== userId).length > 0 ? t("callSession.leave") : undefined}
         />
       ) : null}
-      {error ? <Text style={styles.error} accessibilityLiveRegion="polite">{error}</Text> : null}
+      {error ? (
+        <View pointerEvents="box-none" style={[styles.errorWrap, { bottom: callErrorToastBottom(insets.bottom) }]}>
+          <Animated.View
+            entering={FadeIn.duration(180).easing(Easing.out(Easing.cubic))}
+            exiting={FadeOut.duration(160).easing(Easing.in(Easing.cubic))}
+            style={styles.errorToast}
+            accessibilityLiveRegion="polite"
+          >
+            <Text numberOfLines={2} style={styles.errorText}>{error}</Text>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={t("alertToastUi.dismiss")}
+              hitSlop={8}
+              onPress={dismissError}
+              style={styles.errorClose}
+            >
+              <Ionicons name="close" size={16} color="#F8D0D0" />
+            </Pressable>
+          </Animated.View>
+        </View>
+      ) : null}
     </CallContext.Provider>
   );
 }
 
 const styles = StyleSheet.create({
-  error: { position: "absolute", left: 16, right: 16, bottom: 24, color: "#F8D0D0", textAlign: "center", zIndex: 1001, elevation: 1001 },
+  errorWrap: { position: "absolute", left: 16, right: 16, alignItems: "center", zIndex: 1001, elevation: 1001 },
+  errorToast: { maxWidth: 420, flexDirection: "row", alignItems: "center", gap: 10, paddingVertical: 10, paddingLeft: 14, paddingRight: 10, borderRadius: 16, backgroundColor: "rgba(28,18,32,0.92)", borderWidth: 1, borderColor: "rgba(248,208,208,0.28)", shadowColor: "#000000", shadowOpacity: 0.25, shadowRadius: 10, shadowOffset: { width: 0, height: 4 } },
+  errorText: { flexShrink: 1, color: "#F8D0D0", fontSize: 13, fontWeight: "600" },
+  errorClose: { width: 28, height: 28, borderRadius: 14, alignItems: "center", justifyContent: "center" },
   mini: { position: "absolute", right: 14, bottom: 104, flexDirection: "row", alignItems: "center", gap: 8, zIndex: 999, elevation: 999 },
   miniBody: { width: 156, height: 64, borderRadius: 20, overflow: "hidden", backgroundColor: "rgba(16,22,42,0.95)", borderWidth: 1, borderColor: "rgba(103,232,249,0.55)", paddingHorizontal: 14, justifyContent: "center", shadowColor: "#22D3EE", shadowOpacity: 0.6, shadowRadius: 12, shadowOffset: { width: 0, height: 0 } },
   miniDot: { position: "absolute", top: 10, right: 10, width: 8, height: 8, borderRadius: 4, backgroundColor: "#34D399" },

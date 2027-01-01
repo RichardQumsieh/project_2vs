@@ -10,6 +10,7 @@ import { env } from "./env.js";
 import { redis } from "./redis.js";
 import { callSignalSchema } from "./schemas.js";
 import {
+  missingCallSignalAction,
   parseCallState,
   type CallState,
 } from "./call-state.js";
@@ -592,6 +593,9 @@ export async function relayCallSignal(
   const stateJson = await redis.get(callKey(signal.callId));
 
   if (!stateJson) {
+    if (missingCallSignalAction(signal.type) === "ignore") {
+      return;
+    }
     throw new Error("This call has ended or expired.");
   }
 
@@ -721,6 +725,9 @@ export async function relayCallSignal(
     const latestJson = await redis.get(callKey(signal.callId));
 
     if (!latestJson) {
+      if (missingCallSignalAction(signal.type) === "ignore") {
+        return;
+      }
       throw new Error("This call has ended or expired.");
     }
 
