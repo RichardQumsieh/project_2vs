@@ -16,6 +16,7 @@ import { exploreEn } from "./i18n-explore";
 import { presenceEn } from "./i18n-presence";
 import { pinsEn } from "./i18n-pins";
 import { rtlEn } from "./i18n-rtl";
+import { crashEn } from "./i18n-crash";
 import { musicProfileEn } from "./i18n-music-profile";
 import { tasteMatchEn } from "./i18n-taste-match";
 import { capabilitiesEn } from "./i18n-capabilities";
@@ -36,6 +37,7 @@ export const en = {
   ...tasteMatchEn,
   ...pinsEn,
   ...rtlEn,
+  ...crashEn,
   ...capabilitiesEn,
   ...savedEn,
   ...myFilesEn,

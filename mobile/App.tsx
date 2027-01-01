@@ -76,6 +76,7 @@ import { ThemeStudio } from "./src/theme-studio";
 import { rememberQuickReply } from "../frontend/lib/notifications/reply-store";
 import { FloatingBackdrop, useCalmMotion } from "./src/floating-backdrop";
 import { useChromeTheme, useColors } from "./src/theme";
+import { AppErrorBoundary } from "./src/app-error-boundary";
 import { useScreenColors, type ScreenColors } from "./src/screen-colors";
 import { BlurView } from "expo-blur";
 import { saveChromeTheme, type ChromeTheme } from "./src/theme-preference";
@@ -208,9 +209,11 @@ export default function App() {
   }, []);
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
+      <AppErrorBoundary>
       <KeyboardProvider statusBarTranslucent navigationBarTranslucent>
         <SafeAreaProvider><AppContent /><ConnectivityBanner /><UpdateNoticeHost /><AlertToastHost /></SafeAreaProvider>
       </KeyboardProvider>
+      </AppErrorBoundary>
     </GestureHandlerRootView>
   );
 }
