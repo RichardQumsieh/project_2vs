@@ -70,7 +70,7 @@ export type SophiaModelRequest = {
 };
 
 export type SophiaModelResult = { text: string; model: string };
-export type SophiaCompletionResult = { text: string; toolCalls: ChatToolCall[]; model: string; finishReason: string };
+export type SophiaCompletionResult = { text: string; toolCalls: ChatToolCall[]; model: string; finishReason: string; inputTokens?: number; outputTokens?: number };
 
 /** Text-only call (themes, avatar JSON, diagnostics). */
 export async function callSophiaModel(input: SophiaModelRequest): Promise<SophiaModelResult> {
@@ -244,8 +244,9 @@ export async function callSophiaCompletion(input: SophiaModelRequest): Promise<S
           throw new SophiaModelError("model_bad_response", response.status, `empty content finish_reason=${finishReason}`);
         }
         workingModels.set(cacheKey, model);
-        meterUsage({ feature: "ai:" + input.purpose, kind: "ai", ...tokensFromPayload(payload, JSON.stringify(input.messages).length, text.length + JSON.stringify(toolCalls).length) });
-        return { text, toolCalls, model, finishReason: String(choice?.finish_reason ?? "stop") };
+        const usage = tokensFromPayload(payload, JSON.stringify(input.messages).length, text.length + JSON.stringify(toolCalls).length);
+        meterUsage({ feature: "ai:" + input.purpose, kind: "ai", ...usage });
+        return { text, toolCalls, model, finishReason: String(choice?.finish_reason ?? "stop"), inputTokens: usage.inputTokens, outputTokens: usage.outputTokens };
       }
 
       const upstream = redact(await response.text().catch(() => ""), 400);

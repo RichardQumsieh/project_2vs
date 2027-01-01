@@ -262,7 +262,7 @@ export function sophiaDocumentRoutes(options: SophiaDocumentRouteOptions = {}) {
       };
     });
 
-    app.post("/sophia/documents/:id/ask", async (request, reply) => {
+    app.post("/sophia/documents/:id/ask", { config: { rateLimit: { max: 20, timeWindow: "1 minute" } } }, async (request, reply) => {
       const session = await authenticate(request, reply);
       if (!session) return;
       reply.header("Cache-Control", "no-store");
@@ -282,7 +282,7 @@ export function sophiaDocumentRoutes(options: SophiaDocumentRouteOptions = {}) {
       return { answer, documentId: row.id };
     });
 
-    app.post("/sophia/documents/:id/fill", async (request, reply) => {
+    app.post("/sophia/documents/:id/fill", { config: { rateLimit: { max: 12, timeWindow: "1 minute" } } }, async (request, reply) => {
       const session = await authenticate(request, reply);
       if (!session) return;
       reply.header("Cache-Control", "no-store");

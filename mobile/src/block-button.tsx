@@ -4,6 +4,7 @@ import { ActivityIndicator, Alert, StyleSheet, Text, View } from "react-native";
 import { api } from "./api";
 import { PressableScale } from "./motion";
 import { useColors } from "./theme";
+import { t } from "./i18n";
 
 /** Block or unblock someone from their profile card or chat info. */
 export function BlockUserAction({
@@ -30,10 +31,10 @@ export function BlockUserAction({
   function toggle() {
     if (busy || blocked === null) return;
     if (blocked) {
-      Alert.alert("Unblock " + label + "?", "They will be able to find you and send message requests again.", [
-        { text: "Cancel", style: "cancel" },
+      Alert.alert(t("block.unblockTitle", { name: label }), t("block.unblockBody"), [
+        { text: t("app.cancel"), style: "cancel" },
         {
-          text: "Unblock",
+          text: t("block.unblock"),
           onPress: () => {
             setBusy(true);
             void api.unblockUser(userId)
@@ -45,10 +46,10 @@ export function BlockUserAction({
       ]);
       return;
     }
-    Alert.alert("Block " + label + "?", "They won't be able to find you, message you, call you, or see your Glows.", [
-      { text: "Cancel", style: "cancel" },
+    Alert.alert(t("block.blockTitle", { name: label }), t("block.blockBody"), [
+      { text: t("app.cancel"), style: "cancel" },
       {
-        text: "Block",
+        text: t("block.block"),
         style: "destructive",
         onPress: () => {
           setBusy(true);
@@ -65,17 +66,17 @@ export function BlockUserAction({
   return (
     <PressableScale
       accessibilityRole="button"
-      accessibilityLabel={blocked ? "Unblock " + label : "Block " + label}
+      accessibilityLabel={blocked ? t("block.unblockAction", { name: label }) : t("block.blockAction", { name: label })}
       onPress={toggle}
       style={[styles.row, { backgroundColor: colors.paper, borderColor: colors.line }]}
     >
       <Ionicons name={blocked ? "checkmark-circle-outline" : "ban-outline"} size={18} color={blocked ? colors.purple : colors.red} />
       <View style={{ flex: 1 }}>
         <Text style={[styles.title, { color: blocked ? colors.purple : colors.red }]}>
-          {blocked ? "Unblock " + label : "Block " + label}
+          {blocked ? t("block.unblockAction", { name: label }) : t("block.blockAction", { name: label })}
         </Text>
         <Text style={[styles.sub, { color: colors.muted }]}>
-          {blocked ? "Currently blocked from finding, messaging, calling, or viewing your Glows." : "Stop them from finding, messaging, calling, or seeing your Glows."}
+          {blocked ? t("block.blockedDetail") : t("block.blockDetail")}
         </Text>
       </View>
       {busy ? <ActivityIndicator size="small" color={colors.muted} /> : null}

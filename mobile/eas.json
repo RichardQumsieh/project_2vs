@@ -33,7 +33,12 @@
       "autoIncrement": true,
       "env": {
         "EXPO_PUBLIC_API_URL": "https://api.sophia-build.com",
-        "EXPO_PUBLIC_SOPHIA_WEB_URL": "https://sophia.apps.grok.bot"
+        "EXPO_PUBLIC_SOPHIA_WEB_URL": "https://sophia.apps.grok.bot",
+        "EXPO_PUBLIC_PLAY_STORE": "1"
+      },
+      "distribution": "store",
+      "android": {
+        "buildType": "app-bundle"
       }
     }
   },

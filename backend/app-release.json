@@ -1,17 +1,17 @@
 {
   "android": {
     "version": "1.0.0",
-    "build": 83,
+    "build": 84,
     "notes": [
-      "Arabic presentations with right-to-left text",
-      "My files keeps everything you create",
-      "Step-by-step math, statistics and physics with figures",
-      "Chat-only mode with voice and wake words",
-      "Cleaner hotel and flight results"
+      "Daily You: daily lessons and artwork across life topics",
+      "Faster, lighter studio and offline support with auto-send",
+      "Chat search, chat briefs, and free on-device translation",
+      "Routines fixed with Run now and 30-run history",
+      "Chat, voice, keyboard, reliability, and crisis-safety fixes"
     ],
-    "downloadUrl": "https://github.com/RichardQumsieh/project_2vs/releases/download/build-78/Sophia-build-78.apk",
+    "downloadUrl": "https://github.com/RichardQumsieh/project_2vs/releases/download/build-79/Sophia-build-79.apk",
     "minSupportedBuild": 0,
-    "publishedAt": "2026-12-27T21:01:48.219Z"
+    "publishedAt": "2026-12-31T22:44:55.497Z"
   },
   "ios": {
     "version": "1.0.0",

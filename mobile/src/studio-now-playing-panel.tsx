@@ -30,6 +30,7 @@ export function StudioNowPlayingPanel({
   queueCount = 0,
   youtubeCard,
   onClose,
+  transition,
   onToggle,
   onSeek,
   onSeekPreview,
@@ -59,6 +60,7 @@ export function StudioNowPlayingPanel({
   queueCount?: number;
   youtubeCard?: React.ReactNode;
   onClose: () => void;
+  transition?: "backward";
   onToggle: () => void;
   onSeek: (ms: number) => void;
   onSeekPreview?: (ms: number) => void;
@@ -80,7 +82,7 @@ export function StudioNowPlayingPanel({
   const colors = useColors();
   const repeatLabel = repeat === "one" ? t("studio.repeatOne") : repeat === "all" ? t("studio.repeatAll") : t("studio.repeatOff");
   return (
-    <StudioGlassSheet visible={visible} title={t("studio.nowPlaying")} onClose={onClose}>
+    <StudioGlassSheet visible={visible} title={t("studio.nowPlaying")} onClose={onClose} transition={transition}>
       <ScrollView contentContainerStyle={styles.body}>
         <View style={styles.pickerRow}>
           {onOpenLibrary ? (
@@ -152,9 +154,9 @@ export function StudioNowPlayingPanel({
             />
             <View style={styles.row}>
               <Pressable onPress={onShuffle}><Text style={{ color: shuffle ? colors.purple : colors.ink, fontWeight: "800" }}>{t("studio.shuffle")}</Text></Pressable>
-              <Pressable onPress={onPrev}><Ionicons name="play-skip-back" size={22} color={colors.ink} /></Pressable>
-              <Pressable onPress={onToggle} style={[styles.play, { backgroundColor: colors.purple }]}><Ionicons name={playing ? "pause" : "play"} size={22} color="#fff" /></Pressable>
-              <Pressable onPress={onNext}><Ionicons name="play-skip-forward" size={22} color={colors.ink} /></Pressable>
+              <Pressable accessibilityRole="button" accessibilityLabel={t("a11yLaunch.previous")} onPress={onPrev}><Ionicons name="play-skip-back" size={22} color={colors.ink} /></Pressable>
+              <Pressable accessibilityRole="button" accessibilityLabel={playing ? t("a11yLaunch.pause") : t("a11yLaunch.play")} onPress={onToggle} style={[styles.play, { backgroundColor: colors.purple }]}><Ionicons name={playing ? "pause" : "play"} size={22} color="#fff" /></Pressable>
+              <Pressable accessibilityRole="button" accessibilityLabel={t("a11yLaunch.next")} onPress={onNext}><Ionicons name="play-skip-forward" size={22} color={colors.ink} /></Pressable>
               <Pressable onPress={onRepeat}><Text style={{ color: colors.ink, fontWeight: "800" }}>{repeatLabel}</Text></Pressable>
             </View>
             <PlayerClockLabel fallbackPositionMs={positionMs} fallbackDurationMs={durationMs} color={colors.muted} />

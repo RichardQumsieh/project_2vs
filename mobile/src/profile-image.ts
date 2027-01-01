@@ -1,3 +1,4 @@
+import { checkLibraryPickPermission } from "./gallery-permissions";
 import * as ImageManipulator from "expo-image-manipulator";
 import * as ImagePicker from "expo-image-picker";
 import { withExternalActivity } from "./app-lock";
@@ -21,7 +22,7 @@ export async function pickProfileImage(kind: ProfileImageKind, source: "library"
   const result = await withExternalActivity(async () => {
     const permission = source === "camera"
       ? await ImagePicker.requestCameraPermissionsAsync()
-      : await ImagePicker.requestMediaLibraryPermissionsAsync();
+      : await checkLibraryPickPermission(() => ImagePicker.requestMediaLibraryPermissionsAsync());
     if (!permission.granted) throw new Error(source === "camera" ? "Camera permission is needed to take a photo." : "Photo library permission is needed to choose a photo.");
     const options: ImagePicker.ImagePickerOptions = {
       mediaTypes: ["images"],

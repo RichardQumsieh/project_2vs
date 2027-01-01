@@ -303,7 +303,7 @@ const PHASE_COPY: Record<AvatarLoadPhase, string> = {
   stage: "Setting the stage",
 };
 
-export function AvatarStage({
+export const AvatarStage = React.memo(function AvatarStage({
   person,
   size = 280,
   action,
@@ -682,7 +682,7 @@ export function AvatarStage({
       ) : null}
     </View>
   );
-}
+});
 
 function percent(value: number) {
   return (Math.round(value * 1000) / 10 + "%") as "0%";

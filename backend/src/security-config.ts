@@ -78,7 +78,7 @@ export function isHttpsProtocol(protocol: string) {
 }
 
 /** Headers for JSON API responses. TLS is terminated in front of this process. */
-export function apiSecurityHeaders(protocol: string): Record<string, string> {
+export function apiSecurityHeaders(protocol: string, options?: { assumeHttps?: boolean }): Record<string, string> {
   const headers: Record<string, string> = {
     "X-Content-Type-Options": "nosniff",
     "X-Frame-Options": "DENY",
@@ -88,7 +88,7 @@ export function apiSecurityHeaders(protocol: string): Record<string, string> {
     "X-DNS-Prefetch-Control": "off",
     "Cross-Origin-Opener-Policy": "same-origin",
   };
-  if (isHttpsProtocol(protocol)) {
+  if (isHttpsProtocol(protocol) || options?.assumeHttps) {
     headers["Strict-Transport-Security"] = hstsHeaderValue;
   }
   return headers;

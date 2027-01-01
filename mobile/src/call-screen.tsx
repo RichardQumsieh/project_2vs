@@ -1,14 +1,17 @@
 import { Ionicons } from "@expo/vector-icons";
 import { BlurView } from "expo-blur";
 import React, { useEffect, useMemo, useState } from "react";
-import { StyleSheet, Text, useWindowDimensions, View } from "react-native";
-import Animated, { Easing, FadeIn, FadeOut, SlideInDown, SlideOutDown, useAnimatedStyle, useSharedValue, withRepeat, withTiming } from "react-native-reanimated";
+import { AppState, StyleSheet, Text, useWindowDimensions, View } from "react-native";
+import Animated, { cancelAnimation, Easing, FadeIn, FadeOut, useAnimatedStyle, useSharedValue, withRepeat, withTiming, type EntryExitAnimationFunction } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { RTCView } from "react-native-webrtc";
 import { formatCallDuration, layoutControls } from "./call-controls-layout";
 import { PressableScale, useReduceMotion } from "./motion";
 import { NeonOrbs } from "./neon-orbs";
 import { t } from "./i18n";
+import { GroupCallGrid } from "./group-call-grid";
+import type { GroupTileModel } from "./group-call-logic";
+import { breathRing, breathRuns, BREATH_HALF_MS, callEnterSpec, callExitSpec } from "./call-motion";
 
 export type CallControl = {
   id: string;
@@ -28,12 +31,16 @@ type Props = {
   localUrl: string | null;
   cameraOn: boolean;
   groupTiles: { id: string; url: string }[];
+  /** Group calls: tiles with names, photos, mute/camera and speaking state. */
+  group?: { tiles: GroupTileModel[]; renderVideo: boolean } | null;
   controls: CallControl[];
   pip: boolean;
   onMinimize: () => void;
   onAnswer: () => void;
   onDecline: () => void;
   onEnd: () => void;
+  /** Group calls: "Leave" while others stay on the call. */
+  endLabel?: string;
 };
 
 function initials(title: string) {
@@ -53,15 +60,60 @@ export function useCallClock(since: number | null) {
   return since ? formatCallDuration(Math.max(0, now - since)) : null;
 }
 
-/** A glowing portrait of whoever is on the other end, with a slow neon pulse while the call is live. */
-function Presence({ title, size, live }: { title: string; size: number; live: boolean }) {
-  const pulse = useSharedValue(0);
-  const reduce = useReduceMotion();
+const easeOut = Easing.out(Easing.cubic);
+
+/** Smooth entrance: fade in while settling from slightly larger. Timing only, never a spring. */
+function callEntering(reduce: boolean): EntryExitAnimationFunction {
+  const spec = callEnterSpec(reduce);
+  return (() => {
+    "worklet";
+    const timing = (to: number) => withTiming(to, { duration: spec.duration, easing: easeOut });
+    return {
+      initialValues: { opacity: 0, transform: [{ scale: spec.fromScale }] },
+      animations: { opacity: timing(1), transform: [{ scale: timing(1) }] },
+    };
+  }) as EntryExitAnimationFunction;
+}
+
+function callExiting(reduce: boolean): EntryExitAnimationFunction {
+  const spec = callExitSpec(reduce);
+  return (() => {
+    "worklet";
+    return {
+      initialValues: { opacity: 1 },
+      animations: { opacity: withTiming(0, { duration: spec.duration, easing: Easing.in(Easing.cubic) }) },
+    };
+  }) as EntryExitAnimationFunction;
+}
+
+/** True while the app is in the foreground, so loops stop when the screen can't be seen. */
+function useAppActive() {
+  const [active, setActive] = useState(AppState.currentState === "active");
   useEffect(() => {
-    if (reduce) return;
-    pulse.value = withRepeat(withTiming(1, { duration: live ? 2200 : 1300, easing: Easing.out(Easing.quad) }), -1, false);
-  }, [live, pulse, reduce]);
-  const ring = useAnimatedStyle(() => ({ opacity: 0.55 * (1 - pulse.value), transform: [{ scale: 1 + pulse.value * 0.45 }] }));
+    const sub = AppState.addEventListener("change", (state) => setActive(state === "active"));
+    return () => sub.remove();
+  }, []);
+  return active;
+}
+
+/** A glowing portrait of whoever is on the other end, with a slow, calm breathing glow. */
+function Presence({ title, size, live }: { title: string; size: number; live: boolean }) {
+  const breath = useSharedValue(0);
+  const reduce = useReduceMotion();
+  const appActive = useAppActive();
+  // Runs on the UI thread, eases in and out and reverses, so it never snaps back. Paused in the background.
+  const runs = breathRuns({ reduceMotion: reduce, appActive, visible: true });
+  useEffect(() => {
+    cancelAnimation(breath);
+    if (!runs) { breath.value = withTiming(0.5, { duration: 300 }); return; }
+    breath.value = 0;
+    breath.value = withRepeat(withTiming(1, { duration: live ? BREATH_HALF_MS : BREATH_HALF_MS * 0.75, easing: Easing.inOut(Easing.sin) }), -1, true);
+    return () => cancelAnimation(breath);
+  }, [breath, live, runs]);
+  const ring = useAnimatedStyle(() => {
+    const look = breathRing(breath.value);
+    return { opacity: look.opacity, transform: [{ scale: look.scale }] };
+  });
   return (
     <View style={{ width: size, height: size, alignItems: "center", justifyContent: "center" }}>
       <Animated.View style={[styles.ring, { width: size, height: size, borderRadius: size / 2 }, ring]} />
@@ -104,13 +156,16 @@ export function CallScreen(props: Props) {
   const [moreOpen, setMoreOpen] = useState(false);
   const layout = useMemo(() => layoutControls(props.controls, width), [props.controls, width]);
   const status = clock ?? props.status;
-  const hasVideo = props.mode === "video" && (Boolean(props.remoteUrl) || props.groupTiles.length > 0);
+  const group = props.group ?? null;
+  const hasVideo = props.mode === "video" && (Boolean(props.remoteUrl) || props.groupTiles.length > 0 || Boolean(group));
 
   if (props.pip) {
     return (
       <View style={styles.pipRoot}>
         <NeonOrbs calm={reduce} count={3} />
-        {hasVideo && props.remoteUrl ? <RTCView streamURL={props.remoteUrl} style={StyleSheet.absoluteFill} objectFit="cover" /> : (
+        {group ? (
+          <GroupCallGrid tiles={group.tiles} video={props.mode === "video"} renderVideo={group.renderVideo} />
+        ) : hasVideo && props.remoteUrl ? <RTCView streamURL={props.remoteUrl} style={StyleSheet.absoluteFill} objectFit="cover" /> : (
           <View style={styles.pipCenter}>
             <Presence title={props.title} size={64} live={Boolean(props.connectedAt)} />
             <Text numberOfLines={1} style={styles.pipName}>{props.title}</Text>
@@ -123,7 +178,7 @@ export function CallScreen(props: Props) {
 
   const more: CallControl = { id: "more", icon: "ellipsis-horizontal", label: t("callScreen.more"), active: moreOpen, onPress: () => setMoreOpen((open) => !open) };
   return (
-    <Animated.View entering={reduce ? FadeIn : SlideInDown.springify().damping(20)} exiting={reduce ? FadeOut : SlideOutDown.duration(260)} style={styles.root} accessibilityViewIsModal>
+    <Animated.View entering={callEntering(reduce)} exiting={callExiting(reduce)} style={styles.root} accessibilityViewIsModal>
       <NeonOrbs calm={reduce} />
       <View style={[styles.top, { paddingTop: insets.top + 8 }]}>
         <PressableScale accessibilityRole="button" accessibilityLabel={t("callScreen.pictureInPicture")} haptic pressedScale={0.88} onPress={props.onMinimize} style={styles.topButton}>
@@ -133,7 +188,12 @@ export function CallScreen(props: Props) {
         <View style={styles.topButtonSpacer} />
       </View>
 
-      {hasVideo ? (
+      {group ? (
+        <View style={styles.videoStage}>
+          <GroupCallGrid tiles={group.tiles} video={props.mode === "video"} renderVideo={group.renderVideo} />
+          <View style={styles.groupCaption}><Text numberOfLines={1} style={styles.videoName}>{props.title}</Text><Text style={styles.videoStatus}>{status}</Text></View>
+        </View>
+      ) : hasVideo ? (
         <View style={styles.videoStage}>
           <View style={styles.videoFrame}>
             {props.remoteUrl ? <RTCView streamURL={props.remoteUrl} style={StyleSheet.absoluteFill} objectFit="cover" /> : null}
@@ -150,7 +210,7 @@ export function CallScreen(props: Props) {
           <Text style={styles.status} accessibilityLiveRegion="polite">{status}</Text>
         </View>
       )}
-      {props.mode === "video" && props.localUrl && props.cameraOn ? (
+      {!group && props.mode === "video" && props.localUrl && props.cameraOn ? (
         <Animated.View entering={FadeIn} style={[styles.self, { top: insets.top + 64 }]}>
           <RTCView streamURL={props.localUrl} style={StyleSheet.absoluteFill} objectFit="cover" mirror zOrder={1} />
         </Animated.View>
@@ -178,7 +238,7 @@ export function CallScreen(props: Props) {
           <View style={[styles.controlRow, { gap: layout.gap }]}>
             {layout.visible.map((control) => <ControlButton key={control.id} control={control} size={layout.size} />)}
             {layout.overflow.length ? <ControlButton control={more} size={layout.size} /> : null}
-            <ControlButton control={{ id: "end", icon: "call", label: t("callScreen.end"), onPress: props.onEnd }} size={layout.size} danger />
+            <ControlButton control={{ id: "end", icon: "call", label: props.endLabel ?? t("callScreen.end"), onPress: props.onEnd }} size={layout.size} danger />
           </View>
         )}
       </View>
@@ -208,6 +268,7 @@ const styles = StyleSheet.create({
   videoFrame: { flex: 1, borderRadius: 28, overflow: "hidden", backgroundColor: "rgba(16,22,42,0.6)", borderWidth: 1, borderColor: "rgba(103,232,249,0.45)" },
   grid: { flex: 1, flexDirection: "row", flexWrap: "wrap" },
   tile: { width: "50%", height: "50%" },
+  groupCaption: { alignItems: "center", paddingTop: 6 },
   videoCaption: { position: "absolute", left: 16, bottom: 14, right: 16 },
   videoName: { color: "#FFFFFF", fontSize: 18, fontWeight: "700", textShadowColor: "rgba(0,0,0,0.6)", textShadowRadius: 6 },
   videoStatus: { color: "#A5F3FC", fontSize: 12, fontVariant: ["tabular-nums"] },

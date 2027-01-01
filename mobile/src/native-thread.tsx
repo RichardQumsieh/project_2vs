@@ -60,6 +60,7 @@ import {
 } from "../../frontend/lib/idb";
 import { api, openSignalingSocket, setApiCookie, type Conversation } from "./api";
 import { registerCallLogSender, takeQueuedCallLogs } from "./call-log-bridge";
+import { GroupCallBanner } from "./group-call-banner";
 import { consumeQuickReply } from "../../frontend/lib/notifications/reply-store";
 import { appLocale, t } from "./i18n";
 import { canEdit, encodeEdit, encodeReaction, encodeVote, foldThread, isExtrasPlaintext, isPollPlaintext, messageKey, nextReaction, type PollTally, type ReactionSummary } from "../../frontend/lib/chat-extras";
@@ -80,6 +81,8 @@ import { dataUrlToBytes, extractChatMediaItems, findGalleryIndex, type MediaGall
 import { prepareNativeChatMediaPlaintext } from "./prepare-chat-media";
 import { sweepDecryptedCache, wipeDecryptedCache } from "./media-cache";
 import { ChatInfoScreen, type InfoTab } from "./chat-info";
+import { GroupAvatar } from "./group-avatar";
+import { systemTextFromPlaintext } from "./group-system-text";
 import { onChatCommand, onChatInfoRequest } from "./chat-info-bridge";
 import { ChatSearchBar } from "./chat-search-bar";
 import { ChatBriefSheet, type BriefScope, type ChatBriefState } from "./chat-brief-sheet";
@@ -201,7 +204,23 @@ function mergeMessages(current: LocalMessage[], next: LocalMessage[]) {
   );
 }
 
-export function NativeThread({ conversation, cookie, embedded = false }: Props) {
+export function NativeThread(props: Props) {
+  const [groupMeta, setGroupMeta] = useState<{ id: string; title: string | null; description: string | null; photoUrl: string | null; members: Conversation["members"] } | null>(null);
+  const refreshGroupMeta = useCallback(() => {
+    if (props.conversation.type !== "GROUP") return;
+    void api.conversations(props.cookie).then((result) => {
+      const match = result.conversations.find((item) => item.id === props.conversation.id);
+      if (match) setGroupMeta({ id: match.id, title: match.title ?? null, description: match.description ?? null, photoUrl: match.photoUrl ?? null, members: match.members });
+    }).catch(() => undefined);
+  }, [props.conversation.id, props.conversation.type, props.cookie]);
+  useEffect(() => { refreshGroupMeta(); }, [refreshGroupMeta]);
+  const conversation = groupMeta && groupMeta.id === props.conversation.id && props.conversation.type === "GROUP"
+    ? { ...props.conversation, title: groupMeta.title, description: groupMeta.description, photoUrl: groupMeta.photoUrl, members: groupMeta.members ?? props.conversation.members }
+    : props.conversation;
+  return <NativeThreadBody conversation={conversation} cookie={props.cookie} embedded={props.embedded} onGroupMetaChanged={refreshGroupMeta} />;
+}
+
+function NativeThreadBody({ conversation, cookie, embedded = false, onGroupMetaChanged }: Props & { onGroupMetaChanged?: () => void }) {
   const colors = useColors();
   const styles = useThemedStyles(makeStyles);
   const mobileTheme = useMobileTheme();
@@ -729,6 +748,7 @@ export function NativeThread({ conversation, cookie, embedded = false }: Props) 
       void refreshReceipts();
     } else if (payload.type === "group_mls") {
       void refreshConversation();
+      onGroupMetaChanged?.();
     }
   };
 
@@ -1094,6 +1114,17 @@ export function NativeThread({ conversation, cookie, embedded = false }: Props) 
       actor: actor?.displayName?.trim() || actor?.username || "Someone",
       actorId: userId ?? undefined,
       title,
+    }));
+  }
+
+  async function announceGroupEvent(event: "photo_changed" | "photo_removed" | "description_changed" | "promoted" | "demoted", target?: { name: string; userId: string }) {
+    const userId = currentUserId();
+    const actor = conversation.members?.find((member) => member.userId === userId);
+    await sendPlaintext(encodeSystemPayload({
+      event,
+      actor: actor?.displayName?.trim() || actor?.username || "Someone",
+      actorId: userId ?? undefined,
+      ...(target ? { target: target.name, targetId: target.userId } : {}),
     }));
   }
 
@@ -1931,12 +1962,11 @@ if (locked && !hasSession.current) return unlockView;
     {conversation.type === "GROUP" && groupStatus && !groupStatus.joined && <View style={styles.inlineNotice}><Notice text={t("nativeThread.thisDeviceIsWaiting")} tone="info" /></View>}
     {conversation.type === "GROUP" && groupStatus?.error && <View style={styles.inlineNotice}><Notice text={groupStatus.error} tone="info" /></View>}
     {!!leftNotice && <View style={styles.inlineNotice}><Notice text={leftNotice} tone="info" /></View>}
+    {conversation.type === "GROUP" ? <GroupCallBanner conversation={conversation} enabled={!locked} /> : null}
     {conversation.type === "GROUP" ? (
       <View style={{ flexDirection: "row", alignItems: "center", paddingRight: 12 }}>
         <Pressable accessibilityRole="button" accessibilityLabel={t("groupInfo")} onPress={() => { setInfoTab("board"); setInfoOpen(true); }} style={[styles.groupHeader, { flex: 1 }]}>
-          <View style={[styles.groupAvatar, { backgroundColor: memberColor(conversation.id) }]}>
-            <Text style={styles.groupAvatarText}>{memberInitials(conversation.title?.trim() || "Group")}</Text>
-          </View>
+          <GroupAvatar conversationId={conversation.id} title={conversation.title?.trim() || t("nativeThread.group")} photoUrl={conversation.photoUrl} size={36} />
           <View style={styles.groupHeaderText}>
             <Text numberOfLines={1} style={[styles.groupTitle, { color: colors.ink }]}>{conversation.title?.trim() || t("nativeThread.group")}</Text>
             <Text numberOfLines={1} style={{ color: colors.muted, fontSize: 12 }}>{typingLabel(typingNames) ?? `${conversation.members?.length ?? 0} members`}</Text>
@@ -2160,7 +2190,7 @@ if (locked && !hasSession.current) return unlockView;
           </View>
         ) : isSystemPlaintext(item.message.plaintext) ? (
           <View style={styles.dateRow} accessibilityRole="text">
-            <View style={styles.datePill}><BlurView pointerEvents="none" intensity={24} tint={colors.scheme === "dark" ? "dark" : "light"} style={StyleSheet.absoluteFill} /><Text style={styles.dateText}>{messagePreviewText(item.message.plaintext)}</Text></View>
+            <View style={styles.datePill}><BlurView pointerEvents="none" intensity={24} tint={colors.scheme === "dark" ? "dark" : "light"} style={StyleSheet.absoluteFill} /><Text style={styles.dateText}>{systemTextFromPlaintext(item.message.plaintext, appLocale()) ?? messagePreviewText(item.message.plaintext)}</Text></View>
           </View>
         ) : (
           <MessageHighlight active={highlightId === item.message.id}>
@@ -2290,10 +2320,11 @@ if (locked && !hasSession.current) return unlockView;
       visible={infoOpen}
       initialTab={infoTab}
       onClose={() => setInfoOpen(false)}
-      onChanged={() => { void refreshConversation(); }}
+      onChanged={() => { void refreshConversation(); onGroupMetaChanged?.(); }}
       onLeave={conversation.type === "GROUP" ? (actor) => leaveGroup(actor) : undefined}
       onRemoveMember={conversation.type === "GROUP" ? (userId, label) => removeGroupMember(userId, label) : undefined}
       onRenamed={conversation.type === "GROUP" ? (title) => announceRename(title) : undefined}
+      onGroupEvent={conversation.type === "GROUP" ? (event, target) => announceGroupEvent(event, target) : undefined}
       onShowInChat={showInChat}
       onDeleteMedia={(message, scope) => finalizeDelete(message, scope, pendingSends.some((send) => send.id === message.id))}
       deleteScopesFor={(message) => deleteScopes({ fromMe: Boolean(message.fromMe), pending: pendingSends.some((send) => send.id === message.id) })}

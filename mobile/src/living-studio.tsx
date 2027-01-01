@@ -20,6 +20,7 @@ import { markQuest } from "./quest-store";
 import { useMobileTheme } from "./theme-provider";
 import { requestOpenStudio } from "./studio-nav";
 import { t, dirIcon } from "./i18n";
+import { useTabFocused } from "./tab-pager";
 
 type Kind = "auto" | "screen" | "miniapp" | "theme";
 type Result =
@@ -47,7 +48,7 @@ const IDEAS = [
  * The "app with no fixed screens": tell Sophia what you need and she builds a native screen,
  * a theme (with its own motion and sound) or a sandboxed mini-app on the spot.
  */
-export function LivingStudio({ cookie, onNavigate, onOpenConversation }: { cookie: string; onNavigate: (to: NavTarget) => void; onOpenConversation: (conversation: Conversation) => void }) {
+export function LivingStudio({ cookie, onNavigate, onOpenConversation, embedded = false }: { cookie: string; onNavigate: (to: NavTarget) => void; onOpenConversation: (conversation: Conversation) => void; /** Rendered inside Living Studio's scroll (the old Living canvas page, merged in). */ embedded?: boolean }) {
   const colors = useColors();
   const themes = useMobileTheme();
   const insets = useSafeAreaInsets();
@@ -67,6 +68,14 @@ export function LivingStudio({ cookie, onNavigate, onOpenConversation }: { cooki
     return subscribeLibrary(load);
   }, []);
   useEffect(() => () => themes.setPreview(null), []);
+  const focused = useTabFocused();
+  const themePreview = useRef(themes);
+  themePreview.current = themes;
+  useEffect(() => {
+    if (!embedded || focused) return;
+    themePreview.current.setPreview(null);
+    setResult((current) => current?.kind === "theme" ? null : current);
+  }, [embedded, focused]);
 
   async function build(text = prompt, chosen = kind) {
     const request = text.trim();
@@ -126,14 +135,14 @@ export function LivingStudio({ cookie, onNavigate, onOpenConversation }: { cooki
   const savedApps = library.filter((item): item is Extract<LibraryItem, { kind: "miniapp" }> => item.kind === "miniapp");
   const savedScreens = library.filter((item): item is Extract<LibraryItem, { kind: "screen" }> => item.kind === "screen");
 
-  return <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === "ios" ? "padding" : "height"} keyboardVerticalOffset={insets.top + 58}>
-    <KeyboardAwareScrollView
-      ref={scroller}
-      bottomOffset={28}
-      contentContainerStyle={[styles.content, { paddingBottom: Math.max(insets.bottom, 16) + 72 }]}
-      keyboardShouldPersistTaps="handled"
-      onContentSizeChange={() => undefined}
-    >
+  const body = <>
+    {embedded ? <View style={[styles.embeddedHead, { borderTopColor: colors.line }]}>
+      <View style={styles.embeddedTitleRow}>
+        <Ionicons name="sparkles" size={18} color="#67E8F9" />
+        <Text style={[styles.sectionTitle, { color: colors.ink, marginTop: 0 }]}>{t("livingStudio.screensMiniAppsThemes")}</Text>
+      </View>
+      <Text style={[styles.heroCopy, { color: colors.muted }]}>{t("livingStudio.screensMiniAppsThemesHint")}</Text>
+    </View> : null}
     <Animated.View entering={FadeInUp.duration(320)} style={[styles.hero, { borderColor: "rgba(103,232,249,0.4)", backgroundColor: colors.scheme === "dark" ? "rgba(14,20,44,0.9)" : colors.paper }]}>
       <Text style={[styles.heroTitle, { color: colors.ink }]}>{t("livingStudio.whatShouldSophiaBuild")}</Text>
       <Text style={[styles.heroCopy, { color: colors.muted }]}>{t("livingStudio.aScreenAWhole")}</Text>
@@ -164,7 +173,7 @@ export function LivingStudio({ cookie, onNavigate, onOpenConversation }: { cooki
       </ScrollView>
     </Animated.View>
 
-    <PressableScale accessibilityRole="button" accessibilityLabel={t("livingStudio.openLivingStudio")} onPress={() => requestOpenStudio(null)} style={[styles.screenRow, { borderColor: "#67E8F9", backgroundColor: colors.scheme === "dark" ? "rgba(103,232,249,0.08)" : colors.paper }]}>
+    {embedded ? null : <PressableScale accessibilityRole="button" accessibilityLabel={t("livingStudio.openLivingStudio")} onPress={() => requestOpenStudio(null)} style={[styles.screenRow, { borderColor: "#67E8F9", backgroundColor: colors.scheme === "dark" ? "rgba(103,232,249,0.08)" : colors.paper }]}>
       <Ionicons name="construct" size={18} color="#67E8F9" />
       <View style={{ flex: 1, paddingVertical: 8 }}>
         <Text style={[styles.tileName, { color: colors.ink }]}>{t("livingStudio.wantARealApp")}</Text>
@@ -172,6 +181,7 @@ export function LivingStudio({ cookie, onNavigate, onOpenConversation }: { cooki
       </View>
       <Ionicons name={dirIcon("chevron-forward")} size={16} color={colors.muted} />
     </PressableScale>
+    }
 
     {error ? <Text style={styles.error}>{error}</Text> : null}
 
@@ -201,9 +211,9 @@ export function LivingStudio({ cookie, onNavigate, onOpenConversation }: { cooki
     <View style={styles.grid}>
       {[...savedApps.map((item) => item.app), ...BUILTIN_MINI_APPS.filter((app) => !savedApps.some((item) => item.app.id === app.id))].map((app, index) => (
         <Animated.View key={app.id} entering={FadeInDown.delay(index * 40).duration(240)} style={styles.tileWrap}>
-          <PressableScale accessibilityRole="button" accessibilityLabel={"Open " + app.name} onPress={() => setOpenItem({ kind: "builtin", app })} onLongPress={() => {
+          <PressableScale accessibilityRole="button" accessibilityLabel={t("livingStudio.openNamed", { name: app.name })} onPress={() => setOpenItem({ kind: "builtin", app })} onLongPress={() => {
             if (app.author === "builtin" && !savedApps.some((item) => item.app.id === app.id)) return;
-            Alert.alert("Remove " + app.name + "?", t("livingStudio.itsSavedDataOn"), [{ text: t("app.cancel"), style: "cancel" }, { text: t("agentScreens.remove"), style: "destructive", onPress: () => void removeLibraryItem(nativeLivingKv, app.id) }]);
+            Alert.alert(t("livingStudio.removeTitle", { name: app.name }), t("livingStudio.itsSavedDataOn"), [{ text: t("app.cancel"), style: "cancel" }, { text: t("agentScreens.remove"), style: "destructive", onPress: () => void removeLibraryItem(nativeLivingKv, app.id) }]);
           }} style={[styles.tile, { borderColor: colors.line, backgroundColor: colors.paper }]}>
             <Text style={styles.tileEmoji}>{app.emoji}</Text>
             <Text numberOfLines={2} style={[styles.tileName, { color: colors.ink }]}>{app.name}</Text>
@@ -236,6 +246,18 @@ export function LivingStudio({ cookie, onNavigate, onOpenConversation }: { cooki
       </KeyboardAvoidingView>
     </Modal>
     <ShareSheet cookie={cookie} app={shareApp} onClose={() => setShareApp(null)} onShared={(conversation) => { setShareApp(null); onOpenConversation(conversation); }} />
+  </>;
+
+  if (embedded) return <View style={[styles.content, styles.embeddedContent]}>{body}</View>;
+  return <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === "ios" ? "padding" : "height"} keyboardVerticalOffset={insets.top + 58}>
+    <KeyboardAwareScrollView
+      ref={scroller}
+      bottomOffset={28}
+      contentContainerStyle={[styles.content, { paddingBottom: Math.max(insets.bottom, 16) + 72 }]}
+      keyboardShouldPersistTaps="handled"
+      onContentSizeChange={() => undefined}
+    >
+      {body}
     </KeyboardAwareScrollView>
   </KeyboardAvoidingView>;
 }
@@ -287,6 +309,9 @@ function ShareSheet({ cookie, app, onClose, onShared }: { cookie: string; app: M
 
 const styles = StyleSheet.create({
   content: { padding: 16, gap: 14, paddingBottom: 60 },
+  embeddedContent: { paddingHorizontal: 0, paddingBottom: 0 },
+  embeddedHead: { borderTopWidth: StyleSheet.hairlineWidth, paddingTop: 18, marginTop: 8, gap: 4 },
+  embeddedTitleRow: { flexDirection: "row", alignItems: "center", gap: 8 },
   hero: { borderRadius: 26, borderWidth: 1, padding: 16, gap: 12, shadowColor: "#67E8F9", shadowOpacity: 0.3, shadowRadius: 20, shadowOffset: { width: 0, height: 0 }, elevation: 6 },
   heroTitle: { fontSize: 24, fontWeight: "800" },
   heroCopy: { fontSize: 13, lineHeight: 19 },

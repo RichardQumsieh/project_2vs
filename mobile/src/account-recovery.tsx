@@ -73,7 +73,7 @@ export function ForgotPasswordModal({ visible, onClose }: { visible: boolean; on
       <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.content}>
         <View style={styles.header}>
           <Text style={[styles.title, { color: colors.ink }]}>{step === "done" ? t("accountRecovery.passwordChanged") : t("accountRecovery.resetYourPassword")}</Text>
-          <Pressable accessibilityLabel={t("app.close")} onPress={close} hitSlop={10}><Ionicons name="close" size={24} color={colors.ink} /></Pressable>
+          <Pressable accessibilityRole="button" accessibilityLabel={t("app.close")} onPress={close} hitSlop={10}><Ionicons name="close" size={24} color={colors.ink} /></Pressable>
         </View>
         {step === "request" && <>
           <Text style={[styles.copy, { color: colors.muted }]}>{t("accountRecovery.enterYourEmailOr")}</Text>
@@ -144,7 +144,7 @@ function EmailSecurityScreen({ cookie, onClose }: { cookie: string; onClose: () 
     <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.content}>
       <View style={styles.header}>
         <Text style={[styles.title, { color: colors.ink }]}>{t("accountRecovery.emailRecovery")}</Text>
-        <Pressable accessibilityLabel={t("app.close")} onPress={onClose} hitSlop={10}><Ionicons name="close" size={24} color={colors.ink} /></Pressable>
+        <Pressable accessibilityRole="button" accessibilityLabel={t("app.close")} onPress={onClose} hitSlop={10}><Ionicons name="close" size={24} color={colors.ink} /></Pressable>
       </View>
       {!info ? (error ? <Notice text={error} /> : <Text style={{ color: colors.muted }}>{t("accountRecovery.loading")}</Text>) : <>
         <Text style={[styles.copy, { color: colors.muted }]}>{t("accountRecovery.aVerifiedEmailLets")}</Text>
@@ -156,7 +156,7 @@ function EmailSecurityScreen({ cookie, onClose }: { cookie: string; onClose: () 
             {changing && <Input label={t("accountRecovery.newEmail")} value={newEmail} onChangeText={setNewEmail} autoCapitalize="none" keyboardType="email-address" editable={!busy} />}
             <ActionButton title={t("accountRecovery.sendCode")} icon="mail-outline" busy={busy} disabled={changing && !newEmail.includes("@")} onPress={() => run(async () => {
               const result = await api.requestEmailVerification(changing ? newEmail.trim() : undefined, cookie);
-              setSent(true); setNotice("We sent a 6-digit code to " + result.sentTo + ".");
+              setSent(true); setNotice(t("recovery.codeSent", { email: result.sentTo }));
               await load();
             })} />
             {sent && <>

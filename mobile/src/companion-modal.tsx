@@ -46,7 +46,7 @@ import {
 } from "./companion-store";
 import { FadeInImage } from "./horizon-loading";
 import { buildDirectionsTargets, resolveMediaUrl } from "./horizon-model";
-import { appLocale } from "./i18n";
+import { appLocale, t } from "./i18n";
 import { useReduceMotion } from "./motion";
 import { useColors } from "./theme";
 import { CrisisSupportCard, type CrisisCardData } from "./crisis-card";
@@ -204,7 +204,7 @@ export function CompanyModeModal({ visible, onClose }: { visible: boolean; onClo
                 {lang === "ar" ? `معاً منذ ${timerLabel}` : `Quietly together · ${timerLabel}`}
               </Text>
             </View>
-            <Pressable onPress={onClose} style={[st.closeBtn, { backgroundColor: colors.paper, borderColor: colors.line }]}>
+            <Pressable accessibilityRole="button" accessibilityLabel={t("a11yLaunch.close")} onPress={onClose} style={[st.closeBtn, { backgroundColor: colors.paper, borderColor: colors.line }]}>
               <Ionicons name="close" size={18} color={colors.ink} />
             </Pressable>
           </View>
@@ -276,7 +276,7 @@ export function CompanyModeModal({ visible, onClose }: { visible: boolean; onClo
               onSubmitEditing={() => { void sendText(input); }}
               returnKeyType="send"
             />
-            <Pressable
+            <Pressable accessibilityRole="button" accessibilityLabel={t("a11yLaunch.send")}
               onPress={() => { void sendText(input); }}
               disabled={sending || !input.trim()}
               style={[st.sendBtn, { backgroundColor: colors.purple, opacity: sending || !input.trim() ? 0.45 : 1 }]}
@@ -372,7 +372,7 @@ export function LittleWinsModal({
                 {lang === "ar" ? "خطواتك الصغيرة تُحسب، حتى في الأيام الصعبة" : "Small steps count — zero guilt, zero streaks"}
               </Text>
             </View>
-            <Pressable onPress={onClose} style={[st.closeBtn, { backgroundColor: colors.paper, borderColor: colors.line }]}>
+            <Pressable accessibilityRole="button" accessibilityLabel={t("a11yLaunch.close")} onPress={onClose} style={[st.closeBtn, { backgroundColor: colors.paper, borderColor: colors.line }]}>
               <Ionicons name="close" size={18} color={colors.ink} />
             </Pressable>
           </View>
@@ -409,7 +409,7 @@ export function LittleWinsModal({
               style={[st.input, { color: colors.ink }]}
               onSubmitEditing={() => { void addWin(); }}
             />
-            <Pressable
+            <Pressable accessibilityRole="button" accessibilityLabel={t("a11yLaunch.addWin")}
               onPress={() => { void addWin(); }}
               disabled={!text.trim()}
               style={[st.sendBtn, { backgroundColor: colors.purple, opacity: text.trim() ? 1 : 0.45 }]}
@@ -527,7 +527,7 @@ export function WelcomeBackHost({ userId, suppressed }: { userId: string; suppre
                 <Ionicons name="sparkles" size={14} color={colors.purple} />
                 <Text style={[st.badgeTxt, { color: colors.purple }]}>Sophia</Text>
               </View>
-              <Pressable onPress={() => setVisible(false)} style={[st.closeBtn, { backgroundColor: colors.paper, borderColor: colors.line }]}>
+              <Pressable accessibilityRole="button" accessibilityLabel={t("a11yLaunch.close")} onPress={() => setVisible(false)} style={[st.closeBtn, { backgroundColor: colors.paper, borderColor: colors.line }]}>
                 <Ionicons name="close" size={16} color={colors.ink} />
               </Pressable>
             </View>

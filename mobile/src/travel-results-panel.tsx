@@ -39,14 +39,17 @@ import {
   initialTravelTab,
   type TravelTab,
 } from "./travel-results-model";
+import { safeExternalUrl } from "./safe-url";
 
 const EASE = Easing.bezier(0.22, 1, 0.36, 1);
 
 async function openExternalUrl(url: string) {
+  const safe = safeExternalUrl(url);
+  if (!safe) return;
   try {
-    await WebBrowser.openBrowserAsync(url);
+    await WebBrowser.openBrowserAsync(safe);
   } catch {
-    await Linking.openURL(url).catch(() => undefined);
+    await Linking.openURL(safe).catch(() => undefined);
   }
 }
 

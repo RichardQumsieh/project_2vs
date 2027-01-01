@@ -2,19 +2,19 @@ import { describe, expect, it } from "vitest";
 import { SUBPAGE_TITLES, TABS, isSubpage, isTab, pageForNavTarget, subpageParent, tabIndex } from "./app-pages";
 
 describe("app pages", () => {
-  it("has Inbox, Glows, Studio, Horizon and Pulse in the bottom bar, Studio beside Horizon", () => {
-    expect(TABS).toEqual(["inbox", "moments", "studio", "horizon", "pulse"]);
+  it("has Inbox, Glows, Studio, Horizon, Pulse and You in the bottom bar, Studio beside Horizon", () => {
+    expect(TABS).toEqual(["inbox", "moments", "studio", "horizon", "pulse", "you"]);
     expect(tabIndex("studio")).toBe(2);
     expect(tabIndex("horizon")).toBe(3);
     expect(isTab("moments")).toBe(true);
     expect(isTab("studio")).toBe(true);
     expect(isTab("horizon")).toBe(true);
     expect(isTab("pulse")).toBe(true);
-    expect(isTab("you")).toBe(false);
+    expect(isTab("you")).toBe(true);
     expect(isSubpage("moments")).toBe(false);
     expect(isSubpage("studio")).toBe(false);
     expect(isSubpage("pulse")).toBe(false);
-    expect(isSubpage("you")).toBe(true);
+    expect(isSubpage("you")).toBe(false);
     expect(isTab("plan")).toBe(false);
     expect(isTab("inbox")).toBe(true);
   });
@@ -42,14 +42,14 @@ describe("app pages", () => {
     expect(pageForNavTarget("notifications")).toBe("notifications");
     expect(pageForNavTarget("agent")).toBe("agent");
     expect(pageForNavTarget("negotiations")).toBe("negotiations");
-    expect(pageForNavTarget("library")).toBe("living");
-    expect(pageForNavTarget("living")).toBe("living");
+    expect(pageForNavTarget("library")).toBe("studio");
+    expect(pageForNavTarget("living")).toBe("studio");
     expect(pageForNavTarget("memory")).toBe("sophia-memory");
     expect(pageForNavTarget("capsules")).toBe("capsules");
   });
 
-  it("treats You and every settings screen, including Usage, as a sub-page with a back button", () => {
-    for (const page of ["you", "themes", "notifications", "sophia-memory", "connected-apps", "living", "agent", "negotiations", "knowledge", "quests", "usage", "capsules"]) {
+  it("treats every settings screen, including Usage, as a sub-page with a back button", () => {
+    for (const page of ["themes", "notifications", "sophia-memory", "connected-apps", "agent", "negotiations", "knowledge", "quests", "usage", "capsules"]) {
       expect(isSubpage(page)).toBe(true);
       expect(SUBPAGE_TITLES[page as keyof typeof SUBPAGE_TITLES]).toBeTruthy();
     }
@@ -69,7 +69,7 @@ describe("app pages", () => {
     expect(subpageParent("knowledge")).toBe("agent");
     expect(subpageParent("themes")).toBe("you");
     expect(subpageParent("usage")).toBe("you");
-    expect(subpageParent("you")).toBe("inbox");
+    expect(subpageParent("themes")).toBe("you");
     expect(subpageParent("capsules")).toBe("you");
   });
 });

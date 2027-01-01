@@ -381,7 +381,7 @@ export function PlaceAskBox({
           placeholderTextColor={colors.faint}
           style={[styles.askInput, { color: colors.ink }]}
         />
-        <PressableScale
+        <PressableScale accessibilityRole="button" accessibilityLabel={t("a11yLaunch.ask")}
           onPress={() => void submitQuestion(question)}
           style={[styles.askSendBtn, { backgroundColor: colors.purple, opacity: loading || !question.trim() ? 0.5 : 1 }]}
         >
@@ -465,7 +465,7 @@ export function HidePlaceModal({
             {placeName} · {t("horizon.hideSubtitle")}
           </Text>
         </View>
-        <Pressable hitSlop={8} onPress={onClose}>
+        <Pressable accessibilityRole="button" accessibilityLabel={t("a11yLaunch.close")} hitSlop={8} onPress={onClose}>
           <Ionicons name="close" size={22} color={colors.muted} />
         </Pressable>
       </View>
@@ -505,7 +505,7 @@ export function HiddenPlacesModal({
     <BottomSheetModal visible={visible} onClose={onClose} maxHeightPct="75%">
       <View style={styles.sheetHeaderRow}>
         <Text style={[styles.sheetHeading, { color: colors.ink }]}>{t("horizon.hiddenPlaces")}</Text>
-        <Pressable hitSlop={8} onPress={onClose}>
+        <Pressable accessibilityRole="button" accessibilityLabel={t("a11yLaunch.close")} hitSlop={8} onPress={onClose}>
           <Ionicons name="close" size={22} color={colors.muted} />
         </Pressable>
       </View>
@@ -646,7 +646,7 @@ export function SmartPlanChatModal({
               : t("horizon.planChatSubtitle")}
           </Text>
         </View>
-        <Pressable hitSlop={8} onPress={onClose}>
+        <Pressable accessibilityRole="button" accessibilityLabel={t("a11yLaunch.close")} hitSlop={8} onPress={onClose}>
           <Ionicons name="close" size={22} color={colors.muted} />
         </Pressable>
       </View>
@@ -745,7 +745,7 @@ export function SmartPlanChatModal({
           placeholderTextColor={colors.faint}
           style={[styles.askInput, { color: colors.ink }]}
         />
-        <PressableScale
+        <PressableScale accessibilityRole="button" accessibilityLabel={t("a11yLaunch.send")}
           onPress={() => void sendMessage(input)}
           style={[styles.askSendBtn, { backgroundColor: colors.purple, opacity: busy || !input.trim() ? 0.5 : 1 }]}
         >

@@ -26,4 +26,9 @@ require("./src/notification-task");
 // Alerts become dismissible in-app cards (✕, swipe, auto-dismiss) instead of native dialogs.
 require("./src/alert-toast-ui").installAlertToasts();
 
+// Record fatal and unhandled JS errors on Sophia's own server (scrubbed, anonymous).
+require("./src/crash-report").installGlobalCrashHandler();
+// Send any crash reports saved from the previous session.
+setTimeout(() => { void require("./src/crash-report").flushCrashReports(); }, 4000);
+
 require("expo").registerRootComponent(require("./App").default);

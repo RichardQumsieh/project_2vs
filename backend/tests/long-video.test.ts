@@ -77,24 +77,24 @@ test("usage ledger enforces free duration cap, reserves paid budget, settles and
   const ledger = new MemoryUsageLedgerStore();
   const now = new Date("2026-12-27T01:00:00.000Z");
 
-  // Free user capped at 10s
-  ledger.seedAccount("user_free", { tier: "free", balanceCredits: 500 });
+  // Free user blocked from video (paid-only)
+  ledger.seedAccount("user_free", { tier: "free", balanceCredits: 200 });
   const denied = await ledger.reserve({
     userId: "user_free",
     kind: "video",
     referenceId: "vid_1",
-    estimatedCredits: 500,
+    estimatedCredits: 900,
     requestedVideoSeconds: 50,
     now,
   });
   assert.equal(denied.ok, false);
-  if (!denied.ok) assert.equal(denied.code, "duration_exceeds_tier");
+  if (!denied.ok) assert.equal(denied.code, "video_paid_only");
 
-  // Pro user allowed up to 60 minutes (3600s)
-  ledger.seedAccount("user_pro", { tier: "pro", balanceCredits: 1000 });
+  // Pro user allowed up to 60s (480p = 18 cr/s -> 50s = 900 credits)
+  ledger.seedAccount("user_pro", { tier: "pro", balanceCredits: 1200 });
   const cost = estimateVideoCost({ durationSeconds: 50, resolution: "480p" });
   assert.equal(cost.clipCount, 5);
-  assert.equal(cost.estimatedCredits, 500);
+  assert.equal(cost.estimatedCredits, 900);
 
   const reserved = await ledger.reserve({
     userId: "user_pro",
@@ -106,32 +106,32 @@ test("usage ledger enforces free duration cap, reserves paid budget, settles and
   });
   assert.equal(reserved.ok, true);
   if (!reserved.ok) return;
-  assert.equal(reserved.balanceAfter, 500);
-  assert.equal(ledger.accounts.get("user_pro")?.reservedCredits, 500);
+  assert.equal(reserved.balanceAfter, 300);
+  assert.equal(ledger.accounts.get("user_pro")?.reservedCredits, 900);
 
-  // Settle lower actual usage (420 credits) -> refunds 80 credits
+  // Settle lower actual usage (756 credits for 42s) -> refunds 144 credits
   const settled = await ledger.settle({
     reservationId: reserved.reservation.id,
-    actualCredits: 420,
+    actualCredits: 756,
     status: "settled",
     summary: "Long video 42s",
     now,
   });
-  assert.equal(settled.settledCredits, 420);
-  assert.equal(settled.refundedCredits, 80);
-  assert.equal(settled.balanceAfter, 580);
+  assert.equal(settled.settledCredits, 756);
+  assert.equal(settled.refundedCredits, 144);
+  assert.equal(settled.balanceAfter, 444);
   assert.equal(ledger.accounts.get("user_pro")?.reservedCredits, 0);
 
   // Idempotent on second settle call
   const settledAgain = await ledger.settle({
     reservationId: reserved.reservation.id,
-    actualCredits: 420,
+    actualCredits: 756,
     status: "settled",
     summary: "Duplicate settle",
     now,
   });
   assert.equal(settledAgain.alreadySettled, true);
-  assert.equal(settledAgain.balanceAfter, 580);
+  assert.equal(settledAgain.balanceAfter, 444);
 });
 
 test("usage ledger rejects insufficient credits up front and applies reserve-then-settle to chat turns", async () => {
@@ -385,9 +385,9 @@ test("processLongVideoJob resumes from already-completed clips, stitches, upload
       autoRun: false,
     });
     assert.equal(created.clipCount, 2);
-    assert.equal(created.estimatedCredits, 200);
-    assert.equal(ledger.accounts.get("user_resume")?.balanceCredits, 800);
-    assert.equal(ledger.accounts.get("user_resume")?.reservedCredits, 200);
+    assert.equal(created.estimatedCredits, 360);
+    assert.equal(ledger.accounts.get("user_resume")?.balanceCredits, 640);
+    assert.equal(ledger.accounts.get("user_resume")?.reservedCredits, 360);
 
     // Simulate crash/restart after clip 0 already finished on disk
     const jobRec = jobs.get(created.id)!;
@@ -407,11 +407,11 @@ test("processLongVideoJob resumes from already-completed clips, stitches, upload
     assert.equal(finalJob.status, "ready");
     assert.equal(finalJob.progress, 100);
     assert.equal(finalJob.completedClips, 2);
-    assert.equal(finalJob.settledCredits, 200);
+    assert.equal(finalJob.settledCredits, 360);
     assert.ok(typeof finalJob.storageKey === "string" && finalJob.storageKey.startsWith("users/user_resume/videos/"));
     assert.ok(vault.objects.has(finalJob.storageKey as string));
     assert.equal(ledger.accounts.get("user_resume")?.reservedCredits, 0);
-    assert.equal(ledger.accounts.get("user_resume")?.balanceCredits, 800);
+    assert.equal(ledger.accounts.get("user_resume")?.balanceCredits, 640);
   } finally {
     await rm(workDir, { recursive: true, force: true });
   }

@@ -216,6 +216,7 @@ export const createGroupSchema = z.object({
   memberUserIds: z.array(z.string().uuid()).max(8).optional(),
   memberUsernames: z.array(groupUsernameSchema).max(8).optional(),
   title: z.string().trim().min(1).max(80).optional(),
+  description: z.string().trim().max(500).optional(),
 }).strict();
 
 export const addGroupMemberSchema = z.object({
@@ -427,6 +428,27 @@ export const callSignalSchema = z.discriminatedUnion("type", [
       usernameFragment: z.string().max(256).nullable().optional(),
     }).strict(),
   }).strict(),
+  // Mute / camera state, relayed to the other people in the call.
+  z.object({
+    type: z.literal("call:group-media"),
+    callId: z.string().uuid(),
+    conversationId: z.string().uuid(),
+    muted: z.boolean(),
+    cameraOff: z.boolean(),
+  }).strict(),
+  // Asks the offer side of a pair to restart ICE after a network change or failure.
+  z.object({
+    type: z.literal("call:group-restart"),
+    callId: z.string().uuid(),
+    conversationId: z.string().uuid(),
+    peerId: z.string().uuid(),
+  }).strict(),
+  // Keep-alive from people in a group call, so phones that were killed stop lingering.
+  z.object({
+    type: z.literal("call:group-heartbeat"),
+    callId: z.string().uuid(),
+    conversationId: z.string().uuid(),
+  }).strict(),
   z.object({
     type: z.literal("call:group-leave"),
     callId: z.string().uuid(),
@@ -580,8 +602,8 @@ export const createAiConsentSchema = z.object({
 }).strict();
 
 export const updateAvatarSchema = z.object({
-  avatarUrl: z.string().trim().url().max(512).optional().nullable(),
-  avatarModelUrl: z.string().trim().url().max(512).optional().nullable(),
+  avatarUrl: z.string().trim().url().max(512).refine((value) => /^https?:\/\//i.test(value), "URL must use http or https").optional().nullable(),
+  avatarModelUrl: z.string().trim().url().max(512).refine((value) => /^https?:\/\//i.test(value), "URL must use http or https").optional().nullable(),
 }).strict().refine(
   (value) =>
     value.avatarUrl !== undefined ||

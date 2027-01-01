@@ -323,7 +323,7 @@ export function PlacesPanel({
             style={[styles.searchInput, { color: colors.ink }]}
           />
           {query ? (
-            <Pressable hitSlop={8} onPress={() => { setQuery(""); void runSearch({ q: "" }); }}>
+            <Pressable accessibilityRole="button" accessibilityLabel={t("a11yLaunch.clearSearch")} hitSlop={8} onPress={() => { setQuery(""); void runSearch({ q: "" }); }}>
               <Ionicons name="close-circle" size={17} color={colors.faint} />
             </Pressable>
           ) : null}
@@ -602,7 +602,7 @@ export function PlacesPanel({
                 <Text style={[styles.sheetCat, { color: colors.purple }]}>{selected.categoryLabel}</Text>
                 <Text style={[styles.sheetTitle, { color: colors.ink }]}>{selected.name}</Text>
               </View>
-              <Pressable hitSlop={8} onPress={() => setSelected(null)}>
+              <Pressable accessibilityRole="button" accessibilityLabel={t("a11yLaunch.close")} hitSlop={8} onPress={() => setSelected(null)}>
                 <Ionicons name="close" size={22} color={colors.muted} />
               </Pressable>
             </View>
