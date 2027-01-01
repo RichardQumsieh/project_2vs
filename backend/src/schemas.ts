@@ -211,6 +211,7 @@ export const createGroupSchema = z.object({
   memberUserIds: z.array(z.string().uuid()).max(8).optional(),
   memberUsernames: z.array(groupUsernameSchema).max(8).optional(),
   title: z.string().trim().min(1).max(80).optional(),
+  description: z.string().trim().max(500).optional(),
 }).strict();
 
 export const addGroupMemberSchema = z.object({
