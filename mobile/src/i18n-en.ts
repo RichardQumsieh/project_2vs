@@ -1,5 +1,7 @@
+import { supportEn } from "./i18n-support";
 import { myFilesEn } from "./i18n-my-files";
 import { dailyYouEn } from "./i18n-daily-you";
+import { billingEn } from "./i18n-billing";
 import { savedEn } from "./i18n-saved";
 /**
  * English copy for the mobile app. Every key here has an Arabic twin in i18n-ar.ts
@@ -24,6 +26,7 @@ import { conciergeEn } from "./i18n-concierge";
 import { docsRoutinesEn } from "./i18n-docs-routines";
 
 export const en = {
+  ...supportEn,
   ...chatExtrasEn,
   ...build51En,
   ...exploreEn,
@@ -40,6 +43,7 @@ export const en = {
   ...savedEn,
   ...myFilesEn,
   ...dailyYouEn,
+  ...billingEn,
   ...longVideoEn,
   ...conciergeEn,
   ...docsRoutinesEn,

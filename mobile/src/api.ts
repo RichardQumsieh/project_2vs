@@ -6,6 +6,8 @@ export type UsageMeterSnapshot = {
   availableCredits: number;
   monthlyGrantCredits: number;
   maxVideoSeconds: number;
+  videoAllowed?: boolean;
+  fairUseDaily?: { maxVideoSecondsPerDay: number; maxImagesPerDay: number };
   recentReservations: Array<{
     id: string;
     kind: "video" | "chat";
@@ -25,6 +27,28 @@ import { isMissingRoute } from "./sophia-errors";
 import type { ProfileStatus, StatusPrivacy } from "../../frontend/lib/profile-status";
 import { isSessionRejection, reportSessionRejected, SESSION_MAX_AGE_SECONDS } from "./session-guard";
 import { connectivity } from "./connectivity";
+import { classifyUpgradeTrigger } from "./billing-constants";
+import { requestUpgradePrompt } from "./billing-nav";
+
+export type PlayEntitlementsSnapshot = {
+  tier: "free" | "pro" | "studio";
+  tierLabel: string;
+  balanceCredits: number;
+  reservedCredits: number;
+  monthlyGrantCredits: number;
+  maxVideoSeconds: number;
+  fairUseDaily: { maxVideoSecondsPerDay: number; maxImagesPerDay: number };
+  topupCredits: number;
+  nextTopupExpiry: string | null;
+  subscription: {
+    status: string;
+    productId: string | null;
+    basePlanId: string | null;
+    expiresAt: string | null;
+    autoRenewing: boolean;
+    manageUrl: string;
+  };
+};
 
 export const API_URL = (process.env.EXPO_PUBLIC_API_URL || "https://api.sophia-build.com").replace(/\/$/, "");
 export const WEB_URL = (process.env.EXPO_PUBLIC_SOPHIA_WEB_URL || "https://sophia.apps.grok.bot").replace(/\/$/, "");
@@ -128,6 +152,8 @@ export async function request<T>(path: string, options: RequestInit = {}, cookie
     if (isSessionRejection({ path, status: response.status, sentSession: Boolean(cookie ?? activeApiCookie) })) reportSessionRejected();
     const message = typeof data?.error === "string" ? data.error : `Request failed (${response.status})`;
     const code = typeof data?.code === "string" ? data.code : isMissingRoute(response.status, data) ? "route_missing" : undefined;
+    const upgradeReason = response.status === 402 ? (classifyUpgradeTrigger(code, message) ?? "insufficient_credits") : classifyUpgradeTrigger(code, message);
+    if (upgradeReason) requestUpgradePrompt(upgradeReason);
     throw new ApiError(message, response.status, code);
   }
   return data as T;
@@ -217,6 +243,32 @@ export type SignInResult =
   | { mfaRequired: true; reason: "new_browser" | "network_changed" }
   | TotpSetup
   | { setupRequired: false; user: User };
+export type ContentReportTargetType = "ai_message" | "ai_media" | "user" | "p2p_message";
+export type ContentReportReason = "csae" | "harassment" | "hate" | "violence" | "self_harm" | "sexual" | "spam" | "inaccurate" | "other";
+export type LegalVersionsResponse = {
+  effectiveDate: string;
+  contactEmail: string;
+  minimumAgeYears: number;
+  creditTopupExpiryMonths: number;
+  versions: { terms: string; privacy: string; aiPolicy: string; childSafety: string; refunds: string };
+  urls: Record<string, string>;
+};
+export type LegalConsentResponse = {
+  current: { terms: string; privacy: string };
+  accepted: {
+    termsVersion: string | null;
+    termsAcceptedAt: string | null;
+    privacyVersion: string | null;
+    privacyAcceptedAt: string | null;
+    ageAttestedAt: string | null;
+    dateOfBirth: string | null;
+  };
+  needsReconsent: boolean;
+  needsAgeGate: boolean;
+  cloudSophiaConsentActive: boolean;
+};
+export type GdprExportResponse = Record<string, unknown>;
+
 export type GoogleSignInResult = SignInResult & { provider: "google"; isNewAccount: boolean; profile: { name: string | null; email: string | null } };
 
 export const api = {
@@ -230,8 +282,30 @@ export const api = {
     | TotpSetup
     | { setupRequired: false; user: User }
   >("/auth/login", { method: "POST", body: JSON.stringify(body) }),
-  register: (body: { username: string; displayName: string; email: string; password: string; passwordConfirm: string }) =>
+  register: (body: {
+    username: string;
+    displayName: string;
+    email: string;
+    password: string;
+    passwordConfirm: string;
+    dateOfBirth?: string;
+    ageAttested18Plus?: boolean;
+    termsAcceptedVersion?: string;
+    privacyAcceptedVersion?: string;
+    cloudSophiaConsent?: { accepted: true; purposeText: string; versionId: string };
+  }) =>
     request<TotpSetup>("/auth/register", { method: "POST", body: JSON.stringify(body) }),
+  legalVersions: () => request<LegalVersionsResponse>("/legal/versions"),
+  legalConsent: (cookie: string) => request<LegalConsentResponse>("/legal/consent", {}, cookie),
+  acceptLegalConsent: (body: { termsVersion: string; privacyVersion: string; dateOfBirth?: string; ageAttested18Plus?: boolean }, cookie: string) =>
+    request<{ ok: true; needsReconsent: boolean; needsAgeGate: boolean }>("/legal/consent", { method: "POST", body: JSON.stringify(body) }, cookie),
+  setCloudSophiaConsent: (body: { action: "grant" | "withdraw"; purposeText: string; versionId: string }, cookie: string) =>
+    request<{ consent: { active: boolean } }>("/sophia/cloud/consent", { method: "POST", body: JSON.stringify(body) }, cookie),
+  exportAccountData: (cookie: string) => request<GdprExportResponse>("/account/export", {}, cookie),
+  deleteAccount: (body: { confirm: "DELETE" }, cookie: string) =>
+    request<{ ok: true; deleted: true; deletedAt: string }>("/account", { method: "DELETE", body: JSON.stringify(body) }, cookie),
+  submitContentReport: (body: { targetType: ContentReportTargetType; targetId: string; targetUserId?: string; conversationId?: string; reason: ContentReportReason; details?: string; excerpt?: string }, cookie: string) =>
+    request<{ report: { id: string; status: string; createdAt: string } }>("/reports", { method: "POST", body: JSON.stringify(body) }, cookie),
   confirmTotp: (body: { setupToken: string; code: string }) =>
     request<{ user: User; recoveryCodes: string[] }>("/auth/totp/confirm", { method: "POST", body: JSON.stringify(body) }),
   me: (cookie: string) => request<{ user: SessionUser; devices: { id: string; deviceName: string }[] }>("/me", {}, cookie),
@@ -476,6 +550,47 @@ export const api = {
   regenerateRecoveryCodes: (body: { password: string; code: string }, cookie?: string | null) => request<{ ok: true; recoveryCodes: string[] }>("/me/recovery-codes/regenerate", { method: "POST", body: JSON.stringify(body) }, cookie),
   usageMe: (cookie?: string | null) => request<import("./usage-format").MyUsage>("/usage/me", {}, cookie),
   usageMeter: (cookie?: string | null) => request<UsageMeterSnapshot>("/usage/meter", {}, cookie),
+  playBillingEntitlements: (cookie?: string | null) =>
+    request<PlayEntitlementsSnapshot>("/billing/play/entitlements", {}, cookie),
+  verifyPlaySubscription: (
+    body: { productId: string; purchaseToken: string; basePlanId?: string },
+    cookie?: string | null,
+  ) =>
+    request<{
+      ok: true;
+      alreadyGranted: boolean;
+      tier: "free" | "pro" | "studio";
+      balanceCredits: number;
+      monthlyGrantCredits: number;
+      maxVideoSeconds: number;
+      subscriptionStatus: string;
+      expiresAt: string | null;
+      autoRenewing: boolean;
+    }>("/billing/play/verify/subscription", { method: "POST", body: JSON.stringify(body) }, cookie),
+  verifyPlayTopup: (
+    body: { productId: string; purchaseToken: string },
+    cookie?: string | null,
+  ) =>
+    request<{
+      ok: true;
+      alreadyGranted: boolean;
+      creditsGranted: number;
+      creditsExpireAt: string | null;
+      balanceCredits: number;
+    }>("/billing/play/verify/topup", { method: "POST", body: JSON.stringify(body) }, cookie),
+  restorePlayPurchases: (
+    body: { purchases: { productId: string; purchaseToken: string; kind: "subscription" | "topup"; basePlanId?: string }[] },
+    cookie?: string | null,
+  ) =>
+    request<{
+      ok: true;
+      restoredSubscriptions: number;
+      restoredTopups: number;
+      skipped: number;
+      tier: "free" | "pro" | "studio";
+      balanceCredits: number;
+      maxVideoSeconds: number;
+    }>("/billing/play/restore", { method: "POST", body: JSON.stringify(body) }, cookie),
   adminUsage: (cookie?: string | null) => request<{ asOf: string; users: import("./usage-format").RankedUser[] }>("/admin/usage", {}, cookie),
   adminUserUsage: (userId: string, cookie?: string | null) => request<import("./usage-format").UsageSummary & { userId: string; username: string | null }>("/admin/usage/" + encodeURIComponent(userId), {}, cookie),
   aiDesignTheme: (
@@ -558,6 +673,12 @@ export const api = {
     request<{ category: string; shareForDiscovery: boolean; updated: number }>(`/sophia/profile/category/${encodeURIComponent(category)}`, { method: "PATCH", body: JSON.stringify({ shareForDiscovery }) }, cookie),
   deleteSophiaProfile: (cookie: string, id?: string) =>
     request<{ deleted: number }>(id ? `/sophia/profile/${encodeURIComponent(id)}` : "/sophia/profile", { method: "DELETE" }, cookie),
+  supportCreateTicket: (body: { category: string; message: string; screenshot?: string; language: string; appVersion?: string; appBuild?: string; device?: string; platform?: string }, cookie?: string | null) =>
+    request<{ ticket: import("./support-api").SupportTicketDetail; replyWithinHours: number }>("/support/tickets", { method: "POST", body: JSON.stringify(body) }, cookie),
+  supportTickets: (cookie?: string | null) => request<{ tickets: import("./support-api").SupportTicketSummary[] }>("/support/tickets", {}, cookie),
+  supportTicket: (id: string, cookie?: string | null) => request<{ ticket: import("./support-api").SupportTicketDetail; replyWithinHours: number }>(`/support/tickets/${encodeURIComponent(id)}`, {}, cookie),
+  supportReply: (id: string, body: { message: string; screenshot?: string }, cookie?: string | null) =>
+    request<{ ticket: import("./support-api").SupportTicketDetail }>(`/support/tickets/${encodeURIComponent(id)}` + "/messages", { method: "POST", body: JSON.stringify(body) }, cookie),
 };
 
 export type SophiaMemoryItem = {

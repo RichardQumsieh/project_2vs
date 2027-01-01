@@ -4,6 +4,7 @@ import {
   CLOUD_SOPHIA_PURPOSE,
 } from "./cloud-sophia-policy.js";
 import { passwordPolicyFailure } from "./password-policy.js";
+import { PRIVACY_VERSION, TERMS_VERSION } from "./legal-policy.js";
 
 export const registerSchema = z.object({
   username: z
@@ -22,6 +23,10 @@ export const registerSchema = z.object({
     purposeText: z.literal(CLOUD_SOPHIA_PURPOSE),
     versionId: z.literal(CLOUD_SOPHIA_CONSENT_VERSION),
   }).strict().optional(),
+  dateOfBirth: z.string().trim().max(16).optional(),
+  ageAttested18Plus: z.boolean().optional(),
+  termsAcceptedVersion: z.literal(TERMS_VERSION).optional(),
+  privacyAcceptedVersion: z.literal(PRIVACY_VERSION).optional(),
 }).refine(
   ({ password, passwordConfirm }) =>
     password === passwordConfirm,

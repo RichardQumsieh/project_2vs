@@ -123,6 +123,11 @@ const envSchema = z.object({
   PAYPAL_WEBHOOK_ID: optionalEnvironmentValue,
   PAYPAL_PLAN_FAMILY_PLUS: optionalEnvironmentValue,
   PAYPAL_PLAN_TEAM_SEAT: optionalEnvironmentValue,
+  /** Google Play Billing (Android subscriptions & credit top-ups). See docs/play/billing-setup.md. */
+  GOOGLE_PLAY_PACKAGE_NAME: cleanedOptionalEnvironmentValue,
+  GOOGLE_PLAY_SERVICE_ACCOUNT_JSON: optionalEnvironmentValue,
+  PLAY_RTDN_AUDIENCE: cleanedOptionalEnvironmentValue,
+  PLAY_RTDN_SERVICE_ACCOUNT_EMAIL: cleanedOptionalEnvironmentValue,
   BRAVE_SEARCH_API_KEY: optionalEnvironmentValue,
   /**
    * Sophia live search (search_x, search_web). auto: xAI's own x_search /
