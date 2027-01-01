@@ -46,7 +46,7 @@ describe("Help back navigation", () => {
     const app = readFileSync(new URL("../App.tsx", import.meta.url), "utf8");
     const shellBack = app.slice(app.indexOf("function goBack()"), app.indexOf("function openConversation("));
     expect(shellBack.indexOf("goBackWithinHelp(page)")).toBeGreaterThan(-1);
-    expect(shellBack.indexOf("goBackWithinHelp(page)")).toBeLessThan(shellBack.indexOf("const parent = parentOf(page)"));
+    expect(shellBack.indexOf("goBackWithinHelp(page)")).toBeLessThan(shellBack.indexOf("backFrom("));
     expect(app).toContain("if (isSubpage) { dismissKeyboard(); goBack(); return true; }");
     const screen = readFileSync(new URL("./help-support-screen.tsx", import.meta.url), "utf8");
     expect(screen).toContain("registerHelpBack(");

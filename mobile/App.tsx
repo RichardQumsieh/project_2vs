@@ -33,6 +33,7 @@ import { ConnectivityBanner } from "./src/connectivity-banner";
 import * as SystemUI from "expo-system-ui";
 import Animated, { Easing, FadeIn as RFadeIn, useAnimatedStyle, useSharedValue, withTiming , withRepeat, cancelAnimation} from "react-native-reanimated";
 import { PageDeck, type DeckSide } from "./src/page-deck";
+import { backFrom, recordOpen, type NavHistory, type NavPlace } from "./src/nav-history";
 import { dismissKeyboard, useDismissKeyboardOnChange } from "./src/keyboard-dismiss";
 import { ChatDive, useDiveBackdropStyle, useDiveProgress, type DiveOrigin } from "./src/chat-dive";
 import { PressableScale, useReduceMotion } from "./src/motion";
@@ -154,7 +155,7 @@ import { AgentPersonaScreen, NegotiationsScreen } from "./src/agent-screens";
 import { KnowledgeScreen } from "./src/knowledge-screen";
 import { DailyBriefCard } from "./src/daily-brief-card";
 import { GlowsRow } from "./src/glows-row";
-import { SUBPAGE_TITLES, isSubpage as isSubpageOf, isTab, pageForNavTarget, subpageParent as parentOf, type Page, type Tab } from "./src/app-pages";
+import { SUBPAGE_TITLES, isSubpage as isSubpageOf, isTab, pageForNavTarget, type Page, type Tab } from "./src/app-pages";
 import { PUSH_MS, EASE_OUT_CURVE, type PushDirection } from "./src/page-transition";
 import { directionCode, pageEntering, pageExiting } from "./src/page-transition-anim";
 import { ProgressRing, QuestCard, QuestToast, QuestsScreen, useQuests } from "./src/quests-ui";
@@ -254,6 +255,9 @@ function AppContent() {
   const [activeTab, setActiveTab] = useState<Tab>("inbox");
   // Sophia is the first page; chats lie underneath and are reached by turning her page.
   const [deck, setDeck] = useState<DeckSide>("home");
+  // Where each open sub-page was opened from, so Back returns there (see nav-history.ts).
+  const navHistory = useRef<NavHistory>([]);
+  const placeRef = useRef<NavPlace>({ deck: "home" });
   const [activeConversation, setActiveConversation] = useState<Conversation | null>(null);
   const [chatOpen, setChatOpen] = useState(false);
   const [musicStudioOpen, setMusicStudioOpen] = useState(false);
@@ -383,7 +387,7 @@ function AppContent() {
     setCookie(session);
     setProfile(response.user);
     setPendingTour(Boolean(options?.isNewUser));
-    setPage("inbox"); setActiveTab("inbox"); setDeck("home");
+    setPage("inbox"); setActiveTab("inbox"); setDeck("home"); navHistory.current = [];
   }, []);
 
   // A new photo, cover or status saved on the profile screen shows across the app at once.
@@ -399,7 +403,7 @@ const token = currentPushToken();
     await wipeDecryptedCache().catch(() => undefined);
     // Sign-out wipes the stay-unlocked keys from the keystore as well as the in-memory keys.
     await wipeRememberedDevices().catch(() => undefined);
-    setCookie(null); setProfile(null); setPage("inbox"); setActiveTab("inbox"); setDeck("home"); setActiveConversation(null); setChatOpen(false);
+    setCookie(null); setProfile(null); setPage("inbox"); setActiveTab("inbox"); setDeck("home"); setActiveConversation(null); setChatOpen(false); navHistory.current = [];
     if (session && token) await api.unregisterPushDevice(token, session).catch(() => undefined);
     if (session) await api.logout(session).catch(() => undefined);
     await clearApiCookie().catch(() => undefined);
@@ -412,7 +416,7 @@ const token = currentPushToken();
       void wipeDecryptedCache().catch(() => undefined);
       void wipeRememberedDevices().catch(() => undefined);
       void clearApiCookie().catch(() => undefined);
-      setCookie(null); setProfile(null); setPage("inbox"); setActiveTab("inbox"); setDeck("home"); setActiveConversation(null); setChatOpen(false);
+      setCookie(null); setProfile(null); setPage("inbox"); setActiveTab("inbox"); setDeck("home"); setActiveConversation(null); setChatOpen(false); navHistory.current = [];
     });
     return () => setSessionRejectedHandler(null);
   }, [cookie]);
@@ -443,6 +447,7 @@ const token = currentPushToken();
   }, [cookie]);
 
   const effectivePage: Page = chatOpen ? "chat" : deck === "home" ? "avatar" : page;
+  placeRef.current = deck === "home" ? { deck: "home" } : { deck: "app", page, tab: activeTab };
   useEffect(() => {
     if (!cookie) return;
     const conversationId = effectivePage === "chat" ? activeConversation?.id ?? null : null;
@@ -475,6 +480,8 @@ const token = currentPushToken();
     if (Platform.OS !== "android") return;
     const sub = BackHandler.addEventListener("hardwareBackPress", () => {
       if (chatOpen) { dismissKeyboard(); setChatOpen(false); return true; }
+      // Sophia's studio opened from a chats sub-page (e.g. You -> Sophia): Back returns there.
+      if (deck === "home" && navHistory.current.length > 0) { dismissKeyboard(); goBackFromStudio(); return true; }
       if (deck === "home") return false;
       if (isSubpage) { dismissKeyboard(); goBack(); return true; }
       // Other tabs step back to Inbox first, like most apps with a bottom bar.
@@ -494,9 +501,14 @@ const token = currentPushToken();
 
   function navigate(next: Page) {
     void Haptics.selectionAsync().catch(() => undefined);
-    if (next === "avatar") { setDeck("home"); markQuest("avatar"); return; }
+    if (next === "avatar") {
+      if (deck !== "home") navHistory.current = recordOpen(navHistory.current, placeRef.current, "avatar");
+      setDeck("home"); markQuest("avatar"); return;
+    }
     if (next === "chat") { if (activeConversation) setChatOpen(true); return; }
     const tab = isTab(next);
+    if (tab) navHistory.current = [];
+    else if (deck === "home" || page !== next) navHistory.current = recordOpen(navHistory.current, placeRef.current, next);
     setDirection(tab ? "tab" : "forward");
     setPage(next);
     if (tab) setActiveTab(next as Tab);
@@ -511,7 +523,7 @@ const token = currentPushToken();
 
   /** Where a Sophia-generated screen or mini-app may navigate (a fixed allow-list). */
   function navigateTo(to: NavTarget) {
-    if (to === "avatar") { setChatOpen(false); setDeck("home"); return; }
+    if (to === "avatar") { setChatOpen(false); navigate("avatar"); return; }
     setChatOpen(false);
     setDeck("app");
     // "today" and "plan" are kept as nav targets for saved mini-apps; both pages are gone, so they open Inbox (where the Daily brief lives).
@@ -527,14 +539,30 @@ const token = currentPushToken();
     }).catch(() => undefined);
   }
 
+  /** Restore a recorded place (Sophia's studio, a tab, or the sub-page underneath). */
+  function restorePlace(place: NavPlace) {
+    if (place.deck === "home") { setDeck("home"); return; }
+    setDeck("app");
+    setActiveTab(place.tab);
+    setPage(place.page);
+  }
+
   function goBack() {
     void Haptics.selectionAsync().catch(() => undefined);
     // Help has its own views (contact form, My tickets, ticket thread). Leave Help only from its root.
     if (goBackWithinHelp(page)) { dismissKeyboard(); return; }
     setDirection("back");
-    // Sub-pages return to the tab they were opened from (Quests opens from Inbox, settings from You).
-    const parent = parentOf(page);
-    setPage(isTab(parent) ? activeTab : parent);
+    // Sub-pages return to where they were opened from (the studio, Inbox for Quests, You for settings).
+    const result = backFrom(navHistory.current, page, activeTab);
+    navHistory.current = result.history;
+    restorePlace(result.place);
+  }
+
+  function goBackFromStudio() {
+    const history = navHistory.current;
+    const place = history[history.length - 1];
+    navHistory.current = history.slice(0, -1);
+    if (place) restorePlace(place);
   }
 
   function openConversation(conversation: Conversation, origin?: DiveOrigin) {
@@ -599,10 +627,10 @@ const token = currentPushToken();
   const entering = pageEntering(pushDirection, reduceMotion);
   const exiting = pageExiting(pushDirectionSV, reduceMotion);
 
-  const home = (live: boolean) => <View style={{ flex: 1, backgroundColor: colors.bg }}>
-    {live && viewMode === "studio" ? <Suspense fallback={null}><LazyAvatarStage
+  const home = (live: boolean, stageReady: boolean, stageSettled: boolean) => <View style={{ flex: 1, backgroundColor: colors.bg }}>
+    {live && stageReady && viewMode === "studio" ? <Suspense fallback={null}><LazyAvatarStage
       fill
-      active={live && deck === "home"}
+      active={live && stageSettled && deck === "home"}
       person={profile}
       action={avatarAction}
       directives={avatarDirectives}
