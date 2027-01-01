@@ -5,6 +5,7 @@ import { ActivityIndicator, Linking, Modal, Pressable, ScrollView, StyleSheet, T
 import { Gesture, GestureDetector, GestureHandlerRootView } from "react-native-gesture-handler";
 import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 import Animated, { Easing, FadeIn, FadeOut, SlideInDown, SlideOutDown, cancelAnimation, runOnJS, useAnimatedStyle, useSharedValue, withTiming, type SharedValue } from "react-native-reanimated";
+import { GlowAvatar } from "./glow-avatar";
 import { GlowCanvas } from "./glow-canvas";
 import { GlowMusicActions, GlowMusicStage } from "./glow-music-stage";
 import { EmojiPickerSheet } from "./emoji-picker";
@@ -105,7 +106,7 @@ function GlowPage({ row, glowIndex, active, paused, muted, size, calm, onVideoTi
  * people and down to close. Viewers react or reply (into the encrypted chat); owners see who
  * viewed and can delete. Transitions are timed sine/cubic curves, never springs.
  */
-export function GlowViewer({ rows: initialRows, startPerson, cookie, myUserId, onClose }: { rows: GlowPersonRow[]; startPerson: number; cookie: string; myUserId: string; onClose: () => void }) {
+export function GlowViewer({ rows: initialRows, startPerson, cookie, myUserId, myAvatarUrl, onClose }: { rows: GlowPersonRow[]; startPerson: number; cookie: string; myUserId: string; myAvatarUrl?: string | null; onClose: () => void }) {
   const chrome = useViewerChrome();
   const { width, height } = useWindowDimensions();
   const size = useMemo(() => ({ width, height }), [height, width]);
@@ -333,7 +334,7 @@ export function GlowViewer({ rows: initialRows, startPerson, cookie, myUserId, o
         <Animated.View pointerEvents="box-none" style={[styles.header, { paddingTop: chrome.paddingTop + 6 }, chromeStyle]}>
           <View style={styles.bars}>{row.glows.map((g, index) => <ProgressSegment key={g.id} index={index} current={glowIndex} progress={progress} />)}</View>
           <View style={styles.who}>
-            <View style={styles.avatar}><Text style={styles.avatarText}>{name.charAt(0).toUpperCase()}</Text></View>
+            <GlowAvatar person={isOwner && myAvatarUrl !== undefined ? { ...row.person, avatarUrl: myAvatarUrl } : row.person} size={34} radius={12} style={styles.avatar} textStyle={styles.avatarText} />
             <View style={{ flex: 1 }}>
               <Text style={styles.name} numberOfLines={1}>{name}</Text>
               <Text style={styles.meta}>{ageText} · {t("glows.hoursLeft", { hours: hoursLeft(glow.expiresAt) })}</Text>
@@ -396,7 +397,7 @@ export function GlowViewer({ rows: initialRows, startPerson, cookie, myUserId, o
           <Text style={styles.sheetTitle}>{t("glows.seenByTitle")}</Text>
           {viewers === null ? <ActivityIndicator color="#A855F7" style={{ marginVertical: 24 }} /> : viewers.length === 0 ? <Text style={styles.sheetEmpty}>{t("glows.noViews")}</Text> : <ScrollView style={{ maxHeight: 380 }}>
             {viewers.map((v) => <View key={v.person.id} style={styles.viewerRow}>
-              <View style={styles.viewerDot}><Text style={styles.viewerInitial}>{(v.person.displayName || v.person.username).charAt(0).toUpperCase()}</Text></View>
+              <GlowAvatar person={v.person} size={36} radius={13} style={styles.viewerDot} textStyle={styles.viewerInitial} />
               <View style={{ flex: 1 }}><Text style={styles.viewerName}>{v.person.displayName || v.person.username}</Text><Text style={styles.viewerSub}>@{v.person.username}</Text></View>
               {v.reaction ? <Text style={{ fontSize: 22 }}>{v.reaction}</Text> : null}
             </View>)}

@@ -5,6 +5,7 @@ import { ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, Text, View
 import { BlurView } from "expo-blur";
 import { GlassOrbs } from "./chat-glass";
 import Animated, { Easing, FadeIn, SlideInDown, SlideOutDown } from "react-native-reanimated";
+import { GlowAvatar } from "./glow-avatar";
 import { glowsApi } from "./glows-api";
 import { CLIP_CHOICES_MS, clampClip, clipStartOptions, composerMusicChoices, ensureSharedTrackId, formatClipTime, glowMusicFromTrack } from "./glow-music";
 import type { GlowAudience, GlowMusic, GlowPerson } from "./glows-model";
@@ -205,6 +206,7 @@ export function GlowMusicShareSheet({ visible, track, placement = "full", attach
             {contacts.map((person) => {
               const on = customIds.includes(person.id);
               return <Pressable key={person.id} accessibilityRole="checkbox" accessibilityState={{ checked: on }} onPress={() => setCustomIds((ids) => on ? ids.filter((id) => id !== person.id) : [...ids, person.id])} style={styles.personRow}>
+                <GlowAvatar person={person} size={32} radius={11} style={{ width: 32, height: 32, borderRadius: 11, alignItems: "center", justifyContent: "center", backgroundColor: "#EDE9FE" }} textStyle={{ color: "#6D28D9", fontWeight: "800" }} />
                 <Text style={{ color: colors.ink, flex: 1 }}>{person.displayName || person.username}</Text>
                 <Ionicons name={on ? "checkmark-circle" : "ellipse-outline"} size={20} color={on ? colors.purple : colors.muted} />
               </Pressable>;
@@ -237,7 +239,7 @@ const styles = StyleSheet.create({
   label: { fontSize: 12, fontWeight: "700", marginTop: 12, marginBottom: 6, letterSpacing: 0.3 },
   row: { flexDirection: "row", gap: 8, flexWrap: "wrap" },
   chip: { paddingHorizontal: 13, height: 34, borderRadius: 17, borderWidth: 1, alignItems: "center", justifyContent: "center" },
-  personRow: { flexDirection: "row", alignItems: "center", paddingVertical: 8 },
+  personRow: { flexDirection: "row", alignItems: "center", gap: 10, paddingVertical: 8 },
   error: { color: "#F43F5E", marginTop: 8 },
   submit: { marginTop: 16, minHeight: 48, borderRadius: 24, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8 },
   submitText: { color: "#FFFFFF", fontWeight: "800", fontSize: 15 },

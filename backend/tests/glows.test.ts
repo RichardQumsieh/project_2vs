@@ -471,3 +471,122 @@ describe("multi-text Glow layers", () => {
     assert.equal(parsed.success, false);
   });
 });
+
+describe("glow profile photos", () => {
+  const photo = (name: string) => "https://api.example.com/profile-images/" + name;
+
+  async function photos() {
+    const contacts: Array<[string, string]> = [[ALICE, BOB], [ALICE, CARA]];
+    const t = await build({ contacts });
+    const avatars = new Map<string, string | null>([
+      [ALICE, photo("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa")],
+      [BOB, photo("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb")],
+      [CARA, null],
+      [DAN, null],
+    ]);
+    t.mem.store.people = async (ids) => [...new Set(ids)].map((id) => ({
+      id, username: "u" + id.slice(0, 4), displayName: null, avatarUrl: avatars.get(id) ?? null,
+    }));
+    return { t, contacts, avatars };
+  }
+
+  it("returns current photos in the feed, audience picker and viewer list", async () => {
+    const { t, avatars } = await photos();
+    const id = (await t.app.inject({ method: "POST", url: "/glows", payload: { kind: "text", design: textDesign } })).json().glow.id;
+    const initial = await t.app.inject({ method: "GET", url: "/glows" });
+    assert.equal(initial.headers["cache-control"], "no-store");
+    assert.equal(initial.json().me.avatarUrl, avatars.get(ALICE));
+    assert.deepEqual(initial.json().people, []);
+
+    const audience = (await t.app.inject({ method: "GET", url: "/glows/audience" })).json().contacts as { id: string; avatarUrl: string | null }[];
+    assert.equal(audience.find((p) => p.id === BOB)?.avatarUrl, avatars.get(BOB));
+    assert.equal(audience.find((p) => p.id === CARA)?.avatarUrl, null);
+    assert.equal(audience.some((p) => p.id === DAN), false);
+
+    t.as(BOB);
+    const bob = (await t.app.inject({ method: "GET", url: "/glows" })).json();
+    assert.equal(bob.people[0].person.avatarUrl, avatars.get(ALICE));
+    await t.app.inject({ method: "POST", url: "/glows/" + id + "/view" });
+    t.as(CARA);
+    await t.app.inject({ method: "POST", url: "/glows/" + id + "/view" });
+
+    t.as(ALICE);
+    const viewers = (await t.app.inject({ method: "GET", url: "/glows/" + id + "/viewers" })).json().viewers as { person: { id: string; avatarUrl: string | null } }[];
+    assert.equal(viewers.find((v) => v.person.id === BOB)?.person.avatarUrl, avatars.get(BOB));
+    assert.equal(viewers.find((v) => v.person.id === CARA)?.person.avatarUrl, null);
+
+    avatars.set(ALICE, "/profile-images/cccccccc-cccc-4ccc-8ccc-cccccccccccc");
+    t.as(BOB);
+    const changed = (await t.app.inject({ method: "GET", url: "/glows", headers: { host: "api.example.com" } })).json();
+    assert.equal(changed.people[0].person.avatarUrl, process.env.API_PUBLIC_ORIGIN
+      ? process.env.API_PUBLIC_ORIGIN.replace(/\/$/, "") + "/profile-images/cccccccc-cccc-4ccc-8ccc-cccccccccccc"
+      : "http://api.example.com/profile-images/cccccccc-cccc-4ccc-8ccc-cccccccccccc");
+
+    avatars.set(ALICE, null);
+    assert.equal((await t.app.inject({ method: "GET", url: "/glows" })).json().people[0].person.avatarUrl, null);
+  });
+
+  it("does not reveal photos to strangers or after contacts are removed or blocked", async () => {
+    const { t, contacts, avatars } = await photos();
+    const id = (await t.app.inject({ method: "POST", url: "/glows", payload: { kind: "text", audience: "custom", customUserIds: [BOB], design: textDesign } })).json().glow.id;
+
+    for (const outsider of [CARA, DAN]) {
+      t.as(outsider);
+      const feed = await t.app.inject({ method: "GET", url: "/glows" });
+      assert.deepEqual(feed.json().people, []);
+      assert.equal(feed.body.includes(avatars.get(ALICE)!), false);
+      const viewers = await t.app.inject({ method: "GET", url: "/glows/" + id + "/viewers" });
+      assert.equal(viewers.statusCode, 404);
+      assert.equal(viewers.body.includes(avatars.get(BOB)!), false);
+    }
+
+    t.as(BOB);
+    await t.app.inject({ method: "POST", url: "/glows/" + id + "/view" });
+    // The real store's contacts exclude blocked users in either direction.
+    contacts.splice(0, contacts.length, [ALICE, CARA]);
+
+    const blockedFeed = await t.app.inject({ method: "GET", url: "/glows" });
+    assert.deepEqual(blockedFeed.json().people, []);
+    assert.equal(blockedFeed.body.includes(avatars.get(ALICE)!), false);
+
+    t.as(ALICE);
+    const viewers = await t.app.inject({ method: "GET", url: "/glows/" + id + "/viewers" });
+    assert.equal(viewers.json().viewers.length, 1);
+    assert.equal(viewers.json().viewers[0].person.avatarUrl, null);
+    assert.equal(viewers.body.includes(avatars.get(BOB)!), false);
+  });
+
+  it("resolves relative photos and uses the configured public origin for uploaded photos", async () => {
+    const { glowAvatarUrl } = await import("../src/routes/glows.js");
+    const id = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    assert.equal(glowAvatarUrl(null, "https://api.example.com"), null);
+    assert.equal(glowAvatarUrl("  ", "https://api.example.com"), null);
+    assert.equal(glowAvatarUrl("/profile-images/" + id, "https://api.example.com/"), "https://api.example.com/profile-images/" + id);
+    assert.equal(glowAvatarUrl("http://internal:3001/profile-images/" + id, "https://api.example.com", "https://api.example.com"), "https://api.example.com/profile-images/" + id);
+    assert.equal(glowAvatarUrl("https://cdn.example.com/me.jpg", "https://api.example.com", "https://api.example.com"), "https://cdn.example.com/me.jpg");
+  });
+
+  it("reads avatar photos from the database and treats blocked users as no longer contacts", async () => {
+    const { prisma } = await import("../src/db.js");
+    const { prismaGlowStore } = await import("../src/routes/glows.js");
+    const user = prisma.user as unknown as { findMany: (args: unknown) => Promise<unknown> };
+    const members = prisma.conversationMember as unknown as { findMany: (args: unknown) => Promise<unknown> };
+    const blocks = prisma.userBlock as unknown as { findMany: (args: unknown) => Promise<unknown> };
+    const original = { user: user.findMany, members: members.findMany, blocks: blocks.findMany };
+    try {
+      const url = photo("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb");
+      user.findMany = async (args) => {
+        assert.deepEqual(args, { where: { id: { in: [BOB] } }, select: { id: true, username: true, displayName: true, avatarUrl: true } });
+        return [{ id: BOB, username: "bob", displayName: "Bob", avatarUrl: url }];
+      };
+      members.findMany = async () => [{ userId: BOB }, { userId: CARA }];
+      blocks.findMany = async () => [{ blockerUserId: BOB, blockedUserId: ALICE }];
+      assert.deepEqual(await prismaGlowStore.people([BOB]), [{ id: BOB, username: "bob", displayName: "Bob", avatarUrl: url }]);
+      assert.deepEqual(await prismaGlowStore.contactIds(ALICE), [CARA]);
+    } finally {
+      user.findMany = original.user;
+      members.findMany = original.members;
+      blocks.findMany = original.blocks;
+    }
+  });
+});

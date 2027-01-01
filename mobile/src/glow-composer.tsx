@@ -10,6 +10,7 @@ import Animated, { Easing, FadeIn, FadeInDown, FadeOut, LinearTransition, SlideI
 import { scheduleOnRN } from "react-native-worklets";
 import Svg, { Polyline } from "react-native-svg";
 import { withExternalActivity } from "./app-lock";
+import { GlowAvatar } from "./glow-avatar";
 import { TemplateSwatch } from "./glow-backdrops";
 import { GlowCanvas } from "./glow-canvas";
 import { GlowMusicShareSheet } from "./glow-music-share-sheet";
@@ -1129,7 +1130,7 @@ function GlowComposerBody({ visible, cookie: _cookie, prefill, onClose }: { visi
       <Animated.View layout={SMOOTH} style={[styles.panel, { paddingBottom: editingLayer ? 10 : chrome.paddingBottom + 10 }]}>
         {editingLayer && suggestions.length ? <ScrollView horizontal keyboardShouldPersistTaps="always" showsHorizontalScrollIndicator={false} contentContainerStyle={styles.scrollRow} accessibilityLabel={t("glows.mentionList")}>
           {suggestions.map((person) => <Pressable key={person.id} accessibilityRole="button" onPress={() => pickMention(person)} style={styles.mentionChip}>
-            <View style={styles.mentionDot}><Text style={styles.mentionInitial}>{(person.displayName || person.username).charAt(0).toUpperCase()}</Text></View>
+            <GlowAvatar person={person} size={28} radius={10} style={styles.mentionDot} textStyle={styles.mentionInitial} />
             <View style={{ flexShrink: 1 }}>
               <Text style={styles.mentionName} numberOfLines={1}>{person.displayName || person.username}</Text>
               <Text style={styles.mentionUser} numberOfLines={1}>@{person.username}</Text>
@@ -1258,7 +1259,7 @@ function PeopleSheet({ sheet, contacts, audience, selected, onAudience, onEditCl
           {contacts.map((person) => {
             const on = picked.includes(person.id);
             return <Animated.View key={person.id} layout={SMOOTH}><Pressable accessibilityRole="checkbox" accessibilityState={{ checked: on }} onPress={() => setPicked((current) => single ? (on ? [] : [person.id]) : on ? current.filter((id) => id !== person.id) : [...current, person.id])} style={styles.sheetRow}>
-              <View style={styles.personDot}><Text style={styles.personInitial}>{(person.displayName || person.username).charAt(0).toUpperCase()}</Text></View>
+              <GlowAvatar person={person} size={36} radius={13} style={styles.personDot} textStyle={styles.personInitial} />
               <View style={{ flex: 1 }}><Text style={styles.sheetRowText}>{person.displayName || person.username}</Text><Text style={styles.sheetSub}>@{person.username}</Text></View>
               <Ionicons name={on ? "checkmark-circle" : "ellipse-outline"} size={22} color={on ? "#A855F7" : "#D1D5DB"} />
             </Pressable></Animated.View>;
