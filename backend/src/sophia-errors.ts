@@ -80,6 +80,34 @@ export class SophiaModelError extends Error {
   }
 }
 
+/**
+ * Provider error bodies can echo the prompt (user text). For logs keep only the machine-readable
+ * error type/code from a JSON body, never free text. Non-JSON bodies are reduced to their length.
+ */
+export function logSafeUpstream(text: string): string {
+  const trimmed = (text ?? "").trim();
+  if (!trimmed) return "";
+  try {
+    const parsed = JSON.parse(trimmed) as unknown;
+    const codes: string[] = [];
+    const visit = (value: unknown, depth: number) => {
+      if (!value || typeof value !== "object" || depth > 3) return;
+      for (const [key, child] of Object.entries(value as Record<string, unknown>)) {
+        if ((key === "type" || key === "code" || key === "status") && (typeof child === "string" || typeof child === "number")) {
+          const token = String(child);
+          if (/^[a-z0-9_.-]{1,48}$/i.test(token)) codes.push(`${key}=${token}`);
+        } else if (child && typeof child === "object") {
+          visit(child, depth + 1);
+        }
+      }
+    };
+    visit(parsed, 0);
+    return codes.length ? codes.slice(0, 4).join(" ") : `json body ${trimmed.length} chars (omitted)`;
+  } catch {
+    return `non-json body ${trimmed.length} chars (omitted)`;
+  }
+}
+
 /** Remove anything that looks like a credential, then clip. */
 export function redact(text: string, max = 300): string {
   return text
@@ -153,7 +181,7 @@ export function isSchemaMissing(error: unknown): boolean {
 }
 
 export function describeError(error: unknown): string {
-  if (error instanceof SophiaModelError) return `${error.code}${error.upstreamStatus ? ` upstream=${error.upstreamStatus}` : ""} ${error.upstreamBody}`.trim();
+  if (error instanceof SophiaModelError) return `${error.code}${error.upstreamStatus ? ` upstream=${error.upstreamStatus}` : ""} ${logSafeUpstream(error.upstreamBody)}`.trim();
   if (error instanceof Error) return redact(`${error.name}: ${error.message}`);
   return "unknown error";
 }

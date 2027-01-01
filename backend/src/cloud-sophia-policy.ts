@@ -11,7 +11,7 @@
 
 import { readModelText } from "./model-provider.js";
 import { effortFor } from "./model-catalog.js";
-import { classifyUpstream, redact } from "./sophia-errors.js";
+import { classifyUpstream, redact, logSafeUpstream } from "./sophia-errors.js";
 
 export const CLOUD_SOPHIA_PURPOSE =
   "Sophia may read authorized mail, calendar, connected work items, and messages the user has allowed, in order to propose actions";
@@ -399,7 +399,7 @@ export async function executeCloudModelCall(input: {
 
   if (!response.ok) {
     const upstream = redact(await response.text().catch(() => ""), 400);
-    console.warn("[sophia] cloud model request failed", JSON.stringify({ upstreamStatus: response.status, upstreamBody: upstream }));
+    console.warn("[sophia] cloud model request failed", JSON.stringify({ upstreamStatus: response.status, upstreamBody: logSafeUpstream(upstream) }));
     const failure = cloudProviderFailure(response.status, upstream);
     input.log(cloudCallLogFields({
       userId: input.sessionUserId,

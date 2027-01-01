@@ -21,8 +21,7 @@ import {
   classifyUpstream,
   configErrorCode,
   redact,
-  type SophiaErrorCode,
-} from "./sophia-errors.js";
+  type SophiaErrorCode, logSafeUpstream } from "./sophia-errors.js";
 
 export type SophiaLogger = {
   info(fields: Record<string, unknown>, message: string): void;
@@ -263,7 +262,7 @@ export async function callSophiaCompletion(input: SophiaModelRequest): Promise<S
       const delayMs = canRetry ? retryDelayMs(transientRetries, baseBackoffMs, response.headers?.get?.("retry-after")) : 0;
 
       log.warn(
-        { purpose: input.purpose, model, attempt, elapsedMs, upstreamStatus: response.status, upstreamBody: upstream, code, retryable: canRetry, delayMs },
+        { purpose: input.purpose, model, attempt, elapsedMs, upstreamStatus: response.status, upstreamBody: logSafeUpstream(upstream), code, retryable: canRetry, delayMs },
         "[sophia] model request failed",
       );
       lastError = new SophiaModelError(code, response.status, upstream);
