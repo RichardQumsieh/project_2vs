@@ -118,6 +118,8 @@ import { unreadTotal } from "./src/receipts-model";
 import { subscribeChatRead, subscribeInboxRefresh } from "./src/chat-events";
 import { ContactLinkPreview, MyQrSheet, QrScanner } from "./src/contact-qr-ui";
 import { AddPeopleSheet } from "./src/add-people-screen";
+import { NewGroupFlow } from "./src/new-group-flow";
+import { GroupAvatar } from "./src/group-avatar";
 import { MessageRequestsBanner, MessageRequestsSheet } from "./src/message-requests-sheet";
 import { parseContactLink } from "./src/contact-qr";
 import { ConnectedAppsScreen } from "./src/connected-apps-screen";
@@ -730,7 +732,7 @@ function ChatHeader({ conversation, onBack }: { conversation: Conversation; onBa
       <Ionicons name={dirIcon("chevron-back")} size={22} color={colors.ink} />
     </PressableScale>
     <Pressable accessibilityRole="button" accessibilityLabel={t("app.chatInfoA11y", { name })} onPress={() => openInfo("board")} style={styles.chatIdentity}>
-      {group ? <Avatar title={name} group size={34} /> : <PersonBadge person={conversation.peer} title={name} size={34} />}
+      {group ? <GroupAvatar conversationId={conversation.id} title={name} photoUrl={conversation.photoUrl} size={34} /> : <PersonBadge person={conversation.peer} title={name} size={34} />}
       <View style={styles.chatIdentityText}>
         <Text numberOfLines={1} ellipsizeMode="tail" style={[styles.chatHeaderTitle, { color: colors.ink }]}>{name}</Text>
         <View style={styles.chatSubtitle}>
@@ -839,6 +841,7 @@ function Inbox({ cookie, profile, onOpen, onOpenAiChat, onQuest, onQuests, onSee
   const [showRequests, setShowRequests] = useState(false);
   const [showAddPeople, setShowAddPeople] = useState(false);
   const [showPeople, setShowPeople] = useState(false);
+  const [newGroupOpen, setNewGroupOpen] = useState(false);
   const [qrView, setQrView] = useState<"mine" | "scan" | null>(null);
   // Bumped on pull-to-refresh so the Daily brief card reloads with the conversations.
   const [briefRefresh, setBriefRefresh] = useState(0);
@@ -934,7 +937,8 @@ function Inbox({ cookie, profile, onOpen, onOpenAiChat, onQuest, onQuests, onSee
         <Text style={[styles.inboxFootnote, { color: sc.tertiary }]}>{t("app.messagesAreEncryptedOn")}</Text>
       </FadeIn>
     </ScrollPage>
-    <PeopleSheet visible={showPeople} cookie={cookie} onClose={() => setShowPeople(false)} onOpen={(row) => { setShowPeople(false); onOpen(row); void load(); }} onQr={(view) => { setShowPeople(false); setTimeout(() => setQrView(view), 350); }} onAddPeople={() => { setShowPeople(false); setTimeout(() => setShowAddPeople(true), 280); }} />
+    <PeopleSheet visible={showPeople} cookie={cookie} onClose={() => setShowPeople(false)} onOpen={(row) => { setShowPeople(false); onOpen(row); void load(); }} onQr={(view) => { setShowPeople(false); setTimeout(() => setQrView(view), 350); }} onAddPeople={() => { setShowPeople(false); setTimeout(() => setShowAddPeople(true), 280); }} onNewGroup={() => { setShowPeople(false); setTimeout(() => setNewGroupOpen(true), 300); }} />
+    <NewGroupFlow visible={newGroupOpen} cookie={cookie} onClose={() => setNewGroupOpen(false)} onCreated={(row) => { setNewGroupOpen(false); onOpen(row); void load(); }} />
     <AddPeopleSheet visible={showAddPeople} cookie={cookie} profile={profile} onClose={() => setShowAddPeople(false)} onOpenConversation={(row) => { setShowAddPeople(false); onOpen(row); void load(); }} />
     <MessageRequestsSheet visible={showRequests} cookie={cookie} requests={requests} onClose={() => setShowRequests(false)} onAccepted={(row) => { setShowRequests(false); onOpen(row); void load(); }} onChanged={() => { void load(); }} />
     <MyQrSheet visible={qrView === "mine"} profile={profile} onClose={() => setQrView(null)} onScan={() => { setQrView(null); setTimeout(() => setQrView("scan"), 350); }} />
@@ -1020,19 +1024,17 @@ function ConversationRow({ conversation, preview, draft, onPress, onDelete }: { 
   const group = conversation.type === "GROUP";
   const subtitle = preview || (group ? "Family & team space" : conversation.peer?.username ? `@${conversation.peer.username}` : "Private conversation");
   return <View ref={rowRef} collapsable={false}><PressableScale accessibilityRole="button" accessibilityLabel={name} accessibilityHint={t("app.longPressToDelete")} haptic sound="open" pressedScale={0.97} onPress={open} onLongPress={onDelete} style={({ pressed }) => [styles.conversationRow, styles.conversationRowBleed, { borderBottomColor: sc.separator }, pressed && { backgroundColor: sc.pressed }]}>
-    {group ? <Avatar title={name} group size={52} /> : <PersonBadge person={conversation.peer} title={name} size={52} />}
+    {group ? <GroupAvatar conversationId={conversation.id} title={name} photoUrl={conversation.photoUrl} size={52} /> : <PersonBadge person={conversation.peer} title={name} size={52} />}
     <View style={styles.conversationCopy}><View style={styles.conversationTitleRow}><View style={styles.conversationNameRow}><Text numberOfLines={1} style={[styles.conversationTitle, styles.conversationTitleShrink, { color: sc.ink }]}>{name}</Text>{!group ? <StatusLine status={conversation.peer?.status} max={28} size={12} color={sc.tertiary} style={styles.conversationStatus} /> : null}</View><Text style={[styles.conversationTime, { color: unread ? sc.unreadTime : sc.tertiary }, unread && { fontWeight: "700" }]}>{conversation.lastMessageAt ? prettyTime(conversation.lastMessageAt) : ""}</Text></View>
       <View style={styles.conversationSubRow}><Text style={[styles.conversationSubtitle, { color: unread ? sc.unreadInk : sc.secondary }, unread && { fontWeight: "600" }]} numberOfLines={1}>{draft ? <><Text style={{ color: sc.danger, fontWeight: "700" }}>{t("drafts.label")}: </Text>{draftPreview(draft)}</> : subtitle}</Text>{unread && <View style={[styles.unreadBadge, { backgroundColor: sc.badge }]}><Text style={[styles.unreadText, { color: sc.badgeInk }]}>{(conversation.unreadCount ?? 0) > 99 ? "99+" : conversation.unreadCount}</Text></View>}</View>
     </View>
   </PressableScale></View>;
 }
 
-function PeopleSheet({ visible, cookie, onClose, onOpen, onQr, onAddPeople }: { visible: boolean; cookie: string; onClose: () => void; onOpen: (conversation: Conversation) => void; onQr: (view: "mine" | "scan") => void; onAddPeople?: () => void }) {
+function PeopleSheet({ visible, cookie, onClose, onOpen, onQr, onAddPeople, onNewGroup }: { visible: boolean; cookie: string; onClose: () => void; onOpen: (conversation: Conversation) => void; onQr: (view: "mine" | "scan") => void; onAddPeople?: () => void; onNewGroup: () => void }) {
   const [mode, setMode] = useState<"direct" | "group">("direct");
   const [query, setQuery] = useState("");
   const [people, setPeople] = useState<User[]>([]);
-  const [selectedPeople, setSelectedPeople] = useState<User[]>([]);
-  const [groupTitle, setGroupTitle] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [starting, setStarting] = useState("");
@@ -1052,40 +1054,23 @@ function PeopleSheet({ visible, cookie, onClose, onOpen, onQr, onAddPeople }: { 
     catch (e) { setError(message(e)); }
     finally { setStarting(""); }
   }
-  function toggleGroupMember(user: User) {
-    setSelectedPeople((current) => current.some((item) => item.id === user.id)
-      ? current.filter((item) => item.id !== user.id)
-      : current.length < 7 ? [...current, user] : current);
-  }
-  async function createGroup() {
-    if (selectedPeople.length < 2) return;
-    setStarting("group"); setError("");
-    try {
-      const conversation = await api.createGroup(cookie, {
-        memberUserIds: selectedPeople.map((person) => person.id),
-        ...(groupTitle.trim() ? { title: groupTitle.trim() } : {}),
-      });
-      onOpen(conversation);
-    } catch (e) { setError(message(e)); }
-    finally { setStarting(""); }
-  }
   return <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
     <KeyboardAvoidingView behavior="padding" style={styles.sheetScrim}><Pressable style={StyleSheet.absoluteFill} onPress={onClose} accessibilityLabel={t("app.close")} /><View style={styles.sheet}>
       <View style={styles.sheetHandle} /><View style={styles.sheetHeader}><View><Eyebrow>{t("app.makeAConnection")}</Eyebrow><Text style={styles.sheetTitle}>{t("app.findYourPeople")}</Text></View><RoundAction icon="close" accessibilityLabel={t("app.closeSearch")} onPress={onClose} /></View>
       <View style={styles.groupModeRow}>{(["direct", "group"] as const).map((choice) => <Pressable key={choice} onPress={() => { setMode(choice); setError(""); }} style={[styles.groupModeButton, mode === choice && styles.groupModeButtonActive]}><Ionicons name={choice === "direct" ? "person-outline" : "people-outline"} size={15} color={mode === choice ? C.purple : C.muted} /><Text style={[styles.groupModeText, mode === choice && styles.groupModeTextActive]}>{choice === "direct" ? t("app.oneToOne") : t("app.groupChat")}</Text></Pressable>)}</View>
-      {mode === "group" && <View style={{ flexDirection: "row", gap: 8, marginBottom: 10 }}>{[{ name: "Family 🏡", label: t("app.family"), icon: "home-outline" }, { name: "Work 💼", label: t("app.work"), icon: "briefcase-outline" }].map((idea) => <PressableScale key={idea.label} accessibilityRole="button" accessibilityLabel={`Create a ${idea.label} group`} pressedScale={0.94} onPress={() => setGroupTitle(idea.name)} style={[styles.groupModeButton, groupTitle === idea.name && styles.groupModeButtonActive, { flex: 1, flexDirection: "row", gap: 6, justifyContent: "center" }]}><Ionicons name={idea.icon as keyof typeof Ionicons.glyphMap} size={16} color={C.purple} /><Text style={{ color: C.purple, fontWeight: "700" }}>{idea.label}</Text></PressableScale>)}</View>}
-      {mode === "group" && <Input value={groupTitle} onChangeText={setGroupTitle} placeholder={t("app.groupNameOptional")} maxLength={80} />}
+      {mode === "group" && <View style={{ gap: 12, paddingVertical: 8 }}>
+        <Text style={styles.searchHint}>{t("groups.pickMembersHint")}</Text>
+        <ActionButton title={t("groups.newGroup")} icon="people-outline" onPress={() => { setMode("direct"); onNewGroup(); }} />
+      </View>}
       <View style={{ flexDirection: "row", gap: 8, marginBottom: 10 }}><Pressable accessibilityRole="button" accessibilityLabel={t("app.scanAQrCode")} onPress={() => onQr("scan")} style={styles.qrEntry}><Ionicons name="scan-outline" size={17} color={C.purple} /><Text style={styles.qrEntryText}>{t("app.scanQrCode")}</Text></Pressable><Pressable accessibilityRole="button" accessibilityLabel={t("app.myQrCode")} onPress={() => onQr("mine")} style={styles.qrEntry}><Ionicons name="qr-code-outline" size={17} color={C.purple} /><Text style={styles.qrEntryText}>{t("app.myQrCode")}</Text></Pressable>{onAddPeople ? <Pressable accessibilityRole="button" accessibilityLabel="Add people" onPress={onAddPeople} style={styles.qrEntry}><Ionicons name="sparkles-outline" size={17} color={C.purple} /><Text style={styles.qrEntryText}>Discover</Text></Pressable> : null}</View>
-      <Input autoFocus value={query} onChangeText={setQuery} placeholder={t("app.searchByNameOr")} autoCapitalize="none" returnKeyType="search" />
-      <View style={{ minHeight: 210, marginTop: 16 }}>
-        {busy ? <LoadingLine label={t("app.findingPeople")} /> : error ? <Notice text={error} /> : query.trim().length < 2 ? <Text style={styles.searchHint}>{mode === "group" ? t("app.chooseAtLeastTwo") : t("app.enterAtLeastTwo")}</Text> : people.length ? people.map((person) => {
-          const selected = selectedPeople.some((item) => item.id === person.id);
-          return <Pressable key={person.id} onPress={() => mode === "group" ? toggleGroupMember(person) : void start(person)} style={styles.personRow}>
-          <PersonBadge person={person} size={45} /><View style={{ flex: 1 }}><Text style={styles.personName}>{person.displayName || person.username}</Text><Text style={styles.personUsername} numberOfLines={1}>@{person.username}{statusLabel(person.status) ? "  ·  " + statusLabel(person.status, { max: 40 }) : ""}</Text></View>{mode === "group" ? <View style={[styles.memberCheck, selected && styles.memberCheckOn]}>{selected && <Ionicons name="checkmark" size={15} color="white" />}</View> : starting === person.id ? <ActivityIndicator color={C.purple} /> : <Ionicons name="arrow-forward-circle-outline" size={23} color={C.purple} />}
+      {mode === "direct" && <Input autoFocus value={query} onChangeText={setQuery} placeholder={t("app.searchByNameOr")} autoCapitalize="none" returnKeyType="search" />}
+      {mode === "direct" && <View style={{ minHeight: 210, marginTop: 16 }}>
+        {busy ? <LoadingLine label={t("app.findingPeople")} /> : error ? <Notice text={error} /> : query.trim().length < 2 ? <Text style={styles.searchHint}>{t("app.enterAtLeastTwo")}</Text> : people.length ? people.map((person) => {
+          return <Pressable key={person.id} onPress={() => void start(person)} style={styles.personRow}>
+          <PersonBadge person={person} size={45} /><View style={{ flex: 1 }}><Text style={styles.personName}>{person.displayName || person.username}</Text><Text style={styles.personUsername} numberOfLines={1}>@{person.username}{statusLabel(person.status) ? "  ·  " + statusLabel(person.status, { max: 40 }) : ""}</Text></View>{starting === person.id ? <ActivityIndicator color={C.purple} /> : <Ionicons name="arrow-forward-circle-outline" size={23} color={C.purple} />}
         </Pressable>;
         }) : <Text style={styles.searchHint}>{t("app.noOneFoundYet")}</Text>}
-      </View>
-      {mode === "group" && <View style={styles.groupCreateFooter}><Text style={styles.selectedCount}>{t("app.peopleSelected", { count: selectedPeople.length })}</Text><ActionButton title={t("app.createEncryptedGroup")} icon={dirIcon("arrow-forward")} onPress={() => void createGroup()} busy={starting === "group"} disabled={selectedPeople.length < 2} /></View>}
+      </View>}
     </View></KeyboardAvoidingView>
   </Modal>;
 }
