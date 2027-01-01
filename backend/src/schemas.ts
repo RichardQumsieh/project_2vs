@@ -575,8 +575,8 @@ export const createAiConsentSchema = z.object({
 }).strict();
 
 export const updateAvatarSchema = z.object({
-  avatarUrl: z.string().trim().url().max(512).optional().nullable(),
-  avatarModelUrl: z.string().trim().url().max(512).optional().nullable(),
+  avatarUrl: z.string().trim().url().max(512).refine((value) => /^https?:\/\//i.test(value), "URL must use http or https").optional().nullable(),
+  avatarModelUrl: z.string().trim().url().max(512).refine((value) => /^https?:\/\//i.test(value), "URL must use http or https").optional().nullable(),
 }).strict().refine(
   (value) =>
     value.avatarUrl !== undefined ||

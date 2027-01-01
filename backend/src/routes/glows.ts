@@ -1,6 +1,7 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { randomUUID } from "node:crypto";
 import { requireUser } from "../auth.js";
+import { stripImageMetadata } from "../exif-strip.js";
 import { getBlockedUserIds } from "../blocks-store.js";
 import { prisma } from "../db.js";
 import { env } from "../env.js";
@@ -531,7 +532,8 @@ export async function glowRoutes(app: FastifyInstance, options: GlowRouteOptions
     const glow = await ownGlow(id, session.sub, reply);
     if (!glow) return;
     if (glow.status !== "uploading" || glow.objectKey) return reply.code(409).send({ error: "This Glow is not uploading" });
-    const bytes = new Uint8Array(Buffer.from(parsed.data.base64, "base64"));
+    const rawBytes = new Uint8Array(Buffer.from(parsed.data.base64, "base64"));
+    const bytes = glow.mediaMime?.startsWith("image/") ? stripImageMetadata(rawBytes, glow.mediaMime) : rawBytes;
     if (!bytes.byteLength || bytes.byteLength > MAX_GLOW_INLINE_BYTES || bytes.byteLength > (glow.mediaBytes ?? 0)) {
       return reply.code(413).send({ error: "This upload is larger than allowed" });
     }

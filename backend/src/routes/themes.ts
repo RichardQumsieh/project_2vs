@@ -373,7 +373,7 @@ export async function themeRoutes(app: FastifyInstance, opts: ThemeRouteOptions 
     previous: z.unknown().optional(),
   }).strict();
 
-  app.post("/themes/ai-design", async (request, reply) => {
+  app.post("/themes/ai-design", { config: { rateLimit: { max: 10, timeWindow: "1 minute" } } }, async (request, reply) => {
     const session = await authenticate(request, reply);
     if (!session) return;
     const parsed = aiDesignSchema.safeParse(request.body);

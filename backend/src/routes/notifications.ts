@@ -5,6 +5,7 @@ import { prisma } from "../db.js";
 import { env } from "../env.js";
 import { presenceExpiry } from "../notifications-dispatch.js";
 import { consumeRateLimit, pruneRateLimits, type RateBucket } from "../rate-limit.js";
+import { hostIsPublic, safeRemoteUrl } from "../pulse-image-net.js";
 
 const deviceBuckets = new Map<string, RateBucket>();
 
@@ -39,15 +40,16 @@ const muteSchema = z.object({
   mutedUntil: z.string().datetime().nullable().optional(),
 }).strict();
 
-function webEndpoint(keys: { endpoint: string } | undefined, platform: string): boolean {
+export async function isSafeWebPushEndpoint(endpoint: string): Promise<boolean> {
+  const url = safeRemoteUrl(endpoint, { allowHttp: false });
+  if (!url) return false;
+  return hostIsPublic(url.hostname);
+}
+
+async function webEndpoint(keys: { endpoint: string } | undefined, platform: string): Promise<boolean> {
   if (platform !== "web") return true;
   if (!keys) return false;
-  try {
-    const url = new URL(keys.endpoint);
-    return url.protocol === "https:";
-  } catch {
-    return false;
-  }
+  return isSafeWebPushEndpoint(keys.endpoint);
 }
 
 export async function notificationRoutes(app: FastifyInstance) {
@@ -55,7 +57,7 @@ export async function notificationRoutes(app: FastifyInstance) {
     const session = await requireUser(request, reply);
     if (!session) return;
     const parsed = deviceSchema.safeParse(request.body);
-    if (!parsed.success || !webEndpoint(parsed.data?.keys, parsed.data?.platform ?? "")) {
+    if (!parsed.success || !(await webEndpoint(parsed.data?.keys, parsed.data?.platform ?? ""))) {
       return reply.code(400).send({ error: "Invalid push device." });
     }
     if (parsed.data.platform === "web" && !parsed.data.keys) {

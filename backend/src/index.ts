@@ -134,7 +134,7 @@ app.addHook("onRequest", async (request, reply) => {
   const path = request.url.split("?")[0];
   // The YouTube player page must send a real Referer and allow the IFrame embed.
   if (path !== "/yt-player") {
-    const headers = apiSecurityHeaders(request.protocol);
+    const headers = apiSecurityHeaders(request.protocol, { assumeHttps: env.COOKIE_SECURE });
     for (const [name, value] of Object.entries(headers)) {
       reply.header(name, value);
     }
