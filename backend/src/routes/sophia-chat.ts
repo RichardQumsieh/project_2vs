@@ -527,26 +527,6 @@ export async function sophiaChatRoutes(app: FastifyInstance, opts: SophiaChatRou
           if (!current) return applyGeneratedTheme(session, tweak, undefined, undefined, log);
           return applyGeneratedTheme(session, current.theme.prompt || current.theme.name, tweak, current.theme.tokens, log);
         }
-        case "set_studio_scene": {
-          const scene = normalizeScene(args);
-          let persisted = true;
-          try {
-            await db.sophiaStudioState.upsert({
-              where: { userId: session.sub },
-              create: { userId: session.sub, scene: scene as unknown as Prisma.InputJsonValue },
-              update: { scene: scene as unknown as Prisma.InputJsonValue },
-            });
-          } catch (error) {
-            if (!isSchemaMissing(error)) throw error;
-            persisted = false;
-          }
-          return {
-            ok: true,
-            summary: `Studio scene set to ${describeScene(scene)}${persisted ? "" : " (not saved: server tables missing)"}`,
-            data: { scene },
-            effect: { type: "scene", scene: scene as unknown as Record<string, unknown> },
-          };
-        }
         case "remember": {
           const note = { kind: args.kind as MemoryKind, text: String(args.text) };
           const existing = await listMemory(session.sub);
@@ -1049,9 +1029,8 @@ export async function sophiaChatRoutes(app: FastifyInstance, opts: SophiaChatRou
       });
     }
     const memory = await listMemory(session.sub);
-    const scene = await studioScene(session.sub);
     const activeCharacter: CharacterId = normalizeCharacter(appState.character);
-    const state: SophiaAppState = { ...appState, character: activeCharacter, sceneLabel: appState.sceneLabel ?? scene.label };
+    const state: SophiaAppState = { ...appState, character: activeCharacter };
     const searchState = searchOn();
     const { profile, checkIn } = await profileContext(session.sub);
     const spoken = isSpokenReply(appState);

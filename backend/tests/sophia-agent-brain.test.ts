@@ -46,7 +46,9 @@ describe("tool schemas", () => {
     assert.ok(CLIENT_TOOL_NAMES.includes("send_message"));
     assert.ok(CLIENT_TOOL_NAMES.includes("send_media"));
     assert.ok(SERVER_TOOL_NAMES.includes("apply_theme"));
-    assert.ok(SERVER_TOOL_NAMES.includes("set_studio_scene"));
+    // The studio scene feature was removed; the model must not be offered a tool for it.
+    assert.equal(SERVER_TOOL_NAMES.includes("set_studio_scene"), false);
+    assert.equal(sophiaTools().some((tool) => tool.function.name === "set_studio_scene"), false);
     const withoutMedia = sophiaTools({ media: false }).map((tool) => tool.function.name);
     assert.equal(withoutMedia.includes("generate_video"), false);
     assert.equal(withoutMedia.includes("send_message"), true);
@@ -65,7 +67,7 @@ describe("tool schemas", () => {
     const unknown = parseToolArguments("format_disk", "{}");
     assert.equal(unknown.ok, false);
     if (!unknown.ok) assert.match(unknown.error, /Unknown tool/);
-    assert.equal(parseToolArguments("set_studio_scene", "{\"weather\":\"rain\",\"lightning\":30}").ok, false);
+    assert.equal(parseToolArguments("set_studio_scene", "{\"preset\":\"rainy-night\"}").ok, false);
     assert.equal(parseToolArguments("close_chat", "").ok, true);
   });
 });
@@ -73,7 +75,7 @@ describe("tool schemas", () => {
 describe("tool loop", () => {
   it("executes server tools, feeds results back and finishes with the model's answer", async () => {
     const model = scripted([
-      { text: "", toolCalls: [call("apply_theme", { prompt: "rainy night" }, "t1"), call("set_studio_scene", { preset: "rainy-night" }, "t2")] },
+      { text: "", toolCalls: [call("apply_theme", { prompt: "rainy night" }, "t1"), call("remember", { kind: "preference", text: "likes rain" }, "t2")] },
       final("Done. Rainy Night is on and it's raining in here.", { title: "Rainy vibes" }),
     ]);
     const executed: string[] = [];
@@ -84,10 +86,10 @@ describe("tool loop", () => {
         executed.push(name);
         return name === "apply_theme"
           ? { ok: true, summary: "Applied theme \"Rainy Night\"", effect: { type: "theme", themeId: "x", name: "Rainy Night", source: "model" } }
-          : { ok: true, summary: "Studio scene set", effect: { type: "scene", scene: {} } };
+          : { ok: true, summary: "Remembered (preference): likes rain", effect: { type: "memory", kind: "preference", text: "likes rain" } };
       },
     });
-    assert.deepEqual(executed, ["apply_theme", "set_studio_scene"]);
+    assert.deepEqual(executed, ["apply_theme", "remember"]);
     assert.equal(result.status, "final");
     assert.equal(result.final?.reply, "Done. Rainy Night is on and it's raining in here.");
     assert.equal(result.final?.title, "Rainy vibes");
@@ -102,7 +104,7 @@ describe("tool loop", () => {
 
   it("pauses for client tools and returns them to the phone", async () => {
     const model = scripted([
-      { text: "", toolCalls: [call("set_studio_scene", { preset: "snowy" }, "s1"), call("send_message", { chat: "Ada", text: "I'm cosy at home" }, "m1")] },
+      { text: "", toolCalls: [call("remember", { kind: "preference", text: "likes snow" }, "s1"), call("send_message", { chat: "Ada", text: "I'm cosy at home" }, "m1")] },
     ]);
     const result = await runAgentLoop([{ role: "user", content: "snow and tell Ada" }], {
       tools: sophiaTools(),
@@ -188,7 +190,7 @@ describe("tool loop", () => {
     assert.equal(unbackedClaim("I sent it to Ada.", [{ id: "1", tool: "send_message", ok: true, summary: "sent" }]), null);
     assert.equal(unbackedClaim("I can send it to Ada if you like.", []), null);
     assert.equal(unbackedClaim("Want me to change the background?", []), null);
-    assert.ok(unbackedClaim("I changed the background to a rainy night.", []));
+    assert.ok(unbackedClaim("I changed the theme to a rainy night look.", []));
   });
 });
 
@@ -605,18 +607,14 @@ describe("sophia chat routes", () => {
     await app.close();
   });
 
-  it("sets and persists the studio scene", async () => {
+  it("no longer offers or runs the removed studio scene tool", async () => {
     const { app, db } = await chatApp([
       { text: "", toolCalls: [call("set_studio_scene", { preset: "rainy-night", lightning: 6 }, "sc")] },
-      final("It's pouring in here now."),
+      final("The studio keeps one calm backdrop. I can change the app theme instead."),
     ]);
     const body = (await post(app, "/sophia/chat/turn", { text: "change the studio to a rainy live 3D background" })).json();
-    assert.equal(body.effects[0].type, "scene");
-    assert.equal(body.effects[0].scene.weather, "rain");
-    assert.equal(body.effects[0].scene.lightning, 6);
-    assert.equal(db.sophiaStudioState.rows.length, 1);
-    const studio = await app.inject({ method: "GET", url: "/sophia/studio" });
-    assert.equal(studio.json().scene.weather, "rain");
+    assert.equal((body.effects ?? []).some((effect: { type: string }) => effect.type === "scene"), false);
+    assert.equal(db.sophiaStudioState.rows.length, 0);
     await app.close();
   });
 

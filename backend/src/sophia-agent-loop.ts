@@ -88,7 +88,6 @@ export function toolResultContent(outcome: ToolOutcome) {
 const CLAIMS: Array<{ pattern: RegExp; tools: string[] }> = [
   { pattern: /\b(sent|messaged|texted|told (him|her|them)|delivered)\b/i, tools: ["send_message", "send_media", "send_email"] },
   { pattern: /\b(applied|switched|changed|updated|set)\b[^.]{0,40}\b(theme|colou?rs?|look)\b|\btheme\b[^.]{0,30}\b(is (now )?(on|live|applied))/i, tools: ["apply_theme", "modify_theme"] },
-  { pattern: /\b(changed|switched|set|made)\b[^.]{0,40}\b(scene|background|studio|room|sky|weather)\b/i, tools: ["set_studio_scene"] },
   { pattern: /\b(opened|pulled up)\b[^.]{0,30}\b(chat|conversation)\b/i, tools: ["open_chat"] },
   { pattern: /\b(generated|created|made)\b[^.]{0,30}\b(image|picture|photo|video|clip)\b|\bhere('s| is) (your|the) (image|picture|video)\b/i, tools: ["generate_image", "generate_video", "wait_for_media"] },
   { pattern: /\b(generated|created|made|built)\b[^.]{0,30}\b(presentation|deck|slides|pptx|document|docx|worksheet|report)\b|\bhere('s| is) (your|the) (presentation|deck|document|worksheet)\b/i, tools: ["create_presentation", "create_document"] },
