@@ -58,6 +58,8 @@ import { MathText } from "./math-text-view";
 import { hasMath } from "./math-text";
 import { FigureCards } from "./sophia-figure-cards";
 import { CrisisSupportCard } from "./crisis-card";
+import { tLegal } from "./i18n-legal";
+import { ReportContentModal, type ReportTarget } from "./report-content-modal";
 import { crisisOf, type CrisisCardData } from "./crisis-card-model";
 import { historyToLines, MAX_LINES as HISTORY_MAX_LINES } from "./avatar-room-history";
 import { figuresOf } from "./sophia-figures";
@@ -246,6 +248,7 @@ export function AvatarRoom({
   const [memoryOpen, setMemoryOpen] = useState(false);
   const [routinesOpen, setRoutinesOpen] = useState(false);
   const [copiedLineId, setCopiedLineId] = useState<string | null>(null);
+  const [reportTarget, setReportTarget] = useState<ReportTarget | null>(null);
   const [aiSearchOpen, setAiSearchOpen] = useState(false);
   const [aiSearchQuery, setAiSearchQuery] = useState("");
   const [aiSearchIndex, setAiSearchIndex] = useState(0);
@@ -1916,6 +1919,23 @@ export function AvatarRoom({
                       </Text>
                     ) : null}
                   </Pressable>
+                  {line.role === "sophia" ? (
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={tLegal("reportAiLabel")}
+                      hitSlop={8}
+                      onPress={() =>
+                        setReportTarget({
+                          targetType: "ai_message",
+                          targetId: line.id,
+                          excerpt: line.text.slice(0, 600),
+                        })
+                      }
+                      style={({ pressed }) => [styles.copyBtn, pressed && { opacity: 0.6 }]}
+                    >
+                      <Ionicons name="flag-outline" size={12} color={colors.muted} />
+                    </Pressable>
+                  ) : null}
                 </View>
               </Animated.View></MessageHighlight></View> : null}
               {line.role === "sophia" && line.figures?.length ? <FigureCards figures={line.figures} cookie={cookie} /> : null}
@@ -1925,6 +1945,7 @@ export function AvatarRoom({
           ))}
 
           {activeMedia ? (
+            <>
             <MediaCard
               media={activeMedia}
               cookie={cookie}
@@ -1934,6 +1955,24 @@ export function AvatarRoom({
               onSend={() => void startMediaSend()}
               onDismiss={() => { showMedia(null); setPickingChat(null); }}
             />
+            {activeMedia.status === "ready" ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={tLegal("reportAiLabel")}
+                onPress={() =>
+                  setReportTarget({
+                    targetType: "ai_media",
+                    targetId: activeMedia.id,
+                    excerpt: activeMedia.prompt?.slice(0, 600),
+                  })
+                }
+                style={({ pressed }) => [{ alignSelf: "flex-end", flexDirection: "row", alignItems: "center", gap: 4, paddingVertical: 4, paddingHorizontal: 8 }, pressed && { opacity: 0.6 }]}
+              >
+                <Ionicons name="flag-outline" size={12} color={colors.muted} />
+                <Text style={{ fontSize: 11, color: colors.muted }}>{tLegal("reportAiLabel")}</Text>
+              </Pressable>
+            ) : null}
+            </>
           ) : null}
           {activeStudioDoc ? (
             <DocResultCard
@@ -2213,6 +2252,7 @@ export function AvatarRoom({
           </View>
         ) : null}
 
+        <ReportContentModal target={reportTarget} cookie={cookie} onClose={() => setReportTarget(null)} />
         {drawerOpen ? (
           <SophiaHistoryDrawer
             conversations={history}
@@ -2641,6 +2681,7 @@ export function AvatarRoom({
           money: () => { tap(); setMoneyOpen(true); },
         }}
       />
+      <ReportContentModal target={reportTarget} cookie={cookie} onClose={() => setReportTarget(null)} />
       {drawerOpen ? (
         <SophiaHistoryDrawer
           conversations={history}
