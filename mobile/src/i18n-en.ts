@@ -1,3 +1,4 @@
+import { groupsEn } from "./i18n-groups";
 import { supportEn } from "./i18n-support";
 import { myFilesEn } from "./i18n-my-files";
 import { dailyYouEn } from "./i18n-daily-you";
@@ -26,6 +27,7 @@ import { conciergeEn } from "./i18n-concierge";
 import { docsRoutinesEn } from "./i18n-docs-routines";
 
 export const en = {
+  ...groupsEn,
   ...supportEn,
   ...chatExtrasEn,
   ...build51En,

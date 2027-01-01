@@ -205,7 +205,7 @@ export type User = {
 export type TotpSetup = { setupRequired: true; setupToken: string; secret: string; otpauthUrl: string };
 export type SessionUser = User & { vaultVersion: number; interests: string[] };
 export type Conversation = {
-  id: string; type: "DIRECT" | "GROUP"; title?: string | null; createdAt?: string; memberUserIds?: string[];
+  id: string; type: "DIRECT" | "GROUP"; title?: string | null; description?: string | null; photoUrl?: string | null; createdAt?: string; memberUserIds?: string[];
   members?: { userId: string; username: string; displayName: string | null; avatarUrl?: string | null; status?: ProfileStatus | null; role: "ADMIN" | "MEMBER"; readCursor?: { blobId: string; createdAt: string } | null }[];
   updatedAt: string; peer: User | null; lastMessageAt: string | null; unreadCount?: number;
   /** One-to-one chats: delivery/read cursors (peerReadAt is null unless both people share receipts). */
@@ -214,6 +214,7 @@ export type Conversation = {
   initiatedByUserId?: string | null;
   blockedByMe?: boolean;
 };
+export type GroupReportReason = "csae" | "harassment" | "hate" | "violence" | "self_harm" | "sexual" | "spam" | "other";
 export type ReceiptView = { enabled: boolean; myReadAt: string | null; peerDeliveredAt: string | null; peerReadAt: string | null };
 export type Task = {
   id: string; title: string; dueAt: string | null; status: "OPEN" | "DONE" | "DISMISSED";
@@ -334,10 +335,16 @@ export const api = {
   removeGroupMember: (conversationId: string, userId: string) => request<{ ok: true }>(`/conversations/${encodeURIComponent(conversationId)}/members/${encodeURIComponent(userId)}`, { method: "DELETE" }),
   setGroupMemberRole: (conversationId: string, userId: string, role: "ADMIN" | "MEMBER") => request<{ ok: true }>(`/conversations/${encodeURIComponent(conversationId)}/members/${encodeURIComponent(userId)}`, { method: "PATCH", body: JSON.stringify({ role }) }),
   createDirect: (cookie: string, username: string) => request<Conversation>("/conversations/direct", { method: "POST", body: JSON.stringify({ username }) }, cookie),
-  createGroup: (cookie: string, body: { memberUserIds: string[]; title?: string }) => request<Conversation>("/conversations/group", { method: "POST", body: JSON.stringify(body) }, cookie),
+  createGroup: (cookie: string, body: { memberUserIds: string[]; title?: string; description?: string }) => request<Conversation>("/conversations/group", { method: "POST", body: JSON.stringify(body) }, cookie),
   groupDevices: (conversationId: string) => request<{ devices: { userId: string; deviceId: string; signingPublicKey: string; role: "admin" | "member"; username: string; displayName: string | null }[] }>(`/conversations/${encodeURIComponent(conversationId)}/group-devices`),
   groupMls: (conversationId: string, deviceId: string, after?: string) => request<{ blobs: { id: string; clientId: string | null; kind: "key_package" | "welcome" | "commit" | "proposal" | "application"; senderDeviceId: string; recipientDeviceId: string | null; payload: string; bindingSignature: string | null; createdAt: string }[] }>(`/conversations/${encodeURIComponent(conversationId)}/mls?deviceId=${encodeURIComponent(deviceId)}&limit=100${after ? `&after=${encodeURIComponent(after)}` : ""}`),
   postGroupMls: (conversationId: string, body: { senderDeviceId: string; clientId?: string; kind: "key_package" | "welcome" | "commit" | "proposal" | "application"; payload: string; recipientDeviceId?: string; bindingSignature?: string }) => request<{ id: string; kind: string; payload: string; createdAt?: string }>(`/conversations/${encodeURIComponent(conversationId)}/mls`, { method: "POST", body: JSON.stringify(body) }),
+  groupDetails: (conversationId: string) => request<{ id: string; title: string | null; description: string | null; photoUrl: string | null; muted: boolean; blockedByMe: boolean; members: { userId: string; role: "ADMIN" | "MEMBER" }[] }>("/conversations/" + encodeURIComponent(conversationId) + "/group"),
+  updateGroupDetails: (conversationId: string, body: { title?: string; description?: string | null }) => request<{ ok: true; title: string | null; description: string | null }>("/conversations/" + encodeURIComponent(conversationId), { method: "PATCH", body: JSON.stringify(body) }),
+  uploadGroupPhoto: (conversationId: string, base64: string) => request<{ ok: true; photoUrl: string }>("/conversations/" + encodeURIComponent(conversationId) + "/photo", { method: "POST", body: JSON.stringify({ mime: "image/jpeg", data: base64 }) }),
+  removeGroupPhoto: (conversationId: string) => request<{ ok: true; photoUrl: null }>("/conversations/" + encodeURIComponent(conversationId) + "/photo", { method: "DELETE" }),
+  reportGroup: (conversationId: string, body: { reason: GroupReportReason; details?: string }) => request<{ report: { id: string; status: string; createdAt: string } }>("/conversations/" + encodeURIComponent(conversationId) + "/report", { method: "POST", body: JSON.stringify(body) }),
+  setGroupBlocked: (conversationId: string, blocked: boolean) => request<{ ok: true; blockedByMe: boolean; muted: boolean }>("/conversations/" + encodeURIComponent(conversationId) + "/block", { method: "PUT", body: JSON.stringify({ blocked }) }),
   renameGroup: (conversationId: string, title: string) => request<{ ok: true; title: string }>(`/conversations/${encodeURIComponent(conversationId)}`, { method: "PATCH", body: JSON.stringify({ title }) }),
   markGroupRead: (conversationId: string, blobId?: string) => request<{ ok: true; blobId: string | null }>(`/conversations/${encodeURIComponent(conversationId)}/read`, { method: "POST", body: JSON.stringify(blobId ? { blobId } : {}) }),
   messages: (conversationId: string, deviceId: string, before?: { createdAt: string; id: string }, fromStart = false, after?: string, limit = 50) => {
