@@ -95,6 +95,16 @@ import { searchAvailability, searchToolData, searchWeb, searchX, SearchError, ty
 import { fetchPage, type PageResult } from "../sophia-page.js";
 import { ConnectorError, draftEmail, listAccounts, listEmails, readEmail, type ConnectorConfig } from "../sophia-connectors.js";
 import { connectable, connectorDeps, liveConnectorConfig } from "./sophia-connections.js";
+import {
+  buildConnectionPrompt,
+  connectionCapability,
+  connectionReadyToResume,
+  findConnectionNeed,
+  mergeConnectionNeeds,
+  parseRawToolArgs,
+  publicConnectionPrompt,
+  type ConnectionNeed,
+} from "../sophia-connect-prompt.js";
 import type { ConnectorState } from "../sophia-prompt.js";
 import { generateThemeForUser } from "../theme-generate.js";
 import { THEMES_PER_USER_MAX } from "../theme-content.js";
@@ -196,6 +206,28 @@ const resultsSchema = z.object({
     data: z.unknown().optional(),
   }).strict()).min(1).max(8),
 }).strict();
+
+const resumeConnectionSchema = z.object({
+  conversationId: z.string().uuid(),
+  promptId: z.string().uuid(),
+  provider: z.enum(["google", "microsoft"]),
+  appState: appStateSchema.optional(),
+}).strict();
+
+const CHANGING_TOOLS = new Set([
+  "apply_theme", "modify_theme", "set_studio_scene", "remember", "forget_memory", "fill_pdf_form",
+  "create_routine", "manage_routine", "generate_image", "generate_video", "create_presentation",
+  "create_document", "draft_email", "send_message", "send_media", "change_setting", "start_call",
+  "send_email", "create_event", "update_event",
+]);
+
+function connectionState(items: StoredItem[], index: number, promptId: string): "active" | "continued" | "superseded" {
+  for (let i = index + 1; i < items.length; i += 1) {
+    const body = items[i]!.body;
+    if (body.role === "user") return body.connectionResume?.promptId === promptId ? "continued" : "superseded";
+  }
+  return "active";
+}
 
 const renameSchema = z.object({ title: z.string().trim().min(1).max(60) }).strict();
 const studioSchema = z.object({ scene: z.unknown() }).strict();
@@ -527,26 +559,6 @@ export async function sophiaChatRoutes(app: FastifyInstance, opts: SophiaChatRou
           if (!current) return applyGeneratedTheme(session, tweak, undefined, undefined, log);
           return applyGeneratedTheme(session, current.theme.prompt || current.theme.name, tweak, current.theme.tokens, log);
         }
-        case "set_studio_scene": {
-          const scene = normalizeScene(args);
-          let persisted = true;
-          try {
-            await db.sophiaStudioState.upsert({
-              where: { userId: session.sub },
-              create: { userId: session.sub, scene: scene as unknown as Prisma.InputJsonValue },
-              update: { scene: scene as unknown as Prisma.InputJsonValue },
-            });
-          } catch (error) {
-            if (!isSchemaMissing(error)) throw error;
-            persisted = false;
-          }
-          return {
-            ok: true,
-            summary: `Studio scene set to ${describeScene(scene)}${persisted ? "" : " (not saved: server tables missing)"}`,
-            data: { scene },
-            effect: { type: "scene", scene: scene as unknown as Record<string, unknown> },
-          };
-        }
         case "remember": {
           const note = { kind: args.kind as MemoryKind, text: String(args.text) };
           const existing = await listMemory(session.sub);
@@ -559,6 +571,12 @@ export async function sophiaChatRoutes(app: FastifyInstance, opts: SophiaChatRou
         }
         case "generate_image": {
           try {
+            if (ledger.checkFairUseDaily) {
+              const fairUse = await ledger.checkFairUseDaily(session.sub, "image", 1, new Date());
+              if (!fairUse.ok) {
+                return { ok: false, summary: fairUse.message, error: fairUse.message, data: { code: fairUse.code, upgrade_required: true } };
+              }
+            }
             const view = await generateImageMedia(media, session.sub, { prompt: String(args.prompt), aspectRatio: args.aspect_ratio as never });
             return { ok: true, summary: `Generated an image (media ${view.id})`, data: mediaToolData(view), effect: { type: "media", media: view as unknown as Record<string, unknown> } };
           } catch (error) {
@@ -592,12 +610,52 @@ export async function sophiaChatRoutes(app: FastifyInstance, opts: SophiaChatRou
                 effect: { type: "media", media: job as unknown as Record<string, unknown> },
               };
             }
-            const view = await startVideoMedia(media, session.sub, {
-              prompt: String(args.prompt),
-              durationSeconds: requestedDuration,
-              aspectRatio: args.aspect_ratio as never,
-              fromMediaId: typeof args.from_media_id === "string" ? args.from_media_id : undefined,
+            const shortDuration = Math.max(
+              MEDIA_LIMITS.minVideoSeconds,
+              Math.min(MEDIA_LIMITS.maxVideoSeconds, Math.round(requestedDuration ?? MEDIA_LIMITS.defaultVideoSeconds)),
+            );
+            const shortCost = estimateVideoCost({ durationSeconds: shortDuration, resolution: env.SOPHIA_VIDEO_RESOLUTION });
+            const shortReserve = await ledger.reserve({
+              userId: session.sub,
+              kind: "video",
+              referenceId: `short-video:${crypto.randomUUID()}`,
+              estimatedCredits: shortCost.estimatedCredits,
+              requestedVideoSeconds: shortDuration,
+              now: new Date(),
             });
+            if (!shortReserve.ok) {
+              return {
+                ok: false,
+                summary: shortReserve.message,
+                error: shortReserve.message,
+                data: { code: shortReserve.code, upgrade_required: true },
+              };
+            }
+            let view;
+            try {
+              view = await startVideoMedia(media, session.sub, {
+                prompt: String(args.prompt),
+                durationSeconds: shortDuration,
+                aspectRatio: args.aspect_ratio as never,
+                fromMediaId: typeof args.from_media_id === "string" ? args.from_media_id : undefined,
+              });
+              await ledger.settle({
+                reservationId: shortReserve.reservation.id,
+                actualCredits: shortCost.estimatedCredits,
+                status: "settled",
+                summary: `Short video (${shortDuration}s)`,
+                now: new Date(),
+              });
+            } catch (videoErr) {
+              await ledger.settle({
+                reservationId: shortReserve.reservation.id,
+                actualCredits: 0,
+                status: "refunded",
+                summary: "Short video failed to start",
+                now: new Date(),
+              }).catch(() => undefined);
+              throw videoErr;
+            }
             return {
               ok: true,
               summary: `Started a ${view.durationSeconds}s video (media ${view.id}); it is rendering`,
@@ -1033,6 +1091,7 @@ export async function sophiaChatRoutes(app: FastifyInstance, opts: SophiaChatRou
     appState: SophiaAppState;
     priorEvents: ToolEvent[];
     isAborted?: () => boolean;
+    clientConnectionNeed?: ConnectionNeed;
   }) {
     const { session, conversationId, appState, request } = input;
     const log = request.log ?? consoleLogger;
@@ -1049,9 +1108,8 @@ export async function sophiaChatRoutes(app: FastifyInstance, opts: SophiaChatRou
       });
     }
     const memory = await listMemory(session.sub);
-    const scene = await studioScene(session.sub);
     const activeCharacter: CharacterId = normalizeCharacter(appState.character);
-    const state: SophiaAppState = { ...appState, character: activeCharacter, sceneLabel: appState.sceneLabel ?? scene.label };
+    const state: SophiaAppState = { ...appState, character: activeCharacter };
     const searchState = searchOn();
     const { profile, checkIn } = await profileContext(session.sub);
     const spoken = isSpokenReply(appState);
@@ -1135,7 +1193,18 @@ export async function sophiaChatRoutes(app: FastifyInstance, opts: SophiaChatRou
         return { text: completion.text, toolCalls: completion.toolCalls, finishReason: completion.finishReason };
       });
 
+    const connectionDeps = connectors();
+    const executor = serverToolExecutor(session, state, log);
+    const connectionCards: NonNullable<LoopDeps["connectionCards"]> = {
+      check: (name, args) => findConnectionNeed(connectionDeps, session.sub, name, args, { deviceCalendar: state.deviceCalendar === true }),
+      finish: async (need, completed) => {
+        const changed = completed.filter((event) => CHANGING_TOOLS.has(event.tool)).map((event) => event.summary);
+        const { stored, reply } = await buildConnectionPrompt(connectionDeps, session.sub, need, lastUserText, crisisLang, changed);
+        return { reply, stored, prompt: publicConnectionPrompt(stored) };
+      },
+    };
     const deps: LoopDeps = {
+      connectionCards,
       tools,
       complete: async (msgs, toolList) => {
         trackedInputTokens += estimateTokens(msgs.reduce((sum, m) => sum + (typeof m.content === "string" ? m.content.length : 400), 0));
@@ -1143,12 +1212,38 @@ export async function sophiaChatRoutes(app: FastifyInstance, opts: SophiaChatRou
         trackedOutputTokens += estimateTokens((step.text ?? "").length + JSON.stringify(step.toolCalls ?? []).length);
         return step;
       },
-      executeServerTool: serverToolExecutor(session, state, log),
+      executeServerTool: async (name, args) => {
+        const outcome = await executor(name, args);
+        if (!outcome.ok && connectionCapability(name)) {
+          const code = outcome.data?.code;
+          if (code === "not_connected" || code === "reconnect") {
+            const need = await findConnectionNeed(connectionDeps, session.sub, name, args, { failed: code });
+            if (need) return { ...outcome, connectionNeed: need };
+          }
+        }
+        return outcome;
+      },
     };
     let result: LoopResult;
     let turnFailed = false;
+    let turnBlocked = false;
     try {
-      result = await runAgentLoop(messages, deps, input.priorEvents);
+      if (input.clientConnectionNeed && !crisisLevel) {
+        const blocked = await connectionCards.finish(input.clientConnectionNeed, input.priorEvents.filter((event) => event.ok));
+        result = {
+          appended: [{ role: "assistant", content: blocked.reply, connection: blocked.stored }],
+          status: "final",
+          final: { reply: blocked.reply, actions: [], performance: { gestures: [], camera: [] }, memory: [], title: null },
+          pending: [],
+          effects: [],
+          events: [],
+          steps: 0,
+          connection: blocked.prompt,
+        };
+      } else {
+        result = await runAgentLoop(messages, deps, input.priorEvents);
+      }
+      turnBlocked = Boolean(result.connection);
       turnFailed = Boolean(result.failure);
     } catch (error) {
       turnFailed = true;
@@ -1157,7 +1252,7 @@ export async function sophiaChatRoutes(app: FastifyInstance, opts: SophiaChatRou
       if (chatReservationId) {
         // A failed or client-aborted turn (model unreachable, network drop, internal error) is refunded in full: 0 credits.
         const aborted = Boolean(input.isAborted?.());
-        const refund = turnFailed || aborted;
+        const refund = turnFailed || aborted || turnBlocked;
         const actual = refund ? 0 : actualChatTurnCredits({ inputTokens: trackedInputTokens, outputTokens: trackedOutputTokens });
         await ledger
           .settle({
@@ -1252,6 +1347,7 @@ export async function sophiaChatRoutes(app: FastifyInstance, opts: SophiaChatRou
       learned,
       figures: figuresFromAppended(result.appended as Array<{ role: string; name?: string; content?: string | null }>),
       crisis,
+      ...(result.connection ? { connection: result.connection } : {}),
     };
   }
 
@@ -1336,6 +1432,7 @@ export async function sophiaChatRoutes(app: FastifyInstance, opts: SophiaChatRou
       try {
         const body = JSON.parse(dec(row.ciphertext)) as StoredBody;
         if (body.role !== "user" && body.role !== "assistant") continue;
+        if (body.role === "user" && body.connectionResume) continue;
         const text = (body.content ?? "").trim();
         if (!text || !matchesSearchTokens(text, tokens)) continue;
         matchedMessages.push({
@@ -1389,10 +1486,14 @@ export async function sophiaChatRoutes(app: FastifyInstance, opts: SophiaChatRou
     if (!conversation) return reply.code(404).send({ error: "That Sophia chat was not found." });
     const items = await loadItems(id, 0);
     // The phone shows what was said plus a line for each thing she did.
-    type HistoryLine = { seq: number; role: "user" | "sophia" | "tool"; text: string; character?: CharacterId; tool?: string; ok?: boolean; figures?: ReturnType<typeof figuresFromToolContent>; crisis?: CrisisCard };
+    type HistoryLine = { seq: number; role: "user" | "sophia" | "tool"; text: string; character?: CharacterId; tool?: string; ok?: boolean; figures?: ReturnType<typeof figuresFromToolContent>; crisis?: CrisisCard; connection?: import("../sophia-connect-prompt.js").ConnectionPrompt };
     const messages = items.flatMap((item): HistoryLine[] => {
       const body = item.body;
-      if (body.role === "user") return [{ seq: item.seq, role: "user", text: body.content }];
+      if (body.role === "user") {
+        // Continuing after connecting reuses the original request; don't show it twice.
+        if (body.connectionResume) return [];
+        return [{ seq: item.seq, role: "user", text: body.content }];
+      }
       if (body.role === "assistant") {
         if (!body.content) return [];
         // Crisis replies keep their stored severity so reopened chats still show the support card.
@@ -1411,7 +1512,7 @@ export async function sophiaChatRoutes(app: FastifyInstance, opts: SophiaChatRou
           }
         }
         const lang = detectReplyLang(body.content, null);
-        return [{ seq: item.seq, role: "sophia", text: body.content, character: body.character ?? "sophia", ...(stored ? { crisis: buildCrisisCard(stored, lang) } : {}) }];
+        return [{ seq: item.seq, role: "sophia", text: body.content, character: body.character ?? "sophia", ...(stored ? { crisis: buildCrisisCard(stored, lang) } : {}), ...(body.connection ? { connection: publicConnectionPrompt(body.connection, connectionState(items, items.indexOf(item), body.connection.id)) } : {}) }];
       }
       let summary = "";
       let ok = true;
@@ -1558,11 +1659,82 @@ export async function sophiaChatRoutes(app: FastifyInstance, opts: SophiaChatRou
       };
     });
     await append(conversation.id, session.sub, conversation.lastSeq, bodies);
+
+    // The phone may discover that an account was removed or expired after the server checked it.
+    let clientConnectionNeed: ConnectionNeed | undefined;
+    const resultState = (parsed.data.appState ?? {}) as SophiaAppState;
+    for (const call of pending) {
+      const result = byId.get(call.id)!;
+      if (result.ok || !connectionCapability(call.function.name)) continue;
+      const data = result.data && typeof result.data === "object" ? result.data as Record<string, unknown> : {};
+      if (data.not_connected !== true) continue;
+      const need = await findConnectionNeed(connectors(), session.sub, call.function.name, parseRawToolArgs(call.function.arguments), { deviceCalendar: resultState.deviceCalendar === true });
+      if (need) clientConnectionNeed = clientConnectionNeed ? mergeConnectionNeeds(clientConnectionNeed, need) : need;
+    }
+
     const priorEvents: ToolEvent[] = pending.map((call) => {
       const result = byId.get(call.id)!;
       return { id: call.id, tool: call.function.name, ok: result.ok, summary: result.ok ? result.summary : result.error ?? result.summary };
     });
-    return runTurn({ request, session, conversationId: conversation.id, appState: (parsed.data.appState ?? {}) as SophiaAppState, priorEvents });
+    return runTurn({ request, session, conversationId: conversation.id, appState: resultState, priorEvents, ...(clientConnectionNeed ? { clientConnectionNeed } : {}) });
+  });
+
+  // Continue the original request once the server confirms the account was connected.
+  app.post("/sophia/chat/connect-resume", { bodyLimit: 32 * 1024, config: { rateLimit: { max: 30, timeWindow: "1 minute" } } }, async (request, reply) => {
+    const session = await authenticate(request, reply);
+    if (!session) return;
+    reply.header("Cache-Control", "no-store");
+    const parsed = resumeConnectionSchema.safeParse(request.body);
+    if (!parsed.success) return reply.code(400).send({ error: "That connection request was not readable." });
+    const { conversationId, promptId, provider } = parsed.data;
+    const owned = await ownedConversation(session.sub, conversationId);
+    if (!owned) return reply.code(404).send({ error: "That Sophia chat was not found." });
+    const appState = (parsed.data.appState ?? {}) as SophiaAppState;
+
+    let clientAborted = false;
+    const onRawClose = () => {
+      if (!reply.raw.writableEnded) clientAborted = true;
+    };
+    request.raw?.on?.("close", onRawClose);
+    try {
+      return await withConversationLock(conversationId, async () => {
+        const fresh = await ownedConversation(session.sub, conversationId);
+        if (!fresh) return reply.code(404).send({ error: "That Sophia chat was not found." });
+        const items = await loadItems(fresh.id, fresh.summarizedSeq);
+        const index = items.findIndex((item) => item.body.role === "assistant" && item.body.connection?.id === promptId);
+        const found = items[index]?.body;
+        if (!found || found.role !== "assistant" || !found.connection) return reply.code(404).send({ error: "That connection request was not found.", code: "prompt_closed" });
+        const prompt = found.connection;
+        const state = connectionState(items, index, promptId);
+        if (state !== "active" || pendingToolCalls(items).length > 0) {
+          return reply.code(409).send({ error: "This request was already continued or replaced by a newer message.", code: "prompt_closed" });
+        }
+        if (!prompt.providers.some((option) => option.id === provider)) {
+          return reply.code(400).send({ error: "That account wasn't offered for this request." });
+        }
+        if (!(await connectionReadyToResume(connectors(), session.sub, prompt, provider))) {
+          return reply.code(409).send({ error: "The account connection wasn't completed. Connect it to continue your request.", code: "connection_incomplete" });
+        }
+        let consent = false;
+        try {
+          consent = await hasConsent(session.sub);
+        } catch (error) {
+          if (!isSchemaMissing(error)) throw error;
+          return reply.code(503).send(sophiaErrorBody("db_schema_missing"));
+        }
+        if (!consent) return reply.code(403).send({ error: "Cloud Sophia is off. Turn it on to continue your request.", code: "consent_required" });
+        if (!opts.complete && !isSophiaModelConfigured(config())) return reply.code(503).send(sophiaErrorBody("config_missing_key"));
+
+        await append(fresh.id, session.sub, fresh.lastSeq, [{
+          role: "user",
+          content: prompt.originalRequest,
+          connectionResume: { promptId, provider },
+        }]);
+        return runTurn({ request, session, conversationId: fresh.id, appState, priorEvents: [], isAborted: () => clientAborted });
+      });
+    } finally {
+      request.raw?.off?.("close", onRawClose);
+    }
   });
 
   // --------------------------------------------------------------- studio
@@ -1683,7 +1855,7 @@ export async function sophiaChatRoutes(app: FastifyInstance, opts: SophiaChatRou
     const resolution = normalizeResolution(query.resolution ?? env.SOPHIA_VIDEO_RESOLUTION);
     const estimate = estimateVideoCost({ durationSeconds: duration, resolution });
     const account = await ledger.getOrCreateAccount(session.sub, new Date());
-    const allowed = duration <= account.maxVideoSeconds && account.balanceCredits >= estimate.estimatedCredits;
+    const allowed = account.maxVideoSeconds > 0 && duration <= account.maxVideoSeconds && account.balanceCredits >= estimate.estimatedCredits;
     return {
       ...estimate,
       tier: account.tier,
@@ -1700,7 +1872,7 @@ export async function sophiaChatRoutes(app: FastifyInstance, opts: SophiaChatRou
     return { videos: await listLongVideoJobs(longVideo, session.sub), storageBackend: vault.backend };
   });
 
-  app.post("/sophia/videos", async (request, reply) => {
+  app.post("/sophia/videos", { config: { rateLimit: { max: 6, timeWindow: "10 minutes" } } }, async (request, reply) => {
     const session = await authenticate(request, reply);
     if (!session) return;
     reply.header("Cache-Control", "no-store");

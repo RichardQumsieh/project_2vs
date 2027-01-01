@@ -52,7 +52,7 @@ export async function avatarRoutes(app: FastifyInstance) {
   });
 
   // A user can update only their own avatar.
-  app.patch("/me/avatar", async (request, reply) => {
+  app.patch("/me/avatar", { config: { rateLimit: { max: 30, timeWindow: "1 minute" } } }, async (request, reply) => {
     const session = await requireUser(request, reply);
     if (!session) return;
 

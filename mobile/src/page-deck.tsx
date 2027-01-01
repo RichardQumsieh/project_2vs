@@ -5,27 +5,31 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { I18nManager, StyleSheet, useWindowDimensions, View } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import Animated, { cancelAnimation, Easing, useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
-import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
 import { scheduleOnRN } from "react-native-worklets";
-import { MOTION, PressableScale } from "./motion";
-import { canStartAppPageTurn, dragTurn, pageAngle, pageShade, PAGE_PERSPECTIVE, settleTarget, spineFor, underScale, underShadow } from "./page-turn-math";
+import { PressableScale } from "./motion";
+import { canStartAppPageTurn, dragTurn, settleTarget, spineFor } from "./page-turn-math";
+import { appLayer, deckDuration, homeLayer, stageMayMount } from "./deck-transition";
 import { t } from "./i18n";
 
 export type DeckSide = "home" | "app";
 
 type Props = {
-  /** Which page is showing. Changing it from outside turns the page with the default hinge. */
+  /** Which page is showing. Changing it from outside cross-fades to that side. */
   side: DeckSide;
-  /** Called the moment a drag commits to a side, or a tap on the edge tab asks to turn. */
+  /** Called the moment a drag commits to a side, or a tap on the edge tab asks to switch. */
   onSideChange: (side: DeckSide) => void;
-  /** Chats can be turned back to Sophia only from a top-level tab, never from inside a flow. */
+  /** Chats can be swiped back to Sophia only from a top-level tab, never from inside a flow. */
   canTurnFromApp: boolean;
   /** Height at the bottom of Sophia's page (composer, chips) where horizontal drags belong to her controls. */
   homeReservedBottom: number;
   homeBackground: string;
   appBackground: string;
-  /** Sophia's page. `live` is false while chats are settled, so her 3D stage can sleep. */
-  renderHome: (live: boolean) => React.ReactNode;
+  /**
+   * Sophia's page. `live` is false while chats are settled, so her 3D stage can sleep.
+   * `stageReady` is false until Sophia's page has settled after opening, so the heavy 3D scene
+   * mounts only after the transition and never drops its frames.
+   */
+  renderHome: (live: boolean, stageReady: boolean, stageSettled: boolean) => React.ReactNode;
   app: React.ReactNode;
   reduceMotion?: boolean;
 };
@@ -33,9 +37,9 @@ type Props = {
 const AnimatedView = Animated.View;
 
 /**
- * Two pages of a book: Sophia on top, chats underneath. Dragging sideways lifts Sophia's page
- * off its spine with perspective, shading and a paper-weight spring; it follows the finger,
- * can be caught mid-turn, and settles on whichever side the drag or flick commits to.
+ * Sophia's studio and the chats, stacked. Switching cross-fades with a slight scale on the UI
+ * thread (see deck-transition.ts). A sideways drag still moves between them and follows the
+ * finger; it settles with timing on whichever side the drag or flick commits to.
  */
 export function PageDeck({ side, onSideChange, canTurnFromApp, homeReservedBottom, homeBackground, appBackground, renderHome, app, reduceMotion = false }: Props) {
   const { width, height } = useWindowDimensions();
@@ -48,6 +52,12 @@ export function PageDeck({ side, onSideChange, canTurnFromApp, homeReservedBotto
   const targetRef = useRef<DeckSide>(side);
   const [homeLive, setHomeLive] = useState(side === "home");
   const [interactive, setInteractive] = useState<DeckSide>(side);
+  // The 3D stage waits for the first settle on Sophia's page (cold start counts as settled).
+  const [stageMounted, setStageMounted] = useState(false);
+  const stageReady = stageMayMount({ mounted: stageMounted, homeSettled: interactive === "home", side });
+  // Settled on Sophia's page: only then does the 3D stage draw, so it never competes with transition frames.
+  const stageSettled = interactive === "home" && side === "home";
+  useEffect(() => { if (stageReady && !stageMounted) setStageMounted(true); }, [stageReady, stageMounted]);
   const sleepTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const wake = useCallback(() => {
@@ -63,6 +73,8 @@ export function PageDeck({ side, onSideChange, canTurnFromApp, homeReservedBotto
     if (target === "app") {
       // Let Sophia's stage rest once chats have the screen, so the 3D loop stops drawing.
       sleepTimer.current = setTimeout(() => setHomeLive(false), 1200);
+    } else {
+      setHomeLive(true);
     }
   }, []);
 
@@ -70,6 +82,8 @@ export function PageDeck({ side, onSideChange, canTurnFromApp, homeReservedBotto
 
   const animateTo = useCallback((target: DeckSide) => {
     targetRef.current = target;
+    // Sophia's page must be awake to be seen while it fades in, but the 3D stage itself
+    // waits for `settled` (stageReady) before it mounts.
     if (target === "home") wake();
     const value = target === "app" ? 1 : 0;
     const done = (finished?: boolean) => {
@@ -78,12 +92,12 @@ export function PageDeck({ side, onSideChange, canTurnFromApp, homeReservedBotto
     };
     turn.value = withTiming(
       value,
-      { duration: reduceMotion ? MOTION.fadeMs : 320, easing: Easing.out(Easing.cubic) },
+      { duration: deckDuration(reduceMotion), easing: Easing.out(Easing.cubic) },
       done,
     );
   }, [reduceMotion, settled, turn, wake]);
 
-  // Turns asked for from outside (header avatar, back button, Sophia opening a chat).
+  // Switches asked for from outside (header avatar, back button, Sophia opening a chat).
   useEffect(() => {
     if (targetRef.current === side) return;
     spine.value = defaultSpine;
@@ -140,7 +154,7 @@ export function PageDeck({ side, onSideChange, canTurnFromApp, homeReservedBotto
     })
     .onFinalize((_event, success) => {
       "worklet";
-      // A drag cancelled mid-turn (another gesture won) springs back to where it began.
+      // A drag cancelled mid-way (another gesture won) eases back to where it began.
       if (!success && dragging.value) scheduleOnRN(commit, start.value < 0.5 ? "home" : "app");
       dragging.value = false;
     });
@@ -148,50 +162,36 @@ export function PageDeck({ side, onSideChange, canTurnFromApp, homeReservedBotto
   const homePan = makePan("home");
   const appPan = makePan("app");
 
-  const pageStyle = useAnimatedStyle(() => {
-    const half = (width / 2) * spine.value;
-    return {
-      opacity: turn.value > 0.985 ? 0 : 1,
-      transform: [
-        { perspective: PAGE_PERSPECTIVE },
-        { translateX: half },
-        { rotateY: `${pageAngle(turn.value, spine.value)}deg` },
-        { translateX: -half },
-      ],
-    };
+  const homeStyle = useAnimatedStyle(() => {
+    const layer = homeLayer(turn.value, rtl, reduceMotion);
+    return { opacity: layer.opacity, transform: [{ translateX: layer.translateX }, { scale: layer.scale }] };
   });
-  const shadeStyle = useAnimatedStyle(() => ({ opacity: pageShade(turn.value) }));
-  const towardRight = useAnimatedStyle(() => ({ opacity: spine.value === 1 ? 1 : 0 }));
-  const towardLeft = useAnimatedStyle(() => ({ opacity: spine.value === 1 ? 0 : 1 }));
-  const underStyle = useAnimatedStyle(() => ({ transform: [{ scale: underScale(turn.value) }] }));
-  const underShadeStyle = useAnimatedStyle(() => ({ opacity: underShadow(turn.value) }));
+  const appStyle = useAnimatedStyle(() => {
+    const layer = appLayer(turn.value, rtl, reduceMotion);
+    return { opacity: layer.opacity, transform: [{ translateX: layer.translateX }, { scale: layer.scale }] };
+  });
 
   const homeHidden = interactive === "app";
   return (
     <View style={[styles.fill, { backgroundColor: appBackground }]}>
       <GestureDetector gesture={appPan}>
         <AnimatedView
-          style={[styles.fill, { backgroundColor: appBackground }, underStyle]}
+          style={[styles.fill, { backgroundColor: appBackground }, appStyle]}
+          pointerEvents={homeHidden ? "auto" : "none"}
           importantForAccessibility={homeHidden ? "auto" : "no-hide-descendants"}
           accessibilityElementsHidden={!homeHidden}
         >
           {app}
-          <AnimatedView pointerEvents="none" style={[StyleSheet.absoluteFill, styles.underShade, underShadeStyle]} />
         </AnimatedView>
       </GestureDetector>
       <GestureDetector gesture={homePan}>
         <AnimatedView
           pointerEvents={homeHidden ? "none" : "auto"}
-          style={[StyleSheet.absoluteFill, { backgroundColor: homeBackground, backfaceVisibility: "hidden" }, pageStyle]}
+          style={[StyleSheet.absoluteFill, { backgroundColor: homeBackground }, homeStyle]}
           importantForAccessibility={homeHidden ? "no-hide-descendants" : "auto"}
           accessibilityElementsHidden={homeHidden}
         >
-          {renderHome(homeLive)}
-          {/* Paper shading: the page darkens away from the light as it lifts, deepest at the free edge. */}
-          <AnimatedView pointerEvents="none" style={[StyleSheet.absoluteFill, shadeStyle]}>
-            <AnimatedView style={[StyleSheet.absoluteFill, towardRight]}><PageGradient width={width} height={height} freeEdge="left" /></AnimatedView>
-            <AnimatedView style={[StyleSheet.absoluteFill, towardLeft]}><PageGradient width={width} height={height} freeEdge="right" /></AnimatedView>
-          </AnimatedView>
+          {renderHome(homeLive, stageReady, stageSettled)}
           {!homeHidden ? (
             <EdgeTab rtl={rtl} onPress={() => commit("app")} />
           ) : null}
@@ -201,24 +201,7 @@ export function PageDeck({ side, onSideChange, canTurnFromApp, homeReservedBotto
   );
 }
 
-function PageGradient({ width, height, freeEdge }: { width: number; height: number; freeEdge: "left" | "right" }) {
-  const id = `page-shade-${freeEdge}`;
-  return (
-    <Svg width={width} height={height}>
-      <Defs>
-        <LinearGradient id={id} x1={freeEdge === "left" ? "0" : "1"} y1="0" x2={freeEdge === "left" ? "1" : "0"} y2="0">
-          <Stop offset="0" stopColor="#000000" stopOpacity={0.95} />
-          <Stop offset="0.55" stopColor="#000000" stopOpacity={0.55} />
-          <Stop offset="0.92" stopColor="#000000" stopOpacity={0.18} />
-          <Stop offset="1" stopColor="#FFFFFF" stopOpacity={0.12} />
-        </LinearGradient>
-      </Defs>
-      <Rect x={0} y={0} width={width} height={height} fill={`url(#${id})`} />
-    </Svg>
-  );
-}
-
-/** A slim tab on the page's free edge: a visible promise that the page turns, and a tap target for it. */
+/** A slim tab on the edge: a visible hint that chats are one swipe away, and a tap target for it. */
 function EdgeTab({ rtl, onPress }: { rtl: boolean; onPress: () => void }) {
   return (
     <PressableScale
@@ -239,7 +222,6 @@ function EdgeTab({ rtl, onPress }: { rtl: boolean; onPress: () => void }) {
 
 const styles = StyleSheet.create({
   fill: { flex: 1, overflow: "hidden" },
-  underShade: { backgroundColor: "#000000" },
   edgeTab: {
     position: "absolute",
     top: "44%",

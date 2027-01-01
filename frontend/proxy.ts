@@ -16,7 +16,9 @@ export function proxy(request: NextRequest) {
     request: { headers: requestHeaders },
   });
   response.headers.set("Content-Security-Policy", contentSecurityPolicy);
-  for (const [name, value] of Object.entries(frontendDocumentSecurityHeaders(request.nextUrl.protocol))) {
+  const forwardedProto = request.headers.get("x-forwarded-proto")?.split(",")[0]?.trim().toLowerCase();
+  const effectiveProtocol = forwardedProto === "https" ? "https:" : request.nextUrl.protocol;
+  for (const [name, value] of Object.entries(frontendDocumentSecurityHeaders(effectiveProtocol))) {
     response.headers.set(name, value);
   }
   return response;

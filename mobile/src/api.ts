@@ -6,6 +6,8 @@ export type UsageMeterSnapshot = {
   availableCredits: number;
   monthlyGrantCredits: number;
   maxVideoSeconds: number;
+  videoAllowed?: boolean;
+  fairUseDaily?: { maxVideoSecondsPerDay: number; maxImagesPerDay: number };
   recentReservations: Array<{
     id: string;
     kind: "video" | "chat";
@@ -25,6 +27,28 @@ import { isMissingRoute } from "./sophia-errors";
 import type { ProfileStatus, StatusPrivacy } from "../../frontend/lib/profile-status";
 import { isSessionRejection, reportSessionRejected, SESSION_MAX_AGE_SECONDS } from "./session-guard";
 import { connectivity } from "./connectivity";
+import { classifyUpgradeTrigger } from "./billing-constants";
+import { requestUpgradePrompt } from "./billing-nav";
+
+export type PlayEntitlementsSnapshot = {
+  tier: "free" | "pro" | "studio";
+  tierLabel: string;
+  balanceCredits: number;
+  reservedCredits: number;
+  monthlyGrantCredits: number;
+  maxVideoSeconds: number;
+  fairUseDaily: { maxVideoSecondsPerDay: number; maxImagesPerDay: number };
+  topupCredits: number;
+  nextTopupExpiry: string | null;
+  subscription: {
+    status: string;
+    productId: string | null;
+    basePlanId: string | null;
+    expiresAt: string | null;
+    autoRenewing: boolean;
+    manageUrl: string;
+  };
+};
 
 export const API_URL = (process.env.EXPO_PUBLIC_API_URL || "https://api.sophia-build.com").replace(/\/$/, "");
 export const WEB_URL = (process.env.EXPO_PUBLIC_SOPHIA_WEB_URL || "https://sophia.apps.grok.bot").replace(/\/$/, "");
@@ -108,7 +132,12 @@ export async function request<T>(path: string, options: RequestInit = {}, cookie
       });
       connectivity.reportNetworkSuccess();
       return res;
-    } catch {
+    } catch (err) {
+      if (options.signal?.aborted || (err instanceof Error && err.name === "AbortError")) {
+        const abortErr = new Error("Request cancelled.");
+        abortErr.name = "AbortError";
+        throw abortErr;
+      }
       connectivity.reportNetworkFailure();
       throw new ApiError(`Can’t reach Sophia at ${new URL(API_URL).host}. Check your connection and try again.`, 0);
     }
@@ -128,6 +157,8 @@ export async function request<T>(path: string, options: RequestInit = {}, cookie
     if (isSessionRejection({ path, status: response.status, sentSession: Boolean(cookie ?? activeApiCookie) })) reportSessionRejected();
     const message = typeof data?.error === "string" ? data.error : `Request failed (${response.status})`;
     const code = typeof data?.code === "string" ? data.code : isMissingRoute(response.status, data) ? "route_missing" : undefined;
+    const upgradeReason = response.status === 402 ? (classifyUpgradeTrigger(code, message) ?? "insufficient_credits") : classifyUpgradeTrigger(code, message);
+    if (upgradeReason) requestUpgradePrompt(upgradeReason);
     throw new ApiError(message, response.status, code);
   }
   return data as T;
@@ -179,7 +210,7 @@ export type User = {
 export type TotpSetup = { setupRequired: true; setupToken: string; secret: string; otpauthUrl: string };
 export type SessionUser = User & { vaultVersion: number; interests: string[] };
 export type Conversation = {
-  id: string; type: "DIRECT" | "GROUP"; title?: string | null; createdAt?: string; memberUserIds?: string[];
+  id: string; type: "DIRECT" | "GROUP"; title?: string | null; description?: string | null; photoUrl?: string | null; createdAt?: string; memberUserIds?: string[];
   members?: { userId: string; username: string; displayName: string | null; avatarUrl?: string | null; status?: ProfileStatus | null; role: "ADMIN" | "MEMBER"; readCursor?: { blobId: string; createdAt: string } | null }[];
   updatedAt: string; peer: User | null; lastMessageAt: string | null; unreadCount?: number;
   /** One-to-one chats: delivery/read cursors (peerReadAt is null unless both people share receipts). */
@@ -188,6 +219,7 @@ export type Conversation = {
   initiatedByUserId?: string | null;
   blockedByMe?: boolean;
 };
+export type GroupReportReason = "csae" | "harassment" | "hate" | "violence" | "self_harm" | "sexual" | "spam" | "other";
 export type ReceiptView = { enabled: boolean; myReadAt: string | null; peerDeliveredAt: string | null; peerReadAt: string | null };
 export type Task = {
   id: string; title: string; dueAt: string | null; status: "OPEN" | "DONE" | "DISMISSED";
@@ -217,6 +249,32 @@ export type SignInResult =
   | { mfaRequired: true; reason: "new_browser" | "network_changed" }
   | TotpSetup
   | { setupRequired: false; user: User };
+export type ContentReportTargetType = "ai_message" | "ai_media" | "user" | "p2p_message";
+export type ContentReportReason = "csae" | "harassment" | "hate" | "violence" | "self_harm" | "sexual" | "spam" | "inaccurate" | "other";
+export type LegalVersionsResponse = {
+  effectiveDate: string;
+  contactEmail: string;
+  minimumAgeYears: number;
+  creditTopupExpiryMonths: number;
+  versions: { terms: string; privacy: string; aiPolicy: string; childSafety: string; refunds: string };
+  urls: Record<string, string>;
+};
+export type LegalConsentResponse = {
+  current: { terms: string; privacy: string };
+  accepted: {
+    termsVersion: string | null;
+    termsAcceptedAt: string | null;
+    privacyVersion: string | null;
+    privacyAcceptedAt: string | null;
+    ageAttestedAt: string | null;
+    dateOfBirth: string | null;
+  };
+  needsReconsent: boolean;
+  needsAgeGate: boolean;
+  cloudSophiaConsentActive: boolean;
+};
+export type GdprExportResponse = Record<string, unknown>;
+
 export type GoogleSignInResult = SignInResult & { provider: "google"; isNewAccount: boolean; profile: { name: string | null; email: string | null } };
 
 export const api = {
@@ -230,8 +288,30 @@ export const api = {
     | TotpSetup
     | { setupRequired: false; user: User }
   >("/auth/login", { method: "POST", body: JSON.stringify(body) }),
-  register: (body: { username: string; displayName: string; email: string; password: string; passwordConfirm: string }) =>
+  register: (body: {
+    username: string;
+    displayName: string;
+    email: string;
+    password: string;
+    passwordConfirm: string;
+    dateOfBirth?: string;
+    ageAttested18Plus?: boolean;
+    termsAcceptedVersion?: string;
+    privacyAcceptedVersion?: string;
+    cloudSophiaConsent?: { accepted: true; purposeText: string; versionId: string };
+  }) =>
     request<TotpSetup>("/auth/register", { method: "POST", body: JSON.stringify(body) }),
+  legalVersions: () => request<LegalVersionsResponse>("/legal/versions"),
+  legalConsent: (cookie: string) => request<LegalConsentResponse>("/legal/consent", {}, cookie),
+  acceptLegalConsent: (body: { termsVersion: string; privacyVersion: string; dateOfBirth?: string; ageAttested18Plus?: boolean }, cookie: string) =>
+    request<{ ok: true; needsReconsent: boolean; needsAgeGate: boolean }>("/legal/consent", { method: "POST", body: JSON.stringify(body) }, cookie),
+  setCloudSophiaConsent: (body: { action: "grant" | "withdraw"; purposeText: string; versionId: string }, cookie: string) =>
+    request<{ consent: { active: boolean } }>("/sophia/cloud/consent", { method: "POST", body: JSON.stringify(body) }, cookie),
+  exportAccountData: (cookie: string) => request<GdprExportResponse>("/account/export", {}, cookie),
+  deleteAccount: (body: { confirm: "DELETE" }, cookie: string) =>
+    request<{ ok: true; deleted: true; deletedAt: string }>("/account", { method: "DELETE", body: JSON.stringify(body) }, cookie),
+  submitContentReport: (body: { targetType: ContentReportTargetType; targetId: string; targetUserId?: string; conversationId?: string; reason: ContentReportReason; details?: string; excerpt?: string }, cookie: string) =>
+    request<{ report: { id: string; status: string; createdAt: string } }>("/reports", { method: "POST", body: JSON.stringify(body) }, cookie),
   confirmTotp: (body: { setupToken: string; code: string }) =>
     request<{ user: User; recoveryCodes: string[] }>("/auth/totp/confirm", { method: "POST", body: JSON.stringify(body) }),
   me: (cookie: string) => request<{ user: SessionUser; devices: { id: string; deviceName: string }[] }>("/me", {}, cookie),
@@ -260,10 +340,16 @@ export const api = {
   removeGroupMember: (conversationId: string, userId: string) => request<{ ok: true }>(`/conversations/${encodeURIComponent(conversationId)}/members/${encodeURIComponent(userId)}`, { method: "DELETE" }),
   setGroupMemberRole: (conversationId: string, userId: string, role: "ADMIN" | "MEMBER") => request<{ ok: true }>(`/conversations/${encodeURIComponent(conversationId)}/members/${encodeURIComponent(userId)}`, { method: "PATCH", body: JSON.stringify({ role }) }),
   createDirect: (cookie: string, username: string) => request<Conversation>("/conversations/direct", { method: "POST", body: JSON.stringify({ username }) }, cookie),
-  createGroup: (cookie: string, body: { memberUserIds: string[]; title?: string }) => request<Conversation>("/conversations/group", { method: "POST", body: JSON.stringify(body) }, cookie),
+  createGroup: (cookie: string, body: { memberUserIds: string[]; title?: string; description?: string }) => request<Conversation>("/conversations/group", { method: "POST", body: JSON.stringify(body) }, cookie),
   groupDevices: (conversationId: string) => request<{ devices: { userId: string; deviceId: string; signingPublicKey: string; role: "admin" | "member"; username: string; displayName: string | null }[] }>(`/conversations/${encodeURIComponent(conversationId)}/group-devices`),
   groupMls: (conversationId: string, deviceId: string, after?: string) => request<{ blobs: { id: string; clientId: string | null; kind: "key_package" | "welcome" | "commit" | "proposal" | "application"; senderDeviceId: string; recipientDeviceId: string | null; payload: string; bindingSignature: string | null; createdAt: string }[] }>(`/conversations/${encodeURIComponent(conversationId)}/mls?deviceId=${encodeURIComponent(deviceId)}&limit=100${after ? `&after=${encodeURIComponent(after)}` : ""}`),
   postGroupMls: (conversationId: string, body: { senderDeviceId: string; clientId?: string; kind: "key_package" | "welcome" | "commit" | "proposal" | "application"; payload: string; recipientDeviceId?: string; bindingSignature?: string }) => request<{ id: string; kind: string; payload: string; createdAt?: string }>(`/conversations/${encodeURIComponent(conversationId)}/mls`, { method: "POST", body: JSON.stringify(body) }),
+  groupDetails: (conversationId: string) => request<{ id: string; title: string | null; description: string | null; photoUrl: string | null; muted: boolean; blockedByMe: boolean; members: { userId: string; role: "ADMIN" | "MEMBER" }[] }>("/conversations/" + encodeURIComponent(conversationId) + "/group"),
+  updateGroupDetails: (conversationId: string, body: { title?: string; description?: string | null }) => request<{ ok: true; title: string | null; description: string | null }>("/conversations/" + encodeURIComponent(conversationId), { method: "PATCH", body: JSON.stringify(body) }),
+  uploadGroupPhoto: (conversationId: string, base64: string) => request<{ ok: true; photoUrl: string }>("/conversations/" + encodeURIComponent(conversationId) + "/photo", { method: "POST", body: JSON.stringify({ mime: "image/jpeg", data: base64 }) }),
+  removeGroupPhoto: (conversationId: string) => request<{ ok: true; photoUrl: null }>("/conversations/" + encodeURIComponent(conversationId) + "/photo", { method: "DELETE" }),
+  reportGroup: (conversationId: string, body: { reason: GroupReportReason; details?: string }) => request<{ report: { id: string; status: string; createdAt: string } }>("/conversations/" + encodeURIComponent(conversationId) + "/report", { method: "POST", body: JSON.stringify(body) }),
+  setGroupBlocked: (conversationId: string, blocked: boolean) => request<{ ok: true; blockedByMe: boolean; muted: boolean }>("/conversations/" + encodeURIComponent(conversationId) + "/block", { method: "PUT", body: JSON.stringify({ blocked }) }),
   renameGroup: (conversationId: string, title: string) => request<{ ok: true; title: string }>(`/conversations/${encodeURIComponent(conversationId)}`, { method: "PATCH", body: JSON.stringify({ title }) }),
   markGroupRead: (conversationId: string, blobId?: string) => request<{ ok: true; blobId: string | null }>(`/conversations/${encodeURIComponent(conversationId)}/read`, { method: "POST", body: JSON.stringify(blobId ? { blobId } : {}) }),
   messages: (conversationId: string, deviceId: string, before?: { createdAt: string; id: string }, fromStart = false, after?: string, limit = 50) => {
@@ -452,8 +538,8 @@ export const api = {
     request<{ ok: true; findings: import("../../frontend/lib/agents/deal-room").FindingDraft[]; searches: number; provider: string | null; degraded: "search_unconfigured" | "search_failed" | "model_unavailable" | null; notice: string | null }>("/deal-rooms/research", { method: "POST", body: JSON.stringify(body) }, cookie),
   livingGenerate: (body: { prompt: string; kind?: "auto" | "screen" | "miniapp" | "theme" }, cookie?: string | null) =>
     request<{ ok: true; kind: "screen" | "miniapp" | "theme"; screen?: unknown; app?: unknown; theme?: unknown; warnings: string[]; source: "model" | "mock" | "fallback"; notice: string | null }>("/living/generate", { method: "POST", body: JSON.stringify(body) }, cookie),
-  studioGenerate: (body: { prompt: string; name?: string; files?: Record<string, string>; history?: { role: "user" | "assistant"; text: string }[] }, cookie?: string | null) =>
-    request<{ ok: true; mode: "create" | "edit"; name: string; emoji: string; description: string; reply: string; edit: { files?: Record<string, string>; patches?: { path: string; find: string; replace: string }[]; delete?: string[] }; bytes: number; warnings: string[]; source: "model" | "mock" | "fallback"; notice: string | null }>("/studio/generate", { method: "POST", body: JSON.stringify(body) }, cookie),
+  studioGenerate: (body: { prompt: string; name?: string; files?: Record<string, string>; history?: { role: "user" | "assistant"; text: string }[] }, cookie?: string | null, signal?: AbortSignal) =>
+    request<{ ok: true; mode: "create" | "edit"; name: string; emoji: string; description: string; reply: string; edit: { files?: Record<string, string>; patches?: { path: string; find: string; replace: string }[]; delete?: string[] }; bytes: number; warnings: string[]; source: "model"; notice: string | null; creditsCharged?: number }>("/studio/generate", { method: "POST", body: JSON.stringify(body), ...(signal ? { signal } : {}) }, cookie),
   /** Sophia's cloud voice: base64 mp3 plus optional per-character timing for lip sync. */
   voiceTts: (body: { text: string; persona?: "masculine" | "feminine"; emotion?: string; language?: string }, cookie?: string | null) =>
     request<{ audio: string; mime: string; chars?: string[]; times?: number[]; duration?: number; voice: string; language: string; style: string; provider: string; cached: boolean }>("/voice/tts", { method: "POST", body: JSON.stringify(body) }, cookie),
@@ -462,8 +548,8 @@ export const api = {
     request<{ text: string; language: string | null; provider: string; durationSeconds?: number }>("/voice/stt", { method: "POST", body: JSON.stringify(body) }, cookie),
   voiceStatus: (cookie?: string | null) =>
     request<{ available: boolean; provider: string; sttAvailable: boolean; sttProvider: string }>("/voice/status", { method: "GET" }, cookie),
-  studioSketch3d: (body: { prompt?: string; image?: string | null }, cookie?: string | null) =>
-    request<{ ok: true; mode: "create"; name: string; emoji: string; description: string; reply: string; edit: { files?: Record<string, string> }; bytes: number; warnings: string[]; source: "model" | "mock" | "fallback"; notice: string | null }>("/studio/sketch3d", { method: "POST", body: JSON.stringify(body) }, cookie),
+  studioSketch3d: (body: { prompt?: string; image?: string | null }, cookie?: string | null, signal?: AbortSignal) =>
+    request<{ ok: true; mode: "create"; name: string; emoji: string; description: string; reply: string; edit: { files?: Record<string, string> }; bytes: number; warnings: string[]; source: "model"; notice: string | null; creditsCharged?: number }>("/studio/sketch3d", { method: "POST", body: JSON.stringify(body), ...(signal ? { signal } : {}) }, cookie),
   forgotPassword: (identifier: string) => request<{ ok: true; message: string }>("/auth/password/forgot", { method: "POST", body: JSON.stringify({ identifier }) }),
   resetPassword: (body: { identifier: string; emailCode: string; code: string; password: string; passwordConfirm: string }) =>
     request<{ ok: true; vaultResetRequired: true }>("/auth/password/reset", { method: "POST", body: JSON.stringify(body) }),
@@ -476,6 +562,47 @@ export const api = {
   regenerateRecoveryCodes: (body: { password: string; code: string }, cookie?: string | null) => request<{ ok: true; recoveryCodes: string[] }>("/me/recovery-codes/regenerate", { method: "POST", body: JSON.stringify(body) }, cookie),
   usageMe: (cookie?: string | null) => request<import("./usage-format").MyUsage>("/usage/me", {}, cookie),
   usageMeter: (cookie?: string | null) => request<UsageMeterSnapshot>("/usage/meter", {}, cookie),
+  playBillingEntitlements: (cookie?: string | null) =>
+    request<PlayEntitlementsSnapshot>("/billing/play/entitlements", {}, cookie),
+  verifyPlaySubscription: (
+    body: { productId: string; purchaseToken: string; basePlanId?: string },
+    cookie?: string | null,
+  ) =>
+    request<{
+      ok: true;
+      alreadyGranted: boolean;
+      tier: "free" | "pro" | "studio";
+      balanceCredits: number;
+      monthlyGrantCredits: number;
+      maxVideoSeconds: number;
+      subscriptionStatus: string;
+      expiresAt: string | null;
+      autoRenewing: boolean;
+    }>("/billing/play/verify/subscription", { method: "POST", body: JSON.stringify(body) }, cookie),
+  verifyPlayTopup: (
+    body: { productId: string; purchaseToken: string },
+    cookie?: string | null,
+  ) =>
+    request<{
+      ok: true;
+      alreadyGranted: boolean;
+      creditsGranted: number;
+      creditsExpireAt: string | null;
+      balanceCredits: number;
+    }>("/billing/play/verify/topup", { method: "POST", body: JSON.stringify(body) }, cookie),
+  restorePlayPurchases: (
+    body: { purchases: { productId: string; purchaseToken: string; kind: "subscription" | "topup"; basePlanId?: string }[] },
+    cookie?: string | null,
+  ) =>
+    request<{
+      ok: true;
+      restoredSubscriptions: number;
+      restoredTopups: number;
+      skipped: number;
+      tier: "free" | "pro" | "studio";
+      balanceCredits: number;
+      maxVideoSeconds: number;
+    }>("/billing/play/restore", { method: "POST", body: JSON.stringify(body) }, cookie),
   adminUsage: (cookie?: string | null) => request<{ asOf: string; users: import("./usage-format").RankedUser[] }>("/admin/usage", {}, cookie),
   adminUserUsage: (userId: string, cookie?: string | null) => request<import("./usage-format").UsageSummary & { userId: string; username: string | null }>("/admin/usage/" + encodeURIComponent(userId), {}, cookie),
   aiDesignTheme: (
@@ -560,6 +687,12 @@ export const api = {
     request<{ category: string; shareForDiscovery: boolean; updated: number }>(`/sophia/profile/category/${encodeURIComponent(category)}`, { method: "PATCH", body: JSON.stringify({ shareForDiscovery }) }, cookie),
   deleteSophiaProfile: (cookie: string, id?: string) =>
     request<{ deleted: number }>(id ? `/sophia/profile/${encodeURIComponent(id)}` : "/sophia/profile", { method: "DELETE" }, cookie),
+  supportCreateTicket: (body: { category: string; message: string; screenshot?: string; language: string; appVersion?: string; appBuild?: string; device?: string; platform?: string }, cookie?: string | null) =>
+    request<{ ticket: import("./support-api").SupportTicketDetail; replyWithinHours: number }>("/support/tickets", { method: "POST", body: JSON.stringify(body) }, cookie),
+  supportTickets: (cookie?: string | null) => request<{ tickets: import("./support-api").SupportTicketSummary[] }>("/support/tickets", {}, cookie),
+  supportTicket: (id: string, cookie?: string | null) => request<{ ticket: import("./support-api").SupportTicketDetail; replyWithinHours: number }>(`/support/tickets/${encodeURIComponent(id)}`, {}, cookie),
+  supportReply: (id: string, body: { message: string; screenshot?: string }, cookie?: string | null) =>
+    request<{ ticket: import("./support-api").SupportTicketDetail }>(`/support/tickets/${encodeURIComponent(id)}` + "/messages", { method: "POST", body: JSON.stringify(body) }, cookie),
 };
 
 export type SophiaMemoryItem = {

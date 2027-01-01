@@ -683,7 +683,7 @@ ${call}; true;`);
       <NativeWebView
         key={`${videoId}-${reloadState.key}`}
         ref={ref}
-        originWhitelist={["*"]}
+        originWhitelist={["https://*", "http://*"]}
         source={source}
         style={styles.web}
         androidLayerType="hardware"
@@ -695,7 +695,10 @@ ${call}; true;`);
         cacheEnabled
         thirdPartyCookiesEnabled
         sharedCookiesEnabled
-        mixedContentMode="compatibility"
+        mixedContentMode="never"
+        allowFileAccess={false}
+        allowFileAccessFromFileURLs={false}
+        allowUniversalAccessFromFileURLs={false}
         setSupportMultipleWindows
         onMessage={onMessage}
         onShouldStartLoadWithRequest={(request: { url?: string }) => {

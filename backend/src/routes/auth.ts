@@ -23,6 +23,18 @@ import {
   verifyTotpSetupToken,
 } from "../auth.js";
 import { authRateLimits } from "../auth-rate-limit.js";
+import { consumeRateLimit, pruneRateLimits, type RateBucket } from "../rate-limit.js";
+
+const loginFailureBuckets = new Map<string, RateBucket>();
+const LOGIN_ACCOUNT_WINDOW_MS = 15 * 60 * 1000;
+const LOGIN_ACCOUNT_MAX_FAILURES = 15;
+let dummyPasswordHashPromise: Promise<string> | null = null;
+function getDummyPasswordHash(): Promise<string> {
+  if (!dummyPasswordHashPromise) {
+    dummyPasswordHashPromise = argon2.hash("sophia-timing-equalizer-placeholder", { type: argon2.argon2id });
+  }
+  return dummyPasswordHashPromise;
+}
 import { tryRecordAccountActivity } from "../account-activity-store.js";
 import { prisma } from "../db.js";
 import {
@@ -31,6 +43,7 @@ import {
   registerSchema,
 } from "../schemas.js";
 import { passwordErrorFromBody, passwordPolicyFailure } from "../password-policy.js";
+import { PRIVACY_VERSION, TERMS_VERSION, validateAgeGate } from "../legal-policy.js";
 import { publicUser } from "../util.js";
 import { normalizePrivacy } from "../profile.js";
 import { networkPrefixForIp } from "../trusted-browser.js";
@@ -268,6 +281,24 @@ export async function authRoutes(app: FastifyInstance) {
         return reply.code(400).send({ error: passwordError });
       }
 
+      const ageCheck = validateAgeGate({
+        dateOfBirth: parsed.data.dateOfBirth,
+        ageAttested18Plus: parsed.data.ageAttested18Plus,
+      });
+      if (!ageCheck.ok) {
+        return reply.code(400).send({ error: ageCheck.error, code: ageCheck.code });
+      }
+      if (
+        parsed.data.termsAcceptedVersion !== TERMS_VERSION ||
+        parsed.data.privacyAcceptedVersion !== PRIVACY_VERSION
+      ) {
+        return reply.code(400).send({
+          error: "Please accept the current Terms of Service and Privacy Policy to create an account.",
+          code: "legal_consent_required",
+          required: { termsVersion: TERMS_VERSION, privacyVersion: PRIVACY_VERSION },
+        });
+      }
+
       const {
         username,
         email,
@@ -293,12 +324,19 @@ export async function authRoutes(app: FastifyInstance) {
           type: argon2.argon2id,
         });
         user = await prisma.$transaction(async (tx) => {
+          const consentedAt = new Date();
           const created = await tx.user.create({
             data: {
               username,
               email,
               passwordHash,
               displayName: displayName ?? username,
+              dateOfBirth: ageCheck.dateOfBirth,
+              ageAttestedAt: ageCheck.ageAttestedAt,
+              termsAcceptedVersion: TERMS_VERSION,
+              termsAcceptedAt: consentedAt,
+              privacyAcceptedVersion: PRIVACY_VERSION,
+              privacyAcceptedAt: consentedAt,
             },
           });
           const consent = parsed.data.cloudSophiaConsent;
@@ -361,21 +399,31 @@ export async function authRoutes(app: FastifyInstance) {
         return reply.code(400).send({ error: "Invalid input" });
       }
 
+      const accountKey = `login:${parsed.data.email.trim().toLowerCase()}`;
+      const now = Date.now();
+      pruneRateLimits(loginFailureBuckets, LOGIN_ACCOUNT_WINDOW_MS, now);
+      const existingBucket = loginFailureBuckets.get(accountKey);
+      if (existingBucket && now - existingBucket.start < LOGIN_ACCOUNT_WINDOW_MS && existingBucket.count >= LOGIN_ACCOUNT_MAX_FAILURES) {
+        return reply.code(429).send({
+          error: "Too many sign-in attempts. Wait a few minutes and try again.",
+        });
+      }
+
       const user = await prisma.user.findUnique({
         where: { email: parsed.data.email },
       });
 
-      if (
-        !user ||
-        !(await argon2.verify(
-          user.passwordHash,
-          parsed.data.password,
-        ))
-      ) {
+      const hashToVerify = user ? user.passwordHash : await getDummyPasswordHash();
+      const passwordValid = await argon2.verify(hashToVerify, parsed.data.password);
+
+      if (!user || !passwordValid) {
+        consumeRateLimit(loginFailureBuckets, accountKey, LOGIN_ACCOUNT_MAX_FAILURES, LOGIN_ACCOUNT_WINDOW_MS, now);
         return reply.code(401).send({
           error: "Invalid email or password",
         });
       }
+
+      loginFailureBuckets.delete(accountKey);
 
       return completeSignIn(request, reply, user, {
         code: parsed.data.code,

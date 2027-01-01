@@ -50,7 +50,7 @@ export async function livingRoutes(app: FastifyInstance, opts: LivingRouteOption
   });
 
   /** Check a screen or mini-app someone shared, with the same rules the phone uses. */
-  app.post("/living/validate", { bodyLimit: 32 * 1024 }, async (request, reply) => {
+  app.post("/living/validate", { bodyLimit: 32 * 1024, config: { rateLimit: { max: 30, timeWindow: "1 minute" } } }, async (request, reply) => {
     const session = await authenticate(request, reply);
     if (!session) return;
     const body = request.body as { screen?: unknown; app?: unknown } | null;

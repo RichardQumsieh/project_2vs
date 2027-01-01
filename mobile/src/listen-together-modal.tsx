@@ -618,7 +618,7 @@ export function ListenTogetherModal({
         >
           {/* Top Bar */}
           <View style={styles.topBar}>
-            <Pressable onPress={onMinimize} style={[styles.iconBtn, { borderColor: colors.line }]} accessibilityLabel={t("together.minimize")}>
+            <Pressable accessibilityRole="button" onPress={onMinimize} style={[styles.iconBtn, { borderColor: colors.line }]} accessibilityLabel={t("together.minimize")}>
               <Ionicons name="chevron-down" size={20} color={colors.ink} />
             </Pressable>
 
@@ -842,7 +842,7 @@ export function ListenTogetherModal({
                   </Text>
                 </View>
                 <View style={[styles.queueControls, !canControl ? { opacity: 0.45 } : null]}>
-                  <Pressable
+                  <Pressable accessibilityRole="button" accessibilityLabel={t("a11yLaunch.shuffle")}
                     disabled={!canControl}
                     onPress={() =>
                       sendTogetherFrame(socketRef.current, {
@@ -859,7 +859,7 @@ export function ListenTogetherModal({
                       color={session.queue.shuffle ? colors.purple : colors.muted}
                     />
                   </Pressable>
-                  <Pressable
+                  <Pressable accessibilityRole="button" accessibilityLabel={t("a11yLaunch.previous")}
                     disabled={!canControl}
                     onPress={() =>
                       sendTogetherFrame(socketRef.current, {
@@ -872,7 +872,7 @@ export function ListenTogetherModal({
                   >
                     <Ionicons name="play-skip-back" size={17} color={colors.ink} />
                   </Pressable>
-                  <Pressable
+                  <Pressable accessibilityRole="button" accessibilityLabel={t("a11yLaunch.next")}
                     disabled={!canControl}
                     onPress={() =>
                       sendTogetherFrame(socketRef.current, {
@@ -913,7 +913,7 @@ export function ListenTogetherModal({
             ) : null}
 
             <View style={[styles.transportRow, !canControl ? { opacity: 0.45 } : null]}>
-              <Pressable
+              <Pressable accessibilityRole="button" accessibilityLabel={t("a11yLaunch.back10")}
                 disabled={!canControl}
                 onPress={() => sendControl("seek", Math.max(0, shownSec - 10), localPlaying)}
                 style={[styles.seekBtn, { borderColor: colors.line }]}
@@ -921,7 +921,7 @@ export function ListenTogetherModal({
                 <Ionicons name="play-back" size={20} color={colors.ink} />
               </Pressable>
 
-              <Pressable
+              <Pressable accessibilityRole="button" accessibilityLabel={localPlaying ? t("a11yLaunch.pause") : t("a11yLaunch.play")}
                 disabled={!canControl}
                 onPress={() => sendControl(localPlaying ? "pause" : "play", shownSec)}
                 style={[styles.playBtn, { backgroundColor: colors.purple }]}
@@ -929,7 +929,7 @@ export function ListenTogetherModal({
                 <Ionicons name={localPlaying ? "pause" : "play"} size={28} color="#FFFFFF" />
               </Pressable>
 
-              <Pressable
+              <Pressable accessibilityRole="button" accessibilityLabel={t("a11yLaunch.forward10")}
                 disabled={!canControl}
                 onPress={() => sendControl("seek", Math.min(durationSec || shownSec + 10, shownSec + 10), localPlaying)}
                 style={[styles.seekBtn, { borderColor: colors.line }]}
@@ -966,7 +966,7 @@ export function ListenTogetherModal({
                     · {chatMessages.length}
                   </Text>
                 </View>
-                <Pressable
+                <Pressable accessibilityRole="button"
                   onPress={() => setChatOpen(false)}
                   hitSlop={6}
                   accessibilityLabel={t("together.close")}
@@ -1040,7 +1040,7 @@ export function ListenTogetherModal({
                     },
                   ]}
                 />
-                <Pressable
+                <Pressable accessibilityRole="button"
                   onPress={() => void handleSendChat()}
                   disabled={!chatDraft.trim() || chatSending}
                   accessibilityLabel={t("together.send")}

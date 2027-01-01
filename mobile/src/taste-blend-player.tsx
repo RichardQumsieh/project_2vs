@@ -214,7 +214,7 @@ export function BlendPlayerModal({
               >
                 <Ionicons name="play-skip-back" size={26} color={colors.ink} />
               </Pressable>
-              <Pressable
+              <Pressable accessibilityLabel={playing && !finished ? t("a11yLaunch.pause") : t("a11yLaunch.play")}
                 accessibilityRole="button"
                 onPress={() => {
                   void Haptics.selectionAsync();
@@ -560,7 +560,7 @@ export function ListenTogetherLauncher({
         accessory={
           session && isHost && queue.length > 1 ? (
             <View style={[styles.queueBarInner, { backgroundColor: colors.paper, borderColor: colors.line, alignSelf: "center" }]}>
-              <Pressable disabled={queueIndex === 0} onPress={() => goTo(queueIndex - 1)} hitSlop={8} style={{ opacity: queueIndex === 0 ? 0.35 : 1 }}>
+              <Pressable accessibilityRole="button" accessibilityLabel={t("a11yLaunch.previous")} disabled={queueIndex === 0} onPress={() => goTo(queueIndex - 1)} hitSlop={8} style={{ opacity: queueIndex === 0 ? 0.35 : 1 }}>
                 <Ionicons name="play-skip-back" size={18} color={colors.ink} />
               </Pressable>
               <Text style={[styles.queueBarText, { color: colors.ink }]}>

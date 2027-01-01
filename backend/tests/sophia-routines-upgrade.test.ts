@@ -140,6 +140,8 @@ test("Approval gate: side-effecting tools NEVER execute unattended, queue 24h pe
     {
       db: fakeDb as never,
       now,
+      // Sending email needs a connected mailbox; without one the routine now ends honestly instead of queueing.
+      sources: { mail: true, mailBody: true, calendar: null },
       callModel: async ({ maxTokens }) => {
         assert.equal(maxTokens, 900);
         step += 1;

@@ -5,6 +5,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { api, type Conversation } from "./api";
 import { PressableScale } from "./motion";
 import { useColors } from "./theme";
+import { t } from "./i18n";
 
 export function MessageRequestsBanner({
   count,
@@ -18,7 +19,7 @@ export function MessageRequestsBanner({
   return (
     <PressableScale
       accessibilityRole="button"
-      accessibilityLabel={`${count} message request${count === 1 ? "" : "s"}`}
+      accessibilityLabel={count === 1 ? t("requests.countLabelOne") : t("requests.countLabel", { count })}
       onPress={onPress}
       style={[styles.banner, { backgroundColor: colors.paper, borderColor: colors.line }]}
     >
@@ -26,9 +27,9 @@ export function MessageRequestsBanner({
         <Ionicons name="mail-unread-outline" size={18} color={colors.purple} />
       </View>
       <View style={{ flex: 1 }}>
-        <Text style={[styles.bannerTitle, { color: colors.ink }]}>Message requests</Text>
+        <Text style={[styles.bannerTitle, { color: colors.ink }]}>{t("requests.title")}</Text>
         <Text style={[styles.bannerSub, { color: colors.muted }]}>
-          {count === 1 ? "1 person wants to chat with you" : `${count} people want to chat with you`}
+          {count === 1 ? t("requests.one") : t("requests.many", { count })}
         </Text>
       </View>
       <View style={[styles.badge, { backgroundColor: colors.purple }]}>
@@ -67,7 +68,7 @@ export function MessageRequestsSheet({
       onChanged();
       onAccepted(res.conversation);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Could not accept request.");
+      setError(cause instanceof Error ? cause.message : t("requests.acceptFailed"));
     } finally {
       setBusyId(null);
     }
@@ -80,7 +81,7 @@ export function MessageRequestsSheet({
       await api.declineMessageRequest(cookie, row.id);
       onChanged();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Could not decline request.");
+      setError(cause instanceof Error ? cause.message : t("requests.declineFailed"));
     } finally {
       setBusyId(null);
     }
@@ -90,17 +91,17 @@ export function MessageRequestsSheet({
     const peer = row.peer;
     if (!peer) return;
     const label = peer.displayName || "@" + peer.username;
-    Alert.alert("Block " + label + "?", "They won't be able to find you, message you, call you, or see your Glows.", [
-      { text: "Cancel", style: "cancel" },
+    Alert.alert(t("block.blockTitle", { name: label }), t("block.blockBody"), [
+      { text: t("app.cancel"), style: "cancel" },
       {
-        text: "Block",
+        text: t("block.block"),
         style: "destructive",
         onPress: () => {
           setBusyId(row.id);
           setError("");
           void api.blockUser(peer.id)
             .then(() => onChanged())
-            .catch((cause) => setError(cause instanceof Error ? cause.message : "Could not block user."))
+            .catch((cause) => setError(cause instanceof Error ? cause.message : t("requests.blockFailed")))
             .finally(() => setBusyId(null));
         },
       },
@@ -110,26 +111,26 @@ export function MessageRequestsSheet({
   return (
     <Modal visible={visible} animationType="fade" transparent onRequestClose={onClose}>
       <View style={[styles.scrim, { backgroundColor: colors.scrim }]}>
-        <Pressable style={StyleSheet.absoluteFill} onPress={onClose} accessibilityLabel="Close message requests" />
+        <Pressable style={StyleSheet.absoluteFill} onPress={onClose} accessibilityLabel={t("requests.close")} />
         <View style={[styles.sheet, { backgroundColor: colors.bg, paddingBottom: Math.max(24, insets.bottom + 12) }]}>
           <View style={styles.header}>
             <View style={{ flex: 1 }}>
-              <Text style={[styles.title, { color: colors.ink }]}>Message requests</Text>
+              <Text style={[styles.title, { color: colors.ink }]}>{t("requests.title")}</Text>
               <Text style={[styles.sub, { color: colors.muted }]}>
-                Accept to move the chat to your inbox, or decline or block.
+                {t("requests.subtitle")}
               </Text>
             </View>
-            <Pressable accessibilityRole="button" accessibilityLabel="Close" onPress={onClose} hitSlop={10}>
+            <Pressable accessibilityRole="button" accessibilityLabel={t("requests.closeLabel")} onPress={onClose} hitSlop={10}>
               <Ionicons name="close" size={22} color={colors.muted} />
             </Pressable>
           </View>
           {error ? <Text style={[styles.error, { color: colors.red }]}>{error}</Text> : null}
           <ScrollView contentContainerStyle={styles.list}>
             {requests.length === 0 ? (
-              <Text style={[styles.empty, { color: colors.muted }]}>No pending message requests.</Text>
+              <Text style={[styles.empty, { color: colors.muted }]}>{t("requests.empty")}</Text>
             ) : requests.map((row) => {
               const peer = row.peer;
-              const name = peer?.displayName || peer?.username || "Someone";
+              const name = peer?.displayName || peer?.username || t("requests.someone");
               const busy = busyId === row.id;
               return (
                 <View key={row.id} style={[styles.card, { backgroundColor: colors.paper, borderColor: colors.line }]}>
@@ -149,7 +150,7 @@ export function MessageRequestsSheet({
                       onPress={() => void accept(row)}
                       style={[styles.btn, { backgroundColor: colors.purple }]}
                     >
-                      {busy ? <ActivityIndicator size="small" color="#FFFFFF" /> : <Text style={styles.btnPrimaryText}>Accept</Text>}
+                      {busy ? <ActivityIndicator size="small" color="#FFFFFF" /> : <Text style={styles.btnPrimaryText}>{t("requests.accept")}</Text>}
                     </PressableScale>
                     <PressableScale
                       accessibilityRole="button"
@@ -157,7 +158,7 @@ export function MessageRequestsSheet({
                       onPress={() => void decline(row)}
                       style={[styles.btn, { borderColor: colors.line, borderWidth: 1 }]}
                     >
-                      <Text style={[styles.btnSecondaryText, { color: colors.ink }]}>Decline</Text>
+                      <Text style={[styles.btnSecondaryText, { color: colors.ink }]}>{t("requests.decline")}</Text>
                     </PressableScale>
                     <PressableScale
                       accessibilityRole="button"
@@ -165,7 +166,7 @@ export function MessageRequestsSheet({
                       onPress={() => confirmBlock(row)}
                       style={[styles.btn, { borderColor: colors.line, borderWidth: 1 }]}
                     >
-                      <Text style={[styles.btnSecondaryText, { color: colors.red }]}>Block</Text>
+                      <Text style={[styles.btnSecondaryText, { color: colors.red }]}>{t("block.block")}</Text>
                     </PressableScale>
                   </View>
                 </View>

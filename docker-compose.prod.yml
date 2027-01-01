@@ -4,7 +4,7 @@ services:
       context: ./backend
       dockerfile: Dockerfile.prod
     environment:
-      DATABASE_URL: postgresql://messenger:messenger@postgres:5432/messenger
+      DATABASE_URL: ${DATABASE_URL:-postgresql://messenger:messenger@postgres:5432/messenger}
       REDIS_URL: redis://redis:6379
       # Required secrets — put in repo-root `.env` (Compose interpolates the whole
       # merged file even when you `build` / `up` only `backend`).
@@ -59,6 +59,13 @@ services:
       BILLING_PROVIDER: ${BILLING_PROVIDER:-mock}
       PAYPAL_ENV: ${PAYPAL_ENV:-sandbox}
     volumes: []
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    deploy:
+      resources:
+        limits:
+          memory: 2G
 
   frontend:
     build:
@@ -74,3 +81,28 @@ services:
         NEXT_PUBLIC_ADAPTIVE_THEME_ENABLED: ${NEXT_PUBLIC_ADAPTIVE_THEME_ENABLED:-true}
     environment: []
     volumes: []
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+
+  postgres:
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+
+  redis:
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    deploy:
+      resources:
+        limits:
+          memory: 512M

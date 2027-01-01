@@ -8,6 +8,7 @@ import Animated, { Easing, useAnimatedStyle, useSharedValue, withTiming } from "
 import { GlassOrbs, chatGlassTokens } from "./chat-glass";
 import { withAlpha } from "./color";
 import { isRTL, t } from "./i18n";
+import { finishRoutinePhoneSteps } from "./routine-phone-steps";
 import { MathText } from "./math-text-view";
 import {
   sophiaRoutinesApi,
@@ -44,6 +45,10 @@ function runStatusMeta(status: string | null | undefined, colors: ReturnType<typ
       return { label: t("routines.statusAwaiting"), color: colors.purple, icon: "hand-left-outline" };
     case "skipped":
       return { label: t("routines.statusSkipped"), color: colors.muted, icon: "play-skip-forward-outline" };
+    case "needs_phone":
+      return { label: t("routines.statusNeedsPhone"), color: colors.purple, icon: "phone-portrait-outline" };
+    case "needs_connection":
+      return { label: t("routines.statusNeedsConnection"), color: colors.red, icon: "calendar-outline" };
     default:
       return { label: status ?? "", color: colors.muted, icon: "ellipse-outline" };
   }
@@ -67,15 +72,33 @@ type ResultSheetItem = {
   run: RoutineRunHistoryItem;
 };
 
+function needsCalendarConnect(status: string | null | undefined): boolean {
+  return status === "needs_phone" || status === "needs_connection";
+}
+
 export function SophiaRoutinesScreen({
   cookie,
   conversationId,
   onClose,
+  onOpenConnectedApps,
 }: {
   cookie: string;
   conversationId?: string | null;
   onClose?: () => void;
+  onOpenConnectedApps?: () => void;
 }) {
+  const connectCalendarButton = (status: string | null | undefined) =>
+    onOpenConnectedApps && needsCalendarConnect(status) ? (
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={t("routines.connectCalendar")}
+        onPress={() => { onClose?.(); onOpenConnectedApps(); }}
+        style={[styles.miniBtn, { borderColor: colors.purple, backgroundColor: withAlpha(colors.purple, 0.1) }]}
+      >
+        <Ionicons name="calendar-outline" size={12} color={colors.purple} />
+        <Text style={[styles.miniBtnText, { color: colors.purple }]}>{t("routines.connectCalendar")}</Text>
+      </Pressable>
+    ) : null;
   const colors = useColors();
   const glass = chatGlassTokens(colors.scheme === "dark" ? "dark" : "light");
   const [routines, setRoutines] = useState<SophiaRoutineItem[]>([]);
@@ -106,6 +129,8 @@ export function SophiaRoutinesScreen({
   }));
 
   async function load() {
+    // Finish any routine step that was waiting for the phone calendar.
+    await finishRoutinePhoneSteps(cookie).catch(() => undefined);
     const res = await sophiaRoutinesApi.list(cookie);
     setRoutines(res.routines);
     setPendingActions(res.pendingActions ?? []);
@@ -147,6 +172,13 @@ export function SophiaRoutinesScreen({
     setError("");
     try {
       const res = await sophiaRoutinesApi.runNow(cookie, item.id);
+      // The app is open, so a step that needs the phone calendar can finish right away.
+      if (res.run?.status === "needs_phone") {
+        await finishRoutinePhoneSteps(cookie).catch(() => undefined);
+        const runs = await sophiaRoutinesApi.listRuns(cookie, item.id).catch(() => null);
+        const fresh = runs?.runs.find((r) => r.id === res.run.id);
+        if (fresh) res.run = fresh;
+      }
       await load();
       await fetchRuns(item.id);
       setExpandedHistoryId(item.id);
@@ -453,6 +485,9 @@ export function SophiaRoutinesScreen({
                     </View>
                   </Pressable>
                 ) : null}
+                {latestRun && connectCalendarButton(latestRun.status) ? (
+                  <View style={styles.runActions}>{connectCalendarButton(latestRun.status)}</View>
+                ) : null}
 
                 {isEditing ? (
                   <View style={styles.editRow}>
@@ -597,6 +632,7 @@ export function SophiaRoutinesScreen({
                                   {copiedId === run.id ? t("routines.copied") : t("routines.copyResult")}
                                 </Text>
                               </Pressable>
+                              {connectCalendarButton(run.status)}
                             </View>
                           </View>
                         );
@@ -663,6 +699,9 @@ export function SophiaRoutinesScreen({
                     ]}
                   />
                 </ScrollView>
+                {connectCalendarButton(selectedResult.run.status) ? (
+                  <View style={[styles.runActions, { paddingHorizontal: 16, paddingBottom: 12 }]}>{connectCalendarButton(selectedResult.run.status)}</View>
+                ) : null}
               </View>
             </View>
           </View>
@@ -677,17 +716,19 @@ export function SophiaRoutinesModal({
   cookie,
   conversationId,
   onClose,
+  onOpenConnectedApps,
 }: {
   visible: boolean;
   cookie: string;
   conversationId?: string | null;
   onClose: () => void;
+  onOpenConnectedApps?: () => void;
 }) {
   return (
     <Modal visible={visible} animationType="fade" transparent onRequestClose={onClose}>
       <View style={styles.modalBackdrop}>
         <View style={styles.modalSheet}>
-          <SophiaRoutinesScreen cookie={cookie} conversationId={conversationId} onClose={onClose} />
+          <SophiaRoutinesScreen cookie={cookie} conversationId={conversationId} onClose={onClose} onOpenConnectedApps={onOpenConnectedApps} />
         </View>
       </View>
     </Modal>

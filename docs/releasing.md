@@ -58,3 +58,7 @@ curl -X POST https://api.sophia-build.com/admin/app-release \
 - The shipped `app-release.json` has `build: 0`, which means "no notice". Nothing appears until the first real release is published with the script.
 - Email announcements are **not** part of this feature. `scripts/publish-release-notice.mjs` and `backend/src/routes/app-release.ts` have `TODO(update-email)` hooks for the mailer's `sendUpdateAnnouncement(version, notes, url)`.
 - Firebase push (FCM) isn't used. A fully closed app can't check for updates, so users see the notice the next time they open it.
+
+## Google Play builds
+
+Build a signed app bundle locally with scripts/build-play-aab.sh. It uses the EAS production profile, which sets EXPO_PUBLIC_PLAY_STORE=1 so update buttons open Google Play instead of downloading an APK. See [play/signing.md](play/signing.md) and [play/launch-checklist.md](play/launch-checklist.md).

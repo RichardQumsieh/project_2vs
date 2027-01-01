@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useRef, type ComponentRef, type MutableRefObject } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { t } from "./i18n";
@@ -12,6 +12,9 @@ export function StudioQueueSheet({
   index,
   playing = false,
   onClose,
+  onBack,
+  backLabel,
+  scrollPosition,
   onPlayIndex,
   onTogglePlay,
   onMove,
@@ -25,6 +28,10 @@ export function StudioQueueSheet({
   index: number;
   playing?: boolean;
   onClose: () => void;
+  onBack?: () => void;
+  backLabel?: string;
+  /** Keeps the queue position while the user switches to Now playing and back. */
+  scrollPosition?: MutableRefObject<number>;
   onPlayIndex: (index: number) => void;
   onTogglePlay?: () => void;
   onMove: (from: number, to: number) => void;
@@ -34,8 +41,11 @@ export function StudioQueueSheet({
   onAddFromYoutube?: () => void;
 }) {
   const colors = useColors();
+  const scroll = useRef<ComponentRef<typeof ScrollView>>(null);
+  const restore = useRef(true);
+  if (!visible) restore.current = true;
   return (
-    <StudioGlassSheet visible={visible} title={`${t("studio.queue")}${items.length ? ` (${items.length})` : ""}`} onClose={onClose}>
+    <StudioGlassSheet visible={visible} title={`${t("studio.queue")}${items.length ? ` (${items.length})` : ""}`} onClose={onClose} onBack={onBack} backLabel={backLabel} transition={onBack ? "forward" : undefined}>
       <View style={styles.addRow}>
         {onAddFromLibrary ? (
           <Pressable onPress={onAddFromLibrary} style={[styles.addBtn, { borderColor: colors.line }]}>
@@ -50,7 +60,18 @@ export function StudioQueueSheet({
           </Pressable>
         ) : null}
       </View>
-      <ScrollView contentContainerStyle={styles.body}>
+      <ScrollView
+        ref={scroll}
+        contentContainerStyle={styles.body}
+        scrollEventThrottle={32}
+        onScroll={(event) => { if (scrollPosition) scrollPosition.current = event.nativeEvent.contentOffset.y; }}
+        onContentSizeChange={() => {
+          if (scrollPosition && restore.current) {
+            restore.current = false;
+            if (scrollPosition.current > 0) scroll.current?.scrollTo({ y: scrollPosition.current, animated: false });
+          }
+        }}
+      >
         {items.length === 0 ? <Text style={{ color: colors.muted }}>{t("studio.queueEmpty")}</Text> : null}
         {items.map((track, i) => {
           const isCurrent = i === index;
@@ -100,6 +121,6 @@ const styles = StyleSheet.create({
   body: { paddingHorizontal: 16, paddingTop: 6, paddingBottom: 20, gap: 8 },
   row: { borderWidth: 1, borderRadius: 12, padding: 10, gap: 6 },
   rowMain: { flexDirection: "row", alignItems: "center", gap: 8 },
-  rowActions: { flexDirection: "row", gap: 14, alignItems: "center", paddingLeft: 28 },
+  rowActions: { flexDirection: "row", flexWrap: "wrap", gap: 14, alignItems: "center", paddingStart: 28 },
   clearBtn: { paddingTop: 6, alignSelf: "flex-start" },
 });
