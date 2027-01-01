@@ -1,3 +1,4 @@
+import { checkGallerySavePermission } from "./gallery-permissions";
 import { Ionicons } from "@expo/vector-icons";
 import { Image } from "expo-image";
 import { Asset, requestPermissionsAsync } from "expo-media-library";
@@ -63,7 +64,7 @@ export function ImageViewer({ uri, mime, onClose }: Props) {
     if (!uri) return;
     setNotice("");
     try {
-      const permission = await withExternalActivity(() => requestPermissionsAsync(true));
+      const permission = await checkGallerySavePermission(() => withExternalActivity(() => requestPermissionsAsync(true)));
       if (!permission.granted) {
         setNotice(t("couldNotSave"));
         return;

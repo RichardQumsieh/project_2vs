@@ -56,9 +56,15 @@ export type LoopDeps = {
     finish: (need: ConnectionNeed, completed: ToolEvent[]) => Promise<{ reply: string; stored: StoredConnectionPrompt; prompt: ConnectionPrompt }>;
   };
   complete: (messages: ChatMessage[], tools: ChatTool[]) => Promise<ModelStep>;
-  executeServerTool: (name: ToolName, args: Record<string, unknown>) => Promise<ToolOutcome>;
+  executeServerTool: (name: ToolName, args: Record<string, unknown>, callId?: string) => Promise<ToolOutcome>;
   tools: ChatTool[];
   maxSteps?: number;
+  /**
+   * Client (phone) tools this caller can run itself on the server, e.g. an
+   * unattended routine reading a connected Google/Outlook calendar. They are
+   * executed through executeServerTool instead of pausing the loop.
+   */
+  serverRunnableClientTools?: ReadonlySet<string>;
 };
 
 export type FinalAnswer = {
@@ -252,13 +258,13 @@ export async function runAgentLoop(messages: ChatMessage[], deps: LoopDeps, prio
         recordTool(call.id, call.function.name, content, false, parsed.error);
         continue;
       }
-      if (isClientTool(parsed.name)) {
+      if (isClientTool(parsed.name) && !deps.serverRunnableClientTools?.has(parsed.name)) {
         pending.push({ id: call.id, name: parsed.name, args: parsed.args });
         continue;
       }
       let outcome: ToolOutcome;
       try {
-        outcome = await deps.executeServerTool(parsed.name, parsed.args);
+        outcome = await deps.executeServerTool(parsed.name, parsed.args, call.id);
       } catch (error) {
         outcome = { ok: false, summary: parsed.name + " failed", error: error instanceof Error ? error.message.slice(0, 300) : "The tool failed." };
       }

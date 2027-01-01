@@ -29,7 +29,7 @@ describe("presence model", () => {
   });
 
   it("keeps Studio as a main tab beside Horizon", () => {
-    expect(TABS).toEqual(["inbox", "moments", "studio", "horizon", "pulse"]);
+    expect(TABS).toEqual(["inbox", "moments", "studio", "horizon", "pulse", "you"]);
     expect(isTab("studio")).toBe(true);
     expect(pageForNavTarget("studio")).toBe("studio");
   });

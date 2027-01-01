@@ -187,6 +187,20 @@ export const sophiaRoutinesApi = {
       body: JSON.stringify({}),
     }, cookie),
 
+  phoneSteps: (cookie: string) =>
+    request<{ steps: Array<{ id: string; routineId: string; title: string; from: string; to: string; expiresAt: string }> }>("/sophia/routines/phone-steps", {}, cookie),
+
+  completePhoneStep: (
+    cookie: string,
+    id: string,
+    body: { available: boolean; events?: Array<{ id?: string; title?: string; start: string; end: string; allDay?: boolean; location?: string | null }> },
+  ) =>
+    request<{ id: string; routineId: string; status: string; result: string }>(
+      `/sophia/routines/phone-steps/${encodeURIComponent(id)}/complete`,
+      { method: "POST", body: JSON.stringify(body) },
+      cookie,
+    ),
+
   runNow: (cookie: string, id: string) =>
     request<{ ok: boolean; run: RoutineRunHistoryItem; routine: SophiaRoutineItem | null }>(
       `/sophia/routines/${encodeURIComponent(id)}/run`,

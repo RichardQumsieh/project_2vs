@@ -6,6 +6,7 @@ import { useColors, type Palette } from "./theme";
 import { chartBars, compactNumber, featureBars, formatDataSize, shortDay, type MyUsage, type RankedUser, type UsageSummary, type UsageTotals } from "./usage-format";
 import { t, dirIcon } from "./i18n";
 import { UsageMeterCard } from "./usage-meter-card";
+import { requestOpenPaywall, requestOpenTopup } from "./billing-nav";
 
 type Range = "today" | "week" | "month";
 const RANGES: { id: Range; label: string }[] = [{ id: "today", label: t("usageScreen.today") }, { id: "week", label: t("usageScreen.7Days") }, { id: "month", label: t("usageScreen.30Days") }];
@@ -60,7 +61,7 @@ export function UsageScreen({ cookie }: { cookie: string }) {
         <Text style={[s.segmentText, tab === id && s.segmentTextOn]}>{id === "me" ? t("usageScreen.me") : t("usageScreen.allUsers")}</Text>
       </Pressable>)}
     </View> : null}
-    {tab === "me" && mine ? <><UsageMeterCard cookie={cookie} /><UsageReport summary={mine} colors={colors} /></> : null}
+    {tab === "me" && mine ? <><UsageMeterCard cookie={cookie} onUpgrade={() => requestOpenPaywall()} onTopup={() => requestOpenTopup()} /><UsageReport summary={mine} colors={colors} /></> : null}
     {tab === "all" && detail ? <>
       <Pressable accessibilityRole="button" onPress={() => setDetail(null)} style={s.back}><Ionicons name={dirIcon("chevron-back")} size={18} color={colors.purple} /><Text style={[s.meta, { color: colors.purple }]}>{t("usageScreen.allUsers")}</Text></Pressable>
       <Text style={s.h1}>@{detail.username ?? detail.userId.slice(0, 8)}</Text>

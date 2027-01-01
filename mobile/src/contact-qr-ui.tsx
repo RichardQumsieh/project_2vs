@@ -1,3 +1,4 @@
+import { checkGallerySavePermission } from "./gallery-permissions";
 import { Ionicons } from "@expo/vector-icons";
 import { CameraView, useCameraPermissions } from "expo-camera";
 import * as Clipboard from "expo-clipboard";
@@ -102,7 +103,7 @@ export function MyQrSheet({ visible, profile, onClose, onScan }: SheetProps) {
     setBusy("save"); setNotice("");
     try {
       const uri = await capture();
-      const permission = await withExternalActivity(() => requestPermissionsAsync(true));
+      const permission = await checkGallerySavePermission(() => withExternalActivity(() => requestPermissionsAsync(true)));
       if (!permission.granted) { setNotice(t("contactQrUi.allowPhotoAccessTo")); return; }
       await Asset.create(uri);
       setNotice(t("contactQrUi.savedToYourPhotos"));

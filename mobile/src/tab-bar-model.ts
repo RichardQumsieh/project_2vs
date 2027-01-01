@@ -38,3 +38,9 @@ export function badgeText(value: number | "dot" | null | undefined): string | nu
 export function unreadChats(conversations: { unreadCount?: number }[]): number {
   return conversations.reduce((sum, row) => sum + ((row.unreadCount ?? 0) > 0 ? 1 : 0), 0);
 }
+
+/** The selection pill stays inside its tab, even with six tabs on a narrow phone. */
+export function tabIndicatorWidth(tabWidth: number, count: number): number {
+  if (count <= 5 || tabWidth <= 0) return 58;
+  return Math.min(54, Math.max(0, tabWidth - 6));
+}

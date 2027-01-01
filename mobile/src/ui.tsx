@@ -19,7 +19,7 @@ export const C = {
   green: "#4E806B", greenWash: "#E9F2EC", amber: "#B97835", amberWash: "#F8EFE1", red: "#A65058", redWash: "#F8EAEB",
 };
 
-export function FadeIn({ children, style }: { children: React.ReactNode; style?: ViewStyle }) {
+export function FadeIn({ children, style, onLayout }: { children: React.ReactNode; style?: ViewStyle; onLayout?: (event: { nativeEvent: { layout: { y: number } } }) => void }) {
   const opacity = useRef(new Animated.Value(0)).current;
   const y = useRef(new Animated.Value(7)).current;
   useEffect(() => {
@@ -28,7 +28,7 @@ export function FadeIn({ children, style }: { children: React.ReactNode; style?:
       Animated.timing(y, { toValue: 0, duration: 190, useNativeDriver: true }),
     ]).start();
   }, [opacity, y]);
-  return <Animated.View style={[style, { opacity, transform: [{ translateY: y }] }]}>{children}</Animated.View>;
+  return <Animated.View onLayout={onLayout} style={[style, { opacity, transform: [{ translateY: y }] }]}>{children}</Animated.View>;
 }
 
 export function Eyebrow({ children, color }: { children: React.ReactNode; color?: string }) {

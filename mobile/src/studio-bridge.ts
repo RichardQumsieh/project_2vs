@@ -74,6 +74,18 @@ export function createStudioBridge(deps: StudioBridgeDeps) {
   const now = deps.now ?? Date.now;
   const asking = new Map<StudioCapability, Promise<boolean>>();
   const deniedAt = new Map<StudioCapability, number>();
+  let kvQueue: Promise<unknown> = Promise.resolve();
+  function withKvLock<T>(task: () => Promise<T>): Promise<T> {
+    const next = kvQueue.then(task, task);
+    kvQueue = next.catch(() => undefined);
+    return next;
+  }
+  const FORBIDDEN_KV_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+  function safeKvKey(raw: unknown): string {
+    const key = String(raw ?? "").slice(0, 200);
+    if (FORBIDDEN_KV_KEYS.has(key)) throw new BridgeError("That storage key is reserved.");
+    return key;
+  }
 
   async function permission(value: unknown): Promise<boolean> {
     const capability = String(value) as StudioCapability;
@@ -116,31 +128,40 @@ export function createStudioBridge(deps: StudioBridgeDeps) {
       case "permission":
         return permission(args);
       case "storage.get": {
-        const data = await deps.kvRead();
-        const key = String(a.key ?? "").slice(0, 200);
-        return Object.prototype.hasOwnProperty.call(data, key) ? data[key] : null;
+        const key = safeKvKey(a.key);
+        return withKvLock(async () => {
+          const data = await deps.kvRead();
+          return Object.prototype.hasOwnProperty.call(data, key) ? data[key] : null;
+        });
       }
       case "storage.set": {
-        const key = String(a.key ?? "").slice(0, 200);
+        const key = safeKvKey(a.key);
         if (!key) throw new BridgeError("Storage keys can't be empty.");
         const value = a.value === undefined ? null : a.value;
         if (JSON.stringify(value).length > STUDIO_MAX_KV_VALUE) throw new BridgeError("That value is too big for sophia.storage; use sophia.files.");
-        const data = await deps.kvRead();
-        data[key] = value;
-        await deps.kvWrite(data);
-        return true;
+        return withKvLock(async () => {
+          const data = { ...(await deps.kvRead()) };
+          data[key] = value;
+          await deps.kvWrite(data);
+          return true;
+        });
       }
       case "storage.remove": {
-        const data = await deps.kvRead();
-        delete data[String(a.key ?? "")];
-        await deps.kvWrite(data);
-        return true;
+        const key = safeKvKey(a.key);
+        return withKvLock(async () => {
+          const data = { ...(await deps.kvRead()) };
+          delete data[key];
+          await deps.kvWrite(data);
+          return true;
+        });
       }
       case "storage.keys":
-        return Object.keys(await deps.kvRead());
+        return withKvLock(async () => Object.keys(await deps.kvRead()));
       case "storage.clear":
-        await deps.kvWrite({});
-        return true;
+        return withKvLock(async () => {
+          await deps.kvWrite({});
+          return true;
+        });
       case "files.write": {
         const name = fileName(a.name);
         const base64 = typeof a.base64 === "string" ? a.base64 : "";
