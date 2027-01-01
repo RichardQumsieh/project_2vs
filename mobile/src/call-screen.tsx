@@ -1,14 +1,15 @@
 import { Ionicons } from "@expo/vector-icons";
 import { BlurView } from "expo-blur";
 import React, { useEffect, useMemo, useState } from "react";
-import { StyleSheet, Text, useWindowDimensions, View } from "react-native";
-import Animated, { Easing, FadeIn, FadeOut, SlideInDown, SlideOutDown, useAnimatedStyle, useSharedValue, withRepeat, withTiming } from "react-native-reanimated";
+import { AppState, StyleSheet, Text, useWindowDimensions, View } from "react-native";
+import Animated, { cancelAnimation, Easing, FadeIn, FadeOut, useAnimatedStyle, useSharedValue, withRepeat, withTiming, type EntryExitAnimationFunction } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { RTCView } from "react-native-webrtc";
 import { formatCallDuration, layoutControls } from "./call-controls-layout";
 import { PressableScale, useReduceMotion } from "./motion";
 import { NeonOrbs } from "./neon-orbs";
 import { t } from "./i18n";
+import { breathRing, breathRuns, BREATH_HALF_MS, callEnterSpec, callExitSpec } from "./call-motion";
 
 export type CallControl = {
   id: string;
@@ -53,15 +54,60 @@ export function useCallClock(since: number | null) {
   return since ? formatCallDuration(Math.max(0, now - since)) : null;
 }
 
-/** A glowing portrait of whoever is on the other end, with a slow neon pulse while the call is live. */
-function Presence({ title, size, live }: { title: string; size: number; live: boolean }) {
-  const pulse = useSharedValue(0);
-  const reduce = useReduceMotion();
+const easeOut = Easing.out(Easing.cubic);
+
+/** Smooth entrance: fade in while settling from slightly larger. Timing only, never a spring. */
+function callEntering(reduce: boolean): EntryExitAnimationFunction {
+  const spec = callEnterSpec(reduce);
+  return (() => {
+    "worklet";
+    const timing = (to: number) => withTiming(to, { duration: spec.duration, easing: easeOut });
+    return {
+      initialValues: { opacity: 0, transform: [{ scale: spec.fromScale }] },
+      animations: { opacity: timing(1), transform: [{ scale: timing(1) }] },
+    };
+  }) as EntryExitAnimationFunction;
+}
+
+function callExiting(reduce: boolean): EntryExitAnimationFunction {
+  const spec = callExitSpec(reduce);
+  return (() => {
+    "worklet";
+    return {
+      initialValues: { opacity: 1 },
+      animations: { opacity: withTiming(0, { duration: spec.duration, easing: Easing.in(Easing.cubic) }) },
+    };
+  }) as EntryExitAnimationFunction;
+}
+
+/** True while the app is in the foreground, so loops stop when the screen can't be seen. */
+function useAppActive() {
+  const [active, setActive] = useState(AppState.currentState === "active");
   useEffect(() => {
-    if (reduce) return;
-    pulse.value = withRepeat(withTiming(1, { duration: live ? 2200 : 1300, easing: Easing.out(Easing.quad) }), -1, false);
-  }, [live, pulse, reduce]);
-  const ring = useAnimatedStyle(() => ({ opacity: 0.55 * (1 - pulse.value), transform: [{ scale: 1 + pulse.value * 0.45 }] }));
+    const sub = AppState.addEventListener("change", (state) => setActive(state === "active"));
+    return () => sub.remove();
+  }, []);
+  return active;
+}
+
+/** A glowing portrait of whoever is on the other end, with a slow, calm breathing glow. */
+function Presence({ title, size, live }: { title: string; size: number; live: boolean }) {
+  const breath = useSharedValue(0);
+  const reduce = useReduceMotion();
+  const appActive = useAppActive();
+  // Runs on the UI thread, eases in and out and reverses, so it never snaps back. Paused in the background.
+  const runs = breathRuns({ reduceMotion: reduce, appActive, visible: true });
+  useEffect(() => {
+    cancelAnimation(breath);
+    if (!runs) { breath.value = withTiming(0.5, { duration: 300 }); return; }
+    breath.value = 0;
+    breath.value = withRepeat(withTiming(1, { duration: live ? BREATH_HALF_MS : BREATH_HALF_MS * 0.75, easing: Easing.inOut(Easing.sin) }), -1, true);
+    return () => cancelAnimation(breath);
+  }, [breath, live, runs]);
+  const ring = useAnimatedStyle(() => {
+    const look = breathRing(breath.value);
+    return { opacity: look.opacity, transform: [{ scale: look.scale }] };
+  });
   return (
     <View style={{ width: size, height: size, alignItems: "center", justifyContent: "center" }}>
       <Animated.View style={[styles.ring, { width: size, height: size, borderRadius: size / 2 }, ring]} />
@@ -123,7 +169,7 @@ export function CallScreen(props: Props) {
 
   const more: CallControl = { id: "more", icon: "ellipsis-horizontal", label: t("callScreen.more"), active: moreOpen, onPress: () => setMoreOpen((open) => !open) };
   return (
-    <Animated.View entering={reduce ? FadeIn : SlideInDown.springify().damping(20)} exiting={reduce ? FadeOut : SlideOutDown.duration(260)} style={styles.root} accessibilityViewIsModal>
+    <Animated.View entering={callEntering(reduce)} exiting={callExiting(reduce)} style={styles.root} accessibilityViewIsModal>
       <NeonOrbs calm={reduce} />
       <View style={[styles.top, { paddingTop: insets.top + 8 }]}>
         <PressableScale accessibilityRole="button" accessibilityLabel={t("callScreen.pictureInPicture")} haptic pressedScale={0.88} onPress={props.onMinimize} style={styles.topButton}>
