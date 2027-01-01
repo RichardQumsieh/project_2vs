@@ -17,7 +17,7 @@ import {
 } from "expo-audio";
 import { EncodingType, deleteAsync, readAsStringAsync } from "expo-file-system/legacy";
 import * as Haptics from "expo-haptics";
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from "react-native";
 import Animated, { Easing, useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
 import { api } from "./api";
@@ -32,6 +32,7 @@ import {
   type VoiceModeState,
 } from "./voice-conversation";
 import { meteringToLevel } from "./voice-gesture";
+import { createVoiceLevelsStore, type VoiceLevelsStore } from "./voice-levels";
 
 const EASE = Easing.bezier(0.22, 1, 0.36, 1);
 const BAR_COUNT = 12;
@@ -59,7 +60,7 @@ export type AgentVoiceController = {
   handsFree: boolean;
   recording: boolean;
   transcribing: boolean;
-  levels: number[];
+  levelsStore: VoiceLevelsStore;
   modeState: VoiceModeState;
   statusLabel: string;
   showBar: boolean;
@@ -91,7 +92,7 @@ export function useAgentVoice({
   const isOfflineRef = useRef(isOffline);
   isOfflineRef.current = isOffline;
   const pausedOfflineRef = useRef(false);
-  const [levels, setLevels] = useState<number[]>(() => Array.from({ length: BAR_COUNT }, () => 0.08));
+  const levelsStore = useMemo(() => createVoiceLevelsStore(BAR_COUNT), []);
 
   const recordingRef = useRef(false);
   const handsFreeRef = useRef(false);
@@ -131,7 +132,7 @@ export function useAgentVoice({
     stopPolling();
     if (mountedRef.current) {
       setRecording(false);
-      setLevels(Array.from({ length: BAR_COUNT }, () => 0.08));
+      levelsStore.reset();
     }
 
     let uri: string | null = null;
@@ -241,7 +242,7 @@ export function useAgentVoice({
         const status = recorder.getStatus();
         const level = meteringToLevel(status.metering);
         if (mountedRef.current) {
-          setLevels((prev) => [...prev.slice(1), Math.max(0.08, level)]);
+          levelsStore.push(level);
         }
         if (handsFreeRef.current && vadRef.current) {
           const decision = stepVad(vadRef.current, level, Date.now());
@@ -372,7 +373,7 @@ export function useAgentVoice({
     handsFree,
     recording,
     transcribing,
-    levels,
+    levelsStore,
     modeState,
     statusLabel,
     showBar,
@@ -399,6 +400,8 @@ function WaveBar({ level, color }: { level: number; color: string }) {
 export function AgentVoiceLiveBar({ voice }: { voice: AgentVoiceController }) {
   const colors = useColors();
   const styles = useMemo(() => makeStyles(colors), [colors]);
+  const store = voice.levelsStore;
+  const levels = useSyncExternalStore(store.subscribe, store.get, store.get);
   if (!voice.showBar) return null;
 
   return (
@@ -406,7 +409,7 @@ export function AgentVoiceLiveBar({ voice }: { voice: AgentVoiceController }) {
       {voice.recording ? (
         <>
           <View style={styles.waveRow}>
-            {voice.levels.map((lvl, idx) => (
+            {levels.map((lvl, idx) => (
               <WaveBar key={idx} level={lvl} color={colors.green} />
             ))}
           </View>
