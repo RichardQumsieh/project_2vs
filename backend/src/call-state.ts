@@ -82,3 +82,19 @@ export function parseCallState(value: unknown): CallState | null {
 
   return record as unknown as DirectCallState;
 }
+
+/**
+ * How the signaling server should respond when a non-invite signal references
+ * a call that is no longer in Redis (ended, expired, or never created).
+ *
+ * - "error": the user is actively trying to answer or join an ended call.
+ * - "ignore": teardown (end/reject/leave), background heartbeat, or in-flight
+ *   WebRTC negotiation/ICE/media signals — idempotent no-op so racing or
+ *   delayed signals never surface spurious "ended or expired" errors.
+ */
+export function missingCallSignalAction(signalType: string): "error" | "ignore" {
+  if (signalType === "call:answer" || signalType === "call:group-join") {
+    return "error";
+  }
+  return "ignore";
+}
