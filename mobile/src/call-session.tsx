@@ -586,7 +586,7 @@ export function CallProvider({ cookie, userId, children }: { cookie: string; use
           current.callId === value.callId &&
           current.conversationId === value.conversationId
         ) {
-          showError("You were removed from this group call.");
+          showError(t("callSession.removedFromCall"));
           stopMedia();
         }
         return;
@@ -1361,12 +1361,18 @@ export function CallProvider({ cookie, userId, children }: { cookie: string; use
       { id: "camera", icon: cameraOn ? "videocam" : "videocam-off", label: cameraOn ? t("callSession.camera") : t("callSession.cameraOff"), active: !cameraOn, onPress: toggleCamera } as CallControl,
       { id: "flip", icon: "camera-reverse", label: t("callSession.flip"), onPress: flipCamera } as CallControl,
     ] : []),
-    { id: "speaker", icon: speaker ? "volume-high" : "volume-medium", label: t("callSession.speaker"), active: speaker, onPress: () => void cycleAudioRoute() },
+    {
+      id: "speaker",
+      icon: audioRoute === "BLUETOOTH" ? "bluetooth" : audioRoute === "WIRED_HEADSET" ? "headset" : audioRoute === "SPEAKER_PHONE" ? "volume-high" : "volume-medium",
+      label: t(audioRoute === "BLUETOOTH" ? "callSession.audioBluetooth" : audioRoute === "WIRED_HEADSET" ? "callSession.audioHeadset" : audioRoute === "SPEAKER_PHONE" ? "callSession.audioSpeaker" : "callSession.audioEarpiece"),
+      active: audioRoute === "SPEAKER_PHONE",
+      onPress: () => void cycleAudioRoute(),
+    },
   ] : [];
   const status = !call ? "" : call.direction === "incoming" && call.phase === "ringing"
-    ? `Incoming ${call.mode === "video" ? "video" : "voice"} call`
-    : call.phase === "active" ? "Connected"
-      : call.direction === "outgoing" && !answeredOut ? (call.phase === "ringing" ? "Ringing…" : "Calling…") : "Connecting…";
+    ? t(call.mode === "video" ? "callSession.incomingVideo" : "callSession.incomingVoice")
+    : call.phase === "active" ? t("callSession.connected")
+      : call.direction === "outgoing" && !answeredOut ? (call.phase === "ringing" ? t("callSession.ringing") : t("callSession.calling")) : t("callSession.connecting");
   const clock = useCallClock(call?.phase === "active" ? connectedAt : null);
 
   return (
@@ -1417,6 +1423,7 @@ export function CallProvider({ cookie, userId, children }: { cookie: string; use
           onAnswer={() => void accept()}
           onDecline={decline}
           onEnd={end}
+          endLabel={call.kind === "group" && (call.joinedIds ?? []).filter((id) => id !== userId).length > 0 ? t("callSession.leave") : undefined}
         />
       ) : null}
       {error ? <Text style={styles.error} accessibilityLiveRegion="polite">{error}</Text> : null}

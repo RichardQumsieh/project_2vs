@@ -38,6 +38,8 @@ type Props = {
   onAnswer: () => void;
   onDecline: () => void;
   onEnd: () => void;
+  /** Group calls: "Leave" while others stay on the call. */
+  endLabel?: string;
 };
 
 function initials(title: string) {
@@ -190,7 +192,7 @@ export function CallScreen(props: Props) {
           <View style={[styles.controlRow, { gap: layout.gap }]}>
             {layout.visible.map((control) => <ControlButton key={control.id} control={control} size={layout.size} />)}
             {layout.overflow.length ? <ControlButton control={more} size={layout.size} /> : null}
-            <ControlButton control={{ id: "end", icon: "call", label: t("callScreen.end"), onPress: props.onEnd }} size={layout.size} danger />
+            <ControlButton control={{ id: "end", icon: "call", label: props.endLabel ?? t("callScreen.end"), onPress: props.onEnd }} size={layout.size} danger />
           </View>
         )}
       </View>
