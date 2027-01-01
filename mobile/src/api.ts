@@ -6,6 +6,8 @@ export type UsageMeterSnapshot = {
   availableCredits: number;
   monthlyGrantCredits: number;
   maxVideoSeconds: number;
+  videoAllowed?: boolean;
+  fairUseDaily?: { maxVideoSecondsPerDay: number; maxImagesPerDay: number };
   recentReservations: Array<{
     id: string;
     kind: "video" | "chat";
@@ -25,6 +27,28 @@ import { isMissingRoute } from "./sophia-errors";
 import type { ProfileStatus, StatusPrivacy } from "../../frontend/lib/profile-status";
 import { isSessionRejection, reportSessionRejected, SESSION_MAX_AGE_SECONDS } from "./session-guard";
 import { connectivity } from "./connectivity";
+import { classifyUpgradeTrigger } from "./billing-constants";
+import { requestUpgradePrompt } from "./billing-nav";
+
+export type PlayEntitlementsSnapshot = {
+  tier: "free" | "pro" | "studio";
+  tierLabel: string;
+  balanceCredits: number;
+  reservedCredits: number;
+  monthlyGrantCredits: number;
+  maxVideoSeconds: number;
+  fairUseDaily: { maxVideoSecondsPerDay: number; maxImagesPerDay: number };
+  topupCredits: number;
+  nextTopupExpiry: string | null;
+  subscription: {
+    status: string;
+    productId: string | null;
+    basePlanId: string | null;
+    expiresAt: string | null;
+    autoRenewing: boolean;
+    manageUrl: string;
+  };
+};
 
 export const API_URL = (process.env.EXPO_PUBLIC_API_URL || "https://api.sophia-build.com").replace(/\/$/, "");
 export const WEB_URL = (process.env.EXPO_PUBLIC_SOPHIA_WEB_URL || "https://sophia.apps.grok.bot").replace(/\/$/, "");
@@ -128,6 +152,8 @@ export async function request<T>(path: string, options: RequestInit = {}, cookie
     if (isSessionRejection({ path, status: response.status, sentSession: Boolean(cookie ?? activeApiCookie) })) reportSessionRejected();
     const message = typeof data?.error === "string" ? data.error : `Request failed (${response.status})`;
     const code = typeof data?.code === "string" ? data.code : isMissingRoute(response.status, data) ? "route_missing" : undefined;
+    const upgradeReason = response.status === 402 ? (classifyUpgradeTrigger(code, message) ?? "insufficient_credits") : classifyUpgradeTrigger(code, message);
+    if (upgradeReason) requestUpgradePrompt(upgradeReason);
     throw new ApiError(message, response.status, code);
   }
   return data as T;
@@ -524,6 +550,47 @@ export const api = {
   regenerateRecoveryCodes: (body: { password: string; code: string }, cookie?: string | null) => request<{ ok: true; recoveryCodes: string[] }>("/me/recovery-codes/regenerate", { method: "POST", body: JSON.stringify(body) }, cookie),
   usageMe: (cookie?: string | null) => request<import("./usage-format").MyUsage>("/usage/me", {}, cookie),
   usageMeter: (cookie?: string | null) => request<UsageMeterSnapshot>("/usage/meter", {}, cookie),
+  playBillingEntitlements: (cookie?: string | null) =>
+    request<PlayEntitlementsSnapshot>("/billing/play/entitlements", {}, cookie),
+  verifyPlaySubscription: (
+    body: { productId: string; purchaseToken: string; basePlanId?: string },
+    cookie?: string | null,
+  ) =>
+    request<{
+      ok: true;
+      alreadyGranted: boolean;
+      tier: "free" | "pro" | "studio";
+      balanceCredits: number;
+      monthlyGrantCredits: number;
+      maxVideoSeconds: number;
+      subscriptionStatus: string;
+      expiresAt: string | null;
+      autoRenewing: boolean;
+    }>("/billing/play/verify/subscription", { method: "POST", body: JSON.stringify(body) }, cookie),
+  verifyPlayTopup: (
+    body: { productId: string; purchaseToken: string },
+    cookie?: string | null,
+  ) =>
+    request<{
+      ok: true;
+      alreadyGranted: boolean;
+      creditsGranted: number;
+      creditsExpireAt: string | null;
+      balanceCredits: number;
+    }>("/billing/play/verify/topup", { method: "POST", body: JSON.stringify(body) }, cookie),
+  restorePlayPurchases: (
+    body: { purchases: { productId: string; purchaseToken: string; kind: "subscription" | "topup"; basePlanId?: string }[] },
+    cookie?: string | null,
+  ) =>
+    request<{
+      ok: true;
+      restoredSubscriptions: number;
+      restoredTopups: number;
+      skipped: number;
+      tier: "free" | "pro" | "studio";
+      balanceCredits: number;
+      maxVideoSeconds: number;
+    }>("/billing/play/restore", { method: "POST", body: JSON.stringify(body) }, cookie),
   adminUsage: (cookie?: string | null) => request<{ asOf: string; users: import("./usage-format").RankedUser[] }>("/admin/usage", {}, cookie),
   adminUserUsage: (userId: string, cookie?: string | null) => request<import("./usage-format").UsageSummary & { userId: string; username: string | null }>("/admin/usage/" + encodeURIComponent(userId), {}, cookie),
   aiDesignTheme: (
