@@ -39,8 +39,6 @@
       "permissions": [
         "android.permission.CAMERA",
         "android.permission.RECORD_AUDIO",
-        "android.permission.READ_MEDIA_IMAGES",
-        "android.permission.READ_MEDIA_VIDEO",
         "android.permission.READ_MEDIA_AUDIO",
         "android.permission.MODIFY_AUDIO_SETTINGS",
         "android.permission.ACCESS_NETWORK_STATE",
@@ -57,6 +55,17 @@
       "splash": {
         "backgroundColor": "#05060F",
         "resizeMode": "contain"
+      },
+      "blockedPermissions": [
+        "android.permission.SYSTEM_ALERT_WINDOW",
+        "android.permission.WRITE_CONTACTS",
+        "android.permission.READ_MEDIA_IMAGES",
+        "android.permission.READ_MEDIA_VIDEO",
+        "android.permission.READ_MEDIA_VISUAL_USER_SELECTED"
+      ],
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/app-icons/launcher-foreground.png",
+        "backgroundColor": "#5F46A0"
       }
     },
     "plugins": [
@@ -90,7 +99,7 @@
         "expo-build-properties",
         {
           "android": {
-            "minSdkVersion": 33,
+            "minSdkVersion": 29,
             "extraProguardRules": "-keep class org.webrtc.** { *; }\n-dontwarn org.webrtc.**\n-keep class expo.modules.gl.** { *; }\n-keep class expo.modules.speech.** { *; }\n-keep class com.sophia.messenger.call.** { *; }\n-keep class com.facebook.react.bridge.** { *; }\n-keep class com.sophia.messenger.icons.** { *; }\n-keep class com.sophia.messenger.translate.** { *; }"
           }
         }
@@ -135,7 +144,10 @@
         {
           "photosPermission": "Sophia uses your photo library so you can send encrypted photos and videos.",
           "savePhotosPermission": "Sophia can save media you choose to keep on this device.",
-          "isAccessMediaLocationEnabled": false
+          "isAccessMediaLocationEnabled": false,
+          "granularPermissions": [
+            "audio"
+          ]
         }
       ],
       "expo-web-browser",
@@ -149,6 +161,7 @@
       "./plugins/with-alternate-app-icons.js",
       "./plugins/with-high-refresh-rate.js",
       "./plugins/with-mlkit-translate.js",
+      "expo-iap",
       "./plugins/with-android-security.js"
     ],
     "locales": {
@@ -165,6 +178,7 @@
     "splash": {
       "backgroundColor": "#05060F",
       "resizeMode": "contain"
-    }
+    },
+    "icon": "./assets/app-icons/launcher.png"
   }
 }

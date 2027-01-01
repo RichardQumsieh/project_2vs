@@ -1,11 +1,12 @@
-import React, { useEffect } from "react";
+import React, { useEffect, useLayoutEffect } from "react";
 import { Pressable, StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { BlurView } from "expo-blur";
 import Animated, { Easing, useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
 import { useKeyboardState } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { t } from "./i18n";
+import { dirIcon, isRTL, t } from "./i18n";
+import { musicSheetOffset } from "./music-studio-navigation";
 import { useColors } from "./theme";
 
 const SHEET_FRACTION = 0.7;
@@ -33,6 +34,8 @@ export function StudioGlassSheet({
   title,
   onClose,
   onBack,
+  backLabel,
+  transition,
   children,
 }: {
   visible: boolean;
@@ -40,6 +43,9 @@ export function StudioGlassSheet({
   onClose: () => void;
   /** When set, shows a back arrow that returns to the screen this sheet was opened from (e.g. the queue). */
   onBack?: () => void;
+  backLabel?: string;
+  /** Horizontal transition when moving between Now playing and the queue. */
+  transition?: "forward" | "backward";
   children: React.ReactNode;
 }) {
   const colors = useColors();
@@ -56,6 +62,20 @@ export function StudioGlassSheet({
   }, [frame.bottom, frame.height, bottom, height]);
 
   const lift = useAnimatedStyle(() => ({ bottom: bottom.value, height: height.value }));
+  const progress = useSharedValue(1);
+  const offset = transition ? musicSheetOffset(transition, isRTL()) : 0;
+  useLayoutEffect(() => {
+    if (!visible || !transition) {
+      progress.value = 1;
+      return;
+    }
+    progress.value = 0;
+    progress.value = withTiming(1, { duration: 220, easing: LIFT_EASING });
+  }, [visible, transition, progress]);
+  const slide = useAnimatedStyle(() => ({
+    opacity: 0.35 + progress.value * 0.65,
+    transform: [{ translateX: (1 - progress.value) * offset }],
+  }));
 
   if (!visible) return null;
   const dark = colors.scheme === "dark";
@@ -79,10 +99,10 @@ export function StudioGlassSheet({
                 onPress={onBack}
                 hitSlop={12}
                 accessibilityRole="button"
-                accessibilityLabel={t("studio.backToQueue")}
+                accessibilityLabel={backLabel ?? t("studio.backToQueue")}
                 style={[styles.backBtn, { borderColor: dark ? "rgba(255,255,255,0.16)" : "rgba(20,16,24,0.12)", backgroundColor: dark ? "rgba(255,255,255,0.08)" : "rgba(20,16,24,0.05)" }]}
               >
-                <Ionicons name="chevron-back" size={18} color={colors.ink} />
+                <Ionicons name={dirIcon("chevron-back")} size={18} color={colors.ink} />
               </Pressable>
             ) : null}
             <Text style={[styles.title, { color: colors.ink }]} numberOfLines={1}>{title}</Text>
@@ -91,7 +111,9 @@ export function StudioGlassSheet({
             <Text style={{ color: colors.purple, fontWeight: "800" }}>{t("ambient.close")}</Text>
           </Pressable>
         </View>
-        <View style={styles.body}>{children}</View>
+        {transition ? (
+          <Animated.View style={[styles.body, slide]}>{children}</Animated.View>
+        ) : <View style={styles.body}>{children}</View>}
       </Animated.View>
     </View>
   );

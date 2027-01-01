@@ -18,24 +18,43 @@ import { api, type Conversation, type SessionUser, type User } from "./api";
 import { MyQrSheet, QrScanner } from "./contact-qr-ui";
 import {
   DISCOVERABILITY_OPTIONS,
-  formatRemainingMinutes,
   generateRoomCode,
   normalizeInterestsDraft,
-  suggestionKindLabel,
   type Discoverability,
   type NearbyStatus,
   type SuggestionItem,
 } from "./discovery-model";
 import { PressableScale } from "./motion";
 import { useColors } from "./theme";
+import { t, type CopyKey } from "./i18n";
+
+const DISCOVERABILITY_COPY: Record<Discoverability, { label: CopyKey; detail: CopyKey }> = {
+  everyone: { label: "addPeople.everyone", detail: "addPeople.everyoneDetail" },
+  exact: { label: "addPeople.exact", detail: "addPeople.exactDetail" },
+  nobody: { label: "addPeople.nobody", detail: "addPeople.nobodyDetail" },
+};
+
+function kindLabel(kind: SuggestionItem["kind"]): string {
+  if (kind === "mutual") return t("addPeople.kindMutual");
+  if (kind === "interests") return t("addPeople.kindInterests");
+  return t("addPeople.kindSophia");
+}
+
+function remainingLabel(expiresAt: string | null, nowMs = Date.now()): string {
+  if (!expiresAt) return "";
+  const diffMs = new Date(expiresAt).getTime() - nowMs;
+  if (diffMs <= 0) return t("addPeople.expired");
+  const mins = Math.ceil(diffMs / 60_000);
+  return mins === 1 ? t("addPeople.oneMinLeft") : t("addPeople.minsLeft", { count: mins });
+}
 
 type AddPeopleTab = "search" | "suggestions" | "nearby" | "privacy";
 
-const TABS: { id: AddPeopleTab; label: string; icon: keyof typeof Ionicons.glyphMap }[] = [
-  { id: "search", label: "Search", icon: "search-outline" },
-  { id: "suggestions", label: "For you", icon: "sparkles-outline" },
-  { id: "nearby", label: "Nearby", icon: "radio-outline" },
-  { id: "privacy", label: "Privacy", icon: "shield-checkmark-outline" },
+const TABS: { id: AddPeopleTab; label: CopyKey; icon: keyof typeof Ionicons.glyphMap }[] = [
+  { id: "search", label: "addPeople.tabSearch", icon: "search-outline" },
+  { id: "suggestions", label: "addPeople.tabForYou", icon: "sparkles-outline" },
+  { id: "nearby", label: "addPeople.tabNearby", icon: "radio-outline" },
+  { id: "privacy", label: "addPeople.tabPrivacy", icon: "shield-checkmark-outline" },
 ];
 
 export function AddPeopleSheet({
@@ -108,7 +127,7 @@ export function AddPeopleSheet({
       setSuggestions(res.suggestions);
       setShowInSuggestions(res.showInSuggestions);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Could not load suggestions.");
+      setError(cause instanceof Error ? cause.message : t("addPeople.loadSuggestionsFailed"));
     } finally {
       setLoadingSuggestions(false);
     }
@@ -158,7 +177,7 @@ export function AddPeopleSheet({
     const timer = setTimeout(() => {
       void api.lookupPeople(cookie, trimmed)
         .then((res) => { if (alive) setResults(res.users); })
-        .catch((cause) => { if (alive) setError(cause instanceof Error ? cause.message : "Search failed."); })
+        .catch((cause) => { if (alive) setError(cause instanceof Error ? cause.message : t("addPeople.searchFailed")); })
         .finally(() => { if (alive) setSearching(false); });
     }, 220);
     return () => { alive = false; clearTimeout(timer); };
@@ -177,7 +196,7 @@ export function AddPeopleSheet({
         setInfo(`Message request ready for @${person.username}. Open your Inbox to send your first message.`);
       }
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Could not start conversation.");
+      setError(cause instanceof Error ? cause.message : t("addPeople.startFailed"));
     } finally {
       setStartingUserId(null);
     }
@@ -193,7 +212,7 @@ export function AddPeopleSheet({
         url: link,
       });
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Could not share invite link.");
+      setError(cause instanceof Error ? cause.message : t("addPeople.shareFailed"));
     }
   }
 
@@ -209,7 +228,7 @@ export function AddPeopleSheet({
         void loadSuggestions();
       }
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Could not save settings.");
+      setError(cause instanceof Error ? cause.message : t("addPeople.saveFailed"));
     } finally {
       setSavingSettings(false);
     }
@@ -221,7 +240,7 @@ export function AddPeopleSheet({
     try {
       const perm = await Location.requestForegroundPermissionsAsync();
       if (perm.status !== "granted") {
-        setError("Location permission was not granted. You can still use a 4-digit room code.");
+        setError(t("addPeople.locationDenied"));
         return;
       }
       const pos = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
@@ -229,7 +248,7 @@ export function AddPeopleSheet({
       await api.nearbyStart(cookie, { lat: pos.coords.latitude, lng: pos.coords.longitude, roomCode });
       await loadNearby();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Could not turn on Nearby.");
+      setError(cause instanceof Error ? cause.message : t("addPeople.nearbyFailed"));
     } finally {
       setNearbyBusy(false);
     }
@@ -238,7 +257,7 @@ export function AddPeopleSheet({
   async function startNearbyWithRoom() {
     const code = roomInput.trim();
     if (!/^\d{4}$/.test(code)) {
-      setError("Enter a 4-digit room code (or tap Generate).");
+      setError(t("addPeople.enterRoomCode"));
       return;
     }
     setNearbyBusy(true);
@@ -247,7 +266,7 @@ export function AddPeopleSheet({
       await api.nearbyStart(cookie, { roomCode: code });
       await loadNearby();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Could not join room.");
+      setError(cause instanceof Error ? cause.message : t("addPeople.joinFailed"));
     } finally {
       setNearbyBusy(false);
     }
@@ -260,7 +279,7 @@ export function AddPeopleSheet({
       await api.nearbyStop(cookie);
       setNearby({ active: false, expiresAt: null, hasArea: false, roomCode: null, people: [] });
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Could not stop Nearby.");
+      setError(cause instanceof Error ? cause.message : t("addPeople.stopNearbyFailed"));
     } finally {
       setNearbyBusy(false);
     }
@@ -271,21 +290,21 @@ export function AddPeopleSheet({
       await api.unblockUser(userId);
       setBlockedUsers((cur) => cur.filter((row) => row.user.id !== userId));
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Could not unblock.");
+      setError(cause instanceof Error ? cause.message : t("addPeople.unblockFailed"));
     }
   }
 
   return (
     <Modal visible={visible} animationType="fade" transparent onRequestClose={onClose}>
       <View style={[styles.scrim, { backgroundColor: colors.scrim }]}>
-        <Pressable style={StyleSheet.absoluteFill} onPress={onClose} accessibilityLabel="Close Add people" />
+        <Pressable style={StyleSheet.absoluteFill} onPress={onClose} accessibilityLabel={t("addPeople.close")} />
         <View style={[styles.sheet, { backgroundColor: colors.bg, paddingBottom: Math.max(20, insets.bottom + 10) }]}>
           <View style={styles.header}>
             <View style={{ flex: 1 }}>
-              <Text style={[styles.title, { color: colors.ink }]}>Add people</Text>
-              <Text style={[styles.sub, { color: colors.muted }]}>Search, share your QR or link, or meet people nearby.</Text>
+              <Text style={[styles.title, { color: colors.ink }]}>{t("addPeople.title")}</Text>
+              <Text style={[styles.sub, { color: colors.muted }]}>{t("addPeople.subtitle")}</Text>
             </View>
-            <Pressable accessibilityRole="button" accessibilityLabel="Close" onPress={onClose} hitSlop={10}>
+            <Pressable accessibilityRole="button" accessibilityLabel={t("requests.closeLabel")} onPress={onClose} hitSlop={10}>
               <Ionicons name="close" size={22} color={colors.muted} />
             </Pressable>
           </View>
@@ -302,7 +321,7 @@ export function AddPeopleSheet({
                   style={[styles.tab, on ? { backgroundColor: colors.purple } : { borderColor: colors.line, borderWidth: 1, backgroundColor: colors.paper }]}
                 >
                   <Ionicons name={item.icon} size={14} color={on ? "#FFFFFF" : colors.ink} />
-                  <Text style={[styles.tabText, { color: on ? "#FFFFFF" : colors.ink }]}>{item.label}</Text>
+                  <Text style={[styles.tabText, { color: on ? "#FFFFFF" : colors.ink }]}>{t(item.label)}</Text>
                 </PressableScale>
               );
             })}
@@ -317,22 +336,22 @@ export function AddPeopleSheet({
                 <View style={styles.quickRow}>
                   <PressableScale accessibilityRole="button" onPress={() => setQrView("mine")} style={[styles.quickBtn, { backgroundColor: colors.paper, borderColor: colors.line }]}>
                     <Ionicons name="qr-code-outline" size={18} color={colors.purple} />
-                    <Text style={[styles.quickText, { color: colors.ink }]}>My QR</Text>
+                    <Text style={[styles.quickText, { color: colors.ink }]}>{t("addPeople.myQr")}</Text>
                   </PressableScale>
                   <PressableScale accessibilityRole="button" onPress={() => setQrView("scan")} style={[styles.quickBtn, { backgroundColor: colors.paper, borderColor: colors.line }]}>
                     <Ionicons name="scan-outline" size={18} color={colors.purple} />
-                    <Text style={[styles.quickText, { color: colors.ink }]}>Scan QR</Text>
+                    <Text style={[styles.quickText, { color: colors.ink }]}>{t("addPeople.scanQr")}</Text>
                   </PressableScale>
                   <PressableScale accessibilityRole="button" onPress={() => void shareInviteLink()} style={[styles.quickBtn, { backgroundColor: colors.paper, borderColor: colors.line }]}>
                     <Ionicons name="share-outline" size={18} color={colors.purple} />
-                    <Text style={[styles.quickText, { color: colors.ink }]}>Share link</Text>
+                    <Text style={[styles.quickText, { color: colors.ink }]}>{t("addPeople.shareLink")}</Text>
                   </PressableScale>
                 </View>
 
                 <TextInput
                   value={query}
                   onChangeText={setQuery}
-                  placeholder="Search by @username or name"
+                  placeholder={t("addPeople.searchPlaceholder")}
                   placeholderTextColor={colors.faint}
                   autoCapitalize="none"
                   autoCorrect={false}
@@ -343,10 +362,10 @@ export function AddPeopleSheet({
                   <ActivityIndicator color={colors.purple} style={{ marginVertical: 20 }} />
                 ) : query.trim().length < 2 ? (
                   <Text style={[styles.hint, { color: colors.muted }]}>
-                    Type at least 2 characters. People who set "Exact @username only" appear only when you type their full username.
+                    {t("addPeople.typeMore")}
                   </Text>
                 ) : results.length === 0 ? (
-                  <Text style={[styles.hint, { color: colors.muted }]}>No matching users found.</Text>
+                  <Text style={[styles.hint, { color: colors.muted }]}>{t("addPeople.noResults")}</Text>
                 ) : results.map((person) => (
                   <View key={person.id} style={[styles.personCard, { backgroundColor: colors.paper, borderColor: colors.line }]}>
                     <View style={[styles.avatar, { backgroundColor: colors.lilac }]}>
@@ -362,7 +381,7 @@ export function AddPeopleSheet({
                       onPress={() => void startRequest(person)}
                       style={[styles.pillBtn, { backgroundColor: colors.purple }]}
                     >
-                      {startingUserId === person.id ? <ActivityIndicator size="small" color="#FFFFFF" /> : <Text style={styles.pillBtnText}>Message</Text>}
+                      {startingUserId === person.id ? <ActivityIndicator size="small" color="#FFFFFF" /> : <Text style={styles.pillBtnText}>{t("addPeople.message")}</Text>}
                     </PressableScale>
                   </View>
                 ))}
@@ -374,8 +393,8 @@ export function AddPeopleSheet({
                 <View style={[styles.card, { backgroundColor: colors.paper, borderColor: colors.line }]}>
                   <View style={styles.switchRow}>
                     <View style={{ flex: 1 }}>
-                      <Text style={[styles.cardTitle, { color: colors.ink }]}>Show me in suggestions</Text>
-                      <Text style={[styles.cardCopy, { color: colors.muted }]}>Off by default. Turn on so mutual contacts and people with shared interests can discover you.</Text>
+                      <Text style={[styles.cardTitle, { color: colors.ink }]}>{t("addPeople.showMe")}</Text>
+                      <Text style={[styles.cardCopy, { color: colors.muted }]}>{t("addPeople.showMeDetail")}</Text>
                     </View>
                     <Switch
                       value={showInSuggestions}
@@ -386,13 +405,13 @@ export function AddPeopleSheet({
                 </View>
 
                 <View style={[styles.card, { backgroundColor: colors.paper, borderColor: colors.line }]}>
-                  <Text style={[styles.cardTitle, { color: colors.ink }]}>Your interests</Text>
-                  <Text style={[styles.cardCopy, { color: colors.muted }]}>Comma-separated (e.g. hiking, coffee, photography). You can also mark individual facts in "What Sophia knows about you" as usable for suggestions.</Text>
+                  <Text style={[styles.cardTitle, { color: colors.ink }]}>{t("addPeople.interests")}</Text>
+                  <Text style={[styles.cardCopy, { color: colors.muted }]}>{t("addPeople.interestsDetail")}</Text>
                   <View style={styles.interestRow}>
                     <TextInput
                       value={interestsDraft}
                       onChangeText={setInterestsDraft}
-                      placeholder="hiking, coffee, design..."
+                      placeholder={t("addPeople.interestsPlaceholder")}
                       placeholderTextColor={colors.faint}
                       style={[styles.input, { flex: 1, color: colors.ink, borderColor: colors.line, backgroundColor: colors.bg }]}
                     />
@@ -402,7 +421,7 @@ export function AddPeopleSheet({
                       onPress={() => void updateSettings({ interests: normalizeInterestsDraft(interestsDraft) })}
                       style={[styles.pillBtn, { backgroundColor: colors.purple }]}
                     >
-                      <Text style={styles.pillBtnText}>Save</Text>
+                      <Text style={styles.pillBtnText}>{t("addPeople.save")}</Text>
                     </PressableScale>
                   </View>
                 </View>
@@ -411,7 +430,7 @@ export function AddPeopleSheet({
                   <ActivityIndicator color={colors.purple} style={{ marginVertical: 20 }} />
                 ) : suggestions.length === 0 ? (
                   <Text style={[styles.hint, { color: colors.muted }]}>
-                    No suggestions right now. Add a few interests or share a Sophia profile fact for discovery to see matches.
+                    {t("addPeople.noSuggestions")}
                   </Text>
                 ) : suggestions.map((item) => (
                   <View key={item.user.id} style={[styles.personCard, { backgroundColor: colors.paper, borderColor: colors.line }]}>
@@ -421,7 +440,7 @@ export function AddPeopleSheet({
                     <View style={{ flex: 1 }}>
                       <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
                         <Text style={[styles.name, { color: colors.ink }]} numberOfLines={1}>{item.user.displayName || item.user.username}</Text>
-                        <Text style={[styles.kindBadge, { color: colors.purple, backgroundColor: colors.lilac }]}>{suggestionKindLabel(item.kind)}</Text>
+                        <Text style={[styles.kindBadge, { color: colors.purple, backgroundColor: colors.lilac }]}>{kindLabel(item.kind)}</Text>
                       </View>
                       <Text style={[styles.handle, { color: colors.muted }]}>@{item.user.username}</Text>
                       <Text style={[styles.reason, { color: colors.ink }]}>{item.reason}</Text>
@@ -432,7 +451,7 @@ export function AddPeopleSheet({
                       onPress={() => void startRequest(item.user)}
                       style={[styles.pillBtn, { backgroundColor: colors.purple }]}
                     >
-                      {startingUserId === item.user.id ? <ActivityIndicator size="small" color="#FFFFFF" /> : <Text style={styles.pillBtnText}>Request</Text>}
+                      {startingUserId === item.user.id ? <ActivityIndicator size="small" color="#FFFFFF" /> : <Text style={styles.pillBtnText}>{t("addPeople.request")}</Text>}
                     </PressableScale>
                   </View>
                 ))}
@@ -442,7 +461,7 @@ export function AddPeopleSheet({
             {tab === "nearby" ? (
               <>
                 <View style={[styles.card, { backgroundColor: colors.paper, borderColor: colors.line }]}>
-                  <Text style={[styles.cardTitle, { color: colors.ink }]}>Add nearby (opt-in, 15 min)</Text>
+                  <Text style={[styles.cardTitle, { color: colors.ink }]}>{t("addPeople.nearbyTitle")}</Text>
                   <Text style={[styles.cardCopy, { color: colors.muted }]}>
                     Only people who currently have Nearby turned on can see you. We convert your area to a coarse ~1 km cell, never store or show your exact location, and automatically clear it after 15 minutes.
                   </Text>
@@ -459,14 +478,14 @@ export function AddPeopleSheet({
                       {nearbyBusy ? <ActivityIndicator color="#FFFFFF" /> : (
                         <>
                           <Ionicons name="location-outline" size={18} color="#FFFFFF" />
-                          <Text style={styles.primaryBtnText}>Turn on Nearby with my area (~1 km)</Text>
+                          <Text style={styles.primaryBtnText}>{t("addPeople.nearbyOn")}</Text>
                         </>
                       )}
                     </PressableScale>
 
                     <View style={[styles.card, { backgroundColor: colors.paper, borderColor: colors.line }]}>
-                      <Text style={[styles.cardTitle, { color: colors.ink }]}>Or use a 4-digit room code (no GPS)</Text>
-                      <Text style={[styles.cardCopy, { color: colors.muted }]}>Share a 4-digit code with people around you to connect without sharing location.</Text>
+                      <Text style={[styles.cardTitle, { color: colors.ink }]}>{t("addPeople.roomTitle")}</Text>
+                      <Text style={[styles.cardCopy, { color: colors.muted }]}>{t("addPeople.roomDetail")}</Text>
                       <View style={styles.interestRow}>
                         <TextInput
                           value={roomInput}
@@ -482,7 +501,7 @@ export function AddPeopleSheet({
                           onPress={() => setRoomInput(generateRoomCode())}
                           style={[styles.outlineBtn, { borderColor: colors.line }]}
                         >
-                          <Text style={[styles.outlineBtnText, { color: colors.ink }]}>Generate</Text>
+                          <Text style={[styles.outlineBtnText, { color: colors.ink }]}>{t("addPeople.generate")}</Text>
                         </PressableScale>
                         <PressableScale
                           accessibilityRole="button"
@@ -490,7 +509,7 @@ export function AddPeopleSheet({
                           onPress={() => void startNearbyWithRoom()}
                           style={[styles.pillBtn, { backgroundColor: colors.purple }]}
                         >
-                          <Text style={styles.pillBtnText}>Join</Text>
+                          <Text style={styles.pillBtnText}>{t("addPeople.join")}</Text>
                         </PressableScale>
                       </View>
                     </View>
@@ -501,10 +520,10 @@ export function AddPeopleSheet({
                       <View style={styles.switchRow}>
                         <View style={{ flex: 1 }}>
                           <Text style={[styles.cardTitle, { color: colors.ink }]}>
-                            Nearby is on · {formatRemainingMinutes(nearby.expiresAt)}
+                            {t("addPeople.nearbyIsOn", { time: remainingLabel(nearby.expiresAt) })}
                           </Text>
                           <Text style={[styles.cardCopy, { color: colors.muted }]}>
-                            {nearby.hasArea ? "Coarse ~1 km area active" : ""}{nearby.hasArea && nearby.roomCode ? " · " : ""}{nearby.roomCode ? `Room code: ${nearby.roomCode}` : ""}
+                            {nearby.hasArea ? t("addPeople.areaActive") : ""}{nearby.hasArea && nearby.roomCode ? " · " : ""}{nearby.roomCode ? t("addPeople.roomCode", { code: nearby.roomCode }) : ""}
                           </Text>
                         </View>
                         <PressableScale
@@ -513,7 +532,7 @@ export function AddPeopleSheet({
                           onPress={() => void stopNearby()}
                           style={[styles.outlineBtn, { borderColor: colors.red }]}
                         >
-                          <Text style={[styles.outlineBtnText, { color: colors.red }]}>Turn off</Text>
+                          <Text style={[styles.outlineBtnText, { color: colors.red }]}>{t("addPeople.turnOff")}</Text>
                         </PressableScale>
                       </View>
                     </View>
@@ -530,7 +549,7 @@ export function AddPeopleSheet({
                         <View style={{ flex: 1 }}>
                           <Text style={[styles.name, { color: colors.ink }]} numberOfLines={1}>{person.displayName || person.username}</Text>
                           <Text style={[styles.handle, { color: colors.muted }]}>
-                            @{person.username} · {person.matchKind === "room" ? "Same room code" : "Nearby area"}
+                            @{person.username} · {person.matchKind === "room" ? t("addPeople.sameRoom") : t("addPeople.nearbyArea")}
                           </Text>
                         </View>
                         <PressableScale
@@ -539,7 +558,7 @@ export function AddPeopleSheet({
                           onPress={() => void startRequest(person)}
                           style={[styles.pillBtn, { backgroundColor: colors.purple }]}
                         >
-                          {startingUserId === person.id ? <ActivityIndicator size="small" color="#FFFFFF" /> : <Text style={styles.pillBtnText}>Request</Text>}
+                          {startingUserId === person.id ? <ActivityIndicator size="small" color="#FFFFFF" /> : <Text style={styles.pillBtnText}>{t("addPeople.request")}</Text>}
                         </PressableScale>
                       </View>
                     ))}
@@ -551,8 +570,8 @@ export function AddPeopleSheet({
             {tab === "privacy" ? (
               <>
                 <View style={[styles.card, { backgroundColor: colors.paper, borderColor: colors.line }]}>
-                  <Text style={[styles.cardTitle, { color: colors.ink }]}>Who can find me</Text>
-                  <Text style={[styles.cardCopy, { color: colors.muted }]}>Controls username and display-name search. Enforced on the server with daily anti-scraping caps.</Text>
+                  <Text style={[styles.cardTitle, { color: colors.ink }]}>{t("addPeople.whoCanFind")}</Text>
+                  <Text style={[styles.cardCopy, { color: colors.muted }]}>{t("addPeople.whoCanFindDetail")}</Text>
                   {DISCOVERABILITY_OPTIONS.map((option) => {
                     const selected = discoverability === option.id;
                     return (
@@ -565,8 +584,8 @@ export function AddPeopleSheet({
                       >
                         <Ionicons name={selected ? "radio-button-on" : "radio-button-off"} size={18} color={selected ? colors.purple : colors.muted} />
                         <View style={{ flex: 1 }}>
-                          <Text style={[styles.radioTitle, { color: colors.ink }]}>{option.label}</Text>
-                          <Text style={[styles.cardCopy, { color: colors.muted }]}>{option.detail}</Text>
+                          <Text style={[styles.radioTitle, { color: colors.ink }]}>{t(DISCOVERABILITY_COPY[option.id].label)}</Text>
+                          <Text style={[styles.cardCopy, { color: colors.muted }]}>{t(DISCOVERABILITY_COPY[option.id].detail)}</Text>
                         </View>
                       </PressableScale>
                     );
@@ -574,9 +593,9 @@ export function AddPeopleSheet({
                 </View>
 
                 <View style={[styles.card, { backgroundColor: colors.paper, borderColor: colors.line }]}>
-                  <Text style={[styles.cardTitle, { color: colors.ink }]}>Blocked users ({blockedUsers.length})</Text>
+                  <Text style={[styles.cardTitle, { color: colors.ink }]}>{t("addPeople.blockedUsers", { count: blockedUsers.length })}</Text>
                   {blockedUsers.length === 0 ? (
-                    <Text style={[styles.cardCopy, { color: colors.muted }]}>You haven't blocked anyone.</Text>
+                    <Text style={[styles.cardCopy, { color: colors.muted }]}>{t("addPeople.noBlocked")}</Text>
                   ) : blockedUsers.map((row) => (
                     <View key={row.user.id} style={styles.blockRow}>
                       <View style={{ flex: 1 }}>
@@ -588,7 +607,7 @@ export function AddPeopleSheet({
                         onPress={() => void unblock(row.user.id)}
                         style={[styles.outlineBtn, { borderColor: colors.line }]}
                       >
-                        <Text style={[styles.outlineBtnText, { color: colors.purple }]}>Unblock</Text>
+                        <Text style={[styles.outlineBtnText, { color: colors.purple }]}>{t("block.unblock")}</Text>
                       </PressableScale>
                     </View>
                   ))}

@@ -11,6 +11,7 @@ import { useReduceMotion } from "./motion";
 import { useColors, type Palette } from "./theme";
 
 function formatDurationLimit(seconds: number): string {
+  if (seconds <= 0) return t("billing.videoLockedShort");
   if (seconds >= 60) return `${Math.round(seconds / 60)} min`;
   return `${seconds}s`;
 }
@@ -29,10 +30,14 @@ function tierLabel(tier: UsageMeterSnapshot["tier"]): string {
 export function UsageMeterCard({
   cookie,
   onPress,
+  onUpgrade,
+  onTopup,
   compact = false,
 }: {
   cookie: string;
   onPress?: () => void;
+  onUpgrade?: () => void;
+  onTopup?: () => void;
   compact?: boolean;
 }) {
   const colors = useColors();
@@ -102,6 +107,23 @@ export function UsageMeterCard({
         ) : null}
 
         {!compact ? <Text style={styles.hint}>{t("usageMeter.guarantee")}</Text> : null}
+
+        {onUpgrade || onTopup ? (
+          <View style={styles.actionRow}>
+            {onUpgrade ? (
+              <Pressable accessibilityRole="button" onPress={onUpgrade} style={({ pressed }) => [styles.upgradeBtn, pressed && { opacity: 0.85 }]}>
+                <Ionicons name="sparkles-outline" size={13} color="#FFFFFF" />
+                <Text style={styles.upgradeBtnText}>{t("billing.upgradePill")}</Text>
+              </Pressable>
+            ) : null}
+            {onTopup ? (
+              <Pressable accessibilityRole="button" onPress={onTopup} style={({ pressed }) => [styles.topupBtn, pressed && { opacity: 0.85 }]}>
+                <Ionicons name="flash-outline" size={13} color={colors.purple} />
+                <Text style={styles.topupBtnText}>{t("billing.topupPill")}</Text>
+              </Pressable>
+            ) : null}
+          </View>
+        ) : null}
       </BlurView>
     </View>
   );
@@ -196,5 +218,39 @@ const makeStyles = (colors: Palette, tint: string, border: string) =>
       color: colors.muted,
       fontSize: 11,
       lineHeight: 16,
+    },
+    actionRow: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 8,
+      marginTop: 2,
+    },
+    upgradeBtn: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 5,
+      paddingHorizontal: 11,
+      paddingVertical: 6,
+      borderRadius: 999,
+      backgroundColor: colors.purple,
+    },
+    upgradeBtnText: {
+      color: "#FFFFFF",
+      fontSize: 12,
+      fontWeight: "700",
+    },
+    topupBtn: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 5,
+      paddingHorizontal: 11,
+      paddingVertical: 6,
+      borderRadius: 999,
+      backgroundColor: withAlpha(colors.purple, 0.14),
+    },
+    topupBtnText: {
+      color: colors.purple,
+      fontSize: 12,
+      fontWeight: "700",
     },
   });

@@ -161,7 +161,7 @@ export function withDesignDefaults(design: Partial<GlowDesign> | null | undefine
 /** Normalizes every Glow in a feed (old payloads, missing arrays). */
 export function normalizeFeed(feed: GlowFeed): GlowFeed {
   const fix = (glow: GlowItem): GlowItem => ({ ...glow, design: withDesignDefaults(glow.design) });
-  return { mine: (feed.mine ?? []).map(fix), people: (feed.people ?? []).map((row) => ({ ...row, glows: row.glows.map(fix) })) };
+  return { ...(feed.me ? { me: feed.me } : {}), mine: (feed.mine ?? []).map(fix), people: (feed.people ?? []).map((row) => ({ ...row, glows: row.glows.map(fix) })) };
 }
 
 export const GLOW_MUSIC_CLIP_MIN_MS = 15_000;
@@ -184,7 +184,27 @@ export type GlowItem = {
   viewCount?: number;
 };
 export type GlowPersonRow = { person: GlowPerson; glows: GlowItem[]; allSeen: boolean; latestAt: string | null };
-export type GlowFeed = { mine: GlowItem[]; people: GlowPersonRow[] };
+export type GlowFeed = { mine: GlowItem[]; people: GlowPersonRow[]; me?: GlowPerson };
+
+/** Resolve uploaded profile photos and support existing external avatar URLs. */
+export function resolveGlowAvatarUrl(value: string | null | undefined, base: string): string | null {
+  const url = typeof value === "string" ? value.trim() : "";
+  if (!url) return null;
+  if (url.startsWith("/") && !url.startsWith("//") && !url.includes("\\")) return base.replace(/\/$/, "") + url;
+  if (/^https?:\/\/[^\s]+$/i.test(url)) {
+    try {
+      const parsed = new URL(url);
+      return parsed.username || parsed.password ? null : url;
+    } catch { return null; }
+  }
+  if (/^data:image\/(png|jpe?g|webp);base64,[A-Za-z0-9+/=]+$/i.test(url)) return url;
+  return null;
+}
+
+export function glowAvatarInitial(person: { displayName?: string | null; username?: string | null }): string {
+  const name = (person.displayName || person.username || "").trim();
+  return (Array.from(name)[0] ?? "?").toUpperCase();
+}
 
 /** Writing styles. Font families are picked per platform from what ships on every phone. */
 export type GlowFontPreset = {

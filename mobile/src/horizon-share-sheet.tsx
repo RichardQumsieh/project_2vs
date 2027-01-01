@@ -65,7 +65,7 @@ export function HorizonShareSheet({
         >
           <View style={styles.header}>
             <Text style={[styles.title, { color: colors.ink }]}>{t("horizon.pickChatTitle")}</Text>
-            <Pressable accessibilityRole="button" onPress={onClose} hitSlop={8}>
+            <Pressable accessibilityLabel={t("a11yLaunch.close")} accessibilityRole="button" onPress={onClose} hitSlop={8}>
               <Ionicons name="close" size={22} color={colors.muted} />
             </Pressable>
           </View>

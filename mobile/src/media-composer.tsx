@@ -1,3 +1,4 @@
+import { checkLibraryPickPermission } from "./gallery-permissions";
 import { getDraft, saveDraft } from "./draft-store";
 import { attachLinkPreview, firstLink } from "../../frontend/lib/link-preview";
 import { nextDismissed, shouldPreview } from "./link-preview-gate";
@@ -241,7 +242,7 @@ export function NativeMediaComposer({
     setMenuOpen(false);
     setError("");
     const result = await withExternalActivity(async () => {
-      const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      const permission = await checkLibraryPickPermission(() => ImagePicker.requestMediaLibraryPermissionsAsync());
       if (!permission.granted) return null;
       return ImagePicker.launchImageLibraryAsync({
         mediaTypes: ["images"],
@@ -283,7 +284,7 @@ export function NativeMediaComposer({
     setMenuOpen(false);
     setError("");
     const result = await withExternalActivity(async () => {
-      const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      const permission = await checkLibraryPickPermission(() => ImagePicker.requestMediaLibraryPermissionsAsync());
       if (!permission.granted) return null;
       return ImagePicker.launchImageLibraryAsync({
         mediaTypes: ["videos"],

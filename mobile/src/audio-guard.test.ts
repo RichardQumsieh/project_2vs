@@ -72,10 +72,10 @@ describe("audio voice capping and recovery", () => {
   });
 });
 
-describe("single lightweight studio backdrop", () => {
-  it("does not ship the four legacy room photo plates", () => {
+describe("music studio room backdrops", () => {
+  it("ships the four room photo plates for offline music playback", () => {
     for (const name of ["hearth.jpg", "loft.jpg", "lounge.jpg", "observatory.jpg"]) {
-      expect(existsSync(join(__dirname, "../assets/rooms", name))).toBe(false);
+      expect(existsSync(join(__dirname, "../assets/rooms", name))).toBe(true);
     }
   });
 });

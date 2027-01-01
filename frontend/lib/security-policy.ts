@@ -38,7 +38,7 @@ export function createContentSecurityPolicy(
     "script-src-attr 'none'",
     "style-src 'self' 'unsafe-inline'",
     `connect-src ${connectionSources.join(" ")}`,
-    "img-src 'self' data: blob:",
+    `img-src 'self' data: blob: ${apiOrigin.origin}`,
     "font-src 'self' data:",
     "frame-src https://accounts.google.com https://www.youtube-nocookie.com",
     "media-src 'self' blob:",

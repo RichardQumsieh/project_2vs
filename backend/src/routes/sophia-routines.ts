@@ -14,7 +14,7 @@ import { requireUser } from "../auth.js";
 import { prisma } from "../db.js";
 import { env } from "../env.js";
 import { decryptMemoryText, encryptMemoryText } from "../sophia-memory.js";
-import { resolvePendingRoutineAction } from "../sophia-routine-runner.js";
+import { PHONE_CALENDAR_ACTION, completePhoneCalendarStep, listPhoneCalendarSteps, resolvePendingRoutineAction } from "../sophia-routine-runner.js";
 import {
   ROUTINE_LIMITS,
   RoutineError,
@@ -56,6 +56,17 @@ const patchSchema = z.object({
 export function sophiaRoutineRoutes(options: SophiaRoutineRouteOptions = {}) {
   const authenticate = options.requireUser ?? requireUser;
   const db = options.db ?? prisma;
+  const phoneStepBody = z.object({
+    available: z.boolean(),
+    events: z.array(z.object({
+      id: z.string().max(500).optional(),
+      title: z.string().max(500).optional(),
+      start: z.string().min(10).max(40),
+      end: z.string().min(10).max(40),
+      allDay: z.boolean().optional(),
+      location: z.string().max(500).nullable().optional(),
+    })).max(300).optional(),
+  });
   const key = options.encryptionKey ?? env.TOTP_ENCRYPTION_KEY;
 
   function enc(text: string): string { return encryptMemoryText(text, key); }
@@ -126,7 +137,7 @@ export function sophiaRoutineRoutes(options: SophiaRoutineRouteOptions = {}) {
           take: 100,
         }),
         db.sophiaRoutinePendingAction.findMany({
-          where: { userId: session.sub, status: "pending", expiresAt: { gt: now } },
+          where: { userId: session.sub, status: "pending", expiresAt: { gt: now }, actionType: { not: PHONE_CALENDAR_ACTION } },
           orderBy: { createdAt: "desc" },
           take: 20,
         }),
@@ -344,6 +355,40 @@ export function sophiaRoutineRoutes(options: SophiaRoutineRouteOptions = {}) {
         })),
       };
     });
+
+    app.get("/sophia/routines/phone-steps", async (request, reply) => {
+      const session = await authenticate(request, reply);
+      if (!session) return;
+      reply.header("Cache-Control", "no-store");
+      return { steps: await listPhoneCalendarSteps(db, key, session.sub) };
+    });
+
+    app.post(
+      "/sophia/routines/phone-steps/:id/complete",
+      { config: { rateLimit: { max: 30, timeWindow: "1 minute" } } },
+      async (request, reply) => {
+        const session = await authenticate(request, reply);
+        if (!session) return;
+        const id = (request.params as { id: string }).id;
+        const parsed = phoneStepBody.safeParse(request.body ?? {});
+        if (!parsed.success) return reply.code(400).send({ error: "Invalid phone step result." });
+        try {
+          return await completePhoneCalendarStep(
+            { stepId: id, userId: session.sub, available: parsed.data.available, events: parsed.data.events ?? [] },
+            {
+              db,
+              encryptionKey: key,
+              modelConfig: options.executionDeps?.modelConfig,
+              searchConfig: options.executionDeps?.searchConfig,
+              now: options.executionDeps?.now?.() ?? new Date(),
+              log: options.executionDeps?.log ?? request.log,
+            },
+          );
+        } catch (err) {
+          return reply.code(400).send({ error: err instanceof Error ? err.message : "Could not finish the phone step." });
+        }
+      },
+    );
 
     app.post("/sophia/routines/pending-actions/:id/approve", async (request, reply) => {
       const session = await authenticate(request, reply);

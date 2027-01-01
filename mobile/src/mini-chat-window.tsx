@@ -132,7 +132,7 @@ export function MiniChatWindow({
           <NativeThread conversation={conversation} cookie={cookie} embedded />
         </View>
         <GestureDetector gesture={resize}>
-          <View style={styles.resize} accessibilityLabel={t("miniChatWindow.resizeTheChatWindow")} accessible>
+          <View style={styles.resize} accessibilityRole="adjustable" accessibilityLabel={t("miniChatWindow.resizeTheChatWindow")} accessible>
             <Ionicons name="resize" size={14} color={colors.muted} style={styles.resizeIcon} />
           </View>
         </GestureDetector>

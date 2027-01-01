@@ -33,6 +33,7 @@ import { ConnectivityBanner } from "./src/connectivity-banner";
 import * as SystemUI from "expo-system-ui";
 import Animated, { Easing, FadeIn as RFadeIn, useAnimatedStyle, useSharedValue, withTiming , withRepeat, cancelAnimation} from "react-native-reanimated";
 import { PageDeck, type DeckSide } from "./src/page-deck";
+import { backFrom, recordOpen, type NavHistory, type NavPlace } from "./src/nav-history";
 import { dismissKeyboard, useDismissKeyboardOnChange } from "./src/keyboard-dismiss";
 import { ChatDive, useDiveBackdropStyle, useDiveProgress, type DiveOrigin } from "./src/chat-dive";
 import { PressableScale, useReduceMotion } from "./src/motion";
@@ -63,6 +64,9 @@ import { draftPreview } from "./src/draft-model";
 import { NotificationSettings } from "./src/notification-settings";
 import { UsageMeterCard } from "./src/usage-meter-card";
 import { UsageScreen } from "./src/usage-screen";
+import { BillingPaywallScreen } from "./src/billing-paywall-screen";
+import { UpgradePromptModal } from "./src/upgrade-prompt-modal";
+import { subscribeBillingNav, type UpgradePromptReason } from "./src/billing-nav";
 import { EmailSecurityRow } from "./src/account-recovery";
 import { AuthStory } from "./src/auth-story";
 import { CheckForUpdatesRow, UpdateNoticeHost } from "./src/app-update-ui";
@@ -76,6 +80,8 @@ import { ThemeStudio } from "./src/theme-studio";
 import { rememberQuickReply } from "../frontend/lib/notifications/reply-store";
 import { FloatingBackdrop, useCalmMotion } from "./src/floating-backdrop";
 import { useChromeTheme, useColors } from "./src/theme";
+import { AppErrorBoundary } from "./src/app-error-boundary";
+import { startReviewTracking } from "./src/review-prompt";
 import { useScreenColors, type ScreenColors } from "./src/screen-colors";
 import { BlurView } from "expo-blur";
 import { saveChromeTheme, type ChromeTheme } from "./src/theme-preference";
@@ -104,6 +110,14 @@ import { TimeCapsulesScreen } from "./src/time-capsules-screen";
 import { SavedScreen } from "./src/saved-screen";
 import { MyFilesScreen } from "./src/my-files-screen";
 import { DailyYouScreen } from "./src/daily-you-screen";
+import { HelpSupportScreen } from "./src/help-support-screen";
+import { supportPushTarget } from "./src/help-support-model";
+import { goBackWithinHelp, requestSupportTicket } from "./src/support-nav";
+import { tLegal } from "./src/i18n-legal";
+import { needsConsentPrompt } from "./src/legal-policies";
+import { LegalReconsentModal } from "./src/legal-reconsent-modal";
+import { PrivacyDataScreen } from "./src/privacy-data-screen";
+import { ReportContentModal, type ReportTarget } from "./src/report-content-modal";
 import { onOpenMyFilesRequest } from "./src/sophia-library-nav";
 import { importLocalSongsOnce } from "./src/sophia-library-import";
 import { SavedFeedbackHost } from "./src/saved-feedback-ui";
@@ -118,6 +132,8 @@ import { unreadTotal } from "./src/receipts-model";
 import { subscribeChatRead, subscribeInboxRefresh } from "./src/chat-events";
 import { ContactLinkPreview, MyQrSheet, QrScanner } from "./src/contact-qr-ui";
 import { AddPeopleSheet } from "./src/add-people-screen";
+import { NewGroupFlow } from "./src/new-group-flow";
+import { GroupAvatar } from "./src/group-avatar";
 import { MessageRequestsBanner, MessageRequestsSheet } from "./src/message-requests-sheet";
 import { parseContactLink } from "./src/contact-qr";
 import { ConnectedAppsScreen } from "./src/connected-apps-screen";
@@ -141,7 +157,8 @@ import { AgentPersonaScreen, NegotiationsScreen } from "./src/agent-screens";
 import { KnowledgeScreen } from "./src/knowledge-screen";
 import { DailyBriefCard } from "./src/daily-brief-card";
 import { GlowsRow } from "./src/glows-row";
-import { SUBPAGE_TITLES, isSubpage as isSubpageOf, isTab, pageForNavTarget, subpageParent as parentOf, type Page, type Tab } from "./src/app-pages";
+import { SUBPAGE_TITLES, isSubpage as isSubpageOf, isTab, pageForNavTarget, type Page, type Tab } from "./src/app-pages";
+import { opensLegacyLibrary, parseLayoutLink, requestSettings, subscribeSettingsRequest, takeSettingsRequest, type LayoutLink } from "./src/living-merge";
 import { PUSH_MS, EASE_OUT_CURVE, type PushDirection } from "./src/page-transition";
 import { directionCode, pageEntering, pageExiting } from "./src/page-transition-anim";
 import { ProgressRing, QuestCard, QuestToast, QuestsScreen, useQuests } from "./src/quests-ui";
@@ -156,8 +173,6 @@ const SUBPAGE_TITLE_KEYS: Partial<Record<Page, CopyKey>> = {
   notifications: "pages.notifications",
   "sophia-memory": "pages.memory",
   "connected-apps": "pages.connectedApps",
-  you: "you.title",
-  living: "pages.living",
   capsules: "capsule.title",
   saved: "saved.title",
   "my-files": "myFiles.title",
@@ -166,15 +181,18 @@ const SUBPAGE_TITLE_KEYS: Partial<Record<Page, CopyKey>> = {
   knowledge: "pages.knowledge",
   quests: "pages.quests",
   usage: "pages.usage",
+  help: "support.title",
+  billing: "billing.title",
 };
 
-/** Inbox · Glows · Studio · Horizon · Pulse. You opens from the top-right avatar. */
+/** Inbox · Glows · Studio · Horizon · Pulse · You. The top-right avatar is a shortcut to the You tab. */
 const TABS: TabSpec[] = [
   { id: "inbox", title: t("app.inbox"), icon: "chatbubbles-outline", selected: "chatbubbles" },
   { id: "moments", title: t("tabs.glows"), icon: "sparkles-outline", selected: "sparkles" },
   { id: "studio", title: t("tabs.studio"), icon: "construct-outline", selected: "construct" },
   { id: "horizon", title: t("tab.horizon"), icon: "compass-outline", selected: "compass" },
   { id: "pulse", title: t("tabs.pulse"), icon: "pulse-outline", selected: "pulse" },
+  { id: "you", title: t("app.you"), icon: "person-circle-outline", selected: "person-circle" },
 ];
 function deferAfterFirstPaint(fn: () => void): () => void {
   let timer: ReturnType<typeof setTimeout> | null = null;
@@ -201,6 +219,7 @@ export default function App() {
     return deferAfterFirstPaint(() => { prepareSounds(); });
   }, []);
   useEffect(() => bindIdleAudioRelease(), []);
+  useEffect(() => startReviewTracking(), []);
   useEffect(() => {
     // Arabic lays the whole app out right to left. The native direction only changes on a reload,
     // so a mismatch (first Arabic start, or a language picked "for next time") reloads once.
@@ -208,9 +227,11 @@ export default function App() {
   }, []);
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
+      <AppErrorBoundary>
       <KeyboardProvider statusBarTranslucent navigationBarTranslucent>
         <SafeAreaProvider><AppContent /><ConnectivityBanner /><UpdateNoticeHost /><AlertToastHost /></SafeAreaProvider>
       </KeyboardProvider>
+      </AppErrorBoundary>
     </GestureHandlerRootView>
   );
 }
@@ -220,9 +241,28 @@ function AppContent() {
   const [profile, setProfile] = useState<SessionUser | null>(null);
   const [booting, setBooting] = useState(true);
   const [page, setPage] = useState<Page>("inbox");
+  const [legalPrompt, setLegalPrompt] = useState<{ visible: boolean; needsAgeGate: boolean }>({ visible: false, needsAgeGate: false });
+  useEffect(() => {
+    if (!cookie || !profile) {
+      setLegalPrompt({ visible: false, needsAgeGate: false });
+      return;
+    }
+    let active = true;
+    api.legalConsent(cookie)
+      .then((res) => {
+        if (active && needsConsentPrompt(res)) {
+          setLegalPrompt({ visible: true, needsAgeGate: Boolean(res.needsAgeGate) });
+        }
+      })
+      .catch(() => undefined);
+    return () => { active = false; };
+  }, [cookie, profile]);
   const [activeTab, setActiveTab] = useState<Tab>("inbox");
   // Sophia is the first page; chats lie underneath and are reached by turning her page.
   const [deck, setDeck] = useState<DeckSide>("home");
+  // Where each open sub-page was opened from, so Back returns there (see nav-history.ts).
+  const navHistory = useRef<NavHistory>([]);
+  const placeRef = useRef<NavPlace>({ deck: "home" });
   const [activeConversation, setActiveConversation] = useState<Conversation | null>(null);
   const [chatOpen, setChatOpen] = useState(false);
   const [musicStudioOpen, setMusicStudioOpen] = useState(false);
@@ -234,12 +274,33 @@ function AppContent() {
     if (runtime.studioOpen) setMusicStudioOpen(true);
   }), []);
   // Chat cards, the attach menu and You → Living Studio open the Studio page from anywhere.
+  // An old Living canvas link (saved mini-app navigation, "library") opens Living Studio and scrolls to the
+  // screens, mini-apps and themes that moved there.
+  const [studioLibraryFocus, setStudioLibraryFocus] = useState(0);
   const openStudioRef = useRef<() => void>(() => undefined);
   openStudioRef.current = () => { setChatOpen(false); setDeck("app"); navigate("studio"); };
   useEffect(() => subscribeOpenStudio(() => openStudioRef.current()), []);
   const [chatOrigin, setChatOrigin] = useState<DiveOrigin | null>(null);
   // "My files" can be opened focused on one file from chat result cards or the music player.
   const [libraryFocus, setLibraryFocus] = useState<string | null>(null);
+  const [billingOpenTopup, setBillingOpenTopup] = useState(false);
+  const [upgradePrompt, setUpgradePrompt] = useState<UpgradePromptReason | null>(null);
+
+  useEffect(() => {
+    return subscribeBillingNav((ev) => {
+      if (ev.kind === "open_paywall") {
+        setBillingOpenTopup(false);
+        setDeck("app");
+        navigate("billing");
+      } else if (ev.kind === "open_topup") {
+        setBillingOpenTopup(true);
+        setDeck("app");
+        navigate("billing");
+      } else if (ev.kind === "prompt") {
+        setUpgradePrompt(ev.reason);
+      }
+    });
+  }, [navigate]);
   const [aiSearchTarget, setAiSearchTarget] = useState<AiSearchTarget | null>(null);
   const openMyFilesRef = useRef<(focusId: string | null) => void>(() => undefined);
   openMyFilesRef.current = (focusId) => { setLibraryFocus(focusId); setChatOpen(false); setDeck("app"); navigate("my-files"); };
@@ -334,7 +395,7 @@ function AppContent() {
     setCookie(session);
     setProfile(response.user);
     setPendingTour(Boolean(options?.isNewUser));
-    setPage("inbox"); setActiveTab("inbox"); setDeck("home");
+    setPage("inbox"); setActiveTab("inbox"); setDeck("home"); navHistory.current = [];
   }, []);
 
   // A new photo, cover or status saved on the profile screen shows across the app at once.
@@ -350,7 +411,7 @@ const token = currentPushToken();
     await wipeDecryptedCache().catch(() => undefined);
     // Sign-out wipes the stay-unlocked keys from the keystore as well as the in-memory keys.
     await wipeRememberedDevices().catch(() => undefined);
-    setCookie(null); setProfile(null); setPage("inbox"); setActiveTab("inbox"); setDeck("home"); setActiveConversation(null); setChatOpen(false);
+    setCookie(null); setProfile(null); setPage("inbox"); setActiveTab("inbox"); setDeck("home"); setActiveConversation(null); setChatOpen(false); navHistory.current = [];
     if (session && token) await api.unregisterPushDevice(token, session).catch(() => undefined);
     if (session) await api.logout(session).catch(() => undefined);
     await clearApiCookie().catch(() => undefined);
@@ -363,7 +424,7 @@ const token = currentPushToken();
       void wipeDecryptedCache().catch(() => undefined);
       void wipeRememberedDevices().catch(() => undefined);
       void clearApiCookie().catch(() => undefined);
-      setCookie(null); setProfile(null); setPage("inbox"); setActiveTab("inbox"); setDeck("home"); setActiveConversation(null); setChatOpen(false);
+      setCookie(null); setProfile(null); setPage("inbox"); setActiveTab("inbox"); setDeck("home"); setActiveConversation(null); setChatOpen(false); navHistory.current = [];
     });
     return () => setSessionRejectedHandler(null);
   }, [cookie]);
@@ -377,6 +438,8 @@ const token = currentPushToken();
       const data = response.notification.request.content.data as { conversationId?: unknown; kind?: unknown };
       const conversationId = typeof data.conversationId === "string" ? data.conversationId : "";
       if (data.kind === "app-update") { requestUpdateSheet(); return; }
+      const support = supportPushTarget(data);
+      if (support) { setChatOpen(false); setDeck("app"); navigate("help"); requestSupportTicket(support.ticketId); return; }
       const reply = typeof response.userText === "string" ? response.userText.trim() : "";
       if (conversationId && reply) rememberQuickReply(conversationId, reply);
       if (!conversationId || data.kind === "call") return;
@@ -392,6 +455,7 @@ const token = currentPushToken();
   }, [cookie]);
 
   const effectivePage: Page = chatOpen ? "chat" : deck === "home" ? "avatar" : page;
+  placeRef.current = deck === "home" ? { deck: "home" } : { deck: "app", page, tab: activeTab };
   useEffect(() => {
     if (!cookie) return;
     const conversationId = effectivePage === "chat" ? activeConversation?.id ?? null : null;
@@ -424,6 +488,8 @@ const token = currentPushToken();
     if (Platform.OS !== "android") return;
     const sub = BackHandler.addEventListener("hardwareBackPress", () => {
       if (chatOpen) { dismissKeyboard(); setChatOpen(false); return true; }
+      // Sophia's studio opened from a chats sub-page (e.g. You -> Sophia): Back returns there.
+      if (deck === "home" && navHistory.current.length > 0) { dismissKeyboard(); goBackFromStudio(); return true; }
       if (deck === "home") return false;
       if (isSubpage) { dismissKeyboard(); goBack(); return true; }
       // Other tabs step back to Inbox first, like most apps with a bottom bar.
@@ -443,9 +509,14 @@ const token = currentPushToken();
 
   function navigate(next: Page) {
     void Haptics.selectionAsync().catch(() => undefined);
-    if (next === "avatar") { setDeck("home"); markQuest("avatar"); return; }
+    if (next === "avatar") {
+      if (deck !== "home") navHistory.current = recordOpen(navHistory.current, placeRef.current, "avatar");
+      setDeck("home"); markQuest("avatar"); return;
+    }
     if (next === "chat") { if (activeConversation) setChatOpen(true); return; }
     const tab = isTab(next);
+    if (tab) navHistory.current = [];
+    else if (deck === "home" || page !== next) navHistory.current = recordOpen(navHistory.current, placeRef.current, next);
     setDirection(tab ? "tab" : "forward");
     setPage(next);
     if (tab) setActiveTab(next as Tab);
@@ -460,11 +531,12 @@ const token = currentPushToken();
 
   /** Where a Sophia-generated screen or mini-app may navigate (a fixed allow-list). */
   function navigateTo(to: NavTarget) {
-    if (to === "avatar") { setChatOpen(false); setDeck("home"); return; }
+    if (to === "avatar") { setChatOpen(false); navigate("avatar"); return; }
     setChatOpen(false);
     setDeck("app");
     // "today" and "plan" are kept as nav targets for saved mini-apps; both pages are gone, so they open Inbox (where the Daily brief lives).
     const target = pageForNavTarget(to);
+    if (opensLegacyLibrary(to)) setStudioLibraryFocus((n) => n + 1);
     if (target !== "avatar") navigate(target);
   }
 
@@ -476,12 +548,30 @@ const token = currentPushToken();
     }).catch(() => undefined);
   }
 
+  /** Restore a recorded place (Sophia's studio, a tab, or the sub-page underneath). */
+  function restorePlace(place: NavPlace) {
+    if (place.deck === "home") { setDeck("home"); return; }
+    setDeck("app");
+    setActiveTab(place.tab);
+    setPage(place.page);
+  }
+
   function goBack() {
     void Haptics.selectionAsync().catch(() => undefined);
+    // Help has its own views (contact form, My tickets, ticket thread). Leave Help only from its root.
+    if (goBackWithinHelp(page)) { dismissKeyboard(); return; }
     setDirection("back");
-    // Sub-pages return to the tab they were opened from (Quests opens from Inbox, settings from You).
-    const parent = parentOf(page);
-    setPage(isTab(parent) ? activeTab : parent);
+    // Sub-pages return to where they were opened from (the studio, Inbox for Quests, You for settings).
+    const result = backFrom(navHistory.current, page, activeTab);
+    navHistory.current = result.history;
+    restorePlace(result.place);
+  }
+
+  function goBackFromStudio() {
+    const history = navHistory.current;
+    const place = history[history.length - 1];
+    navHistory.current = history.slice(0, -1);
+    if (place) restorePlace(place);
   }
 
   function openConversation(conversation: Conversation, origin?: DiveOrigin) {
@@ -511,6 +601,8 @@ const token = currentPushToken();
     });
   }, [profile?.id, viewMode]);
   const [contactLinkCode, setContactLinkCode] = useState<string | null>(null);
+  // Kept until signed in, so a link opened from outside still lands on the right page.
+  const [layoutLink, setLayoutLink] = useState<LayoutLink | null>(null);
   useDismissKeyboardOnChange([
     effectivePage,
     deck,
@@ -526,12 +618,29 @@ const token = currentPushToken();
   useEffect(() => {
     const handle = (url: string | null | undefined) => {
       const code = parseContactLink(url);
-      if (code) setContactLinkCode(code);
+      if (code) { setContactLinkCode(code); return; }
+      const link = parseLayoutLink(url);
+      if (link) setLayoutLink(link);
     };
     void Linking.getInitialURL().then(handle).catch(() => undefined);
     const sub = Linking.addEventListener("url", (event) => handle(event.url));
     return () => sub.remove();
   }, []);
+
+  const layoutLinkHandler = useRef<(link: LayoutLink) => void>(() => undefined);
+  layoutLinkHandler.current = (link) => {
+    setChatOpen(false);
+    setMusicStudioOpen(false);
+    setDeck("app");
+    if (link === "library") navigateTo("living");
+    else if (link === "settings") { navigate("you"); requestSettings(); }
+    else navigate(link);
+  };
+  useEffect(() => {
+    if (!layoutLink || !cookie || !profile || booting || bootError) return;
+    layoutLinkHandler.current(layoutLink);
+    setLayoutLink(null);
+  }, [layoutLink, cookie, profile, booting, bootError]);
 
   if (booting) return <Startup />;
   if (bootError) return <OfflineStart onRetry={() => { setBooting(true); setBootAttempt((value) => value + 1); }} />;
@@ -546,10 +655,10 @@ const token = currentPushToken();
   const entering = pageEntering(pushDirection, reduceMotion);
   const exiting = pageExiting(pushDirectionSV, reduceMotion);
 
-  const home = (live: boolean) => <View style={{ flex: 1, backgroundColor: colors.bg }}>
-    {live && viewMode === "studio" ? <Suspense fallback={null}><LazyAvatarStage
+  const home = (live: boolean, stageReady: boolean, stageSettled: boolean) => <View style={{ flex: 1, backgroundColor: colors.bg }}>
+    {live && stageReady && viewMode === "studio" ? <Suspense fallback={null}><LazyAvatarStage
       fill
-      active={live && deck === "home"}
+      active={live && stageSettled && deck === "home"}
       person={profile}
       action={avatarAction}
       directives={avatarDirectives}
@@ -608,7 +717,7 @@ const token = currentPushToken();
             accessibilityLabel={t("you.openProfile")}
             pressedScale={0.92}
             haptic
-            onPress={() => navigate("you")}
+            onPress={() => (page === "you" && !isSubpage ? reselectTab("you") : navigate("you"))}
             style={styles.youHeaderBtn}
           >
             {profile.avatarUrl ? <PersonBadge person={profile} size={36} /> : <Brand />}
@@ -620,9 +729,10 @@ const token = currentPushToken();
         <Animated.View pointerEvents={isSubpage ? "none" : "auto"} accessibilityElementsHidden={isSubpage} importantForAccessibility={isSubpage ? "no-hide-descendants" : "auto"} style={[styles.fill, tabLayerStyle]}>
           <TabPager active={activeTab} reduceMotion={reduceMotion} render={(tab) => tab === "inbox" ? <Inbox cookie={cookie} profile={profile} onOpen={openConversation} onOpenAiChat={(target) => { setAiSearchTarget(target); setDeck("home"); }} onQuest={goQuest} onQuests={() => navigate("quests")} onSeeAllGlows={() => navigate("moments")} />
             : tab === "moments" ? <MomentsScreen cookie={cookie} profile={profile} />
-            : tab === "studio" ? <LivingStudioBuilder cookie={cookie} onOpenConversation={(conversation) => openConversation(conversation)} />
+            : tab === "studio" ? <LivingStudioBuilder cookie={cookie} onOpenConversation={(conversation) => openConversation(conversation)} library={<LivingStudio embedded cookie={cookie} onNavigate={navigateTo} onOpenConversation={(conversation) => openConversation(conversation)} />} libraryFocus={studioLibraryFocus} onLibraryFocusHandled={() => setStudioLibraryFocus(0)} />
             : tab === "horizon" ? <HorizonScreen />
-            : <PulseScreen cookie={cookie} profile={profile} onOpenMemory={() => navigate("sophia-memory")} onOpenCapsules={() => navigate("capsules")} onOpenStudio={() => navigate("studio")} onOpenHorizon={() => navigate("horizon")} />} />
+            : tab === "pulse" ? <PulseScreen cookie={cookie} profile={profile} onOpenMemory={() => navigate("sophia-memory")} onOpenCapsules={() => navigate("capsules")} onOpenStudio={() => navigate("studio")} onOpenHorizon={() => navigate("horizon")} />
+            : <You profile={profile} cookie={cookie} onSignOut={signOut} onThemes={() => navigate("themes")} onNotifications={() => navigate("notifications")} onAvatar={() => navigate("avatar")} onMemory={() => navigate("sophia-memory")} onConnectedApps={() => navigate("connected-apps")} onAgent={() => navigate("agent")} onQuests={() => navigate("quests")} onUsage={() => navigate("usage")} onBilling={() => { setBillingOpenTopup(false); navigate("billing"); }} onTopup={() => { setBillingOpenTopup(true); navigate("billing"); }} onCapsules={() => navigate("capsules")} onSaved={() => navigate("saved")} onMyFiles={() => { setLibraryFocus(null); navigate("my-files"); }} onDailyYou={() => navigate("daily-you")} onPrivacyData={() => navigate("privacy-data")} onHelp={() => navigate("help")} />} />
         </Animated.View>
         {isSubpage ? <Animated.View key={page} entering={entering} exiting={exiting} style={[StyleSheet.absoluteFill, { backgroundColor: floating ? "transparent" : colors.bg }]}>
           {page === "themes" && <ThemeStudio cookie={cookie} />}
@@ -634,15 +744,23 @@ const token = currentPushToken();
           {page === "usage" && <UsageScreen cookie={cookie} />}
           {page === "quests" && <QuestsScreen onGo={goQuest} />}
           {page === "negotiations" && <NegotiationsScreen onOpenChat={openConversationById} />}
-          {page === "you" && <You profile={profile} cookie={cookie} onSignOut={signOut} onThemes={() => navigate("themes")} onNotifications={() => navigate("notifications")} onAvatar={() => navigate("avatar")} onMemory={() => navigate("sophia-memory")} onConnectedApps={() => navigate("connected-apps")} onLiving={() => navigate("living")} onAgent={() => navigate("agent")} onQuests={() => navigate("quests")} onUsage={() => navigate("usage")} onCapsules={() => navigate("capsules")} onSaved={() => navigate("saved")} onMyFiles={() => { setLibraryFocus(null); navigate("my-files"); }} onDailyYou={() => navigate("daily-you")} />}
-          {page === "living" && <LivingStudio cookie={cookie} onNavigate={navigateTo} onOpenConversation={(conversation) => openConversation(conversation)} />}
           {page === "capsules" && <TimeCapsulesScreen />}
           {page === "my-files" && <MyFilesScreen cookie={cookie} focusId={libraryFocus} onFocusHandled={() => setLibraryFocus(null)} />}
           {page === "daily-you" && <DailyYouScreen cookie={cookie} />}
+          {page === "help" && <HelpSupportScreen cookie={cookie} userId={profile.id} />}
+          {page === "billing" && <BillingPaywallScreen cookie={cookie} initialOpenTopup={billingOpenTopup} />}
+          {page === "privacy-data" && <PrivacyDataScreen cookie={cookie} onAccountDeleted={signOut} />}
+          <LegalReconsentModal visible={legalPrompt.visible} cookie={cookie} needsAgeGate={legalPrompt.needsAgeGate} onAccepted={() => setLegalPrompt({ visible: false, needsAgeGate: false })} />
           {page === "saved" && <SavedScreen cookie={cookie} onOpenChat={(id) => { setDeck("app"); openConversationById(id); }} onOpenStudio={() => navigate("avatar")} />}
         </Animated.View> : null}
       </Animated.View>
 
+      <UpgradePromptModal
+        reason={upgradePrompt}
+        onClose={() => setUpgradePrompt(null)}
+        onViewPlans={() => { setBillingOpenTopup(false); setDeck("app"); navigate("billing"); }}
+        onBuyCredits={() => { setBillingOpenTopup(true); setDeck("app"); navigate("billing"); }}
+      />
       <GlobalMiniPlayer
         studioVisible={musicStudioOpen}
         bottomOffset={isSubpage ? insets.bottom + 14 : tabBarHeight + 10}
@@ -650,6 +768,9 @@ const token = currentPushToken();
       />
       <TabBar
         tabs={TABS}
+        youAvatar={(selected, accent) => <View style={{ width: 30, height: 30, borderRadius: 15, alignItems: "center", justifyContent: "center", borderWidth: 2, borderColor: selected ? accent : "transparent" }}>
+          <PersonBadge person={profile} size={24} />
+        </View>}
         active={activeTab}
         onSelect={(tab) => navigate(tab)}
         onReselect={reselectTab}
@@ -690,7 +811,7 @@ const token = currentPushToken();
         dive={dive}
         reduceMotion={reduceMotion}
         onClosed={() => setActiveConversation(null)}
-        header={<ChatHeader conversation={activeConversation} onBack={() => setChatOpen(false)} />}
+        header={<ChatHeader conversation={activeConversation} cookie={cookie} onBack={() => setChatOpen(false)} />}
       >
         <NativeChat conversation={activeConversation} cookie={cookie} />
       </ChatDive> : null}
@@ -706,11 +827,12 @@ const token = currentPushToken();
   </CallProvider></MobileThemeProvider>;
 }
 
-function ChatHeader({ conversation, onBack }: { conversation: Conversation; onBack: () => void }) {
+function ChatHeader({ conversation, cookie, onBack }: { conversation: Conversation; cookie: string; onBack: () => void }) {
   const colors = useColors();
   const calls = useCallControls();
   const { width } = useWindowDimensions();
   const [menu, setMenu] = useState(false);
+  const [reportTarget, setReportTarget] = useState<ReportTarget | null>(null);
   const name = conversationName(conversation);
   const group = conversation.type === "GROUP";
   const inline = headerActions(width);
@@ -723,14 +845,37 @@ function ChatHeader({ conversation, onBack }: { conversation: Conversation; onBa
     else if (item === "info") openInfo("board");
     else if (item === "media") openInfo("media");
     else if (item === "members") openInfo("members");
-    else if (item === "delete") confirmDeleteChat(conversation, onBack);
+    else if (item === "report" && conversation.peer) {
+      setReportTarget({
+        targetType: "user",
+        targetId: conversation.peer.id,
+        targetUserId: conversation.peer.id,
+        conversationId: conversation.id,
+        displayLabel: name,
+      });
+    } else if (item === "block" && conversation.peer) {
+      const peerId = conversation.peer.id;
+      Alert.alert(tLegal("blockConfirmTitle"), tLegal("blockConfirmBody"), [
+        { text: t("cancel"), style: "cancel" },
+        {
+          text: tLegal("menuBlockUser"),
+          style: "destructive",
+          onPress: () => {
+            void api.blockUser(peerId).then(() => {
+              Alert.alert(tLegal("blockSuccess"));
+              onBack();
+            }).catch(() => undefined);
+          },
+        },
+      ]);
+    } else if (item === "delete") confirmDeleteChat(conversation, onBack);
   };
   return <View style={styles.chatHeader}>
     <PressableScale accessibilityRole="button" accessibilityLabel={t("app.goBack")} haptic pressedScale={0.88} hitSlop={4} onPress={onBack} style={styles.chatBack}>
       <Ionicons name={dirIcon("chevron-back")} size={22} color={colors.ink} />
     </PressableScale>
     <Pressable accessibilityRole="button" accessibilityLabel={t("app.chatInfoA11y", { name })} onPress={() => openInfo("board")} style={styles.chatIdentity}>
-      {group ? <Avatar title={name} group size={34} /> : <PersonBadge person={conversation.peer} title={name} size={34} />}
+      {group ? <GroupAvatar conversationId={conversation.id} title={name} photoUrl={conversation.photoUrl} size={34} /> : <PersonBadge person={conversation.peer} title={name} size={34} />}
       <View style={styles.chatIdentityText}>
         <Text numberOfLines={1} ellipsizeMode="tail" style={[styles.chatHeaderTitle, { color: colors.ink }]}>{name}</Text>
         <View style={styles.chatSubtitle}>
@@ -759,6 +904,7 @@ function ChatHeader({ conversation, onBack }: { conversation: Conversation; onBa
       </Pressable>
     </View>
     <ChatHeaderMenu visible={menu} items={menuItems(width, group)} group={group} onClose={() => setMenu(false)} onPick={run} />
+    <ReportContentModal target={reportTarget} cookie={cookie} onClose={() => setReportTarget(null)} onBlocked={() => onBack()} />
   </View>;
 }
 
@@ -769,6 +915,8 @@ const MENU_COPY: Record<MenuItem, { label: string; icon: keyof typeof Ionicons.g
   info: { label: t("app.chatInfo"), icon: "information-circle-outline" },
   media: { label: t("app.sharedMedia"), icon: "images-outline" },
   members: { label: t("app.members"), icon: "people-outline" },
+  report: { label: tLegal("menuReportUser"), icon: "flag-outline" },
+  block: { label: tLegal("menuBlockUser"), icon: "ban-outline" },
   delete: { label: t("app.deleteChat"), icon: "trash-outline" },
 };
 
@@ -819,10 +967,15 @@ function Brand({ large = false }: { large?: boolean }) {
   return <View style={styles.brandRow}><View style={[styles.brandMark, large && { width: 58, height: 58, borderRadius: 20 }, lightInk && { backgroundColor: "#67E8F9" }, showAiIcon && { overflow: "hidden" }]}>{showAiIcon ? <Image source={{ uri: aiIcon! }} style={StyleSheet.absoluteFill} resizeMode="cover" onError={() => setAiIconFailed(aiIcon)} accessibilityIgnoresInvertColors /> : <Text style={[styles.brandLetter, large && { fontSize: 37 }, lightInk && { color: "#071018" }]}>s</Text>}</View>{large && <Text style={[styles.brandLarge, lightInk && { color: colors.ink }]}>sophia</Text>}</View>;
 }
 
-function ScrollPage({ children, refreshing, onRefresh, contentStyle, tab }: { children: React.ReactNode; refreshing?: boolean; onRefresh?: () => void; contentStyle?: object; tab?: Tab }) {
+function ScrollPage({ children, refreshing, onRefresh, contentStyle, tab, scrollJump }: { children: React.ReactNode; refreshing?: boolean; onRefresh?: () => void; contentStyle?: object; tab?: Tab; scrollJump?: React.MutableRefObject<((y: number, animated: boolean) => void) | null> }) {
   // Tab pages scroll back to the top when their tab is tapped again.
   const ref = useRef<React.ComponentRef<typeof KeyboardAwareScrollView>>(null);
   useEffect(() => (tab ? subscribeTabReselect(tab, () => ref.current?.scrollTo({ y: 0, animated: true })) : undefined), [tab]);
+  useEffect(() => {
+    if (!scrollJump) return;
+    scrollJump.current = (y, animated) => ref.current?.scrollTo({ y, animated });
+    return () => { scrollJump.current = null; };
+  }, [scrollJump]);
   return <KeyboardAwareScrollView ref={ref} bottomOffset={28} contentContainerStyle={[styles.pageContent, contentStyle]} keyboardShouldPersistTaps="handled" refreshControl={onRefresh ? <RefreshControl refreshing={!!refreshing} onRefresh={onRefresh} tintColor={C.purple} colors={[C.purple]} /> : undefined}>{children}</KeyboardAwareScrollView>;
 }
 
@@ -839,6 +992,7 @@ function Inbox({ cookie, profile, onOpen, onOpenAiChat, onQuest, onQuests, onSee
   const [showRequests, setShowRequests] = useState(false);
   const [showAddPeople, setShowAddPeople] = useState(false);
   const [showPeople, setShowPeople] = useState(false);
+  const [newGroupOpen, setNewGroupOpen] = useState(false);
   const [qrView, setQrView] = useState<"mine" | "scan" | null>(null);
   // Bumped on pull-to-refresh so the Daily brief card reloads with the conversations.
   const [briefRefresh, setBriefRefresh] = useState(0);
@@ -930,11 +1084,12 @@ function Inbox({ cookie, profile, onOpen, onOpenAiChat, onQuest, onQuests, onSee
       <FadeIn><Heading title={t("app.yourPeople")} subtitle={t("app.aQuieterPlaceFor")} titleColor={sc.ink} subtitleColor={sc.secondary} right={<View style={{ flexDirection: "row", gap: 8 }}><RoundAction icon="qr-code-outline" accessibilityLabel={t("app.myQrCode")} onPress={() => setQrView("mine")} tone={{ fill: sc.control, border: sc.controlBorder, icon: sc.controlIcon, activeFill: sc.accentSoft, activeBorder: sc.accentSoftBorder, activeIcon: sc.accent }} /><RoundAction icon="create-outline" accessibilityLabel={t("app.startAConversation")} active onPress={() => setShowPeople(true)} tone={{ fill: sc.control, border: sc.controlBorder, icon: sc.controlIcon, activeFill: sc.accentSoft, activeBorder: sc.accentSoftBorder, activeIcon: sc.accent }} /></View>} />
         <View style={[styles.encryptionCallout, { backgroundColor: sc.privacyWash, borderWidth: StyleSheet.hairlineWidth, borderColor: sc.privacyWashBorder }]}><Ionicons name="lock-closed" size={16} color={sc.privacy} /><Text style={[styles.encryptionCopy, { color: sc.privacy }]}>{t("app.privateConversationsAreEnd")}</Text></View>
         <MessageRequestsBanner count={requests.length} onPress={() => setShowRequests(true)} />
-        {loading ? <InboxSkeleton /> : error ? <View style={{ gap: 8 }}><Notice text={error} /><ActionButton title="Try again" icon="refresh-outline" onPress={() => { setLoading(true); void load(); }} secondary /></View> : rows.length ? <View style={[styles.conversationList, { backgroundColor: sc.card, borderColor: sc.cardBorder, shadowColor: sc.shadow, shadowOpacity: sc.shadowOpacity }]}>{sc.glass ? <BlurView pointerEvents="none" intensity={26} tint="dark" style={StyleSheet.absoluteFill} /> : null}{rows.map((row) => <InboxConversationRow key={row.id} conversation={row} preview={previews[row.id]} draft={drafts[row.id]?.text} onOpen={openConversation} onOpenRow={openRow} onDeleteRow={deleteRow} />)}</View> : <Card glassTint={sc.scheme === "dark" ? "dark" : "light"} style={{ backgroundColor: sc.card, borderColor: sc.cardBorder }}><EmptyState icon="chatbubbles-outline" title={t("app.yourInboxStartsHere")} detail={t("app.findSomeoneYouTrust")} tone={{ tile: sc.iconTile, icon: sc.icon, title: sc.ink, detail: sc.secondary }} action={<Pressable accessibilityRole="button" accessibilityLabel={t("app.findSomeone")} hitSlop={8} style={({ pressed }) => [styles.emptyAction, pressed && { opacity: 0.82 }]} onPress={() => setShowPeople(true)}><Text style={[styles.emptyActionText, { color: sc.accent }]}>{t("app.findSomeone")}</Text></Pressable>} /></Card>}
+        {loading ? <InboxSkeleton /> : error ? <View style={{ gap: 8 }}><Notice text={error} /><ActionButton title={t("app.tryAgain")} icon="refresh-outline" onPress={() => { setLoading(true); void load(); }} secondary /></View> : rows.length ? <View style={[styles.conversationList, { backgroundColor: sc.card, borderColor: sc.cardBorder, shadowColor: sc.shadow, shadowOpacity: sc.shadowOpacity }]}>{sc.glass ? <BlurView pointerEvents="none" intensity={26} tint="dark" style={StyleSheet.absoluteFill} /> : null}{rows.map((row) => <InboxConversationRow key={row.id} conversation={row} preview={previews[row.id]} draft={drafts[row.id]?.text} onOpen={openConversation} onOpenRow={openRow} onDeleteRow={deleteRow} />)}</View> : <Card glassTint={sc.scheme === "dark" ? "dark" : "light"} style={{ backgroundColor: sc.card, borderColor: sc.cardBorder }}><EmptyState icon="chatbubbles-outline" title={t("app.yourInboxStartsHere")} detail={t("app.findSomeoneYouTrust")} tone={{ tile: sc.iconTile, icon: sc.icon, title: sc.ink, detail: sc.secondary }} action={<Pressable accessibilityRole="button" accessibilityLabel={t("app.findSomeone")} hitSlop={8} style={({ pressed }) => [styles.emptyAction, pressed && { opacity: 0.82 }]} onPress={() => setShowPeople(true)}><Text style={[styles.emptyActionText, { color: sc.accent }]}>{t("app.findSomeone")}</Text></Pressable>} /></Card>}
         <Text style={[styles.inboxFootnote, { color: sc.tertiary }]}>{t("app.messagesAreEncryptedOn")}</Text>
       </FadeIn>
     </ScrollPage>
-    <PeopleSheet visible={showPeople} cookie={cookie} onClose={() => setShowPeople(false)} onOpen={(row) => { setShowPeople(false); onOpen(row); void load(); }} onQr={(view) => { setShowPeople(false); setTimeout(() => setQrView(view), 350); }} onAddPeople={() => { setShowPeople(false); setTimeout(() => setShowAddPeople(true), 280); }} />
+    <PeopleSheet visible={showPeople} cookie={cookie} onClose={() => setShowPeople(false)} onOpen={(row) => { setShowPeople(false); onOpen(row); void load(); }} onQr={(view) => { setShowPeople(false); setTimeout(() => setQrView(view), 350); }} onAddPeople={() => { setShowPeople(false); setTimeout(() => setShowAddPeople(true), 280); }} onNewGroup={() => { setShowPeople(false); setTimeout(() => setNewGroupOpen(true), 300); }} />
+    <NewGroupFlow visible={newGroupOpen} cookie={cookie} onClose={() => setNewGroupOpen(false)} onCreated={(row) => { setNewGroupOpen(false); onOpen(row); void load(); }} />
     <AddPeopleSheet visible={showAddPeople} cookie={cookie} profile={profile} onClose={() => setShowAddPeople(false)} onOpenConversation={(row) => { setShowAddPeople(false); onOpen(row); void load(); }} />
     <MessageRequestsSheet visible={showRequests} cookie={cookie} requests={requests} onClose={() => setShowRequests(false)} onAccepted={(row) => { setShowRequests(false); onOpen(row); void load(); }} onChanged={() => { void load(); }} />
     <MyQrSheet visible={qrView === "mine"} profile={profile} onClose={() => setQrView(null)} onScan={() => { setQrView(null); setTimeout(() => setQrView("scan"), 350); }} />
@@ -952,7 +1107,7 @@ function InboxSkeleton() {
     return () => cancelAnimation(pulse);
   }, [pulse, reduceMotion]);
   const pulseStyle = useAnimatedStyle(() => ({ opacity: pulse.value }));
-  return <Animated.View accessibilityLabel="Loading conversations" style={[styles.conversationList, { backgroundColor: sc.card, borderColor: sc.cardBorder }, pulseStyle]}>
+  return <Animated.View accessibilityLabel={t("launch.loadingConversations")} style={[styles.conversationList, { backgroundColor: sc.card, borderColor: sc.cardBorder }, pulseStyle]}>
     {Array.from({ length: 6 }, (_, index) => <View key={index} style={[styles.conversationRow, { borderBottomColor: sc.separator }]}>
       <View style={[styles.skeletonAvatar, { backgroundColor: sc.skeleton }]} />
       <View style={styles.conversationCopy}>
@@ -1020,19 +1175,17 @@ function ConversationRow({ conversation, preview, draft, onPress, onDelete }: { 
   const group = conversation.type === "GROUP";
   const subtitle = preview || (group ? "Family & team space" : conversation.peer?.username ? `@${conversation.peer.username}` : "Private conversation");
   return <View ref={rowRef} collapsable={false}><PressableScale accessibilityRole="button" accessibilityLabel={name} accessibilityHint={t("app.longPressToDelete")} haptic sound="open" pressedScale={0.97} onPress={open} onLongPress={onDelete} style={({ pressed }) => [styles.conversationRow, styles.conversationRowBleed, { borderBottomColor: sc.separator }, pressed && { backgroundColor: sc.pressed }]}>
-    {group ? <Avatar title={name} group size={52} /> : <PersonBadge person={conversation.peer} title={name} size={52} />}
+    {group ? <GroupAvatar conversationId={conversation.id} title={name} photoUrl={conversation.photoUrl} size={52} /> : <PersonBadge person={conversation.peer} title={name} size={52} />}
     <View style={styles.conversationCopy}><View style={styles.conversationTitleRow}><View style={styles.conversationNameRow}><Text numberOfLines={1} style={[styles.conversationTitle, styles.conversationTitleShrink, { color: sc.ink }]}>{name}</Text>{!group ? <StatusLine status={conversation.peer?.status} max={28} size={12} color={sc.tertiary} style={styles.conversationStatus} /> : null}</View><Text style={[styles.conversationTime, { color: unread ? sc.unreadTime : sc.tertiary }, unread && { fontWeight: "700" }]}>{conversation.lastMessageAt ? prettyTime(conversation.lastMessageAt) : ""}</Text></View>
       <View style={styles.conversationSubRow}><Text style={[styles.conversationSubtitle, { color: unread ? sc.unreadInk : sc.secondary }, unread && { fontWeight: "600" }]} numberOfLines={1}>{draft ? <><Text style={{ color: sc.danger, fontWeight: "700" }}>{t("drafts.label")}: </Text>{draftPreview(draft)}</> : subtitle}</Text>{unread && <View style={[styles.unreadBadge, { backgroundColor: sc.badge }]}><Text style={[styles.unreadText, { color: sc.badgeInk }]}>{(conversation.unreadCount ?? 0) > 99 ? "99+" : conversation.unreadCount}</Text></View>}</View>
     </View>
   </PressableScale></View>;
 }
 
-function PeopleSheet({ visible, cookie, onClose, onOpen, onQr, onAddPeople }: { visible: boolean; cookie: string; onClose: () => void; onOpen: (conversation: Conversation) => void; onQr: (view: "mine" | "scan") => void; onAddPeople?: () => void }) {
+function PeopleSheet({ visible, cookie, onClose, onOpen, onQr, onAddPeople, onNewGroup }: { visible: boolean; cookie: string; onClose: () => void; onOpen: (conversation: Conversation) => void; onQr: (view: "mine" | "scan") => void; onAddPeople?: () => void; onNewGroup: () => void }) {
   const [mode, setMode] = useState<"direct" | "group">("direct");
   const [query, setQuery] = useState("");
   const [people, setPeople] = useState<User[]>([]);
-  const [selectedPeople, setSelectedPeople] = useState<User[]>([]);
-  const [groupTitle, setGroupTitle] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [starting, setStarting] = useState("");
@@ -1052,40 +1205,23 @@ function PeopleSheet({ visible, cookie, onClose, onOpen, onQr, onAddPeople }: { 
     catch (e) { setError(message(e)); }
     finally { setStarting(""); }
   }
-  function toggleGroupMember(user: User) {
-    setSelectedPeople((current) => current.some((item) => item.id === user.id)
-      ? current.filter((item) => item.id !== user.id)
-      : current.length < 7 ? [...current, user] : current);
-  }
-  async function createGroup() {
-    if (selectedPeople.length < 2) return;
-    setStarting("group"); setError("");
-    try {
-      const conversation = await api.createGroup(cookie, {
-        memberUserIds: selectedPeople.map((person) => person.id),
-        ...(groupTitle.trim() ? { title: groupTitle.trim() } : {}),
-      });
-      onOpen(conversation);
-    } catch (e) { setError(message(e)); }
-    finally { setStarting(""); }
-  }
   return <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
     <KeyboardAvoidingView behavior="padding" style={styles.sheetScrim}><Pressable style={StyleSheet.absoluteFill} onPress={onClose} accessibilityLabel={t("app.close")} /><View style={styles.sheet}>
       <View style={styles.sheetHandle} /><View style={styles.sheetHeader}><View><Eyebrow>{t("app.makeAConnection")}</Eyebrow><Text style={styles.sheetTitle}>{t("app.findYourPeople")}</Text></View><RoundAction icon="close" accessibilityLabel={t("app.closeSearch")} onPress={onClose} /></View>
       <View style={styles.groupModeRow}>{(["direct", "group"] as const).map((choice) => <Pressable key={choice} onPress={() => { setMode(choice); setError(""); }} style={[styles.groupModeButton, mode === choice && styles.groupModeButtonActive]}><Ionicons name={choice === "direct" ? "person-outline" : "people-outline"} size={15} color={mode === choice ? C.purple : C.muted} /><Text style={[styles.groupModeText, mode === choice && styles.groupModeTextActive]}>{choice === "direct" ? t("app.oneToOne") : t("app.groupChat")}</Text></Pressable>)}</View>
-      {mode === "group" && <View style={{ flexDirection: "row", gap: 8, marginBottom: 10 }}>{[{ name: "Family 🏡", label: t("app.family"), icon: "home-outline" }, { name: "Work 💼", label: t("app.work"), icon: "briefcase-outline" }].map((idea) => <PressableScale key={idea.label} accessibilityRole="button" accessibilityLabel={`Create a ${idea.label} group`} pressedScale={0.94} onPress={() => setGroupTitle(idea.name)} style={[styles.groupModeButton, groupTitle === idea.name && styles.groupModeButtonActive, { flex: 1, flexDirection: "row", gap: 6, justifyContent: "center" }]}><Ionicons name={idea.icon as keyof typeof Ionicons.glyphMap} size={16} color={C.purple} /><Text style={{ color: C.purple, fontWeight: "700" }}>{idea.label}</Text></PressableScale>)}</View>}
-      {mode === "group" && <Input value={groupTitle} onChangeText={setGroupTitle} placeholder={t("app.groupNameOptional")} maxLength={80} />}
-      <View style={{ flexDirection: "row", gap: 8, marginBottom: 10 }}><Pressable accessibilityRole="button" accessibilityLabel={t("app.scanAQrCode")} onPress={() => onQr("scan")} style={styles.qrEntry}><Ionicons name="scan-outline" size={17} color={C.purple} /><Text style={styles.qrEntryText}>{t("app.scanQrCode")}</Text></Pressable><Pressable accessibilityRole="button" accessibilityLabel={t("app.myQrCode")} onPress={() => onQr("mine")} style={styles.qrEntry}><Ionicons name="qr-code-outline" size={17} color={C.purple} /><Text style={styles.qrEntryText}>{t("app.myQrCode")}</Text></Pressable>{onAddPeople ? <Pressable accessibilityRole="button" accessibilityLabel="Add people" onPress={onAddPeople} style={styles.qrEntry}><Ionicons name="sparkles-outline" size={17} color={C.purple} /><Text style={styles.qrEntryText}>Discover</Text></Pressable> : null}</View>
-      <Input autoFocus value={query} onChangeText={setQuery} placeholder={t("app.searchByNameOr")} autoCapitalize="none" returnKeyType="search" />
-      <View style={{ minHeight: 210, marginTop: 16 }}>
-        {busy ? <LoadingLine label={t("app.findingPeople")} /> : error ? <Notice text={error} /> : query.trim().length < 2 ? <Text style={styles.searchHint}>{mode === "group" ? t("app.chooseAtLeastTwo") : t("app.enterAtLeastTwo")}</Text> : people.length ? people.map((person) => {
-          const selected = selectedPeople.some((item) => item.id === person.id);
-          return <Pressable key={person.id} onPress={() => mode === "group" ? toggleGroupMember(person) : void start(person)} style={styles.personRow}>
-          <PersonBadge person={person} size={45} /><View style={{ flex: 1 }}><Text style={styles.personName}>{person.displayName || person.username}</Text><Text style={styles.personUsername} numberOfLines={1}>@{person.username}{statusLabel(person.status) ? "  ·  " + statusLabel(person.status, { max: 40 }) : ""}</Text></View>{mode === "group" ? <View style={[styles.memberCheck, selected && styles.memberCheckOn]}>{selected && <Ionicons name="checkmark" size={15} color="white" />}</View> : starting === person.id ? <ActivityIndicator color={C.purple} /> : <Ionicons name="arrow-forward-circle-outline" size={23} color={C.purple} />}
+      {mode === "group" && <View style={{ gap: 12, paddingVertical: 8 }}>
+        <Text style={styles.searchHint}>{t("groups.pickMembersHint")}</Text>
+        <ActionButton title={t("groups.newGroup")} icon="people-outline" onPress={() => { setMode("direct"); onNewGroup(); }} />
+      </View>}
+      <View style={{ flexDirection: "row", gap: 8, marginBottom: 10 }}><Pressable accessibilityRole="button" accessibilityLabel={t("app.scanAQrCode")} onPress={() => onQr("scan")} style={styles.qrEntry}><Ionicons name="scan-outline" size={17} color={C.purple} /><Text style={styles.qrEntryText}>{t("app.scanQrCode")}</Text></Pressable><Pressable accessibilityRole="button" accessibilityLabel={t("app.myQrCode")} onPress={() => onQr("mine")} style={styles.qrEntry}><Ionicons name="qr-code-outline" size={17} color={C.purple} /><Text style={styles.qrEntryText}>{t("app.myQrCode")}</Text></Pressable>{onAddPeople ? <Pressable accessibilityRole="button" accessibilityLabel={t("addPeople.title")} onPress={onAddPeople} style={styles.qrEntry}><Ionicons name="sparkles-outline" size={17} color={C.purple} /><Text style={styles.qrEntryText}>{t("launch.discover")}</Text></Pressable> : null}</View>
+      {mode === "direct" && <Input autoFocus value={query} onChangeText={setQuery} placeholder={t("app.searchByNameOr")} autoCapitalize="none" returnKeyType="search" />}
+      {mode === "direct" && <View style={{ minHeight: 210, marginTop: 16 }}>
+        {busy ? <LoadingLine label={t("app.findingPeople")} /> : error ? <Notice text={error} /> : query.trim().length < 2 ? <Text style={styles.searchHint}>{t("app.enterAtLeastTwo")}</Text> : people.length ? people.map((person) => {
+          return <Pressable key={person.id} onPress={() => void start(person)} style={styles.personRow}>
+          <PersonBadge person={person} size={45} /><View style={{ flex: 1 }}><Text style={styles.personName}>{person.displayName || person.username}</Text><Text style={styles.personUsername} numberOfLines={1}>@{person.username}{statusLabel(person.status) ? "  ·  " + statusLabel(person.status, { max: 40 }) : ""}</Text></View>{starting === person.id ? <ActivityIndicator color={C.purple} /> : <Ionicons name="arrow-forward-circle-outline" size={23} color={C.purple} />}
         </Pressable>;
         }) : <Text style={styles.searchHint}>{t("app.noOneFoundYet")}</Text>}
-      </View>
-      {mode === "group" && <View style={styles.groupCreateFooter}><Text style={styles.selectedCount}>{t("app.peopleSelected", { count: selectedPeople.length })}</Text><ActionButton title={t("app.createEncryptedGroup")} icon={dirIcon("arrow-forward")} onPress={() => void createGroup()} busy={starting === "group"} disabled={selectedPeople.length < 2} /></View>}
+      </View>}
     </View></KeyboardAvoidingView>
   </Modal>;
 }
@@ -1177,32 +1313,58 @@ function LanguageRow() {
   ])}><View style={[styles.settingIcon, { backgroundColor: sc.iconTile }]}><Ionicons name="language-outline" size={18} color={sc.icon} /></View><View style={{ flex: 1 }}><Text style={[styles.settingTitle, { color: sc.ink }]}>{t("settings.language")}</Text><Text style={[styles.settingMeta, { color: sc.secondary }]}>{languageLabel(current)}</Text></View><Ionicons name={dirIcon("chevron-forward")} size={17} color={sc.chevron} /></Pressable>;
 }
 
-function You({ profile, cookie, onSignOut, onThemes, onNotifications, onAvatar, onMemory, onConnectedApps, onLiving, onAgent, onQuests, onUsage, onCapsules, onSaved, onMyFiles, onDailyYou }: { profile: SessionUser; cookie: string; onSignOut: () => void; onThemes: () => void; onNotifications: () => void; onAvatar: () => void; onMemory: () => void; onConnectedApps: () => void; onLiving: () => void; onAgent: () => void; onQuests: () => void; onUsage: () => void; onCapsules: () => void; onSaved: () => void; onMyFiles: () => void; onDailyYou: () => void }) {
+function You({ profile, cookie, onSignOut, onThemes, onNotifications, onAvatar, onMemory, onConnectedApps, onAgent, onQuests, onUsage, onBilling, onTopup, onCapsules, onSaved, onMyFiles, onDailyYou, onPrivacyData, onHelp }: { profile: SessionUser; cookie: string; onSignOut: () => void; onThemes: () => void; onNotifications: () => void; onAvatar: () => void; onMemory: () => void; onConnectedApps: () => void; onAgent: () => void; onQuests: () => void; onUsage: () => void; onBilling: () => void; onTopup: () => void; onCapsules: () => void; onSaved: () => void; onMyFiles: () => void; onDailyYou: () => void; onPrivacyData: () => void; onHelp: () => void }) {
   const sc = useScreenColors();
   const [characterId, setCharacterId] = useAvatarCharacter();
   const activeCharacter = getCharacter(characterId);
   const [busy, setBusy] = useState(false);
+  const reduceMotion = useReduceMotion();
+  const scrollJump = useRef<((y: number, animated: boolean) => void) | null>(null);
+  const contentY = useRef(25);
+  const settingsY = useRef<number | null>(null);
+  const pendingSettings = useRef(takeSettingsRequest());
+  const openSettings = useCallback(() => {
+    if (settingsY.current === null) { pendingSettings.current = true; return; }
+    pendingSettings.current = false;
+    if (scrollJump.current) scrollJump.current(Math.max(0, contentY.current + settingsY.current - 8), !reduceMotion);
+    else setTimeout(() => scrollJump.current?.(Math.max(0, contentY.current + (settingsY.current ?? 0) - 8), !reduceMotion), 0);
+  }, [reduceMotion]);
+  useEffect(() => subscribeSettingsRequest(openSettings), [openSettings]);
   async function signOut() {
     setBusy(true);
     try { await onSignOut(); } finally { setBusy(false); }
   }
-  return <ScrollPage>
-    <FadeIn><Heading title={t("app.aSpaceThatS")} subtitle={t("app.yourAccountPrivacyAnd")} titleColor={sc.ink} subtitleColor={sc.secondary} />
+  return <ScrollPage tab="you" scrollJump={scrollJump}>
+    <FadeIn onLayout={(event) => { contentY.current = event.nativeEvent.layout.y; }}><Heading title={t("app.aSpaceThatS")} subtitle={t("app.yourAccountPrivacyAnd")} titleColor={sc.ink} subtitleColor={sc.secondary} />
       <ProfileCard profile={profile} />
+      <Pressable accessibilityRole="button" accessibilityLabel={t("you.settings")} accessibilityHint={t("you.settingsHint")} onPress={openSettings} style={({ pressed }) => [styles.settingRow, { minHeight: 60, paddingHorizontal: 14, marginBottom: 14, borderRadius: 16, borderWidth: StyleSheet.hairlineWidth, borderBottomWidth: StyleSheet.hairlineWidth, borderColor: sc.cardBorder, borderBottomColor: sc.cardBorder, backgroundColor: pressed ? sc.pressed : sc.card }]}>
+        <View style={[styles.settingIcon,{backgroundColor:sc.iconTile}]}><Ionicons name="settings-outline" size={18} color={sc.icon} /></View>
+        <View style={{flex:1}}><Text style={[styles.settingTitle, { color: sc.ink }]}>{t("you.settings")}</Text><Text style={[styles.settingMeta, { color: sc.secondary }]}>{t("you.settingsHint")}</Text></View>
+        <Ionicons name="arrow-down-outline" size={17} color={sc.chevron} />
+      </Pressable>
+      <View style={{ marginBottom: 12 }}>
+        <UsageMeterCard cookie={cookie} compact onPress={onBilling} onUpgrade={onBilling} onTopup={onTopup} />
+      </View>
       <Eyebrow color={sc.secondary}>{t("app.yourSophia")}</Eyebrow>
       <SettingsGroup sc={sc}>
       <PressableScale accessibilityRole="button" style={({ pressed }) => [styles.settingRow, { borderBottomColor: sc.separator }, pressed && { backgroundColor: sc.pressed }]} onPress={() => requestOpenStudio(null)}><View style={[styles.settingIcon,{backgroundColor:sc.iconTile}]}><Ionicons name="construct" size={18} color={sc.icon} /></View><View style={{flex:1}}><Text style={[styles.settingTitle, { color: sc.ink }]}>{t("app.livingStudio")}</Text><Text style={[styles.settingMeta, { color: sc.secondary }]}>{t("app.buildRealAppsWith")}</Text></View><Ionicons name={dirIcon("chevron-forward")} size={17} color={sc.chevron} /></PressableScale>
-      <PressableScale accessibilityRole="button" style={({ pressed }) => [styles.settingRow, { borderBottomColor: sc.separator }, pressed && { backgroundColor: sc.pressed }]} onPress={onLiving}><View style={[styles.settingIcon,{backgroundColor:sc.iconTile}]}><Ionicons name="sparkles" size={18} color={sc.icon} /></View><View style={{flex:1}}><Text style={[styles.settingTitle, { color: sc.ink }]}>{t("app.livingCanvas")}</Text><Text style={[styles.settingMeta, { color: sc.secondary }]}>{t("app.sophiaBuildsScreensThemes")}</Text></View><Ionicons name={dirIcon("chevron-forward")} size={17} color={sc.chevron} /></PressableScale>
       <PressableScale accessibilityRole="button" style={({ pressed }) => [styles.settingRow, { borderBottomColor: sc.separator }, pressed && { backgroundColor: sc.pressed }]} onPress={onAgent}><View style={[styles.settingIcon,{backgroundColor:sc.iconTile}]}><Ionicons name="git-compare" size={18} color={sc.icon} /></View><View style={{flex:1}}><Text style={[styles.settingTitle, { color: sc.ink }]}>{t("app.negotiatingAgent")}</Text><Text style={[styles.settingMeta, { color: sc.secondary }]}>{t("app.rulesForTimesAnd")}</Text></View><Ionicons name={dirIcon("chevron-forward")} size={17} color={sc.chevron} /></PressableScale>
-      <Pressable accessibilityRole="button" hitSlop={4} style={({ pressed }) => [styles.settingRow, { borderBottomColor: sc.separator }, pressed && { backgroundColor: sc.pressed }]} onPress={() => setCharacterId(characterId === "sophia" ? "oscar" : "sophia")}><View style={[styles.settingIcon,{backgroundColor:sc.iconTile}]}><Ionicons name={characterId === "sophia" ? "sparkles" : "person-outline"} size={18} color={sc.icon} /></View><View style={{flex:1}}><Text style={[styles.settingTitle, { color: sc.ink }]}>Studio companion: {activeCharacter.name}</Text><Text style={[styles.settingMeta, { color: sc.secondary }]}>Tap to switch between Sophia and Oscar</Text></View><Ionicons name="swap-horizontal-outline" size={18} color={sc.icon} /></Pressable>
+      <Pressable accessibilityRole="button" hitSlop={4} style={({ pressed }) => [styles.settingRow, { borderBottomColor: sc.separator }, pressed && { backgroundColor: sc.pressed }]} onPress={() => setCharacterId(characterId === "sophia" ? "oscar" : "sophia")}><View style={[styles.settingIcon,{backgroundColor:sc.iconTile}]}><Ionicons name={characterId === "sophia" ? "sparkles" : "person-outline"} size={18} color={sc.icon} /></View><View style={{flex:1}}><Text style={[styles.settingTitle, { color: sc.ink }]}>{t("launch.companionSetting", { name: activeCharacter.name })}</Text><Text style={[styles.settingMeta, { color: sc.secondary }]}>{t("launch.switchCompanion")}</Text></View><Ionicons name="swap-horizontal-outline" size={18} color={sc.icon} /></Pressable>
       <Pressable accessibilityRole="button" hitSlop={4} style={({ pressed }) => [styles.settingRow, { borderBottomColor: sc.separator }, pressed && { backgroundColor: sc.pressed }]} onPress={onAvatar}><View style={[styles.settingIcon,{backgroundColor:sc.iconTile}]}><Ionicons name="body-outline" size={18} color={sc.icon} /></View><View style={{flex:1}}><Text style={[styles.settingTitle, { color: sc.ink }]}>{t("app.talkWithSophia")}</Text><Text style={[styles.settingMeta, { color: sc.secondary }]}>{t("app.fullLengthAvatarFace")}</Text></View><Ionicons name={dirIcon("chevron-forward")} size={17} color={sc.chevron} /></Pressable>
       <Pressable accessibilityRole="button" hitSlop={4} style={({ pressed }) => [styles.settingRow, { borderBottomColor: sc.separator }, pressed && { backgroundColor: sc.pressed }]} onPress={onMemory}><View style={[styles.settingIcon,{backgroundColor:sc.iconTile}]}><Ionicons name="book-outline" size={18} color={sc.icon} /></View><View style={{flex:1}}><Text style={[styles.settingTitle, { color: sc.ink }]}>{t("memory.timelineTitle")}</Text><Text style={[styles.settingMeta, { color: sc.secondary }]}>{t("memory.timelineHint")}</Text></View><Ionicons name={dirIcon("chevron-forward")} size={17} color={sc.chevron} /></Pressable>
       <Pressable accessibilityRole="button" hitSlop={4} style={({ pressed }) => [styles.settingRow, { borderBottomColor: sc.separator }, pressed && { backgroundColor: sc.pressed }]} onPress={onCapsules}><View style={[styles.settingIcon,{backgroundColor:sc.iconTile}]}><Ionicons name="hourglass-outline" size={18} color={sc.icon} /></View><View style={{flex:1}}><Text style={[styles.settingTitle, { color: sc.ink }]}>{t("capsule.title")}</Text><Text style={[styles.settingMeta, { color: sc.secondary }]}>{t("capsule.subtitle")}</Text></View><Ionicons name={dirIcon("chevron-forward")} size={17} color={sc.chevron} /></Pressable>
       <Pressable accessibilityRole="button" hitSlop={4} style={({ pressed }) => [styles.settingRow, { borderBottomColor: sc.separator }, pressed && { backgroundColor: sc.pressed }]} onPress={onSaved}><View style={[styles.settingIcon,{backgroundColor:sc.iconTile}]}><Ionicons name="bookmark-outline" size={18} color={sc.icon} /></View><View style={{flex:1}}><Text style={[styles.settingTitle, { color: sc.ink }]}>{t("saved.title")}</Text><Text style={[styles.settingMeta, { color: sc.secondary }]}>{t("saved.entryMeta")}</Text></View><Ionicons name={dirIcon("chevron-forward")} size={17} color={sc.chevron} /></Pressable>
+      <Pressable accessibilityRole="button" hitSlop={4} style={({ pressed }) => [styles.settingRow, { borderBottomColor: sc.separator }, pressed && { backgroundColor: sc.pressed }]} onPress={onBilling}><View style={[styles.settingIcon,{backgroundColor:sc.iconTile}]}><Ionicons name="card-outline" size={18} color={sc.icon} /></View><View style={{flex:1}}><Text style={[styles.settingTitle, { color: sc.ink }]}>{t("billing.title")}</Text><Text style={[styles.settingMeta, { color: sc.secondary }]}>{t("billing.entryMeta")}</Text></View><Ionicons name={dirIcon("chevron-forward")} size={17} color={sc.chevron} /></Pressable>
       <Pressable accessibilityRole="button" hitSlop={4} style={({ pressed }) => [styles.settingRow, { borderBottomColor: sc.separator }, pressed && { backgroundColor: sc.pressed }]} onPress={onDailyYou}><View style={[styles.settingIcon,{backgroundColor:sc.iconTile}]}><Ionicons name="sunny-outline" size={18} color={sc.icon} /></View><View style={{flex:1}}><Text style={[styles.settingTitle, { color: sc.ink }]}>{t("dailyYou.title")}</Text><Text style={[styles.settingMeta, { color: sc.secondary }]}>{t("dailyYou.entryMeta")}</Text></View><Ionicons name={dirIcon("chevron-forward")} size={17} color={sc.chevron} /></Pressable>
+      <Pressable accessibilityRole="button" hitSlop={4} style={({ pressed }) => [styles.settingRow, { borderBottomColor: sc.separator }, pressed && { backgroundColor: sc.pressed }]} onPress={onPrivacyData}><View style={[styles.settingIcon,{backgroundColor:sc.iconTile}]}><Ionicons name="shield-checkmark-outline" size={18} color={sc.icon} /></View><View style={{flex:1}}><Text style={[styles.settingTitle, { color: sc.ink }]}>{tLegal("entryTitle")}</Text><Text style={[styles.settingMeta, { color: sc.secondary }]}>{tLegal("entryMeta")}</Text></View><Ionicons name={dirIcon("chevron-forward")} size={17} color={sc.chevron} /></Pressable>
       <Pressable accessibilityRole="button" hitSlop={4} style={({ pressed }) => [styles.settingRow, { borderBottomColor: sc.separator }, pressed && { backgroundColor: sc.pressed }]} onPress={onMyFiles}><View style={[styles.settingIcon,{backgroundColor:sc.iconTile}]}><Ionicons name="folder-open-outline" size={18} color={sc.icon} /></View><View style={{flex:1}}><Text style={[styles.settingTitle, { color: sc.ink }]}>{t("myFiles.title")}</Text><Text style={[styles.settingMeta, { color: sc.secondary }]}>{t("myFiles.entryMeta")}</Text></View><Ionicons name={dirIcon("chevron-forward")} size={17} color={sc.chevron} /></Pressable>
       <Pressable accessibilityRole="button" hitSlop={4} style={({ pressed }) => [styles.settingRow, { borderBottomColor: sc.separator }, pressed && { backgroundColor: sc.pressed }]} onPress={onConnectedApps}><View style={[styles.settingIcon,{backgroundColor:sc.iconTile}]}><Ionicons name="apps-outline" size={18} color={sc.icon} /></View><View style={{flex:1}}><Text style={[styles.settingTitle, { color: sc.ink }]}>{t("app.connectedApps")}</Text><Text style={[styles.settingMeta, { color: sc.secondary }]}>{t("app.gmailOutlookAndCalendars")}</Text></View><Ionicons name={dirIcon("chevron-forward")} size={17} color={sc.chevron} /></Pressable>
       <Pressable accessibilityRole="button" hitSlop={4} style={({ pressed }) => [styles.settingRow, { borderBottomColor: sc.separator }, pressed && { backgroundColor: sc.pressed }]} onPress={() => Alert.alert(t("app.yourPrivacy"), t("app.sophiaStoresEncryptedMessage"))}><View style={[styles.settingIcon,{backgroundColor:sc.privacyTile}]}><Ionicons name="lock-closed-outline" size={18} color={sc.privacy} /></View><View style={{flex:1}}><Text style={[styles.settingTitle, { color: sc.ink }]}>{t("app.privacySecurity")}</Text><Text style={[styles.settingMeta, { color: sc.secondary }]}>{t("app.endToEndEncrypted")}</Text></View><Ionicons name={dirIcon("chevron-forward")} size={17} color={sc.chevron} /></Pressable>
+      </SettingsGroup>
+      <View onLayout={(event) => { settingsY.current = event.nativeEvent.layout.y; if (pendingSettings.current) openSettings(); }} style={{ paddingTop: 22, paddingBottom: 10 }}>
+        <Text accessibilityRole="header" style={{ fontSize: 18, fontWeight: "700", color: sc.ink }}>{t("you.settings")}</Text>
+      </View>
+      <SettingsGroup sc={sc}>
       <ChromeThemeRow cookie={cookie} />
       <LanguageRow />
         <AutoTranslateRow />
@@ -1214,6 +1376,7 @@ function You({ profile, cookie, onSignOut, onThemes, onNotifications, onAvatar, 
       <Pressable accessibilityRole="button" hitSlop={4} style={({ pressed }) => [styles.settingRow, { borderBottomColor: sc.separator }, pressed && { backgroundColor: sc.pressed }]} onPress={() => requestWelcomeTour()}><View style={[styles.settingIcon,{backgroundColor:sc.iconTile}]}><Ionicons name="play-circle-outline" size={18} color={sc.icon} /></View><View style={{flex:1}}><Text style={[styles.settingTitle, { color: sc.ink }]}>{t("explore.appTour")}</Text><Text style={[styles.settingMeta, { color: sc.secondary }]}>{t("explore.appTourMeta")}</Text></View><Ionicons name={dirIcon("chevron-forward")} size={17} color={sc.chevron} /></Pressable>
       <AppLockRow />
       <SoundsRow />
+      <Pressable accessibilityRole="button" hitSlop={4} style={({ pressed }) => [styles.settingRow, { borderBottomColor: sc.separator }, pressed && { backgroundColor: sc.pressed }]} onPress={onHelp}><View style={[styles.settingIcon,{backgroundColor:sc.iconTile}]}><Ionicons name="help-buoy-outline" size={18} color={sc.icon} /></View><View style={{flex:1}}><Text style={[styles.settingTitle, { color: sc.ink }]}>{t("support.title")}</Text><Text style={[styles.settingMeta, { color: sc.secondary }]}>{t("support.entryMeta")}</Text></View><Ionicons name={dirIcon("chevron-forward")} size={17} color={sc.chevron} /></Pressable>
       <CheckForUpdatesRow />
       </SettingsGroup>
       <Card glassTint={sc.scheme === "dark" ? "dark" : "light"} style={{ ...styles.deviceInfo, backgroundColor: sc.deviceFill, borderColor: sc.cardBorder }}><Ionicons name="phone-portrait-outline" size={17} color={sc.secondary} /><Text style={[styles.deviceInfoText, { color: sc.secondary }]}>{t("app.thisAppIsSigned")}</Text></Card>

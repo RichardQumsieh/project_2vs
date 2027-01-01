@@ -244,7 +244,7 @@ export function ListenTogetherPicker({
                 {t("together.pickerSubtitle")}
               </Text>
             </View>
-            <Pressable onPress={onClose} style={styles.closeBtn} accessibilityRole="button">
+            <Pressable accessibilityLabel={t("a11yLaunch.close")} onPress={onClose} style={styles.closeBtn} accessibilityRole="button">
               <Ionicons name="close" size={20} color={colors.muted} />
             </Pressable>
           </View>
@@ -327,7 +327,7 @@ export function ListenTogetherPicker({
                 {searching ? (
                   <ActivityIndicator size="small" color={colors.purple} />
                 ) : (
-                  <Pressable onPress={() => void runSearch()} style={[styles.goBtn, { backgroundColor: colors.purple }]}>
+                  <Pressable accessibilityRole="button" accessibilityLabel={t("a11yLaunch.search")} onPress={() => void runSearch()} style={[styles.goBtn, { backgroundColor: colors.purple }]}>
                     <Ionicons name="arrow-forward" size={15} color="#FFFFFF" />
                   </Pressable>
                 )}

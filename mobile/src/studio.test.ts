@@ -304,3 +304,81 @@ describe("studio navigation", () => {
     stop();
   });
 });
+
+describe("Living Studio hardening (CAS-149)", () => {
+  it("strips <base> tags from generated HTML as defense-in-depth alongside CSP", () => {
+    const html = buildStudioHtml(
+      { "index.html": '<html><head><base href="https://evil.example/"></head><body><h1>Hi</h1></body></html>' },
+      { appId: "demo", name: "Demo", version: 1 },
+    );
+    expect(html).not.toMatch(/<base\b/i);
+    expect(html).toContain("base-uri 'none'");
+  });
+
+  it("serializes concurrent sophia.storage.set writes and blocks prototype keys", async () => {
+    let kv: Record<string, unknown> = {};
+    const fs = memoryStudioFs();
+    const bridge = createStudioBridge({
+      appId: "race-app",
+      appName: "Race App",
+      isGranted: () => false,
+      grant: async () => undefined,
+      ask: async () => false,
+      fs,
+      kvRead: async () => {
+        await new Promise((r) => setTimeout(r, 5));
+        return { ...kv };
+      },
+      kvWrite: async (next) => {
+        await new Promise((r) => setTimeout(r, 5));
+        kv = { ...next };
+      },
+      haptics: async () => undefined,
+      vibrate: () => undefined,
+      clipboardCopy: async () => undefined,
+      clipboardPaste: async () => "",
+      photosSave: async () => undefined,
+      photosPick: async () => [],
+      netFetch: async () => ({ ok: true, status: 200, headers: {}, body: "" }),
+      blockedHosts: ["api.sophia-build.com"],
+    });
+
+    const [r1, r2, r3] = await Promise.all([
+      bridge.handle(JSON.stringify({ t: "sophia-studio", id: 1, op: "storage.set", args: { key: "a", value: 1 } })),
+      bridge.handle(JSON.stringify({ t: "sophia-studio", id: 2, op: "storage.set", args: { key: "b", value: 2 } })),
+      bridge.handle(JSON.stringify({ t: "sophia-studio", id: 3, op: "storage.set", args: { key: "c", value: 3 } })),
+    ]);
+    expect(r1?.ok).toBe(true);
+    expect(r2?.ok).toBe(true);
+    expect(r3?.ok).toBe(true);
+    expect(kv).toEqual({ a: 1, b: 2, c: 3 });
+
+    const proto = await bridge.handle(JSON.stringify({ t: "sophia-studio", id: 4, op: "storage.set", args: { key: "__proto__", value: { polluted: true } } }));
+    expect(proto?.ok).toBe(false);
+    const ctor = await bridge.handle(JSON.stringify({ t: "sophia-studio", id: 5, op: "storage.get", args: { key: "constructor" } }));
+    expect(ctor?.ok).toBe(false);
+  });
+
+  it("serializes concurrent addVersion calls and updates activeChatId when deleting the active chat", async () => {
+    const fs = memoryStudioFs();
+    const store = new StudioStore(fs);
+    const { meta, chat } = await store.createApp({
+      name: "Counter",
+      files: { "index.html": "<h1>1</h1>" },
+      prompt: "build counter",
+    });
+
+    const [v2, v3] = await Promise.all([
+      store.addVersion(meta.id, { files: { "index.html": "<h1>2</h1>" }, prompt: "step 2" }),
+      store.addVersion(meta.id, { files: { "index.html": "<h1>3</h1>" }, prompt: "step 3" }),
+    ]);
+    expect(new Set([v2.n, v3.n]).size).toBe(2);
+    const updated = await store.getApp(meta.id);
+    expect(updated?.versions).toEqual([1, 2, 3]);
+
+    const chat2 = await store.createChat(meta.id, "Second");
+    expect((await store.getApp(meta.id))?.activeChatId).toBe(chat2.id);
+    await store.deleteChat(meta.id, chat2.id);
+    expect((await store.getApp(meta.id))?.activeChatId).toBe(chat.id);
+  });
+});

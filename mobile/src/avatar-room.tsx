@@ -1,6 +1,7 @@
 import { Ionicons } from "@expo/vector-icons";
 import { BlurView } from "expo-blur";
 import * as Haptics from "expo-haptics";
+import { notePositiveMoment } from "./review-prompt";
 import { playUi } from "./sounds";
 import * as WebBrowser from "expo-web-browser";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -58,8 +59,12 @@ import { MathText } from "./math-text-view";
 import { hasMath } from "./math-text";
 import { FigureCards } from "./sophia-figure-cards";
 import { CrisisSupportCard } from "./crisis-card";
+import { tLegal } from "./i18n-legal";
+import { ReportContentModal, type ReportTarget } from "./report-content-modal";
 import { crisisOf, type CrisisCardData } from "./crisis-card-model";
 import { historyToLines, MAX_LINES as HISTORY_MAX_LINES } from "./avatar-room-history";
+import { ConnectionCard } from "./connection-card";
+import { connectionOf, type ConnectionPromptData, type ConnectionProviderId } from "./connection-card-model";
 import { figuresOf } from "./sophia-figures";
 import { type SophiaFigure } from "./sophia-figures";
 import {
@@ -119,17 +124,22 @@ import { SophiaDocumentCard } from "./sophia-document-card";
 import { sophiaDocsApi, type SophiaDocumentItem } from "./sophia-docs-routines-api";
 import { SophiaMemoryModal } from "./sophia-memory-screen";
 import { SophiaRoutinesModal } from "./sophia-routines-screen";
+import { finishRoutinePhoneSteps } from "./routine-phone-steps";
 import { GlassOrbs } from "./chat-glass";
+import { StudioMoreSheet, StudioStatusPill } from "./studio-more-sheet";
+import { studioStatusKind } from "./studio-rail-model";
 import * as Clipboard from "expo-clipboard";
 import { AgentVoiceButton, AgentVoiceLiveBar, useAgentVoice } from "./agent-voice-bar";
 import type { SophiaViewMode } from "./chat-mode";
 import { NativeThread } from "./native-thread";
 
-type Line = { id: string; role: "user" | "sophia" | "event"; text: string; character?: CharacterId; performanceId?: number; ok?: boolean; figures?: SophiaFigure[]; crisis?: CrisisCardData; pendingStatus?: "waiting"; clientMessageId?: string };
+type Line = { id: string; role: "user" | "sophia" | "event"; text: string; character?: CharacterId; performanceId?: number; ok?: boolean; figures?: SophiaFigure[]; crisis?: CrisisCardData; connection?: ConnectionPromptData; pendingStatus?: "waiting"; clientMessageId?: string };
 type MiniChat = { conversation: Conversation; state: MiniWindowState };
 type ChatDraft = { conversation: Conversation; text: string };
 
 const MAX_LINES = HISTORY_MAX_LINES;
+/** Extra height under the studio top bar for the status pill line. */
+const STUDIO_STATUS_ROW = 38;
 const CHAT_CACHE_MS = 30_000;
 const MEDIA_POLL_MS = 2500;
 const MEDIA_WAIT_MS = 6 * 60_000;
@@ -242,6 +252,7 @@ export function AvatarRoom({
   const [memoryOpen, setMemoryOpen] = useState(false);
   const [routinesOpen, setRoutinesOpen] = useState(false);
   const [copiedLineId, setCopiedLineId] = useState<string | null>(null);
+  const [reportTarget, setReportTarget] = useState<ReportTarget | null>(null);
   const [aiSearchOpen, setAiSearchOpen] = useState(false);
   const [aiSearchQuery, setAiSearchQuery] = useState("");
   const [aiSearchIndex, setAiSearchIndex] = useState(0);
@@ -282,6 +293,9 @@ export function AvatarRoom({
   const copiedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const interruptRef = useRef<() => void>(() => undefined);
   const runTurnRef = useRef<(spokenText: string) => void>(() => undefined);
+  const connectionStartToken = useRef(0);
+  const resumeTurnRef = useRef<(card: ConnectionPromptData, provider: ConnectionProviderId, startedAt: { token: number }) => Promise<void>>(async () => undefined);
+  const resumeRunRef = useRef<(text: string, opts: Parameters<typeof runTurn>[1]) => Promise<boolean>>(async () => false);
   const isChatOnly = viewMode === "chat";
   const characterRef = useRef<CharacterId>(characterId);
   characterRef.current = characterId;
@@ -317,6 +331,7 @@ export function AvatarRoom({
   const [paymentReceipt, setPaymentReceipt] = useState<PaymentLedgerView | null>(null);
   const [moneySummary, setMoneySummary] = useState<MoneySummaryEffect | null>(null);
   const [moneyOpen, setMoneyOpen] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
   const [activeStudioDoc, setActiveStudioDoc] = useState<SophiaDocSummary | null>(null);
   const [viewerDoc, setViewerDoc] = useState<{ doc: SophiaDocSummary; present: boolean } | null>(null);
   const [suggestConnect, setSuggestConnect] = useState(false);
@@ -328,7 +343,11 @@ export function AvatarRoom({
       .then((info) => { if (live) connectedRef.current = info.providers.filter((provider) => provider.connected && provider.status === "connected").map((provider) => provider.id); })
       .catch(() => undefined);
     void deviceCalendarEnabled().then((on) => { if (live) deviceCalendarRef.current = on; });
-    return () => { live = false; };
+    // Routines parked for the phone calendar finish when the app opens or returns to the foreground.
+    const finishSteps = () => { if (cookie) void finishRoutinePhoneSteps(cookie).catch(() => undefined); };
+    finishSteps();
+    const sub = AppState.addEventListener("change", (state) => { if (state === "active") finishSteps(); });
+    return () => { live = false; sub.remove(); };
   }, [cookie]);
   const [confirm, setConfirm] = useState<ConfirmRequest | null>(null);
   const [chatDraft, setChatDraft] = useState<ChatDraft | null>(null);
@@ -644,7 +663,7 @@ export function AvatarRoom({
   // Room between the top bar and the chat composer (and keyboard), shared by the results stacks.
   const stackMaxHeight = travelPanelMaxHeight({
     screenHeight: height,
-    top: chrome.topBarTop + 56,
+    top: chrome.topBarTop + 56 + (isChatOnly ? 0 : STUDIO_STATUS_ROW),
     composerHeight: panelHeight,
     bottomInset: chrome.bottom,
   });
@@ -734,6 +753,8 @@ export function AvatarRoom({
           // A dropped poll is not a failure; try again on the next tick.
         }
       }
+      // A finished image or video is a positive moment; the review prompt decides if it may show.
+      if (item.status === "ready") notePositiveMoment();
       return item;
     })().finally(() => { polls.current.delete(id); });
     polls.current.set(id, run);
@@ -907,7 +928,7 @@ export function AvatarRoom({
     },
     timeZone: () => Intl.DateTimeFormat().resolvedOptions().timeZone ?? "UTC",
     connectedApps: () => connectedRef.current,
-    accountEvents: (from, to) => connectedRef.current.length ? sophiaAgentApi.events(cookie, from, to) : Promise.resolve({ accounts: [], events: [], errors: [] }),
+    accountEvents: (from, to) => sophiaAgentApi.events(cookie, from, to),
     deviceEvents: (from, to) => listDeviceEvents(from, to),
     createAccountEvent: async (event) => (await sophiaAgentApi.createEvent(cookie, event)).event,
     updateAccountEvent: async (id, event) => (await sophiaAgentApi.updateEvent(cookie, id, event)).event,
@@ -1052,15 +1073,45 @@ export function AvatarRoom({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cookie]);
 
+  function renderConnection(line: Line) {
+    const card = line.connection;
+    if (!card) return null;
+    const index = lines.findIndex((entry) => entry.id === line.id);
+    const superseded = index >= 0 && lines.slice(index + 1).some((entry) => entry.role === "user");
+    return (
+      <ConnectionCard
+        key={card.id}
+        card={card}
+        cookie={cookie}
+        disabled={busy}
+        superseded={superseded}
+        onConnectStart={() => { connectionStartToken.current = turnToken.current; interrupt(); }}
+        onResume={(provider) => resumeTurnRef.current(card, provider, { token: connectionStartToken.current })}
+      />
+    );
+  }
+
   async function runTurn(
     text: string,
-    opts?: { existingLineId?: string; clientMessageId?: string; retriesRemaining?: number; fromOutbox?: boolean },
+    opts?: {
+      existingLineId?: string; clientMessageId?: string; retriesRemaining?: number; fromOutbox?: boolean;
+      connectionResume?: {
+        conversationId: string; promptId: string; provider: ConnectionProviderId;
+        onAccepted: () => void; onError: (error: unknown) => void;
+      };
+    },
   ): Promise<boolean> {
+    const resume = opts?.connectionResume;
+    let resumeAccepted = false;
     const clientMessageId = opts?.clientMessageId ?? makeClientMessageId();
     const id = opts?.existingLineId ?? `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     const retriesRemaining = opts?.retriesRemaining ?? 1;
 
     // Offline at send time: persist in FIFO outbox and display quietly as "waiting".
+    if (resume && !connectivity.isOnline()) {
+      resume.onError(Object.assign(new Error("offline"), { code: "offline" }));
+      return false;
+    }
     if (!connectivity.isOnline()) {
       setNotice("");
       setLines((current) => {
@@ -1088,7 +1139,7 @@ export function AvatarRoom({
     setNotice("");
     setPickingChat(null);
     interrupt();
-    setLines((current) => {
+    if (!resume) setLines((current) => {
       if (current.some((l) => l.id === id)) {
         return current.map((l) => (l.id === id ? { ...l, pendingStatus: undefined, clientMessageId } : l));
       }
@@ -1113,7 +1164,16 @@ export function AvatarRoom({
       setBookingCard((current) => (current && !isTravelBooking(current) ? current : null));
     }
     try {
-      const first = await sophiaAgentApi.turn(cookie, { conversationId: conversationRef.current ?? undefined, text, appState: appState(), clientMessageId });
+      const first = resume
+        ? await sophiaAgentApi.resumeConnection(cookie, { conversationId: resume.conversationId, promptId: resume.promptId, provider: resume.provider, appState: appState() })
+        : await sophiaAgentApi.turn(cookie, { conversationId: conversationRef.current ?? undefined, text, appState: appState(), clientMessageId });
+      if (resume) {
+        resumeAccepted = true;
+        resume.onAccepted();
+        if (token === turnToken.current && alive.current) {
+          setLines((current) => current.map((l) => l.connection?.id === resume.promptId ? { ...l, connection: { ...l.connection, state: "continued" } } : l));
+        }
+      }
       const final: AgentTurnResponse = await driveTurn(first, {
         runTools: async (pending) => {
           setWorking(describeCalls(pending));
@@ -1140,12 +1200,14 @@ export function AvatarRoom({
       const speakerChar: CharacterId = final.character === "oscar" ? "oscar" : characterRef.current;
       const figures = figuresOf(final);
       const crisis = crisisOf(final.crisis);
+      const connection = connectionOf(final.connection, final.conversationId);
+      if (connection) setSuggestConnect(false);
       await offlineOutbox.remove(clientMessageId);
       if (final.conversationId) {
         await offlineOutbox.updateConversationId(final.conversationId);
       }
       setLines((current) => {
-        const nextLines = [...current, { id: `${id}-sophia`, role: "sophia", text: reply, character: speakerChar, performanceId, ...(figures.length > 0 ? { figures } : {}), ...(crisis ? { crisis } : {}) } satisfies Line].slice(-MAX_LINES);
+        const nextLines = [...current, { id: `${id}-sophia`, role: "sophia", text: reply, character: speakerChar, performanceId, ...(figures.length > 0 ? { figures } : {}), ...(crisis ? { crisis } : {}), ...(connection ? { connection } : {}) } satisfies Line].slice(-MAX_LINES);
         if (final.conversationId) {
           const cachedMsgs = nextLines
             .filter((l) => l.role === "user" || l.role === "sophia")
@@ -1156,6 +1218,7 @@ export function AvatarRoom({
               character: l.character,
               figures: l.figures,
               ...(l.crisis ? { crisis: l.crisis } : {}),
+              ...(l.connection ? { connection: l.connection } : {}),
             }));
           const nowIso = new Date().toISOString();
           void saveSophiaChatCache(
@@ -1175,6 +1238,17 @@ export function AvatarRoom({
       }
       return true;
     } catch (error) {
+      if (resume && !resumeAccepted) {
+        if (token === turnToken.current) connectionStartToken.current = token;
+        resume.onError(error);
+        return false;
+      }
+      if (resume) {
+        if (token === turnToken.current && alive.current) {
+          setNotice(friendlySophiaError(error));
+        }
+        return false;
+      }
       if (token !== turnToken.current || !alive.current) return false;
       const isNetworkDrop = !connectivity.isOnline() || (error instanceof ApiError && error.status === 0);
       if (isNetworkDrop && retriesRemaining > 0) {
@@ -1232,6 +1306,30 @@ export function AvatarRoom({
 
   interruptRef.current = interrupt;
   runTurnRef.current = (spokenText: string) => { void runTurn(spokenText); };
+  resumeRunRef.current = runTurn;
+  resumeTurnRef.current = (card, provider, startedAt) => new Promise<void>((resolve, reject) => {
+    const conversation = card.conversationId ?? conversationRef.current;
+    if (!conversation || conversation !== conversationRef.current || startedAt.token !== turnToken.current) {
+      reject(Object.assign(new Error("changed chat"), { code: "changed_chat" }));
+      return;
+    }
+    void (async () => {
+      try {
+        const info = await sophiaAgentApi.connections(cookie);
+        connectedRef.current = info.providers.filter((entry) => entry.connected && entry.status === "connected").map((entry) => entry.id);
+      } catch {
+        connectedRef.current = [...new Set([...connectedRef.current, provider])];
+      }
+      if (!alive.current || conversation !== conversationRef.current || startedAt.token !== turnToken.current) {
+        reject(Object.assign(new Error("changed chat"), { code: "changed_chat" }));
+        return;
+      }
+      await resumeRunRef.current("", {
+        connectionResume: { conversationId: conversation, promptId: card.id, provider, onAccepted: resolve, onError: reject },
+      });
+      reject(Object.assign(new Error("changed chat"), { code: "changed_chat" }));
+    })().catch(reject);
+  });
 
   function send() {
     const text = draft.trim();
@@ -1318,7 +1416,7 @@ export function AvatarRoom({
     try {
       const result = await sophiaAgentApi.history(cookie, id);
       rememberConversation(id);
-      setLines(historyToLines(result.messages));
+      setLines(historyToLines(result.messages, id));
       setNotice(`Back in "${result.conversation.title}". This conversation is remembered.`);
       void saveSophiaChatCache(result.conversation, result.messages);
     } catch (error) {
@@ -1327,7 +1425,7 @@ export function AvatarRoom({
         const cached = await loadSophiaChatCache(id);
         if (cached) {
           rememberConversation(id);
-          setLines(historyToLines(cached.messages));
+          setLines(historyToLines(cached.messages, id));
           setNotice("");
           return;
         }
@@ -1552,6 +1650,7 @@ export function AvatarRoom({
             </Animated.View> : null}
             {line.role === "sophia" && line.figures?.length ? <FigureCards figures={line.figures} cookie={cookie} /> : null}
             {line.role === "sophia" && line.crisis ? <CrisisSupportCard card={line.crisis} /> : null}
+            {line.role === "sophia" && line.connection ? renderConnection(line) : null}
             </React.Fragment>
           )
         ))}
@@ -1730,20 +1829,20 @@ export function AvatarRoom({
       <Pressable
         accessibilityRole="tab"
         accessibilityState={{ selected: !isChatOnly }}
-        accessibilityLabel="3D Studio mode"
+        accessibilityLabel={t("studioMore.studioTabA11y")}
         onPress={() => { tap(); onViewModeChange("studio"); }}
         style={[styles.modeToggleBtn, !isChatOnly && styles.modeToggleBtnActive]}
       >
-        <Text style={[styles.modeToggleText, !isChatOnly && styles.modeToggleTextActive]}>Studio</Text>
+        <Text style={[styles.modeToggleText, !isChatOnly && styles.modeToggleTextActive]}>{t("studioMore.studioTab")}</Text>
       </Pressable>
       <Pressable
         accessibilityRole="tab"
         accessibilityState={{ selected: isChatOnly }}
-        accessibilityLabel="Chat-only mode"
+        accessibilityLabel={t("studioMore.chatTabA11y")}
         onPress={() => { tap(); onViewModeChange("chat"); }}
         style={[styles.modeToggleBtn, isChatOnly && styles.modeToggleBtnActive]}
       >
-        <Text style={[styles.modeToggleText, isChatOnly && styles.modeToggleTextActive]}>Chat</Text>
+        <Text style={[styles.modeToggleText, isChatOnly && styles.modeToggleTextActive]}>{t("studioMore.chatTab")}</Text>
       </Pressable>
     </View>
   ) : null;
@@ -1911,15 +2010,34 @@ export function AvatarRoom({
                       </Text>
                     ) : null}
                   </Pressable>
+                  {line.role === "sophia" ? (
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={tLegal("reportAiLabel")}
+                      hitSlop={8}
+                      onPress={() =>
+                        setReportTarget({
+                          targetType: "ai_message",
+                          targetId: line.id,
+                          excerpt: line.text.slice(0, 600),
+                        })
+                      }
+                      style={({ pressed }) => [styles.copyBtn, pressed && { opacity: 0.6 }]}
+                    >
+                      <Ionicons name="flag-outline" size={12} color={colors.muted} />
+                    </Pressable>
+                  ) : null}
                 </View>
               </Animated.View></MessageHighlight></View> : null}
               {line.role === "sophia" && line.figures?.length ? <FigureCards figures={line.figures} cookie={cookie} /> : null}
             {line.role === "sophia" && line.crisis ? <CrisisSupportCard card={line.crisis} /> : null}
+            {line.role === "sophia" && line.connection ? renderConnection(line) : null}
               </React.Fragment>
             )
           ))}
 
           {activeMedia ? (
+            <>
             <MediaCard
               media={activeMedia}
               cookie={cookie}
@@ -1929,6 +2047,24 @@ export function AvatarRoom({
               onSend={() => void startMediaSend()}
               onDismiss={() => { showMedia(null); setPickingChat(null); }}
             />
+            {activeMedia.status === "ready" ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={tLegal("reportAiLabel")}
+                onPress={() =>
+                  setReportTarget({
+                    targetType: "ai_media",
+                    targetId: activeMedia.id,
+                    excerpt: activeMedia.prompt?.slice(0, 600),
+                  })
+                }
+                style={({ pressed }) => [{ alignSelf: "flex-end", flexDirection: "row", alignItems: "center", gap: 4, paddingVertical: 4, paddingHorizontal: 8 }, pressed && { opacity: 0.6 }]}
+              >
+                <Ionicons name="flag-outline" size={12} color={colors.muted} />
+                <Text style={{ fontSize: 11, color: colors.muted }}>{tLegal("reportAiLabel")}</Text>
+              </Pressable>
+            ) : null}
+            </>
           ) : null}
           {activeStudioDoc ? (
             <DocResultCard
@@ -2029,7 +2165,7 @@ export function AvatarRoom({
               </Pressable>
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel="Close chat snapshot"
+                accessibilityLabel={t("avatarRoom.closeChatSnapshot")}
                 hitSlop={8}
                 onPress={() => { tap(); closeMini(); }}
                 style={({ pressed }) => [styles.inlineChatBtn, pressed && styles.pressed]}
@@ -2208,6 +2344,7 @@ export function AvatarRoom({
           </View>
         ) : null}
 
+        <ReportContentModal target={reportTarget} cookie={cookie} onClose={() => setReportTarget(null)} />
         {drawerOpen ? (
           <SophiaHistoryDrawer
             conversations={history}
@@ -2226,7 +2363,7 @@ export function AvatarRoom({
           />
         ) : null}
         <SophiaMemoryModal visible={memoryOpen} cookie={cookie} characterName={copy.name} onClose={() => { tap(); setMemoryOpen(false); }} />
-        <SophiaRoutinesModal visible={routinesOpen} cookie={cookie} conversationId={conversationId} onClose={() => { tap(); setRoutinesOpen(false); }} />
+        <SophiaRoutinesModal visible={routinesOpen} cookie={cookie} conversationId={conversationId} onClose={() => { tap(); setRoutinesOpen(false); }} onOpenConnectedApps={onOpenConnectedApps ? () => { setRoutinesOpen(false); onOpenConnectedApps(); } : undefined} />
         <SophiaDocViewer
           visible={Boolean(viewerDoc)}
           summary={viewerDoc?.doc ?? null}
@@ -2294,7 +2431,7 @@ export function AvatarRoom({
 
   return (
     <View pointerEvents="box-none" style={StyleSheet.absoluteFill}>
-      {/* Minimal, uncluttered top bar: back button, single-line name & status, character switcher pill */}
+      {/* Top bar: chats, Studio/Chat toggle, More options, character switcher. Status sits on its own line below. */}
       <View pointerEvents="box-none" style={[styles.topBar, { top: chrome.topBarTop }]}>
         <Pressable
           accessibilityRole="button"
@@ -2307,29 +2444,18 @@ export function AvatarRoom({
           <BlurView pointerEvents="none" intensity={42} tint={tint} style={StyleSheet.absoluteFill} />
           <Ionicons name="people-outline" size={19} color={colors.ink} />
         </Pressable>
-        <View style={styles.titleBlock}>
-          <Text accessibilityRole="header" numberOfLines={1} ellipsizeMode="tail" style={styles.title}>{copy.name}</Text>
-          <View style={styles.statusRow}>
-            <View style={[styles.statusDot, busy && { backgroundColor: colors.amber }]} />
-            <Text numberOfLines={1} ellipsizeMode="tail" style={[styles.statusText, directionStyle(status, I18nManager.isRTL)]} accessibilityLiveRegion="polite">{bidiText(status)}</Text>
-          </View>
-        </View>
+        <View style={styles.topBarSpacer} />
         {modeToggle}
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={t("search.inChatPlaceholder")}
+          accessibilityLabel={t("studioMore.open")}
+          accessibilityState={{ expanded: moreOpen }}
           hitSlop={6}
-          onPress={() => {
-            tap();
-            setAiSearchOpen((open) => {
-              if (open) setAiSearchQuery("");
-              return !open;
-            });
-          }}
-          style={({ pressed }) => [styles.iconButton, pressed && styles.pressed]}
+          onPress={() => { tap(); setMoreOpen(true); }}
+          style={({ pressed }) => [styles.iconButton, (moreOpen || aiSearchOpen) && styles.railButtonActive, pressed && styles.pressed]}
         >
           <BlurView pointerEvents="none" intensity={42} tint={tint} style={StyleSheet.absoluteFill} />
-          <Ionicons name="search-outline" size={18} color={aiSearchOpen ? colors.purple : colors.ink} />
+          <Ionicons name="ellipsis-horizontal" size={20} color={moreOpen || aiSearchOpen ? colors.purple : colors.ink} />
         </Pressable>
         <Pressable
           accessibilityRole="button"
@@ -2346,8 +2472,16 @@ export function AvatarRoom({
         </Pressable>
       </View>
 
+      <StudioStatusPill
+        name={copy.name}
+        status={status}
+        kind={studioStatusKind({ busy, speaking, waiting: Boolean(confirm || chatDraft) })}
+        top={chrome.topBarTop + 54}
+      />
+
+
       {aiSearchOpen ? (
-        <View style={{ position: "absolute", left: 4, right: 4, top: chrome.topBarTop + 52, zIndex: 30 }}>
+        <View style={{ position: "absolute", left: 4, right: 4, top: chrome.topBarTop + 52 + STUDIO_STATUS_ROW, zIndex: 30 }}>
           <ChatSearchBar
             query={aiSearchQuery}
             onChangeQuery={setAiSearchQuery}
@@ -2360,8 +2494,8 @@ export function AvatarRoom({
         </View>
       ) : null}
 
-      {/* Vertical left-edge studio rail: secondary controls with consistent 44px touch targets */}
-      <View pointerEvents="box-none" style={[styles.sideRail, { top: chrome.topBarTop + 62 }]}>
+      {/* Left-edge studio rail: the two most-used controls plus More options (everything else lives in the sheet). */}
+      <View pointerEvents="box-none" style={[styles.sideRail, { top: chrome.topBarTop + 62 + STUDIO_STATUS_ROW }]}>
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={copy.pastChatsLabel}
@@ -2383,63 +2517,16 @@ export function AvatarRoom({
           <BlurView pointerEvents="none" intensity={42} tint={tint} style={StyleSheet.absoluteFill} />
           <Ionicons name={muted ? "volume-mute-outline" : "volume-high-outline"} size={19} color={muted ? colors.muted : colors.purple} />
         </Pressable>
-        {onOpenSaved ? (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={t("saved.openSaved")}
-            hitSlop={4}
-            onPress={() => { tap(); onOpenSaved(); }}
-            style={({ pressed }) => [styles.railButton, pressed && styles.pressed]}
-          >
-            <BlurView pointerEvents="none" intensity={42} tint={tint} style={StyleSheet.absoluteFill} />
-            <Ionicons name="bookmark-outline" size={19} color={colors.purple} />
-          </Pressable>
-        ) : null}
-        {onOpenDailyYou ? (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={t("dailyYou.openA11y")}
-            hitSlop={4}
-            onPress={() => { tap(); onOpenDailyYou(); }}
-            style={({ pressed }) => [styles.railButton, pressed && styles.pressed]}
-          >
-            <BlurView pointerEvents="none" intensity={42} tint={tint} style={StyleSheet.absoluteFill} />
-            <Ionicons name="sunny-outline" size={19} color={colors.purple} />
-          </Pressable>
-        ) : null}
-        {onOpenMyFiles ? (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={t("myFiles.open")}
-            hitSlop={4}
-            onPress={() => { tap(); onOpenMyFiles(); }}
-            style={({ pressed }) => [styles.railButton, pressed && styles.pressed]}
-          >
-            <BlurView pointerEvents="none" intensity={42} tint={tint} style={StyleSheet.absoluteFill} />
-            <Ionicons name="folder-open-outline" size={19} color={colors.purple} />
-          </Pressable>
-        ) : null}
-        <Pressable
-          accessibilityRole="switch"
-          accessibilityLabel={copy.autoToggleLabel}
-          accessibilityState={{ checked: automatic }}
-          hitSlop={4}
-          onPress={toggleAuto}
-          style={({ pressed }) => [styles.railAutoButton, automatic && styles.railButtonActive, pressed && styles.pressed]}
-        >
-          <BlurView pointerEvents="none" intensity={42} tint={tint} style={StyleSheet.absoluteFill} />
-          <Ionicons name="body-outline" size={17} color={automatic ? colors.purple : colors.muted} />
-          <Text numberOfLines={1} style={[styles.railAutoLabel, automatic && styles.railAutoLabelActive]}>{t("avatarRoom.auto")}</Text>
-        </Pressable>
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={t("concierge.money.openLabel")}
+          accessibilityLabel={t("studioMore.open")}
+          accessibilityState={{ expanded: moreOpen }}
           hitSlop={4}
-          onPress={() => { tap(); setMoneyOpen(true); }}
-          style={({ pressed }) => [styles.railButton, pressed && styles.pressed]}
+          onPress={() => { tap(); setMoreOpen(true); }}
+          style={({ pressed }) => [styles.railButton, moreOpen && styles.railButtonActive, pressed && styles.pressed]}
         >
           <BlurView pointerEvents="none" intensity={42} tint={tint} style={StyleSheet.absoluteFill} />
-          <Ionicons name="wallet-outline" size={18} color={colors.purple} />
+          <Ionicons name="ellipsis-horizontal" size={20} color={colors.purple} />
         </Pressable>
       </View>
 
@@ -2447,7 +2534,7 @@ export function AvatarRoom({
         <Animated.View
           pointerEvents="none"
           entering={SOPHIA_ENTER}
-          style={[styles.autoTooltip, { top: chrome.topBarTop + 62 + 168 }]}
+          style={[styles.autoTooltip, { top: chrome.topBarTop + 62 + STUDIO_STATUS_ROW + 168 }]}
         >
           <BlurView pointerEvents="none" intensity={48} tint={tint} style={StyleSheet.absoluteFill} />
           <Text numberOfLines={1} style={styles.autoTooltipText}>{autoHint}</Text>
@@ -2458,16 +2545,16 @@ export function AvatarRoom({
         <View pointerEvents="box-none" style={StyleSheet.absoluteFill}>
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel="Close character picker"
+            accessibilityLabel={t("avatarRoom.closeCharacterPicker")}
             style={StyleSheet.absoluteFill}
             onPress={() => setCharacterPickerOpen(false)}
           />
           <Animated.View
             entering={SOPHIA_ENTER}
-            style={[styles.characterSheet, { top: chrome.topBarTop + 56 }]}
+            style={[styles.characterSheet, { top: chrome.topBarTop + 56 + STUDIO_STATUS_ROW }]}
           >
             <BlurView pointerEvents="none" intensity={56} tint={tint} style={StyleSheet.absoluteFill} />
-            <Text style={styles.characterSheetEyebrow}>STUDIO COMPANION</Text>
+            <Text style={styles.characterSheetEyebrow}>{t("avatarRoom.studioCompanion")}</Text>
             {CHARACTER_LIST.map((item) => {
               const selected = item.id === characterId;
               return (
@@ -2550,20 +2637,21 @@ export function AvatarRoom({
       <SophiaRoutinesModal
         visible={routinesOpen}
         cookie={cookie}
+        onOpenConnectedApps={onOpenConnectedApps ? () => { setRoutinesOpen(false); onOpenConnectedApps(); } : undefined}
         conversationId={conversationId}
         onClose={() => { tap(); setRoutinesOpen(false); }}
       />
       {capabilitiesOpen ? (
         <CapabilityPanel
           character={copy}
-          top={chrome.topBarTop + 56}
+          top={chrome.topBarTop + 56 + STUDIO_STATUS_ROW}
           bottom={chrome.bottom + 8}
           onPick={useCapabilityPrompt}
           onClose={() => { tap(); setCapabilitiesOpen(false); }}
         />
       ) : null}
       {travelPanelVisible ? (
-        <View pointerEvents="box-none" style={[styles.linkChrome, styles.travelChrome, { top: chrome.topBarTop + 56, maxHeight: stackMaxHeight }]}>
+        <View pointerEvents="box-none" style={[styles.linkChrome, styles.travelChrome, { top: chrome.topBarTop + 56 + STUDIO_STATUS_ROW, maxHeight: stackMaxHeight }]}>
           <TravelResultsPanel
             booking={travelBooking}
             results={results}
@@ -2587,7 +2675,7 @@ export function AvatarRoom({
         </View>
       ) : (
         /* Non-travel cards share one column so they stack instead of overlapping. */
-        <View pointerEvents="box-none" style={[styles.linkChrome, styles.cardStack, { top: chrome.topBarTop + 56, maxHeight: stackMaxHeight }]}>
+        <View pointerEvents="box-none" style={[styles.linkChrome, styles.cardStack, { top: chrome.topBarTop + 56 + STUDIO_STATUS_ROW, maxHeight: stackMaxHeight }]}>
           {bookingCard && !isTravelBooking(bookingCard) ? (
             <BookingOptionsCard
               booking={bookingCard}
@@ -2667,11 +2755,26 @@ export function AvatarRoom({
       {moneyOpen ? (
         <MoneyOverviewPanel
           cookie={cookie}
-          top={chrome.topBarTop + 56}
+          top={chrome.topBarTop + 56 + STUDIO_STATUS_ROW}
           bottom={chrome.bottom + 8}
           onClose={() => { tap(); setMoneyOpen(false); }}
         />
       ) : null}
+      <StudioMoreSheet
+        visible={moreOpen}
+        automatic={automatic}
+        autoLabel={copy.autoToggleLabel}
+        onClose={() => setMoreOpen(false)}
+        actions={{
+          search: () => { tap(); setAiSearchOpen(true); },
+          saved: onOpenSaved ? () => { tap(); onOpenSaved(); } : undefined,
+          dailyYou: onOpenDailyYou ? () => { tap(); onOpenDailyYou(); } : undefined,
+          myFiles: onOpenMyFiles ? () => { tap(); onOpenMyFiles(); } : undefined,
+          toggleAuto: () => { toggleAuto(); },
+          money: () => { tap(); setMoneyOpen(true); },
+        }}
+      />
+      <ReportContentModal target={reportTarget} cookie={cookie} onClose={() => setReportTarget(null)} />
       {drawerOpen ? (
         <SophiaHistoryDrawer
           conversations={history}
@@ -2715,7 +2818,7 @@ function makeStyles(colors: Palette) {
       borderWidth: StyleSheet.hairlineWidth,
       borderColor: glassLine,
     },
-    titleBlock: { flex: 1, minWidth: 0 },
+    topBarSpacer: { flex: 1, minWidth: 0 },
     title: { color: colors.ink, fontSize: 17, lineHeight: 22, fontWeight: "700", letterSpacing: 0.2 },
     statusRow: { flexDirection: "row", alignItems: "center", gap: 6 },
     statusDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: colors.green },

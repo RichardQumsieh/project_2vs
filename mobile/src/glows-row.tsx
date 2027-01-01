@@ -1,15 +1,15 @@
 import { Ionicons } from "@expo/vector-icons";
-import { Image } from "expo-image";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { AppState, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import Animated, { Easing, FadeIn, LinearTransition, cancelAnimation, useAnimatedStyle, useSharedValue, withRepeat, withTiming } from "react-native-reanimated";
 import Svg, { Circle, Defs, LinearGradient, RadialGradient, Rect, Stop } from "react-native-svg";
 import type { SessionUser } from "./api";
+import { GlowAvatar } from "./glow-avatar";
 import { GlowComposer } from "./glow-composer";
 import { GlowViewer } from "./glow-viewer";
 import { glowsApi } from "./glows-api";
 import { momentsGlowRows } from "./glow-layout";
-import { bubbleColors, glowAge, normalizeFeed, type GlowFeed, type GlowItem, type GlowPersonRow } from "./glows-model";
+import { bubbleColors, glowAge, normalizeFeed, type GlowFeed, type GlowItem, type GlowPerson, type GlowPersonRow } from "./glows-model";
 import { cancelGlowUpload, pendingGlow, retryGlowUpload, subscribeGlowsChanged, subscribePendingGlow, type PendingGlow } from "./glows-store";
 import { PressableScale, useReduceMotion } from "./motion";
 import { setTabBadge } from "./tab-events";
@@ -58,10 +58,12 @@ function Halo({ colors, active, calm, tile = TILE }: { colors: string[]; active:
   </Animated.View>;
 }
 
-function Portrait({ name, avatarUrl, dim, tile = TILE }: { name: string; avatarUrl: string | null; dim?: boolean; tile?: number }) {
-  return <View style={[styles.portrait, { width: tile, height: tile, borderRadius: tile * 0.34 }, dim && { opacity: 0.85 }]}>
-    {avatarUrl ? <Image source={{ uri: avatarUrl }} style={StyleSheet.absoluteFill} contentFit="cover" transition={200} accessibilityIgnoresInvertColors /> : <Text style={[styles.initial, { fontSize: tile * 0.39 }]}>{name.charAt(0).toUpperCase()}</Text>}
-  </View>;
+type PortraitPerson = Pick<GlowPerson, "username" | "displayName" | "avatarUrl">;
+function Portrait({ person, dim, tile = TILE }: { person: PortraitPerson; dim?: boolean; tile?: number }) {
+  // The portrait has a 2 px border on each side.
+  return <GlowAvatar person={person} size={tile - 4} radius={Math.max(0, tile * 0.34 - 2)} dim={dim}
+    style={[styles.portrait, { width: tile, height: tile, borderRadius: tile * 0.34 }]}
+    textStyle={[styles.initial, { fontSize: tile * 0.39 }]} />;
 }
 
 function UploadRing({ pending, tile = TILE }: { pending: PendingGlow; tile?: number }) {
@@ -124,7 +126,7 @@ function GlowCard({ row, onPress, width, mine = false }: { row: GlowPersonRow; o
         {Array.from({ length: bars }, (_, index) => <View key={index} style={[styles.cardBar, { opacity: row.allSeen ? 0.5 : 0.95 }]} />)}
       </View>
       <View style={styles.cardTop}>
-        <View style={[styles.cardFace, !row.allSeen && styles.cardFaceNew]}><Portrait name={name} avatarUrl={row.person.avatarUrl} tile={30} /></View>
+        <View style={[styles.cardFace, !row.allSeen && styles.cardFaceNew]}><Portrait person={row.person} tile={30} /></View>
         {!row.allSeen ? <View style={styles.cardNew} /> : null}
       </View>
       <View style={styles.cardMiddle}>
@@ -170,11 +172,20 @@ export function GlowsRow({ cookie, profile, refreshKey, variant = "strip", grid 
   const [pending, setPending] = useState(pendingGlow());
 
   const lastLoad = useRef(0);
+  // The feed carries the signed-in person's current photo, including changes made on another device.
+  const [freshSelf, setFreshSelf] = useState<{ id: string; avatarUrl: string | null; base: string | null } | null>(null);
+  const profileRef = useRef(profile);
+  profileRef.current = profile;
   const load = useCallback(async () => {
     lastLoad.current = Date.now();
+    const before = profileRef.current;
     try {
       const next = normalizeFeed(await glowsApi.feed());
       setFeed(next);
+      const current = profileRef.current;
+      if (current.id === before.id && current.avatarUrl === before.avatarUrl) {
+        setFreshSelf(next.me && next.me.id === current.id ? { id: current.id, avatarUrl: next.me.avatarUrl, base: current.avatarUrl } : null);
+      }
       setTabBadge("moments", next.people.some((row) => !row.allSeen) ? "dot" : null);
     } catch { /* the strip stays quiet if Glows are unavailable */ }
     finally { setLoaded(true); }
@@ -197,10 +208,15 @@ export function GlowsRow({ cookie, profile, refreshKey, variant = "strip", grid 
     return () => clearInterval(timer);
   }, [load]);
 
-  const me = profile.displayName || profile.username;
-  const mineRow: GlowPersonRow | null = feed?.mine.length ? { person: { id: profile.id, username: profile.username, displayName: profile.displayName, avatarUrl: profile.avatarUrl }, glows: feed.mine, allSeen: true, latestAt: null } : null;
+  // Forget the feed's copy when this app's profile changes, so a later change can't restore it.
+  useEffect(() => {
+    setFreshSelf((current) => current && (current.id !== profile.id || current.base !== profile.avatarUrl) ? null : current);
+  }, [profile.id, profile.avatarUrl]);
+  // A photo saved in this app since the last feed load takes precedence.
+  const myAvatarUrl = freshSelf && freshSelf.id === profile.id && freshSelf.base === profile.avatarUrl ? freshSelf.avatarUrl : profile.avatarUrl;
+  const meRow: GlowPerson = { id: profile.id, username: profile.username, displayName: profile.displayName, avatarUrl: myAvatarUrl };
+  const mineRow: GlowPersonRow | null = feed?.mine.length ? { person: meRow, glows: feed.mine, allSeen: true, latestAt: null } : null;
   const people = feed?.people ?? [];
-  const meRow = { id: profile.id, username: profile.username, displayName: profile.displayName, avatarUrl: profile.avatarUrl };
   // The Moments grid shows your own Glow first, then your contacts'. It used to list contacts
   // only, so with just your own Glow live it said "No Glows yet".
   const gridRows = momentsGlowRows(feed, meRow);
@@ -228,7 +244,7 @@ export function GlowsRow({ cookie, profile, refreshKey, variant = "strip", grid 
       <Animated.View layout={LinearTransition.duration(260)} style={[styles.item, { width: itemWidth }]}>
         <Pressable accessibilityRole="button" accessibilityLabel={mineRow ? t("glows.yourGlow") : t("glows.addGlow")} onPress={openMine} onLongPress={() => setComposer(true)} style={[styles.tileWrap, { width: tile + 14, height: tile + 14 }]}>
           <Halo tile={tile} colors={mineRow ? bubbleColors(mineRow.glows[mineRow.glows.length - 1]!.design, 3) : ["#A855F7", "#22D3EE", "#FF2D95"]} active={!!mineRow} calm={calm} />
-          <Portrait tile={tile} name={me} avatarUrl={profile.avatarUrl} />
+          <Portrait tile={tile} person={meRow} />
           {pending ? <UploadRing tile={tile} key={pending.phase} pending={pending} /> : null}
           <Pressable accessibilityRole="button" accessibilityLabel={t("glows.addGlow")} onPress={() => setComposer(true)} hitSlop={8} style={styles.plus}>
             <Ionicons name={pending?.error ? "refresh" : "add"} size={14} color="#FFFFFF" />
@@ -248,7 +264,7 @@ export function GlowsRow({ cookie, profile, refreshKey, variant = "strip", grid 
           <Pressable accessibilityRole="button" accessibilityLabel={t("moments.glowBy", { name })} onPress={() => setViewing({ rows: people, start: index })} style={[styles.tileWrap, { width: tile + 14, height: tile + 14 }]}>
             <Halo tile={tile} colors={bubbleColors(latest.design, 3)} active={!row.allSeen} calm={calm} />
             <View style={[styles.seenOutline, { width: tile + 8, height: tile + 8, borderRadius: (tile + 8) * 0.36, borderColor: row.allSeen ? colors.line : "transparent" }]} />
-            <Portrait tile={tile} name={name} avatarUrl={row.person.avatarUrl} dim={row.allSeen} />
+            <Portrait tile={tile} person={row.person} dim={row.allSeen} />
           </Pressable>
           <Text style={[styles.label, { maxWidth: tile + 20, color: row.allSeen ? colors.muted : colors.ink }, !row.allSeen && styles.labelStrong]} numberOfLines={1} maxFontSizeMultiplier={1.3}>{name}</Text>
         </Animated.View>;
@@ -276,7 +292,7 @@ export function GlowsRow({ cookie, profile, refreshKey, variant = "strip", grid 
         </View>}
     </View> : null}
     <GlowComposer visible={composer} cookie={cookie} onClose={() => setComposer(false)} />
-    {viewing ? <GlowViewer rows={viewing.rows} startPerson={viewing.start} cookie={cookie} myUserId={profile.id} onClose={() => { setViewing(null); void load(); }} /> : null}
+    {viewing ? <GlowViewer rows={viewing.rows} startPerson={viewing.start} cookie={cookie} myUserId={profile.id} myAvatarUrl={myAvatarUrl} onClose={() => { setViewing(null); void load(); }} /> : null}
   </View>;
 }
 

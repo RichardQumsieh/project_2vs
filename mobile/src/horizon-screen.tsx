@@ -518,10 +518,10 @@ export function HorizonScreen() {
                             {t(`horizon.cat.${item.category}` as CopyKey)} · {t(item.indoor ? "horizon.indoor" : "horizon.outdoor")}
                           </Text>
                           <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
-                            <Pressable hitSlop={8} accessibilityLabel={t("horizon.hide")} onPress={() => setHideTarget(item)}>
+                            <Pressable accessibilityRole="button" hitSlop={8} accessibilityLabel={t("horizon.hide")} onPress={() => setHideTarget(item)}>
                               <Ionicons name="eye-off-outline" size={16} color={colors.faint} />
                             </Pressable>
-                            <Pressable hitSlop={8} accessibilityLabel={t("horizon.save")} onPress={() => void toggleSave(item)}>
+                            <Pressable accessibilityRole="button" hitSlop={8} accessibilityLabel={t("horizon.save")} onPress={() => void toggleSave(item)}>
                               <Ionicons name={isSaved ? "bookmark" : "bookmark-outline"} size={17} color={isSaved ? colors.purple : colors.muted} />
                             </Pressable>
                           </View>
@@ -596,7 +596,7 @@ export function HorizonScreen() {
                     <Text style={[styles.sheetSub, { color: colors.muted }]}>{copy.neighborhood}</Text>
                   ) : null}
                 </View>
-                <Pressable hitSlop={8} onPress={() => setSelectedItem(null)}>
+                <Pressable accessibilityRole="button" accessibilityLabel={t("a11yLaunch.close")} hitSlop={8} onPress={() => setSelectedItem(null)}>
                   <Ionicons name="close" size={22} color={colors.muted} />
                 </Pressable>
               </View>
@@ -732,7 +732,7 @@ export function HorizonScreen() {
       <BottomSheetModal visible={filtersOpen} onClose={() => setFiltersOpen(false)} maxHeightPct="84%">
         <View style={styles.sheetTop}>
           <Text style={[styles.sheetTitle, { color: colors.ink }]}>{t("horizon.filtersTitle")}</Text>
-          <Pressable hitSlop={8} onPress={() => setFiltersOpen(false)}>
+          <Pressable accessibilityRole="button" accessibilityLabel={t("a11yLaunch.closeFilters")} hitSlop={8} onPress={() => setFiltersOpen(false)}>
             <Ionicons name="close" size={22} color={colors.muted} />
           </Pressable>
         </View>
@@ -905,7 +905,7 @@ export function HorizonScreen() {
       <BottomSheetModal visible={cityModal} onClose={() => setCityModal(false)} maxHeightPct="80%">
         <View style={styles.sheetTop}>
           <Text style={[styles.sheetTitle, { color: colors.ink }]}>{t("horizon.pickCityTitle")}</Text>
-          <Pressable hitSlop={8} onPress={() => setCityModal(false)}>
+          <Pressable accessibilityRole="button" accessibilityLabel={t("a11yLaunch.close")} hitSlop={8} onPress={() => setCityModal(false)}>
             <Ionicons name="close" size={22} color={colors.muted} />
           </Pressable>
         </View>

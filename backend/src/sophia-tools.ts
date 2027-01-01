@@ -1,14 +1,13 @@
 /**
  * Sophia's native tools (OpenAI-compatible function calling).
  *
- * Server tools run on the API (themes, studio scene, memory, media generation).
+ * Server tools run on the API (themes, memory, media generation).
  * Client tools run on the person's phone, because only the device can read and
  * encrypt end-to-end encrypted chats (open, read, draft, send, send media).
  * The model sees one list; the loop routes each call by `where`.
  */
 
 import { z } from "zod";
-import { SCENE_MOODS, SCENE_PRESET_IDS, SCENE_WEATHER } from "./studio-scene.js";
 import type { ChatTool } from "./sophia-model.js";
 
 const hexColor = z.string().regex(/^#[0-9a-fA-F]{6}$/, "use a #RRGGBB hex colour");
@@ -29,29 +28,6 @@ export const TOOL_SPECS = {
     description: "Tweak the theme that is currently applied (e.g. 'darker', 'more neon', 'warmer', 'less purple') and apply the result.",
     schema: z.object({
       tweak: z.string().trim().min(2).max(120),
-    }).strict(),
-  },
-  set_studio_scene: {
-    where: "server",
-    description: "Change the Avatar Studio's live 3D background around Sophia. Pick a preset, or compose a custom scene from params (any field can be omitted). Weather is animated particles (rain with splashes, snow, fireflies, stars, dust); lightning flashes per minute; wetness makes the floor reflective.",
-    schema: z.object({
-      preset: z.enum(SCENE_PRESET_IDS as [string, ...string[]]).optional(),
-      label: z.string().max(40).optional().describe("Short name for a custom scene, e.g. 'Cosy rainy loft'."),
-      skyTop: hexColor.optional(),
-      skyHorizon: hexColor.optional(),
-      fogColor: hexColor.optional(),
-      fogDensity: z.number().min(0).max(1).optional(),
-      mood: z.enum(SCENE_MOODS).optional(),
-      lightColor: hexColor.optional(),
-      lightIntensity: z.number().min(0.2).max(2).optional(),
-      groundColor: hexColor.optional(),
-      wetness: z.number().min(0).max(1).optional(),
-      weather: z.enum(SCENE_WEATHER).optional(),
-      intensity: z.number().min(0).max(1).optional(),
-      wind: z.number().min(-1).max(1).optional(),
-      clouds: z.number().min(0).max(1).optional(),
-      lightning: z.number().int().min(0).max(12).optional(),
-      accent: hexColor.optional(),
     }).strict(),
   },
   remember: {

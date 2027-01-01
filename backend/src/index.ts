@@ -41,6 +41,7 @@ import { sophiaChatRoutes } from "./routes/sophia-chat.js";
 import { sophiaDocsRoutes } from "./routes/sophia-docs.js";
 import { sophiaLibraryRoutes } from "./routes/sophia-library.js";
 import { dailyYouRoutes } from "./routes/daily-you.js";
+import { legalRoutes } from "./routes/legal.js";
 import { sophiaDocumentRoutes, startDocumentCleanupScheduler } from "./routes/sophia-documents.js";
 import { sophiaRoutineRoutes } from "./routes/sophia-routines.js";
 import { liveRoutineSearchConfig, startRoutineScheduler } from "./sophia-routines.js";
@@ -56,6 +57,9 @@ import { integrationCollabRoutes } from "./routes/integrations-collab.js";
 import { integrationWriteRoutes } from "./routes/integrations-write.js";
 import { dailyBriefRoutes, startDailyBriefScheduler } from "./routes/daily-brief.js";
 import { billingWebhookRoutes } from "./routes/billing-webhook.js";
+import { getDefaultPlayApiClient, playBillingRoutes } from "./routes/play-billing.js";
+import { GooglePlayBillingService, PrismaPlayBillingStore } from "./google-play-billing.js";
+import { GOOGLE_PLAY_DEFAULT_PACKAGE_NAME } from "./billing-constants.js";
 import { workspaceRoutes } from "./routes/workspaces.js";
 import { waitlistRoutes } from "./routes/waitlist.js";
 import { registerRealtime } from "./ws.js";
@@ -77,6 +81,7 @@ import { groupPlanRoutes } from "./routes/group-plans.js";
 import { meterUsage, usageContext, type UsageContext } from "./usage-meter.js";
 import { usageRoutes } from "./routes/usage.js";
 import { appReleaseRoutes } from "./routes/app-release.js";
+import { telemetryRoutes } from "./routes/telemetry.js";
 import { sophiaInterviewRoutes } from "./routes/sophia-interview.js";
 import { notificationRoutes } from "./routes/notifications.js";
 import { accountMailRoutes } from "./routes/account-mail.js";
@@ -94,6 +99,7 @@ import { bookmarkRoutes } from "./routes/bookmarks.js";
 import { musicProfileRoutes, startWeeklyRecapScheduler } from "./routes/music-profile.js";
 import { tasteMatchRoutes } from "./routes/taste-match.js";
 import { horizonRoutes, startHorizonScheduler } from "./routes/horizon.js";
+import { supportRoutes, startSupportDigestScheduler } from "./routes/support.js";
 
 const app = Fastify({
   logger: createLoggerOptions(),
@@ -148,7 +154,7 @@ app.addHook("onRequest", async (request, reply) => {
     return;
   }
 
-  if (path === "/billing/stripe/webhook" || path === "/billing/paypal/webhook") return;
+  if (path === "/billing/stripe/webhook" || path === "/billing/paypal/webhook" || path === "/billing/play/rtdn") return;
   // Mail apps POST the RFC 8058 one-click unsubscribe with no Origin. Both routes are authorised by a
   // signed token in the URL, not by a cookie, so the cross-site check adds nothing here.
   if (path === "/email/unsubscribe" || path === "/email/resubscribe") return;
@@ -278,6 +284,7 @@ await app.register(authRoutes);
 await app.register(socialAuthRoutes);
 await app.register(usageRoutes);
 await app.register(appReleaseRoutes);
+await app.register(telemetryRoutes);
 await app.register(avatarRoutes);
 await app.register(profileRoutes);
 await app.register(journeyRoutes);
@@ -336,9 +343,20 @@ await app.register(integrationCollabRoutes);
 await app.register(integrationWriteRoutes);
 await app.register(dailyBriefRoutes);
 await app.register(dailyYouRoutes);
+await app.register(legalRoutes);
 await app.register(workspaceRoutes);
 await app.register(waitlistRoutes);
 await app.register(billingWebhookRoutes);
+await app.register(playBillingRoutes);
+const playBillingSweep = setInterval(() => {
+  const svc = new GooglePlayBillingService({
+    store: new PrismaPlayBillingStore(prisma),
+    playClient: getDefaultPlayApiClient(),
+    packageName: env.GOOGLE_PLAY_PACKAGE_NAME ?? GOOGLE_PLAY_DEFAULT_PACKAGE_NAME,
+  });
+  void svc.runMonthlyGrantSweep().catch((err) => app.log.warn({ err }, "[play-billing] monthly sweep error"));
+}, 6 * 60 * 60 * 1000);
+playBillingSweep.unref();
 await app.register(themeRoutes);
 await app.register(livingRoutes);
 await app.register(studioRoutes);
@@ -365,6 +383,10 @@ startPulseScheduler((fields) => {
 });
 await app.register(placesRoutes);
 await app.register(horizonRoutes);
+await app.register(supportRoutes);
+startSupportDigestScheduler((fields) => {
+  app.log.info(fields, "support digest");
+});
 await app.register(companionRoutes);
 await app.register(presenceRoutes);
   await app.register(musicShareRoutes);
