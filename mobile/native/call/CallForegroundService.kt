@@ -133,6 +133,12 @@ class CallForegroundService : Service() {
   }
 
   private fun ongoingType(): Int {
+    // Android 10 (API 29) does not know the microphone/camera foreground service types: its manifest
+    // parser drops them, and startForeground() then rejects them as "not a subset" of the declared types.
+    // Android 10 has no while-in-use limits on mic/camera for foreground services, so dataSync is correct there.
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+      return ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+    }
     // Short services time out after ~3 minutes on Android 14+, so a live call uses mic/camera types.
     var type = 0
     if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
