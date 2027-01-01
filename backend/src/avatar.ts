@@ -27,8 +27,8 @@ export const avatarConfigSchema = z.object({
 export const greetingAnimationSchema = z.enum(["wave", "nod", "thumbs-up", "dance", "hop"]);
 
 export const updateAvatarSchema = z.object({
-  avatarUrl: z.string().trim().url().max(512).nullable().optional(),
-  avatarModelUrl: z.string().trim().url().max(512).nullable().optional(),
+  avatarUrl: z.string().trim().url().max(512).refine((value) => /^https?:\/\//i.test(value), "URL must use http or https").nullable().optional(),
+  avatarModelUrl: z.string().trim().url().max(512).refine((value) => /^https?:\/\//i.test(value), "URL must use http or https").nullable().optional(),
   avatarConfig: avatarConfigSchema.nullable().optional(),
   greetingText: z.string().trim().max(GREETING_TEXT_MAX).refine(
     (value) => !/[\u0000-\u001F]/.test(value),

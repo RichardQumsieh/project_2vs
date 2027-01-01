@@ -54,7 +54,7 @@ const FALLBACK_CSS = [
 const FALLBACK_COMMON = [
   "(function () {",
   "  var THREE = window.THREE;",
-  "  function fail(message) { document.body.innerHTML = '<p class=\"err\">' + message + '</p>'; }",
+  "  function fail(message) { var p = document.createElement('p'); p.className = 'err'; p.textContent = String(message || ''); document.body.textContent = ''; document.body.appendChild(p); }",
   "  if (!THREE || !window.SophiaOrbit) { fail('The 3D engine is not available in this version of Sophia. Update the app to view this scene.'); return; }",
   "  var renderer;",
   "  try { renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true }); } catch (e) { fail('3D graphics are not available on this device.'); return; }",

@@ -27,7 +27,7 @@ export const playEventInputSchema = z.object({
   sharedTrackId: z.string().trim().min(1).max(64).optional().nullable(),
   title: z.string().trim().min(1).max(160),
   artist: z.string().trim().min(1).max(120).default("Unknown Artist"),
-  artworkUrl: z.string().trim().url().max(512).optional().nullable(),
+  artworkUrl: z.string().trim().url().max(512).refine((value) => /^https?:\/\//i.test(value), "URL must use http or https").optional().nullable(),
   genre: z.string().trim().min(1).max(48).optional().nullable(),
   mood: z.string().trim().min(1).max(48).optional().nullable(),
   durationMs: z.number().int().min(0).max(12 * 3_600_000).optional().nullable(),
@@ -47,7 +47,7 @@ export const nowPlayingSchema = z.object({
   videoId: z.string().trim().min(1).max(32).optional().nullable(),
   title: z.string().trim().min(1).max(160).optional(),
   artist: z.string().trim().min(1).max(120).optional(),
-  artworkUrl: z.string().trim().url().max(512).optional().nullable(),
+  artworkUrl: z.string().trim().url().max(512).refine((value) => /^https?:\/\//i.test(value), "URL must use http or https").optional().nullable(),
 });
 
 export const updateMusicProfileSettingsSchema = z.object({
@@ -63,7 +63,7 @@ export const pinSongSchema = z.object({
   sharedTrackId: z.string().trim().min(1).max(64).optional().nullable(),
   title: z.string().trim().min(1).max(160),
   artist: z.string().trim().min(1).max(120).default("Unknown Artist"),
-  artworkUrl: z.string().trim().url().max(512).optional().nullable(),
+  artworkUrl: z.string().trim().url().max(512).refine((value) => /^https?:\/\//i.test(value), "URL must use http or https").optional().nullable(),
   note: z.string().trim().max(160).optional().nullable(),
 });
 

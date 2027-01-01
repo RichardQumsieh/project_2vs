@@ -1872,7 +1872,7 @@ export async function sophiaChatRoutes(app: FastifyInstance, opts: SophiaChatRou
     return { videos: await listLongVideoJobs(longVideo, session.sub), storageBackend: vault.backend };
   });
 
-  app.post("/sophia/videos", async (request, reply) => {
+  app.post("/sophia/videos", { config: { rateLimit: { max: 6, timeWindow: "10 minutes" } } }, async (request, reply) => {
     const session = await authenticate(request, reply);
     if (!session) return;
     reply.header("Cache-Control", "no-store");

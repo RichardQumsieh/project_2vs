@@ -161,7 +161,8 @@
       "./plugins/with-alternate-app-icons.js",
       "./plugins/with-high-refresh-rate.js",
       "./plugins/with-mlkit-translate.js",
-      "expo-iap"
+      "expo-iap",
+      "./plugins/with-android-security.js"
     ],
     "locales": {
       "en": "./locales/en.json",
