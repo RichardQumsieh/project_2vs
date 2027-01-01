@@ -20,6 +20,7 @@ import { StudioRunner, type StudioRunnerData } from "./studio-webview";
 import { useColors } from "./theme";
 import { t, dirIcon, type CopyKey } from "./i18n";
 import { CollapsibleText } from "./collapsible-text";
+import { StudioLibrarySection } from "./studio-library-section";
 
 const ACCENT = "#67E8F9";
 
@@ -58,14 +59,16 @@ function errorText(cause: unknown, fallback: string) {
  * camera, microphone, photos, storage and more behind per-app permissions. Every app has a live
  * preview, several chats to keep improving it, and a version history you can restore from.
  */
-export function LivingStudioBuilder({ cookie, onOpenConversation }: { cookie: string; onOpenConversation: (conversation: Conversation) => void }) {
+export function LivingStudioBuilder({ cookie, onOpenConversation, library, libraryFocus = 0, onLibraryFocusHandled }: { cookie: string; onOpenConversation: (conversation: Conversation) => void; /** The old Living canvas (screens, mini-apps, themes), shown under Your apps. */ library?: React.ReactNode; /** Bumped when an old Living canvas link asks to show the moved library. */ libraryFocus?: number; onLibraryFocusHandled?: () => void }) {
   const [openId, setOpenId] = useState<string | null>(() => takePendingStudioApp());
   useEffect(() => subscribeOpenStudio((appId) => { takePendingStudioApp(); setOpenId(appId); }), []);
+  // An old Living canvas link closes any open Studio app to show the moved library.
+  useEffect(() => { if (libraryFocus) setOpenId(null); }, [libraryFocus]);
   if (openId) return <StudioAppView key={openId} appId={openId} cookie={cookie} onBack={() => setOpenId(null)} onOpenConversation={onOpenConversation} />;
-  return <StudioHome cookie={cookie} onOpen={setOpenId} />;
+  return <StudioHome cookie={cookie} onOpen={setOpenId} library={library} libraryFocus={libraryFocus} onLibraryFocusHandled={onLibraryFocusHandled} />;
 }
 
-function StudioHome({ cookie, onOpen }: { cookie: string; onOpen: (appId: string) => void }) {
+function StudioHome({ cookie, onOpen, library, libraryFocus = 0, onLibraryFocusHandled }: { cookie: string; onOpen: (appId: string) => void; library?: React.ReactNode; libraryFocus?: number; onLibraryFocusHandled?: () => void }) {
   const colors = useColors();
   const insets = useSafeAreaInsets();
   const offline = useConnectivity() === "offline";
@@ -204,6 +207,7 @@ function StudioHome({ cookie, onOpen }: { cookie: string; onOpen: (appId: string
         </PressableScale>
       </Animated.View>)}
     </View>
+    {library ? <StudioLibrarySection scroller={scroller} focus={libraryFocus} onHandled={onLibraryFocusHandled}>{library}</StudioLibrarySection> : null}
     </KeyboardAwareScrollView>
   </KeyboardAvoidingView>;
 }

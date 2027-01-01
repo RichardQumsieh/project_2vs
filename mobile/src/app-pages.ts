@@ -4,11 +4,12 @@
  * The Plan tab was removed; the Daily brief it held now lives at the top of Inbox.
  * "Ask Sophia" and "Connected tools" were removed from You (Connected apps covers them).
  *
- * The bar is Inbox · Glows (Moments) · Studio · Horizon · Pulse.
- * You (profile, settings, themes, connected apps) opens from the top-right avatar.
+ * The bar is Inbox · Glows (Moments) · Studio · Horizon · Pulse · You.
+ * You (profile, settings, themes, connected apps) is the last tab, with the person's avatar as its icon;
+ * the top-right avatar stays as a shortcut to it. The old Living canvas page is merged into Living Studio.
  */
 
-export type Tab = "inbox" | "moments" | "studio" | "horizon" | "pulse";
+export type Tab = "inbox" | "moments" | "studio" | "horizon" | "pulse" | "you";
 export type Page =
   | Tab
   | "chat"
@@ -18,7 +19,6 @@ export type Page =
   | "avatar"
   | "sophia-memory"
   | "connected-apps"
-  | "living"
   | "agent"
   | "negotiations"
   | "knowledge"
@@ -32,7 +32,7 @@ export type Page =
   | "billing"
   | "help";
 
-export const TABS: readonly Tab[] = ["inbox", "moments", "studio", "horizon", "pulse"];
+export const TABS: readonly Tab[] = ["inbox", "moments", "studio", "horizon", "pulse", "you"];
 
 export function tabIndex(tab: Tab): number {
   return TABS.indexOf(tab);
@@ -44,7 +44,7 @@ export function isTab(page: string): page is Tab {
 
 /** Pages opened from You (or from another sub-page) that show a back button instead of the tab bar. */
 const SUBPAGES: ReadonlySet<string> = new Set<Page>([
-  "you", "themes", "notifications", "sophia-memory", "connected-apps", "living",
+  "themes", "notifications", "sophia-memory", "connected-apps",
   "agent", "negotiations", "knowledge", "quests", "usage", "capsules", "saved", "my-files", "daily-you", "privacy-data", "billing", "help",
 ]);
 
@@ -55,7 +55,6 @@ export function isSubpage(page: string): boolean {
 /** Where the back button (or Android back) goes from a sub-page. */
 export function subpageParent(page: string): Page {
   if (page === "knowledge") return "agent";
-  if (page === "you") return "inbox";
   return "you";
 }
 
@@ -65,7 +64,6 @@ export const SUBPAGE_TITLES: Partial<Record<Page, string>> = {
   notifications: "Notifications",
   "sophia-memory": "What Sophia knows",
   "connected-apps": "Connected apps",
-  living: "Living canvas",
   studio: "Living Studio",
   agent: "Your agent",
   negotiations: "Negotiations",
@@ -94,10 +92,12 @@ export function pageForNavTarget(to: string): Page | "avatar" {
   if (to === "horizon" || to === "places" || to === "explore" || to === "activities") return "horizon";
   if (to === "pulse" || to === "magazine") return "pulse";
   if (to === "you" || to === "themes" || to === "notifications" || to === "agent" || to === "negotiations") return to;
+  if (to === "settings" || to === "profile") return "you";
   if (to === "memory" || to === "sophia-memory") return "sophia-memory";
   if (to === "capsules") return "capsules";
   if (to === "daily-you" || to === "daily") return "daily-you";
   if (to === "billing" || to === "plans" || to === "upgrade") return "billing";
-  // "library" and anything unknown opened the Living canvas before; keep that.
-  return "living";
+  // "library", "living", "living-canvas" and anything unknown opened the Living canvas before.
+  // It now lives inside Living Studio, and saved mini-apps and screens are kept there.
+  return "studio";
 }

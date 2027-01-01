@@ -108,8 +108,7 @@ describe("Back returns to where a screen was opened from", () => {
   });
 
   it("falls back to the fixed parent when nothing was recorded", () => {
-    expect(backFrom([], "themes", "pulse").place).toEqual({ deck: "app", page: "you", tab: "pulse" });
-    expect(backFrom([], "you", "pulse").place).toEqual({ deck: "app", page: "pulse", tab: "pulse" });
+    expect(backFrom([], "themes", "pulse").place).toEqual({ deck: "app", page: "you", tab: "you" });
     expect(backFrom([], "knowledge", "inbox").place).toEqual({ deck: "app", page: "agent", tab: "inbox" });
   });
 });
