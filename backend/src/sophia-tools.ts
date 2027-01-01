@@ -96,7 +96,7 @@ export const TOOL_SPECS = {
   },
   generate_image: {
     where: "server",
-    description: "Generate an image from a prompt. Returns a media_id once the image is ready; the person sees a preview card in the studio.",
+    description: "Generate a brand-new AI image from a prompt when the person asks to make, create, draw, paint, design, render, or generate an image. Do NOT use this when they ask to see real photos or pictures of a person, movie, place, or thing — use find_media instead. Returns a media_id once the image is ready; the person sees a preview card in the studio.",
     schema: z.object({
       prompt: z.string().trim().min(3).max(900),
       aspect_ratio: z.enum(ASPECTS).optional(),
@@ -168,6 +168,15 @@ export const TOOL_SPECS = {
       news: z.boolean().optional(),
       recency: z.enum(["day", "week", "month", "year", "any"]).optional(),
       max_results: z.number().int().min(1).max(8).optional(),
+    }).strict(),
+  },
+  find_media: {
+    where: "server",
+    description: "Find real photos and videos from the web and display them directly in the chat as a visual collage card (6–9 photos + 2–3 videos). Call this whenever the person asks to see, show, or find photos, pictures, pics, images, or videos of a real person, actor, character, movie, place, car, outfit, or topic (e.g. 'photos of Robert Pattinson as James Bond', 'show me pictures of Petra', 'videos of Northern Lights') — they do not need to say 'search'. Do NOT use this to draw or generate new AI artwork (use generate_image for make/create/draw/generate).",
+    schema: z.object({
+      query: z.string().trim().min(2).max(200).describe("Clear visual search query, e.g. 'Robert Pattinson James Bond'."),
+      max_images: z.number().int().min(1).max(9).optional().describe("Number of photos to include (default 9, max 9)."),
+      max_videos: z.number().int().min(0).max(3).optional().describe("Number of videos to include (default 3, max 3)."),
     }).strict(),
   },
   fetch_url: {
@@ -516,12 +525,15 @@ function jsonSchema(schema: z.ZodType): Record<string, unknown> {
 
 /** The OpenAI-compatible `tools` array sent with every turn. */
 export const MEDIA_TOOLS: readonly ToolName[] = ["generate_image", "generate_video", "check_media", "send_media", "wait_for_media"];
-export const SEARCH_TOOLS: readonly ToolName[] = ["search_x", "search_web"];
+export const SEARCH_TOOLS: readonly ToolName[] = ["search_x", "search_web", "find_media"];
 
-export function sophiaTools(options: { media?: boolean; search?: boolean } = {}): ChatTool[] {
+export function sophiaTools(options: { media?: boolean; search?: boolean; mediaSearch?: boolean } = {}): ChatTool[] {
   return TOOL_NAMES
     .filter((name) => options.media !== false || !MEDIA_TOOLS.includes(name))
-    .filter((name) => options.search !== false || !SEARCH_TOOLS.includes(name))
+    .filter((name) => {
+      if (name === "find_media") return (options.mediaSearch ?? options.search) !== false;
+      return options.search !== false || !SEARCH_TOOLS.includes(name);
+    })
     .map((name) => ({
       type: "function" as const,
       function: { name, description: TOOL_SPECS[name].description, parameters: jsonSchema(TOOL_SPECS[name].schema) },

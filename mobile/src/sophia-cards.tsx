@@ -258,10 +258,14 @@ export function MediaCard({
   cookie,
   compact = false,
   sending = false,
+  savingToGallery = false,
+  sharing = false,
   canSend = true,
   onSave,
+  onSaveToGallery,
+  onShare,
   onRegenerate,
-  onSend,
+  onSendToChat,
   onCancel,
   onDismiss,
 }: {
@@ -270,10 +274,14 @@ export function MediaCard({
   /** Progress strip only (inside the mini chat window). */
   compact?: boolean;
   sending?: boolean;
+  savingToGallery?: boolean;
+  sharing?: boolean;
   canSend?: boolean;
   onSave?: () => void;
+  onSaveToGallery?: () => void;
+  onShare?: () => void;
   onRegenerate?: () => void;
-  onSend?: () => void;
+  onSendToChat?: () => void;
   onCancel?: () => void;
   onDismiss?: () => void;
 }) {
@@ -357,27 +365,52 @@ export function MediaCard({
               <Text style={styles.ghostText}>{t("sophiaCards.regenerate")}</Text>
             </Pressable>
           ) : null}
+          {onSaveToGallery && media.status === "ready" ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={t("mediaCard.saveToGallery")}
+              disabled={savingToGallery}
+              onPress={onSaveToGallery}
+              style={({ pressed }) => [styles.primary, savingToGallery && styles.disabled, pressed && styles.pressed]}
+            >
+              {savingToGallery ? <ActivityIndicator size="small" color={colors.mineInk} /> : <Ionicons name="download-outline" size={14} color={colors.mineInk} />}
+              <Text style={styles.primaryText}>{savingToGallery ? t("mediaCard.savingToGallery") : t("mediaCard.saveToGallery")}</Text>
+            </Pressable>
+          ) : null}
+          {onShare && media.status === "ready" ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={t("mediaCard.share")}
+              disabled={sharing}
+              onPress={onShare}
+              style={({ pressed }) => [styles.ghost, sharing && styles.disabled, pressed && styles.pressed]}
+            >
+              {sharing ? <ActivityIndicator size="small" color={colors.ink} /> : <Ionicons name="share-outline" size={14} color={colors.ink} />}
+              <Text style={styles.ghostText}>{t("mediaCard.share")}</Text>
+            </Pressable>
+          ) : null}
+          {onSendToChat && media.status === "ready" ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={t("mediaCard.sendToChat")}
+              disabled={sending || !media.sendable || !canSend}
+              onPress={onSendToChat}
+              style={({ pressed }) => [styles.ghost, (sending || !media.sendable || !canSend) && styles.disabled, pressed && styles.pressed]}
+            >
+              {sending ? <ActivityIndicator size="small" color={colors.purple} /> : <Ionicons name="chatbubble-ellipses-outline" size={14} color={colors.purple} />}
+              <Text style={[styles.ghostText, { color: colors.purple }]}>{t("mediaCard.sendToChat")}</Text>
+            </Pressable>
+          ) : null}
           {onSave && media.status === "ready" ? (
-            <Pressable accessibilityRole="button" accessibilityState={{ selected: media.saved }} onPress={onSave} style={({ pressed }) => [styles.ghost, pressed && styles.pressed]}>
+            <Pressable accessibilityRole="button" accessibilityLabel={media.saved ? t("mediaCard.savedInLibrary") : t("mediaCard.saveToLibrary")} accessibilityState={{ selected: media.saved }} onPress={onSave} style={({ pressed }) => [styles.ghost, pressed && styles.pressed]}>
               <Ionicons name={media.saved ? "bookmark" : "bookmark-outline"} size={14} color={media.saved ? colors.purple : colors.muted} />
-              <Text style={styles.ghostText}>{media.saved ? t("agentScreens.saved") : t("contactQrUi.save")}</Text>
+              <Text style={styles.ghostText}>{media.saved ? t("mediaCard.savedInLibrary") : t("mediaCard.saveToLibrary")}</Text>
             </Pressable>
           ) : null}
           {media.status === "ready" ? (
             <Pressable accessibilityRole="button" accessibilityLabel={t("myFiles.openInMyFiles")} onPress={() => requestOpenMyFiles(media.id)} style={({ pressed }) => [styles.ghost, pressed && styles.pressed]}>
-              <Ionicons name="folder-open-outline" size={14} color={colors.purple} />
-              <Text style={[styles.ghostText, { color: colors.purple }]}>{t("myFiles.openInMyFiles")}</Text>
-            </Pressable>
-          ) : null}
-          {onSend && media.status === "ready" ? (
-            <Pressable
-              accessibilityRole="button"
-              disabled={sending || !media.sendable || !canSend}
-              onPress={onSend}
-              style={({ pressed }) => [styles.primary, (sending || !media.sendable || !canSend) && styles.disabled, pressed && styles.pressed]}
-            >
-              {sending ? <ActivityIndicator size="small" color={colors.mineInk} /> : <Ionicons name="send" size={14} color={colors.mineInk} />}
-              <Text style={styles.primaryText}>{t("miniAppCard.send")}</Text>
+              <Ionicons name="folder-open-outline" size={14} color={colors.muted} />
+              <Text style={styles.ghostText}>{t("myFiles.openInMyFiles")}</Text>
             </Pressable>
           ) : null}
         </View>

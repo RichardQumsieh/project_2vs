@@ -50,6 +50,7 @@ import {
   type StoredItem,
 } from "../sophia-history.js";
 import { buildSearchSnippet, matchesSearchTokens, tokenizeSearchQuery } from "../sophia-search-text.js";
+import { fetchProxiedCollageImage, findMediaCollage, MediaFindError } from "../sophia-media-find.js";
 import { MEDIA_LIMITS, MediaError, DiskMediaStore, XaiMediaProvider, type MediaProvider, type MediaStore } from "../sophia-media.js";
 import {
   deleteMedia,
@@ -783,6 +784,59 @@ export async function sophiaChatRoutes(app: FastifyInstance, opts: SophiaChatRou
             return searchFailure(error, label);
           }
         }
+        case "find_media": {
+          if (!searchAllowed(session.sub)) {
+            return { ok: false, summary: "Media lookup not run", error: "Too many searches in a few minutes. Wait a little and ask again." };
+          }
+          try {
+            const collage = await findMediaCollage(
+              {
+                query: String(args.query),
+                maxImages: typeof args.max_images === "number" ? args.max_images : undefined,
+                maxVideos: typeof args.max_videos === "number" ? args.max_videos : undefined,
+                country: countryFromLocale(appState.locale),
+              },
+              {
+                braveKey: env.BRAVE_SEARCH_API_KEY ?? null,
+                youtubeKey: env.YOUTUBE_API_KEY ?? null,
+              },
+            );
+            log.info({ tool: "find_media", images: collage.images.length, videos: collage.videos.length, providers: collage.providers }, "[sophia] media collage");
+            if (collage.totalFound === 0) {
+              return {
+                ok: true,
+                summary: `Media lookup for "${collage.query}": no photos or videos found`,
+                data: {
+                  query: collage.query,
+                  images: 0,
+                  videos: 0,
+                  instruction: "Nothing was found. Say so plainly and honestly; do not invent or guess URLs.",
+                },
+              };
+            }
+            return {
+              ok: true,
+              summary: `Found ${collage.images.length} photo${collage.images.length === 1 ? "" : "s"} and ${collage.videos.length} video${collage.videos.length === 1 ? "" : "s"} for "${collage.query}"`,
+              data: {
+                query: collage.query,
+                images: collage.images.length,
+                videos: collage.videos.length,
+                providers: collage.providers,
+                instruction: "The photo & video collage card is already shown in the chat. Keep your reply very short, e.g. 'Here\'s what I found.'",
+              },
+              effect: { type: "media_collage", collage: collage as unknown as Record<string, unknown> },
+            };
+          } catch (error) {
+            if (error instanceof MediaFindError) {
+              log.warn({ tool: "find_media", code: error.code }, "[sophia] media collage failed");
+              return { ok: false, summary: "Media lookup failed", error: error.message, data: { code: error.code } };
+            }
+            if (error instanceof Error && error.name === "AbortError") {
+              return { ok: false, summary: "Media lookup timed out", error: "The media search took too long. Try again or narrow it." };
+            }
+            throw error;
+          }
+        }
         case "fetch_url": {
           if (!searchAllowed(session.sub)) return { ok: false, summary: "Page not read", error: "Too many page reads in a few minutes. Wait a little and ask again." };
           try {
@@ -1127,7 +1181,8 @@ export async function sophiaChatRoutes(app: FastifyInstance, opts: SophiaChatRou
     const system = crisisLevel ? baseSystem + "\n\n" + crisisSafetyPrompt(crisisLevel, crisisLang, activeCharacter) : baseSystem;
     const messages: ChatMessage[] = sanitizeChatMessages([{ role: "system", content: stem ? system + "\n\n" + STEM_SYSTEM_BLOCK : system }, ...plan.keep.map((item) => toChatMessage(item.body, { labelSpeaker: true }))]);
     // A crisis reply is conversation only: no tools, no app actions.
-    const tools = crisisLevel ? [] : sophiaTools({ media: Boolean(mediaProvider), search: searchState.web || searchState.x });
+    const mediaSearchEnabled = Boolean(env.BRAVE_SEARCH_API_KEY?.trim() || env.YOUTUBE_API_KEY?.trim());
+    const tools = crisisLevel ? [] : sophiaTools({ media: Boolean(mediaProvider), search: searchState.web || searchState.x, mediaSearch: mediaSearchEnabled });
     const baseModelConfig = config();
     // Hard math/science questions get deep reasoning; everything else keeps the configured effort.
     const modelConfig = stem ? { ...baseModelConfig, reasoningEffort: "high" } : baseModelConfig;
@@ -1839,6 +1894,21 @@ export async function sophiaChatRoutes(app: FastifyInstance, opts: SophiaChatRou
     const ok = await deleteMedia(media, session.sub, (request.params as { id: string }).id);
     if (!ok) return reply.code(404).send({ error: "That media was not found." });
     return { deleted: 1 };
+  });
+
+  app.get("/sophia/media-collage/proxy", async (request, reply) => {
+    const session = await authenticate(request, reply);
+    if (!session) return;
+    const rawUrl = typeof (request.query as { url?: unknown }).url === "string" ? (request.query as { url: string }).url : "";
+    const proxied = await fetchProxiedCollageImage(rawUrl);
+    if (!proxied.ok) {
+      return reply.code(proxied.status).send({ error: proxied.error });
+    }
+    reply.header("Cache-Control", "private, max-age=1800");
+    reply.header("X-Content-Type-Options", "nosniff");
+    reply.header("Content-Type", proxied.contentType);
+    reply.header("Content-Length", String(proxied.bytes.byteLength));
+    return reply.send(Buffer.from(proxied.bytes));
   });
 
   // ---------------------------------------------------------------- long videos

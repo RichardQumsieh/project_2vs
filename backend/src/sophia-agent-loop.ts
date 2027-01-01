@@ -31,7 +31,8 @@ export type ClientEffect =
   | { type: "money_summary"; summary: Record<string, unknown> }
   | { type: "document"; document: Record<string, unknown> }
   | { type: "routine"; routine: Record<string, unknown> }
-  | { type: "doc"; doc: Record<string, unknown> };
+  | { type: "doc"; doc: Record<string, unknown> }
+  | { type: "media_collage"; collage: Record<string, unknown> };
 
 export type ToolOutcome = {
   ok: boolean;

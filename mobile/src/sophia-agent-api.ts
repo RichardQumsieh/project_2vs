@@ -73,6 +73,7 @@ export type ClientEffect =
   | { type: "media"; media: SophiaMedia }
   | { type: "memory"; kind: string; text: string }
   | { type: "results"; results: SearchResults }
+  | { type: "media_collage"; collage: MediaCollage }
   | { type: "booking_options"; booking: ConciergeBookingView }
   | { type: "payment_proposal"; proposal: PaymentLedgerView; guardrails: PaymentGuardrailView }
   | { type: "money_summary"; summary: MoneySummaryEffect }
@@ -89,6 +90,41 @@ export type SearchResultItem = {
   author?: string | null;
   handle?: string | null;
   metrics?: { likes?: number; reposts?: number; replies?: number; views?: number } | null;
+};
+
+export type CollageImage = {
+  id: string;
+  title: string;
+  imageUrl: string;
+  thumbnailUrl: string;
+  proxyThumbnailUrl: string;
+  proxyImageUrl: string;
+  sourceUrl: string;
+  sourceDomain: string;
+  width: number | null;
+  height: number | null;
+  credit: string | null;
+};
+
+export type CollageVideo = {
+  id: string;
+  title: string;
+  videoId: string | null;
+  watchUrl: string;
+  thumbnailUrl: string;
+  proxyThumbnailUrl: string;
+  sourceDomain: string;
+  channel: string | null;
+  durationLabel: string | null;
+  provider: "youtube" | "brave";
+};
+
+export type MediaCollage = {
+  query: string;
+  images: CollageImage[];
+  videos: CollageVideo[];
+  providers: string[];
+  totalFound: number;
 };
 
 export type SearchResults = {
