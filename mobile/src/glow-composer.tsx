@@ -1,3 +1,4 @@
+import { checkLibraryPickPermission } from "./gallery-permissions";
 import { Ionicons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
 import * as ImagePicker from "expo-image-picker";
@@ -753,7 +754,7 @@ function GlowComposerBody({ visible, cookie: _cookie, prefill, onClose }: { visi
   async function pickPhoto(source: "camera" | "library") {
     setError("");
     const result = await withExternalActivity(async () => {
-      const permission = source === "camera" ? await ImagePicker.requestCameraPermissionsAsync() : await ImagePicker.requestMediaLibraryPermissionsAsync();
+      const permission = source === "camera" ? await ImagePicker.requestCameraPermissionsAsync() : await checkLibraryPickPermission(() => ImagePicker.requestMediaLibraryPermissionsAsync());
       if (!permission.granted) return null;
       const options: ImagePicker.ImagePickerOptions = { mediaTypes: ["images"], quality: 0.9, exif: false };
       return source === "camera" ? ImagePicker.launchCameraAsync(options) : ImagePicker.launchImageLibraryAsync(options);
@@ -778,7 +779,7 @@ function GlowComposerBody({ visible, cookie: _cookie, prefill, onClose }: { visi
   async function pickVideo(source: "camera" | "library") {
     setError("");
     const result = await withExternalActivity(async () => {
-      const permission = source === "camera" ? await ImagePicker.requestCameraPermissionsAsync() : await ImagePicker.requestMediaLibraryPermissionsAsync();
+      const permission = source === "camera" ? await ImagePicker.requestCameraPermissionsAsync() : await checkLibraryPickPermission(() => ImagePicker.requestMediaLibraryPermissionsAsync());
       if (!permission.granted) return null;
       const options: ImagePicker.ImagePickerOptions = {
         mediaTypes: ["videos"],

@@ -1,0 +1,35 @@
+Sophia brings private messaging and a personal AI assistant together in one calm, thoughtfully designed app. Talk through an idea, organise your day, learn something useful, and stay in touch with the people who matter to you.
+
+TALK AND WRITE WITH YOUR AI
+Ask Sophia or Oscar a question by typing or speaking. Start a hands-free voice conversation, work through a math problem step by step, draft a message, or ask for help with your emails and calendar. Use the visual studio with its 3D character, or switch to a simple chat-only view.
+
+A LITTLE SOMETHING TO LEARN EVERY DAY
+Daily You offers a new illustrated lesson each day, rotating through work, family, Christian faith, character, health, money, friendships and learning. Each lesson includes practical steps you can try that day.
+
+ORGANISE YOUR DAYS
+Create routines that run on a schedule and review the results afterwards. Connect the email and calendar services you choose, and ask for a brief of a conversation when you want the key points and open questions.
+
+PRIVATE CONVERSATIONS
+Send messages, photos, videos and voice notes, and make voice and video calls with your contacts. Private conversations are end-to-end encrypted between participants. When you send something to the AI assistant, or ask it to summarise a chat or provide an AI translation, the content needed for that request is processed by the AI service.
+
+FIND AND UNDERSTAND MESSAGES
+Search across your chats for a conversation or a single message. Messages in another language can be translated directly on your Android phone, and you can switch back to the original at any time.
+
+CREATE AND KEEP
+Save lessons and files to My files, create images and presentations, and listen to music in the music studio. Money Overview lets you review your spending by importing a statement or connecting a supported read-only account. Sophia does not hold or move your money.
+
+MADE FOR ENGLISH AND ARABIC
+Use Sophia in English or Arabic.
+
+WORKS THROUGH A POOR CONNECTION
+Recent chats and saved files remain available offline, and messages you write while offline wait and send when your connection returns.
+
+NO ADS
+Sophia does not show advertising. Start with the free plan. Optional Pro and Studio subscriptions provide more AI usage and features, and are billed through Google Play. Subscriptions renew automatically until cancelled in your Google Play account.
+
+GOOD TO KNOW
+Sophia's AI can make mistakes, so check important information. It is not a substitute for professional medical, legal or financial advice. Most features need an internet connection and an account. Requires Android 13 or later. Intended for adults aged 18 and over.
+
+Privacy policy: <PRIVACY_POLICY_URL>
+Terms: <TERMS_URL>
+Support: sophia.app.team@gmail.com

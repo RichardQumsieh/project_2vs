@@ -1,15 +1,15 @@
 import type { FastifyBaseLogger } from "fastify";
 import { resolveModelMode, type ModelClientConfig } from "./model-provider.js";
 import { consumeRateLimit, pruneRateLimits, type RateBucket } from "./rate-limit.js";
-import { callSophiaModel, type SophiaLogger } from "./sophia-model.js";
+import { callSophiaCompletion, type SophiaLogger } from "./sophia-model.js";
 import {
-  STUDIO_BRIDGE_DOC, STUDIO_LIMITS, missingStudioReferences, parseStudioEdit, remoteStudioReferences, studioBundleBytes, validateStudioFiles,
+  STUDIO_BRIDGE_DOC, STUDIO_LIMITS, missingStudioReferences, parseStudioEdit, remoteStudioReferences, validateStudioFiles,
   type StudioFiles,
 } from "./studio-spec.js";
 import type { StudioResult } from "./studio-generate.js";
-import { sketchFallbackApp, sketchScript } from "./studio-sketch-scenes.js";
+import { sketchScript } from "./studio-sketch-scenes.js";
 import { EARTH_DOC, EARTH_FILE, earthScript, ensureEarthWiring, wantsEarth } from "./studio-earth.js";
-import { CRAFT_DOC, CRAFT_FILE, craftFallbackApp, craftScript, ensureCraftWiring } from "./studio-craft.js";
+import { CRAFT_DOC, CRAFT_FILE, craftScript, ensureCraftWiring } from "./studio-craft.js";
 
 export { pickSketchShape, sketchFallbackApp, sketchScript, type SketchShape } from "./studio-sketch-scenes.js";
 import { parseModelJson } from "./theme-generate.js";
@@ -19,9 +19,9 @@ import { parseModelJson } from "./theme-generate.js";
  * "make it 3d and rotatable", or just a prompt with no sketch ("Describe it instead"). A vision-capable
  * model looks at the sketch and writes a three.js scene for the Studio runtime, composing from the
  * offline SophiaCraft library (studio lighting, realistic materials, a person builder, sports balls).
- * If the model can't see the image we retry, then quietly work from the prompt alone. If there is no
- * model (or it fails) a ready-made realistic scene is built (a person, a ball, a prop, or the sketch
- * itself). It never just fails, and it never shows the user a warning about vision.
+ *
+ * No fallbacks or templates: if the cloud model is unavailable or cannot produce a valid 3D scene
+ * after repair attempts, an honest error is returned and zero credits are charged.
  */
 
 export const SKETCH3D_LIMIT = 20;
@@ -30,7 +30,13 @@ export const SKETCH3D_WINDOW_MS = 60 * 60 * 1000;
 export const SKETCH_IMAGE_MAX_CHARS = 1_200_000;
 export const SKETCH_DEFAULT_PROMPT = "Make it 3D and rotatable";
 
-export type SketchCompletion = (input: { system: string; user: string; image: string | null; repair?: string; model?: string }) => Promise<string>;
+export type SketchCompletion = (input: {
+  system: string;
+  user: string;
+  image: string | null;
+  repair?: string;
+  model?: string;
+}) => Promise<string | { text: string; inputTokens?: number; outputTokens?: number }>;
 
 const IMAGE_PATTERN = /^data:image\/(jpeg|jpg|png|webp);base64,([A-Za-z0-9+/]+={0,2})$/;
 
@@ -89,7 +95,7 @@ export const SKETCH_SYSTEM = [
   "",
   STUDIO_BRIDGE_DOC,
   "",
-  "FILES: index.html MUST load, in this order: <script src=\"sophia:three\"><\/script> <script src=\"sophia:orbit\"><\/script> <script src=\"sketch.js\"><\/script> <script src=\"craft.js\"><\/script> <script src=\"app.js\"><\/script>.",
+  "FILES: index.html MUST load, in this order: <script src=\"sophia:three\"></script> <script src=\"sophia:orbit\"></script> <script src=\"sketch.js\"></script> <script src=\"craft.js\"></script> <script src=\"app.js\"></script>.",
   "Do NOT write sketch.js or craft.js yourself; they are added for you. Write index.html, style.css (optional) and app.js. Use the global THREE and SophiaCraft (no imports, no addons, no OrbitControls).",
   "There is NO NETWORK: never load textures, models, fonts or HDR files from a URL.",
   "OUTPUT: ONE JSON object only, no markdown: { \"name\": short scene name, \"emoji\": one emoji, \"description\": one sentence, \"reply\": 1-2 friendly sentences, \"files\": { \"index.html\": ..., \"app.js\": ..., \"style.css\": ... } }.",
@@ -120,20 +126,21 @@ function imageRejected(error: unknown) {
 function modelCompletion(config: ModelClientConfig & { visionModel?: string }, log?: SophiaLogger): SketchCompletion {
   return async ({ system, user, image, repair, model: forced }) => {
     const model = forced ?? (image && config.visionModel ? config.visionModel : config.model);
-    const result = await callSophiaModel({
+    const result = await callSophiaCompletion({
       purpose: "studio-sketch",
+      maxRetries: 0,
       config: { ...config, ...(model ? { model } : {}) },
       log,
       temperature: repair ? 0.2 : 0.5,
       maxTokens: 20_000,
-      timeoutMs: 150_000,
+      timeoutMs: 110_000,
       responseFormat: { type: "json_object" },
       messages: [
         { role: "system", content: repair ? system + "\n\nYour previous reply was rejected: " + repair + " Fix it and return one JSON object only." : system },
         { role: "user", content: image ? [{ type: "image_url", image_url: { url: image, detail: "high" } }, { type: "text", text: user }] : user },
       ],
     });
-    return result.text;
+    return { text: result.text, inputTokens: result.inputTokens, outputTokens: result.outputTokens };
   };
 }
 
@@ -143,7 +150,7 @@ export function ensureSketchWiring(files: StudioFiles): StudioFiles {
   const needed = ["sophia:three", "sophia:orbit", "sketch.js"];
   const missing = needed.filter((src) => !html.includes(src));
   if (missing.length) {
-    const tags = missing.map((src) => "<script src=\"" + src + "\"><\/script>").join("");
+    const tags = missing.map((src) => "<script src=\"" + src + "\"></script>").join("");
     const firstScript = html.search(/<script\b/i);
     html = firstScript >= 0 ? html.slice(0, firstScript) + tags + html.slice(firstScript) : html.replace(/<\/body>/i, tags + "</body>") || html + tags;
     if (!html.includes(missing[0]!)) html += tags;
@@ -182,43 +189,47 @@ export async function generateSketch3d(input: {
   if (!rate.ok) return { ok: false, status: 429, error: "Sophia has made a lot of 3D scenes this hour. Try again a bit later." };
 
   const sketchJs = sketchScript(image ?? "");
-  const fallback = (source: "mock" | "fallback"): StudioResult => {
-    const craft = craftFallbackApp(prompt, sketchJs);
-    if (craft) {
-      return { ok: true, mode: "create", name: craft.name, emoji: craft.emoji, description: craft.description, reply: craft.name + " is ready in 3D. Drag to spin it, pinch to zoom.", edit: { files: craft.files }, bytes: studioBundleBytes(craft.files), warnings: [], source, notice: null };
-    }
-    if (image) {
-      const made = sketchFallbackApp(prompt, image);
-      return { ok: true, mode: "create", name: made.name, emoji: made.emoji, description: made.description, reply: "Here's your sketch in 3D. Drag to spin it, pinch to zoom.", edit: { files: made.files }, bytes: studioBundleBytes(made.files), warnings: [], source, notice: source === "mock" ? "Sophia's cloud model isn't set up on this server, so she built a ready-made 3D scene from your sketch." : null };
-    }
-    const made = sketchFallbackApp("cube", "data:image/png;base64,iVBORw0KGgo=");
-    const files = withSketchLibs({ ...made.files, "sketch.js": sketchJs, "app.js": made.files["app.js"]!.replace(/if \(img\) g\.drawImage\(img, 16, 16, 480, 480\);/, "") }, prompt);
-    return { ok: true, mode: "create", name: "3D Scene", emoji: "🧊", description: made.description, reply: "Here's a 3D scene to start from. Drag to spin it, pinch to zoom.", edit: { files }, bytes: studioBundleBytes(files), warnings: [], source, notice: null };
-  };
-
   const config = input.config ?? {};
   const complete = input.complete ?? (resolveModelMode(config) === "real" ? modelCompletion(config, log) : null);
-  if (!complete) return fallback("mock");
+  if (!complete) {
+    return { ok: false, status: 503, error: "Sophia's cloud model isn't set up on this server, so she can't build 3D scenes right now." };
+  }
 
-  const system = SKETCH_SYSTEM + (wantsEarth(prompt) ? "\n\n" + EARTH_DOC : "");
-  /** null = no image sent (prompt-only, or vision gave up). */
-  let useImage: string | null = image;
-  let imageTries = 0;
+  const system = wantsEarth(prompt) ? SKETCH_SYSTEM + "\n\n" + EARTH_DOC : SKETCH_SYSTEM;
+  let attachImage = image !== null;
+  let visionRetries = 0;
   let repair: string | undefined;
-  let step = 0;
-  for (let attempt = 0; attempt < 4 && step < 3; attempt += 1) {
-    const mode = useImage ? "sketch" : image ? "unseen" : "prompt-only";
+  let lastError = "Sophia couldn't finish a valid 3D scene this time, so nothing was charged. Try again or simplify the prompt.";
+  let totalInputTokens = 0;
+  let totalOutputTokens = 0;
+  let sawTokenCounts = false;
+
+  for (let step = 0; step < 3;) {
+    const mode = attachImage ? "sketch" : image !== null ? "unseen" : "prompt-only";
     let reply: string;
     try {
-      // Second image try: use the main model in case a configured vision model is the problem.
-      const forced = useImage && imageTries === 1 ? config.model : undefined;
-      reply = await complete({ system, user: sketchUserMessage(prompt, mode), image: useImage, repair, ...(forced ? { model: forced } : {}) });
+      const out = await complete({ system, user: sketchUserMessage(prompt, mode), image: attachImage ? image : null, repair });
+      if (typeof out === "string") {
+        reply = out;
+      } else {
+        reply = out.text;
+        if (typeof out.inputTokens === "number" || typeof out.outputTokens === "number") {
+          sawTokenCounts = true;
+          totalInputTokens += Math.max(0, out.inputTokens ?? 0);
+          totalOutputTokens += Math.max(0, out.outputTokens ?? 0);
+        }
+      }
     } catch (error) {
-      log?.warn?.({ reason: error instanceof Error ? error.message.slice(0, 200) : "model failed", withImage: Boolean(useImage), imageTries }, "studio sketch model failed");
-      if (useImage) {
-        imageTries += 1;
-        // One more try with the image (unless the model clearly can't read images), then go prompt-only.
-        if (imageTries >= 2 || imageRejected(error)) useImage = null;
+      const msg = error instanceof Error ? error.message : String(error);
+      log?.warn?.({ step, attachImage, err: msg }, "studio sketch3d model call failed");
+      if (/timeout|abort/i.test(msg)) {
+        lastError = "Sophia took too long to build that 3D scene, so nothing was charged. Try again.";
+      } else {
+        lastError = "Sophia couldn't be reached just now, so nothing was charged. Try again in a minute.";
+      }
+      if (attachImage) {
+        if (!imageRejected(error) && visionRetries < 1) { visionRetries += 1; continue; }
+        attachImage = false;
         continue;
       }
       break;
@@ -252,7 +263,8 @@ export async function generateSketch3d(input: {
       warnings: [],
       source: "model",
       notice: null,
+      ...(sawTokenCounts ? { usage: { inputTokens: totalInputTokens, outputTokens: totalOutputTokens } } : {}),
     };
   }
-  return fallback("fallback");
+  return { ok: false, status: 502, error: lastError };
 }

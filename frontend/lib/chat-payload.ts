@@ -155,7 +155,7 @@ const replyPayloadSchema = z.object({
 });
 
 const systemPayloadSchema = z.object({
-  event: z.enum(["created", "added", "removed", "left", "renamed"]),
+  event: z.enum(["created", "added", "removed", "left", "renamed", "photo_changed", "photo_removed", "description_changed", "promoted", "demoted"]),
   actor: z.string().min(1).max(80).optional(),
   actorId: z.string().min(1).max(80).optional(),
   target: z.string().min(1).max(80).optional(),
@@ -358,6 +358,11 @@ export function systemMessageText(payload: Omit<SystemChatPayload, "type">) {
   if (payload.event === "added") return `${actor} added ${target}`;
   if (payload.event === "removed") return `${actor} removed ${target}`;
   if (payload.event === "left") return `${actor} left`;
+  if (payload.event === "photo_changed") return actor + " changed the group photo";
+  if (payload.event === "photo_removed") return actor + " removed the group photo";
+  if (payload.event === "description_changed") return actor + " changed the group description";
+  if (payload.event === "promoted") return actor + " made " + target + " an admin";
+  if (payload.event === "demoted") return actor + " removed " + target + " as admin";
   const title = payload.title?.trim();
   return title ? `${actor} named the group “${title}”` : `${actor} changed the group name`;
 }
