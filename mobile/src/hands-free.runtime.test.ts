@@ -5,6 +5,7 @@ import ts from "typescript";
 import * as conversation from "./voice-conversation";
 import * as gesture from "./voice-gesture";
 import * as levels from "./voice-levels";
+import * as guard from "./hands-free-guard";
 import { translate } from "./i18n-core";
 
 type Node = { type: string; props: Record<string, any>; children: any[] };
@@ -20,6 +21,10 @@ function mount() {
   let prepared = false;
   let prepareGate: Promise<void> | null = null;
   let file = 0;
+  let noticeOk = true;
+  let recordingFlag: boolean | undefined = undefined;
+  let startDelayPolls = 0;
+  let polls = 0;
 
   const same = (a?: unknown[], b?: unknown[]) => Boolean(a && b && a.length === b.length && a.every((v, i) => Object.is(v, b[i])));
   const hookReact = {
@@ -72,7 +77,12 @@ function mount() {
       recorder.uri = "file:///voice-" + ++file + ".m4a";
     }),
     stop: vi.fn(async () => { activeRecording = false; prepared = false; }),
-    getStatus: () => ({ metering: db, isRecording: activeRecording }),
+    getStatus: () => {
+      polls += 1;
+      // Simulate phones that report isRecording=false for the first few polls after record().
+      const warming = polls <= startDelayPolls;
+      return { metering: db, isRecording: recordingFlag ?? (activeRecording && !warming), durationMillis: warming ? 0 : 500 };
+    },
   };
   const voiceStt = vi.fn(async (_body?: any, _cookie?: string) => ({ text: "Hello Sophia" }));
   const options = {
@@ -127,7 +137,8 @@ function mount() {
     "./voice-conversation": conversation,
     "./voice-gesture": gesture,
     "./voice-levels": levels,
-    "./ai-upload-notice": { confirmAiUploadNotice: async () => true },
+    "./ai-upload-notice": { confirmAiUploadNotice: async () => noticeOk },
+    "./hands-free-guard": guard,
   };
   const source = readFileSync(new URL("./agent-voice-bar.tsx", import.meta.url), "utf8");
   const code = ts.transpileModule(source, {
@@ -202,6 +213,9 @@ function mount() {
 
   return {
     recorder, voiceStt, options, advance, tap, find,
+    setNotice(ok: boolean) { noticeOk = ok; },
+    warmUpPolls(n: number) { startDelayPolls = n; },
+    setMeter(value: number | undefined) { db = value; },
     get voice() { render(); return controller; },
     speech(ms: number) {
       db = -15;
@@ -286,6 +300,8 @@ describe("headphones hands-free conversation", () => {
     const h = setup();
     await h.tap();
     await h.speech(400);
+    // A tap within the 600 ms start grace is treated as the starting tap landing twice.
+    await h.speech(400);
     await h.tap();
     await h.silence(2000);
     expect(h.voice.handsFree).toBe(false);
@@ -368,3 +384,103 @@ describe("headphones hands-free conversation", () => {
     expect(button).not.toMatch(/onLongPress|onPressIn|numberOfTaps|double/i);
   });
 });
+
+describe("hands-free defensive fixes (Build 80 instant stop)", () => {
+  it("keeps listening when the recorder reports isRecording=false and duration 0 while warming up", async () => {
+    const h = setup();
+    h.warmUpPolls(3);
+    await h.tap();
+    await h.silence(400);
+    expect(h.voice.handsFree).toBe(true);
+    expect(h.voice.recording).toBe(true);
+    await h.speech(600);
+    await h.silence(1600);
+    expect(h.options.onTranscript).toHaveBeenCalledWith("Hello Sophia");
+  });
+
+  it("does not count -160 dB warm-up readings as the silence that ends a turn", async () => {
+    const h = setup();
+    await h.tap();
+    await h.speech(600);
+    h.setMeter(-160);
+    await h.advance(3000);
+    expect(h.voiceStt).not.toHaveBeenCalled();
+    expect(h.voice.recording).toBe(true);
+    await h.silence(1500);
+    expect(h.voiceStt).toHaveBeenCalledTimes(1);
+  });
+
+  it("ignores a stop press that lands right after the starting tap, then allows stopping", async () => {
+    const h = setup();
+    await h.tap();
+    const stop = h.find("AgentVoiceLiveBar").find((n) => n.type === "Pressable" && n.props.accessibilityLabel === "Stop hands-free voice conversation");
+    expect(stop).toBeTruthy();
+    stop!.props.onPress();
+    await h.advance(0);
+    expect(h.voice.handsFree).toBe(true);
+    expect(h.voice.recording).toBe(true);
+    await h.advance(700);
+    const later = h.find("AgentVoiceLiveBar").find((n) => n.type === "Pressable" && n.props.accessibilityLabel === "Stop hands-free voice conversation");
+    later!.props.onPress();
+    await h.advance(0);
+    expect(h.voice.handsFree).toBe(false);
+  });
+
+  it("places the stop button at the start of the bar, away from the headphones button", async () => {
+    const h = setup();
+    await h.tap();
+    const bar = h.find("AgentVoiceLiveBar");
+    const pressables = bar.filter((n) => n.type === "Pressable");
+    expect(pressables[0].props.accessibilityLabel).toBe("Stop hands-free voice conversation");
+  });
+
+  it("treats a duplicated tap as one tap", async () => {
+    const h = setup();
+    await h.tap();
+    await h.tap();
+    expect(h.voice.handsFree).toBe(true);
+    expect(h.voice.recording).toBe(true);
+  });
+
+  it("shows the consent prompt instead of stopping silently on a consent 403", async () => {
+    const h = setup();
+    const onConsentRequired = vi.fn();
+    (h.options as any).onConsentRequired = onConsentRequired;
+    h.voiceStt.mockImplementationOnce(async () => {
+      throw Object.assign(new Error("Turn on cloud Sophia"), { status: 403, code: "cloud_sophia_consent_required" });
+    });
+    await h.tap();
+    await h.speech(600);
+    await h.silence(1600);
+    expect(onConsentRequired).toHaveBeenCalledTimes(1);
+    expect(h.voice.handsFree).toBe(false);
+    expect(guard.lastHandsFreeStop()?.reason).toBe("consent_required");
+  });
+
+  it("records why hands-free stopped", async () => {
+    const h = setup();
+    await h.tap();
+    await h.advance(800);
+    await h.tap();
+    expect(h.voice.handsFree).toBe(false);
+    expect(guard.lastHandsFreeStop()?.reason).toBe("user_toggle");
+  });
+
+  it("ends hands-free only on a real background, not inactive, and not right after starting", () => {
+    const t0 = 10_000;
+    expect(guard.shouldEndOnAppState("inactive", t0, t0 + 5000)).toBe(false);
+    expect(guard.shouldEndOnAppState("background", t0, t0 + 800)).toBe(false);
+    expect(guard.shouldEndOnAppState("background", t0, t0 + 2000)).toBe(true);
+    expect(guard.shouldEndOnAppState("active", t0, t0 + 9000)).toBe(false);
+    const room = readFileSync(new URL("./avatar-room.tsx", import.meta.url), "utf8");
+    expect(room).toContain("shouldEndOnAppState(state");
+    expect(room).not.toMatch(/state !== "active"\) \{\s*voiceRef\.current\.cancelAndExit/);
+  });
+
+  it("classifies warm-up metering as no reading", () => {
+    expect(guard.classifyMetering(-160)).toEqual({ kind: "none" });
+    expect(guard.classifyMetering(undefined)).toEqual({ kind: "none" });
+    expect(guard.classifyMetering(-30)).toEqual({ kind: "level", db: -30 });
+  });
+});
+
