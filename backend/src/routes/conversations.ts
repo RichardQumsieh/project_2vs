@@ -1061,6 +1061,8 @@ export function serializeConversation(
     id: string;
     type: "DIRECT" | "GROUP";
     title?: string | null;
+    description?: string | null;
+    photoUrl?: string | null;
     initiatedByUserId?: string | null;
     requestStatus?: string | null;
     createdAt?: Date;
@@ -1097,6 +1099,7 @@ export function serializeConversation(
     id: conversation.id,
     type: conversation.type,
     title: conversation.title ?? null,
+    ...(conversation.type === "GROUP" ? { description: conversation.description ?? null, photoUrl: conversation.photoUrl ?? null } : {}),
     memberUserIds: conversation.members.map((member) => member.userId).sort(),
     members: conversation.members
       .map((member) => {

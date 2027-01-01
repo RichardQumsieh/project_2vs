@@ -1,5 +1,8 @@
+import { groupsAr } from "./i18n-groups";
+import { supportAr } from "./i18n-support";
 import { myFilesAr } from "./i18n-my-files";
 import { dailyYouAr } from "./i18n-daily-you";
+import { billingAr } from "./i18n-billing";
 import { savedAr } from "./i18n-saved";
 import type { CopyKey } from "./i18n-en";
 import { glowsAr } from "./i18n-glows";
@@ -22,6 +25,8 @@ import { tasteMatchAr } from "./i18n-taste-match";
 import { longVideoAr } from "./i18n-long-video";
 
 export const ar: Record<CopyKey, string> = {
+  ...groupsAr,
+  ...supportAr,
   ...chatExtrasAr,
   ...build51Ar,
   ...exploreAr,
@@ -38,6 +43,7 @@ export const ar: Record<CopyKey, string> = {
   ...savedAr,
   ...myFilesAr,
   ...dailyYouAr,
+  ...billingAr,
   ...longVideoAr,
   ...conciergeAr,
   ...docsRoutinesAr,
@@ -1568,4 +1574,35 @@ export const ar: Record<CopyKey, string> = {
   "autoTranslate.confirmBody": "سيستخدم هذا رصيدك من الذكاء الاصطناعي. هل تريد المتابعة؟",
   "autoTranslate.confirmAction": "ترجمة",
   "autoTranslate.cloudNote": "الترجمة الأفضل ترسل هذه الرسالة فقط إلى صوفيا.",
+  "studioMore.title": "خيارات إضافية",
+  "studioMore.open": "خيارات إضافية",
+  "studioMore.close": "إغلاق الخيارات الإضافية",
+  "studioMore.search": "البحث في المحادثة",
+  "studioMore.searchHint": "اعثر على رسالة في هذه المحادثة",
+  "studioMore.saved": "المحفوظات",
+  "studioMore.savedHint": "الرسائل واللحظات التي حفظتها",
+  "studioMore.dailyYou": "يومك اليومي",
+  "studioMore.dailyYouHint": "درسك اليومي وتأمّلك",
+  "studioMore.myFiles": "ملفاتي",
+  "studioMore.myFilesHint": "المستندات والوسائط التي أنشأتها صوفيا لك",
+  "studioMore.auto": "الحركة التلقائية",
+  "studioMore.money": "نظرة على المال",
+  "studioMore.moneyHint": "الأرصدة والمصروفات والمدفوعات",
+  "studioMore.studioTab": "الاستوديو",
+  "studioMore.chatTab": "المحادثة",
+  "studioMore.studioTabA11y": "وضع الاستوديو ثلاثي الأبعاد",
+  "studioMore.chatTabA11y": "وضع المحادثة فقط",
+  "handsFree.saveFailed": "تعذّر حفظ التسجيل، لذلك لم يُرسل شيء. يرجى المحاولة مرة أخرى.",
+  "handsFree.transcriptionFailed": "تعذّر تحويل الصوت إلى نص. يرجى المحاولة مرة أخرى.",
+  "handsFree.permission": "يلزم منح إذن الميكروفون للتحدث مع {name}.",
+  "handsFree.meteringFailed": "لا يرسل الهاتف مستويات صوت الميكروفون، لذلك توقف الاستماع. يرجى المحاولة مرة أخرى.",
+  "handsFree.microphoneFailed": "تعذّر الوصول إلى الميكروفون.",
+  "handsFree.transcribing": "جارٍ تحويل الكلام إلى نص…",
+  "handsFree.listening": "استماع مستمر · أستمع إليك…",
+  "handsFree.speaking": "{name} يتحدث · اضغط للمقاطعة",
+  "handsFree.thinking": "{name} يفكّر…",
+  "handsFree.ready": "المحادثة الصوتية جاهزة",
+  "handsFree.interrupt": "قاطع {name} وتحدّث",
+  "handsFree.exit": "إيقاف المحادثة الصوتية المستمرة",
+  "handsFree.start": "بدء محادثة صوتية مستمرة مع {name}",
 };

@@ -1,3 +1,4 @@
+import { checkLibraryPickPermission, checkGallerySavePermission } from "./gallery-permissions";
 import * as Clipboard from "expo-clipboard";
 import { EncodingType, cacheDirectory, deleteAsync, writeAsStringAsync } from "expo-file-system/legacy";
 import * as Haptics from "expo-haptics";
@@ -43,7 +44,7 @@ export function apiHost() {
 }
 
 async function saveToGallery(base64: string, mime: string, name: string) {
-  const permission = await withExternalActivity(() => requestPermissionsAsync(true));
+  const permission = await checkGallerySavePermission(() => withExternalActivity(() => requestPermissionsAsync(true)));
   if (!permission.granted) throw Object.assign(new Error("Sophia isn't allowed to save to your photos."), { code: "PermissionDenied" });
   if (!cacheDirectory) throw new Error("No space to prepare the photo.");
   const extension = mime === "image/jpeg" ? "jpg" : mime.slice(6);
@@ -57,7 +58,7 @@ async function saveToGallery(base64: string, mime: string, name: string) {
 }
 
 async function pickPhotos(multiple: boolean): Promise<StudioPhoto[]> {
-  const permission = await withExternalActivity(() => ImagePicker.requestMediaLibraryPermissionsAsync());
+  const permission = await checkLibraryPickPermission(() => withExternalActivity(() => ImagePicker.requestMediaLibraryPermissionsAsync()));
   if (!permission.granted) return [];
   const result = await withExternalActivity(() => ImagePicker.launchImageLibraryAsync({
     mediaTypes: ["images"], allowsMultipleSelection: multiple, selectionLimit: multiple ? 10 : 1, quality: 0.85, base64: true,
