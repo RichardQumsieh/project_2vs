@@ -53,6 +53,7 @@ export const frontendHstsHeaderValue = "max-age=15552000";
 export function frontendDocumentSecurityHeaders(protocol: string): Record<string, string> {
   const headers: Record<string, string> = {
     "X-Content-Type-Options": "nosniff",
+    "X-DNS-Prefetch-Control": "off",
     "X-Frame-Options": "DENY",
     "Referrer-Policy": "strict-origin-when-cross-origin",
     "Cross-Origin-Opener-Policy": "same-origin-allow-popups",

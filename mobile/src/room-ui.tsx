@@ -9,6 +9,7 @@ import {
 } from "../../frontend/lib/agents/deal-room";
 import { currentUserId } from "../../frontend/lib/session";
 import { api } from "./api";
+import { safeExternalUrl } from "./safe-url";
 import { loadKnowledge } from "./knowledge-store";
 import { nativeLivingKv } from "./living-kv";
 import { queueLivingShare } from "./living-store";
@@ -403,7 +404,7 @@ export function RoomScreen({ roomId, visible, onClose }: { roomId: string; visib
           return <View key={f.id} style={[styles.box, { borderColor: f.signal === "concern" ? "#FB7185" : colors.line }]}>
             <Text style={[styles.body, { color: colors.ink }]}>{f.claim}</Text>
             <Text style={[styles.meta, { color: colors.muted }]}>{f.agentName} ({f.role}) · {f.confidence}{" "}{tx("roomUi.confidence")}{" "}{f.signal}{f.criterion ? " · " + f.criterion : ""}{f.origin === "subject" ? tx("roomUi.fromTheSubject") : ""}</Text>
-            {f.sourceUrl ? <Pressable accessibilityRole="link" onPress={() => void Linking.openURL(f.sourceUrl as string)}><Text style={[styles.link, { color: NEON }]} numberOfLines={1}>{f.sourceTitle ? f.sourceTitle + " · " : ""}{f.sourceUrl}</Text></Pressable> : f.sourceTitle ? <Text style={[styles.meta, { color: colors.muted }]}>{f.sourceTitle}</Text> : null}
+            {f.sourceUrl ? <Pressable accessibilityRole="link" onPress={() => { const safe = safeExternalUrl(f.sourceUrl); if (safe) void Linking.openURL(safe).catch(() => undefined); }}><Text style={[styles.link, { color: NEON }]} numberOfLines={1}>{f.sourceTitle ? f.sourceTitle + " · " : ""}{f.sourceUrl}</Text></Pressable> : f.sourceTitle ? <Text style={[styles.meta, { color: colors.muted }]}>{f.sourceTitle}</Text> : null}
             {rs.map((r) => <Text key={r.id} style={[styles.meta, { color: r.verdict === "confirm" ? "#34D399" : "#FBBF24" }]}>{r.agentName} {r.verdict === "confirm" ? "confirmed" : r.verdict === "challenge" ? "challenged" : "disputed"}{r.note ? ": " + r.note : ""}</Text>)}
             {me && f.agentId !== me.agentId && !rs.some((r) => r.agentId === me.agentId) ? <Pressable accessibilityRole="button" onPress={() => setReview(f)}><Text style={[styles.chipText, { color: NEON }]}>{me.isSubject ? tx("roomUi.confirmOrDispute") : tx("roomUi.confirmOrChallenge")}</Text></Pressable> : null}
           </View>;
@@ -540,7 +541,7 @@ export function BriefView({ brief }: { brief: ReturnType<typeof buildBrief> }) {
     {section("OPEN QUESTIONS")}
     {brief.openQuestions.map((q, i) => <Text key={i} style={[styles.meta, { color: colors.ink }]}>• {q}</Text>)}
     {section("SOURCES")}
-    {brief.sources.length ? brief.sources.map((s) => <Pressable key={s.url} accessibilityRole="link" onPress={() => void Linking.openURL(s.url)}><Text style={[styles.link, { color: NEON }]} numberOfLines={1}>{s.title ? s.title + " — " : ""}{s.url}</Text></Pressable>) : <Text style={[styles.meta, { color: colors.muted }]}>{tx("roomUi.noWebSources")}</Text>}
+    {brief.sources.length ? brief.sources.map((s) => <Pressable key={s.url} accessibilityRole="link" onPress={() => { const safe = safeExternalUrl(s.url); if (safe) void Linking.openURL(safe).catch(() => undefined); }}><Text style={[styles.link, { color: NEON }]} numberOfLines={1}>{s.title ? s.title + " — " : ""}{s.url}</Text></Pressable>) : <Text style={[styles.meta, { color: colors.muted }]}>{tx("roomUi.noWebSources")}</Text>}
     <PressableScale accessibilityRole="button" onPress={() => void Clipboard.setStringAsync(briefText(brief)).then(() => playUi("tap"))} style={[styles.primary, { marginTop: 14 }]}>
       <Ionicons name="copy" size={15} color="#04111A" />
       <Text style={styles.primaryText}>{tx("roomUi.copyBrief")}</Text>
