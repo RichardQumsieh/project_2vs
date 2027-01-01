@@ -15,6 +15,7 @@ import { presenceAr } from "./i18n-presence";
 import { pinsAr } from "./i18n-pins";
 import { rtlAr } from "./i18n-rtl";
 import { crashAr } from "./i18n-crash";
+import { launchAr } from "./i18n-launch";
 import { capabilitiesAr } from "./i18n-capabilities";
 import { conciergeAr } from "./i18n-concierge";
 import { docsRoutinesAr } from "./i18n-docs-routines";
@@ -36,6 +37,7 @@ export const ar: Record<CopyKey, string> = {
   ...pinsAr,
   ...rtlAr,
   ...crashAr,
+  ...launchAr,
   ...capabilitiesAr,
   ...savedAr,
   ...myFilesAr,
