@@ -1280,6 +1280,22 @@ export function CallProvider({ cookie, userId, children }: { cookie: string; use
     return () => sub.remove();
   }, []);
 
+  // Heartbeat while we are in a group call, so the server can drop phones that were killed.
+  useEffect(() => {
+    if (!call || call.kind !== "group" || (call.direction === "incoming" && call.phase === "ringing")) return;
+    const beat = () => {
+      const live = callRef.current;
+      const socket = socketRef.current;
+      if (!live || live.kind !== "group" || !socket || socket.readyState !== WebSocket.OPEN) return;
+      try {
+        socket.send(JSON.stringify({ type: "call:group-heartbeat", callId: live.callId, conversationId: live.conversationId }));
+      } catch { /* next beat retries */ }
+    };
+    beat();
+    const timer = setInterval(beat, 15_000);
+    return () => clearInterval(timer);
+  }, [call?.callId, call?.kind, call?.phase, call?.direction]);
+
   // Who is speaking: read audio levels from each connection about twice a second while the call is on screen.
   useEffect(() => {
     if (!call || call.kind !== "group" || call.phase !== "active" || !appActive || minimized) return;

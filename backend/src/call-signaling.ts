@@ -244,6 +244,48 @@ async function findLiveGroupCall(conversationId: string): Promise<{ callId: stri
   return null;
 }
 
+const seenKey = (callId: string) => `call-seen:${callId}`;
+/** A joined phone that has sent heartbeats but then went quiet this long is treated as gone. */
+const heartbeatTimeoutMs = 45_000;
+
+/**
+ * Remove joined participants whose heartbeats stopped (app killed, battery died, no network).
+ * Clients that never sent a heartbeat (older builds) are left alone.
+ */
+async function dropSilentGroupParticipants(callId: string, conversationId: string, state: GroupCallRecord) {
+  const seen = await redis.hgetall(seenKey(callId));
+  const now = Date.now();
+  const silent = state.joinedIds.filter((id) => {
+    const last = Number(seen[id]);
+    return Number.isFinite(last) && last > 0 && now - last > heartbeatTimeoutMs;
+  });
+  for (const id of silent) {
+    let result: Awaited<ReturnType<typeof updateGroupCallAtomically>>;
+    try {
+      result = await updateGroupCallAtomically(callId, conversationId, (current) =>
+        current.joinedIds.includes(id)
+          ? leaveGroupCall(current, id)
+          : { state: current, ended: false, notifyIds: [] },
+      );
+    } catch {
+      return;
+    }
+    await redis.hdel(seenKey(callId), id);
+    await publishToUsers([...result.notifyIds, id], {
+      type: "call:group-leave",
+      callId,
+      conversationId,
+      senderId: id,
+      ended: result.ended,
+      joinedIds: result.state?.joinedIds ?? [],
+    });
+    if (result.ended) {
+      await redis.del(seenKey(callId));
+      return;
+    }
+  }
+}
+
 async function publishToUsers(userIds: string[], payload: unknown) {
   const uniqueIds = [...new Set(userIds)];
 
@@ -582,7 +624,8 @@ export async function relayCallSignal(
     signal.type === "call:group-answer" ||
     signal.type === "call:group-ice" ||
     signal.type === "call:group-media" ||
-    signal.type === "call:group-restart"
+    signal.type === "call:group-restart" ||
+    signal.type === "call:group-heartbeat"
   ) {
     if (!isGroupCallRecord(state)) {
       throw new Error("This is not a group call.");
@@ -612,6 +655,8 @@ export async function relayCallSignal(
       }
 
       const joined = result.state;
+      await redis.hset(seenKey(signal.callId), userId, String(Date.now()));
+      await redis.expire(seenKey(signal.callId), activeTtlSeconds);
       const roster = await groupCallRoster(joined);
       // Tell the joiner who is in the call, so it only negotiates with people who joined.
       await publishToUsers([userId], {
@@ -650,6 +695,14 @@ export async function relayCallSignal(
         joinedIds: result.state?.joinedIds ?? [],
       });
 
+      return;
+    }
+
+    if (signal.type === "call:group-heartbeat") {
+      if (!state.joinedIds.includes(userId)) return;
+      await redis.hset(seenKey(signal.callId), userId, String(Date.now()));
+      await redis.expire(seenKey(signal.callId), activeTtlSeconds);
+      await dropSilentGroupParticipants(signal.callId, signal.conversationId, state);
       return;
     }
 

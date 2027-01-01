@@ -437,6 +437,12 @@ export const callSignalSchema = z.discriminatedUnion("type", [
     conversationId: z.string().uuid(),
     peerId: z.string().uuid(),
   }).strict(),
+  // Keep-alive from people in a group call, so phones that were killed stop lingering.
+  z.object({
+    type: z.literal("call:group-heartbeat"),
+    callId: z.string().uuid(),
+    conversationId: z.string().uuid(),
+  }).strict(),
   z.object({
     type: z.literal("call:group-leave"),
     callId: z.string().uuid(),
