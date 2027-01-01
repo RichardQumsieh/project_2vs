@@ -214,9 +214,9 @@ export function ThemeStudio({ cookie }: { cookie: string }) {
       const res = await setActiveAppIcon(id);
       if (res.ok) {
         setActiveIcon(id);
-        setNotice(res.message);
+        setNotice(themeText(res.message));
       } else {
-        setNotice(res.message);
+        setNotice(themeText(res.message));
       }
     } finally {
       setIconBusy(false);
@@ -362,7 +362,7 @@ export function ThemeStudio({ cookie }: { cookie: string }) {
     try {
       // The launcher shows its own confirmation, which briefly backgrounds Sophia; don't let the app lock treat that as leaving.
       const result = await withExternalActivity(() => pinAiIconShortcut(customBadge));
-      setNotice(result.message);
+      setNotice(themeText(result.message));
     } finally {
       setPinBusy(false);
     }

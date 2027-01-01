@@ -3,6 +3,13 @@ import { findChatLiveBg, findStaticWallpaper, wallpaperChoiceLabel, type ChatWal
 
 /** Display-only translations. Stored ids, saved user names and AI prompts keep their original values. */
 const MAP: Record<string, CopyKey> = {
+  "App icon switching requires the installed Android build (not available in web or Expo Go).": "appIconLaunch.m1",
+  "Launcher icon updated. Your Android home screen may take a moment to refresh.": "appIconLaunch.m2",
+  "Could not change app icon.": "appIconLaunch.m3",
+  "Adding a home-screen shortcut needs the installed Android app.": "appIconLaunch.m4",
+  "Could not download the AI icon. Check your connection and try again.": "appIconLaunch.m5",
+  "Confirm on your home screen to place the shortcut. It opens Sophia and shows your AI icon.": "appIconLaunch.m6",
+  "Could not add the shortcut.": "appIconLaunch.m7",
   "Frosted glacial blue": "themeLaunch.subtitle15",
   "Blush velvet tones": "themeLaunch.subtitle14",
   "Crisp technical lines": "themeLaunch.subtitle13",

@@ -2,7 +2,6 @@ import { Directory, File, Paths } from "expo-file-system";
 import * as SecureStore from "expo-secure-store";
 import { useSyncExternalStore } from "react";
 import { NativeModules, Platform } from "react-native";
-import { t } from "./i18n";
 
 export type AppIconId = "default" | "obsidian" | "aurora" | "rose" | "emerald" | "gold";
 
@@ -59,19 +58,19 @@ export async function setActiveAppIcon(id: AppIconId): Promise<{ ok: boolean; me
   if (!mod) {
     return {
       ok: false,
-      message: t("appIconLaunch.m1"),
+      message: "App icon switching requires the installed Android build (not available in web or Expo Go).",
     };
   }
   try {
     await mod.setIcon(id);
     return {
       ok: true,
-      message: t("appIconLaunch.m2"),
+      message: "Launcher icon updated. Your Android home screen may take a moment to refresh.",
     };
   } catch (cause) {
     return {
       ok: false,
-      message: cause instanceof Error ? cause.message : t("appIconLaunch.m3"),
+      message: cause instanceof Error ? cause.message : "Could not change app icon.",
     };
   }
 }
@@ -266,14 +265,14 @@ export function isPinShortcutSupported(): Promise<boolean> {
 export async function pinAiIconShortcut(badge: CustomIconBadge): Promise<{ ok: boolean; message: string }> {
   const mod = nativeModule();
   if (!mod || typeof mod.pinShortcut !== "function") {
-    return { ok: false, message: t("appIconLaunch.m4") };
+    return { ok: false, message: "Adding a home-screen shortcut needs the installed Android app." };
   }
   const local = await ensureCustomIconLocalFile(badge);
-  if (!local) return { ok: false, message: t("appIconLaunch.m5") };
+  if (!local) return { ok: false, message: "Could not download the AI icon. Check your connection and try again." };
   try {
     await mod.pinShortcut(local, "Sophia");
-    return { ok: true, message: t("appIconLaunch.m6") };
+    return { ok: true, message: "Confirm on your home screen to place the shortcut. It opens Sophia and shows your AI icon." };
   } catch (cause) {
-    return { ok: false, message: cause instanceof Error ? cause.message : t("appIconLaunch.m7") };
+    return { ok: false, message: cause instanceof Error ? cause.message : "Could not add the shortcut." };
   }
 }
