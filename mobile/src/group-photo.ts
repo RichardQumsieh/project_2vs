@@ -1,3 +1,4 @@
+import { checkLibraryPickPermission } from "./gallery-permissions";
 import * as ImageManipulator from "expo-image-manipulator";
 import * as ImagePicker from "expo-image-picker";
 import { Platform } from "react-native";
@@ -14,7 +15,7 @@ export type PreparedGroupPhoto = { uri: string; base64: string };
 export async function pickGroupPhoto(): Promise<PreparedGroupPhoto | null> {
   const result = await withExternalActivity(async () => {
     if (Platform.OS !== "android") {
-      const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      const permission = await checkLibraryPickPermission(() => ImagePicker.requestMediaLibraryPermissionsAsync());
       if (!permission.granted) throw new Error(t("groups.photoPermission"));
     }
     return ImagePicker.launchImageLibraryAsync({

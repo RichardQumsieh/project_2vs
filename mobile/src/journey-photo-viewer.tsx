@@ -4,6 +4,7 @@
  * tap to hide the captions. Save and share download the photo with the session first (photos are
  * private to the journey's audience). Timing curves only, nothing springs.
  */
+import { checkGallerySavePermission } from "./gallery-permissions";
 import { Ionicons } from "@expo/vector-icons";
 import { Image } from "expo-image";
 import { cacheDirectory, downloadAsync } from "expo-file-system/legacy";
@@ -184,7 +185,7 @@ function Gallery({ journeyId, photos, startIndex, people, cookie, onClose }: { j
   }
   async function save() {
     try {
-      const permission = await withExternalActivity(() => requestPermissionsAsync(true));
+      const permission = await checkGallerySavePermission(() => withExternalActivity(() => requestPermissionsAsync(true)));
       if (!permission.granted) { setNotice(t("photos.saveFailed")); return; }
       await Asset.create(await download());
       setNotice(t("photos.saved"));

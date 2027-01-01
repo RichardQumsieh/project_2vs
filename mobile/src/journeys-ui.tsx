@@ -5,6 +5,7 @@
  * journey's timeline, that slide with timing curves only (no springs, so nothing wiggles), mirrored
  * for right-to-left. Sheets inside the host are drawn in the same Modal so they always sit on top.
  */
+import { checkLibraryPickPermission } from "./gallery-permissions";
 import { Ionicons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
 import { Image } from "expo-image";
@@ -902,7 +903,7 @@ function RecapCard({ journey, canWrite, onOpen, colors }: { journey: JourneyDeta
 
 async function pickPhotos(limit: number) {
   const result = await withExternalActivity(async () => {
-    const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
+    const permission = await checkLibraryPickPermission(() => ImagePicker.requestMediaLibraryPermissionsAsync());
     if (!permission.granted) return null;
     return ImagePicker.launchImageLibraryAsync({ mediaTypes: ["images"], allowsMultipleSelection: true, selectionLimit: limit, quality: 1, exif: false });
   });

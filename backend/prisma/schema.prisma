@@ -154,6 +154,14 @@ model User {
   // Opt-in: whether this user appears in mutual, interest, and Sophia suggestions.
   showInSuggestions Boolean @default(false)
 
+  // Legal compliance: 18+ age gate and versioned Terms/Privacy consent.
+  dateOfBirth            DateTime?
+  ageAttestedAt          DateTime?
+  termsAcceptedVersion   String?   @db.VarChar(32)
+  termsAcceptedAt        DateTime?
+  privacyAcceptedVersion String?   @db.VarChar(32)
+  privacyAcceptedAt      DateTime?
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -198,6 +206,7 @@ model User {
   writeApprovals       IntegrationWriteApproval[]
   dailyBriefPreference DailyBriefPreference?
   dailyBriefs          DailyBrief[]
+  contentReports       ContentReport[]
   workspaceMembers     WorkspaceMember[]
   invitesCreated       WorkspaceInvite[] @relation("InviteCreator")
   invitesRedeemed      WorkspaceInvite[] @relation("InviteRedeemer")
@@ -214,6 +223,7 @@ model User {
   themeReports           ThemeReport[]
   themeApplications      ThemeApplication[]
   pushDevices            PushDevice[]
+  supportTickets         SupportTicket[]
   notificationPreference NotificationPreference?
   conversationMutes      ConversationMute[]
   notificationState      NotificationState?
@@ -233,6 +243,7 @@ model User {
   usageAccount           UserUsageAccount?
   usageReservations      UsageReservation[]
   usageLedgerEntries     UsageLedgerEntry[]
+  playPurchases          PlayPurchase[]
   longVideoJobs          LongVideoJob[]
   sophiaDocuments        SophiaDocument[]
   sophiaRoutines         SophiaRoutine[]
@@ -1945,20 +1956,26 @@ model SavedBookmark {
 /// Per-user usage entitlement and credit balance for reserve-then-settle metering.
 /// Free users get short clips and a monthly chat allowance; paid users unlock up to 60 min videos.
 model UserUsageAccount {
-  id                  String   @id @default(uuid())
-  userId              String   @unique
+  id                    String    @id @default(uuid())
+  userId                String    @unique
   /// "free" | "pro" | "studio"
-  tier                String   @default("free")
-  /// Available credits (100 credits = $1.00 display unit; configurable when billing goes live).
-  balanceCredits      Int      @default(500)
+  tier                  String    @default("free")
+  /// Available credits (monthly cycle grant + unexpired top-up packs).
+  balanceCredits        Int       @default(200)
   /// Credits currently held by in-flight video jobs or chat turns so they always finish.
-  reservedCredits     Int      @default(0)
-  monthlyGrantCredits Int      @default(500)
+  reservedCredits       Int       @default(0)
+  monthlyGrantCredits   Int       @default(200)
   /// Optional per-user override for max video duration in seconds (null uses tier default).
-  maxVideoSeconds     Int?
-  periodStart         DateTime @default(now())
-  createdAt           DateTime @default(now())
-  updatedAt           DateTime @updatedAt
+  maxVideoSeconds       Int?
+  periodStart           DateTime  @default(now())
+  /// Google Play subscription status: "none" | "active" | "in_grace_period" | "on_hold" | "paused" | "canceled" | "expired" | "revoked"
+  subscriptionStatus    String    @default("none")
+  subscriptionExpiresAt DateTime?
+  subscriptionAutoRenew Boolean   @default(false)
+  activeProductId       String?
+  activeBasePlanId      String?
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 }
@@ -1985,12 +2002,12 @@ model UsageReservation {
   @@index([referenceId])
 }
 
-/// Append-only credit ledger for grants, reserves, settlements, refunds and future top-ups.
+/// Append-only credit ledger for grants, reserves, settlements, refunds, top-ups, clawbacks and expirations.
 model UsageLedgerEntry {
   id            String   @id @default(uuid())
   userId        String
   reservationId String?
-  /// "grant" | "reserve" | "settle" | "refund" | "topup"
+  /// "grant" | "reserve" | "settle" | "refund" | "topup" | "clawback" | "expire"
   kind          String
   deltaCredits  Int
   balanceAfter  Int
@@ -2000,6 +2017,50 @@ model UsageLedgerEntry {
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId, createdAt])
+}
+
+/// Verified Google Play Billing subscriptions and consumable credit top-up purchases.
+/// purchaseToken is unique so verification and RTDN renewals are strictly idempotent.
+model PlayPurchase {
+  id                  String    @id @default(uuid())
+  userId              String
+  /// "subscription" | "topup"
+  kind                String
+  productId           String
+  basePlanId          String?
+  offerId             String?
+  purchaseToken       String    @unique
+  orderId             String?
+  /// "active" | "in_grace_period" | "on_hold" | "paused" | "canceled" | "expired" | "revoked" | "consumed"
+  status              String    @default("active")
+  acknowledged        Boolean   @default(false)
+  autoRenewing        Boolean   @default(false)
+  creditsGranted      Int       @default(0)
+  /// Unused credits remaining from a top-up pack (for FIFO spend, 12-month expiry, and refund clawback).
+  remainingCredits    Int       @default(0)
+  expiryTime          DateTime?
+  creditsExpireAt     DateTime?
+  lastGrantedCycleKey String?
+  rawStateJson        String?
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, status])
+  @@index([userId, kind, creditsExpireAt])
+}
+
+/// Idempotency log for Google Cloud Pub/Sub Real-time Developer Notifications (RTDN).
+model PlayRtdnEvent {
+  id               String   @id @default(uuid())
+  messageId        String   @unique
+  notificationType Int
+  purchaseToken    String?
+  productId        String?
+  status           String   @default("processed")
+  detail           String?
+  receivedAt       DateTime @default(now())
 }
 
 /// Multi-clip background video render job (up to 60 minutes), stitched with ffmpeg and stored in the vault.
@@ -2403,4 +2464,81 @@ model DailyLesson {
 
   @@unique([dayKey, language])
   @@index([language, dayKey(sort: Desc)])
+}
+
+/// Customer support ticket sent from the in-app Help center. Answered by an admin within 72 hours.
+model SupportTicket {
+  id                String    @id @default(uuid())
+  /// Short human reference number, shown as S-0001.
+  number            Int       @unique @default(autoincrement())
+  userId            String
+  /// "support" (in-app contact form). Reserved for later: "ai_report", "user_report".
+  type              String    @default("support") @db.VarChar(24)
+  category          String    @db.VarChar(40)
+  /// "open" (waiting on the admin) | "awaiting_user" (admin replied) | "resolved"
+  status            String    @default("open") @db.VarChar(24)
+  /// "en" | "ar": the app language when the ticket was sent.
+  language          String    @default("en") @db.VarChar(8)
+  appVersion        String?   @db.VarChar(40)
+  appBuild          String?   @db.VarChar(20)
+  device            String?   @db.VarChar(120)
+  platform          String?   @db.VarChar(20)
+  /// Id of a linked report (e.g. a future ContentReport). Not a foreign key, so it stays independent.
+  sourceReportId    String?   @db.VarChar(64)
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+  /// When the user last wrote. The 72-hour clock runs from here while status is "open".
+  lastUserMessageAt DateTime  @default(now())
+  lastAdminReplyAt  DateTime?
+  resolvedAt        DateTime?
+  /// When the user last opened the thread (for the unread dot).
+  userReadAt        DateTime?
+
+  user     User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  messages SupportMessage[]
+
+  @@index([status, lastUserMessageAt])
+  @@index([userId, updatedAt])
+  @@index([type, status])
+}
+
+model SupportMessage {
+  id              String   @id @default(uuid())
+  ticketId        String
+  /// "user" | "admin"
+  authorRole      String   @db.VarChar(16)
+  authorUserId    String?  @db.VarChar(64)
+  body            String   @db.VarChar(4000)
+  screenshotMime  String?  @db.VarChar(40)
+  screenshotBytes Bytes?
+  createdAt       DateTime @default(now())
+
+  ticket SupportTicket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+
+  @@index([ticketId, createdAt])
+}
+
+/// User-submitted safety reports for AI-generated messages/media and P2P users/messages
+/// (Google Play AI-Generated Content and CSAE/UGC policies).
+model ContentReport {
+  id             String   @id @default(uuid())
+  reporterUserId String
+  /// "ai_message" | "ai_media" | "user" | "p2p_message"
+  targetType     String   @db.VarChar(24)
+  targetId       String   @db.VarChar(160)
+  targetUserId   String?  @db.VarChar(64)
+  conversationId String?  @db.VarChar(64)
+  /// "csae" | "harassment" | "hate" | "violence" | "self_harm" | "sexual" | "spam" | "inaccurate" | "other"
+  reason         String   @db.VarChar(40)
+  details        String?  @db.VarChar(1000)
+  /// Optional excerpt for AI-generated output reports (never server-decrypted P2P plaintext).
+  excerpt        String?  @db.VarChar(600)
+  /// "open" | "reviewed" | "actioned" | "dismissed"
+  status         String   @default("open") @db.VarChar(24)
+  createdAt      DateTime @default(now())
+
+  reporter User @relation(fields: [reporterUserId], references: [id], onDelete: Cascade)
+
+  @@index([reporterUserId, createdAt])
+  @@index([status, createdAt])
 }
