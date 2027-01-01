@@ -565,7 +565,7 @@ export async function deleteUserAccountCascade(
   };
 
   // 1. Collect all storage object keys before DB rows are removed.
-  const [mediaObjs, profileImgs, glows, sophiaMedia, sophiaDocs, longVideos, artifacts] =
+  const [mediaObjs, profileImgs, glows, sophiaMedia, sophiaDocs, longVideos, artifacts, journeyPhotos, sharedTracks, groupImages] =
     await Promise.all([
       safe(() => db.mediaObject.findMany({ where: { uploaderUserId: userId }, select: { objectKey: true } }), []),
       safe(() => db.profileImage.findMany({ where: { userId }, select: { objectKey: true } }), []),
@@ -581,6 +581,17 @@ export async function deleteUserAccountCascade(
       ),
       safe(() => db.longVideoJob.findMany({ where: { userId }, select: { storageKey: true } }), []),
       safe(() => db.sophiaArtifact.findMany({ where: { userId }, select: { objectKey: true } }), []),
+      // Photos this user uploaded, including to journeys owned by someone else (no FK to User).
+      safe(() => db.journeyPhoto.findMany({ where: { uploaderId: userId }, select: { objectKey: true } }), []),
+      safe(() => db.sharedMusicTrack.findMany({ where: { ownerUserId: userId }, select: { objectKey: true } }), []),
+      // GroupImage arrives with the group chats PR (#226); skip quietly until that model exists.
+      safe(async () => {
+        const model = (db as unknown as Record<string, unknown>).groupImage as
+          | { findMany: (args: unknown) => Promise<Array<{ objectKey: string | null }>> }
+          | undefined;
+        if (!model || typeof model.findMany !== "function") return [];
+        return model.findMany({ where: { uploadedByUserId: userId }, select: { objectKey: true } });
+      }, []),
     ]);
 
   const b2Keys = new Set<string>();
@@ -595,6 +606,9 @@ export async function deleteUserAccountCascade(
   }
   for (const row of longVideos) if (row.storageKey) vaultKeys.add(row.storageKey);
   for (const row of artifacts) if (row.objectKey) vaultKeys.add(row.objectKey);
+  for (const row of journeyPhotos) if (row.objectKey) b2Keys.add(row.objectKey);
+  for (const row of sharedTracks) if (row.objectKey) b2Keys.add(row.objectKey);
+  for (const row of groupImages) if (row.objectKey) b2Keys.add(row.objectKey);
 
   let deletedMediaObjects = 0;
   for (const key of b2Keys) {
@@ -661,6 +675,15 @@ export async function deleteUserAccountCascade(
 
   await countDel(() => db.sophiaRoutinePendingAction.deleteMany({ where: { userId } }));
   await countDel(() => db.sophiaMessage.deleteMany({ where: { userId } }));
+  // Journey photos uploaded by this user survive deletion of journeys owned by others.
+  await countDel(() => db.journeyPhoto.deleteMany({ where: { uploaderId: userId } }));
+  await safe(async () => {
+    const model = (db as unknown as Record<string, unknown>).groupImage as
+      | { deleteMany: (args: unknown) => Promise<{ count: number }> }
+      | undefined;
+    if (!model || typeof model.deleteMany !== "function") return { count: 0 };
+    return model.deleteMany({ where: { uploadedByUserId: userId } });
+  }, { count: 0 });
   await countDel(() => db.mediaObject.deleteMany({ where: { uploaderUserId: userId } }));
   await countDel(() => db.glowView.deleteMany({ where: { viewerUserId: userId } }));
   await countDel(() => db.glowAudienceMember.deleteMany({ where: { userId } }));
@@ -708,6 +731,16 @@ export async function deleteUserAccountCascade(
       { count: 0 },
     );
   }
+
+  // 3c. Reports other people filed about this user keep no link to the deleted account.
+  await safe(() => db.contentReport.updateMany({ where: { targetUserId: userId }, data: { targetUserId: null } }), { count: 0 });
+  // Design-partner / waitlist sign-ups are keyed by email address only.
+  const account = await safe(() => db.user.findUnique({ where: { id: userId }, select: { email: true, pendingEmail: true } }), null);
+  const emails = [account?.email, account?.pendingEmail].filter((e): e is string => Boolean(e));
+  if (emails.length) {
+    await countDel(() => db.designPartnerRequest.deleteMany({ where: { OR: emails.map((email) => ({ email: { equals: email, mode: "insensitive" as const } })) } }));
+  }
+  await safe(() => db.conversation.updateMany({ where: { initiatedByUserId: userId }, data: { initiatedByUserId: null } }), { count: 0 });
 
   // 4. Delete the User record (cascades remaining FK relations).
   await db.user.delete({ where: { id: userId } });
