@@ -30,6 +30,7 @@ export function StudioNowPlayingPanel({
   queueCount = 0,
   youtubeCard,
   onClose,
+  transition,
   onToggle,
   onSeek,
   onSeekPreview,
@@ -59,6 +60,7 @@ export function StudioNowPlayingPanel({
   queueCount?: number;
   youtubeCard?: React.ReactNode;
   onClose: () => void;
+  transition?: "backward";
   onToggle: () => void;
   onSeek: (ms: number) => void;
   onSeekPreview?: (ms: number) => void;
@@ -80,7 +82,7 @@ export function StudioNowPlayingPanel({
   const colors = useColors();
   const repeatLabel = repeat === "one" ? t("studio.repeatOne") : repeat === "all" ? t("studio.repeatAll") : t("studio.repeatOff");
   return (
-    <StudioGlassSheet visible={visible} title={t("studio.nowPlaying")} onClose={onClose}>
+    <StudioGlassSheet visible={visible} title={t("studio.nowPlaying")} onClose={onClose} transition={transition}>
       <ScrollView contentContainerStyle={styles.body}>
         <View style={styles.pickerRow}>
           {onOpenLibrary ? (
