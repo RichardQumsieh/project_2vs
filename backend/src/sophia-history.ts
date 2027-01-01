@@ -8,12 +8,13 @@
  */
 
 import type { ChatMessage, ChatToolCall } from "./sophia-model.js";
+import type { StoredConnectionPrompt } from "./sophia-connect-prompt.js";
 
 export type StoredCharacter = "sophia" | "oscar";
 
 export type StoredBody =
-  | { role: "user"; content: string; clientMessageId?: string }
-  | { role: "assistant"; content: string | null; toolCalls?: ChatToolCall[]; character?: StoredCharacter; crisis?: "concern" | "imminent" }
+  | { role: "user"; content: string; clientMessageId?: string; connectionResume?: { promptId: string; provider: "google" | "microsoft" } }
+  | { role: "assistant"; content: string | null; toolCalls?: ChatToolCall[]; character?: StoredCharacter; crisis?: "concern" | "imminent"; connection?: StoredConnectionPrompt }
   | { role: "tool"; toolCallId: string; name: string; content: string };
 
 export type StoredItem = { seq: number; body: StoredBody };
@@ -43,7 +44,13 @@ export function formatAssistantContent(content: string | null, character?: Store
 }
 
 export function toChatMessage(body: StoredBody, options?: { labelSpeaker?: boolean }): ChatMessage {
-  if (body.role === "user") return { role: "user", content: body.content };
+  if (body.role === "user") {
+    if (body.connectionResume) {
+      const provider = body.connectionResume.provider === "google" ? "Google" : "Outlook";
+      return { role: "user", content: body.content + "\n\n[The person has now connected " + provider + ". Carry out this original request now. Do not repeat any action that the conversation shows was already completed. Sending email and changing calendar events still require their confirmation.]" };
+    }
+    return { role: "user", content: body.content };
+  }
   if (body.role === "tool") return { role: "tool", tool_call_id: body.toolCallId, content: body.content };
   const content = formatAssistantContent(body.content, body.character, options?.labelSpeaker);
   return body.toolCalls && body.toolCalls.length > 0
