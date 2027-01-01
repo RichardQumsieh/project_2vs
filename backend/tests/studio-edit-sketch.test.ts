@@ -81,12 +81,16 @@ describe("studio edit of a Sketch → 3D app: the failing request", () => {
     assert.ok(isSketch3dShare({ kind: "sketch3d", name: "Sketch Globe" }));
   });
 
-  it("a reply that only touches the protected files is sent back for repair", async () => {
+  it("a reply that only touches the protected files is sent back for repair and returns 502 if unfixed", async () => {
     const repairs: (string | undefined)[] = [];
-    const replies = [JSON.stringify({ files: { "sketch.js": "x" } }), goodScene];
-    const result = await generateStudio({ ...base(), prompt: "make it blue", files: sketchApp(), complete: async ({ repair }) => { repairs.push(repair); return replies.shift()!; } });
-    assert.ok(result.ok);
-    assert.match(repairs[1] ?? "", /sketch\.js, craft\.js or earth\.js/);
+    const result = await generateStudio({
+      ...base(), prompt: ASK, files: sketchApp(),
+      complete: async ({ repair }) => { repairs.push(repair); return JSON.stringify({ files: { "sketch.js": "window.SKETCH = 'hack';" } }); },
+    });
+    assert.equal(result.ok, false);
+    if (!result.ok) assert.equal(result.status, 502);
+    assert.equal(repairs.length, 3);
+    assert.match(repairs[1] ?? "", /empty|change/i);
   });
 });
 
@@ -100,20 +104,19 @@ describe("studio edit: model failure modes are survivable and explained", () => 
     assert.deepEqual(remoteSceneLoads({ "app.js": "const label = 'see https://example.com'; new THREE.Scene();" }), []);
   });
 
-  it("a model that keeps loading a world map from the internet: told why, then the offline Earth is built for a globe ask", async () => {
+  it("a model that keeps loading a world map from the internet is told why and returns an honest 502", async () => {
     const repairs: (string | undefined)[] = [];
-    const result = await generateStudio({ ...base(), prompt: ASK, files: sketchApp(), complete: async ({ repair }) => { repairs.push(repair); return remoteMap; } });
+    const result = await generateStudio({
+      ...base(), prompt: ASK, files: sketchApp(),
+      complete: async ({ repair }) => {
+        repairs.push(repair);
+        return JSON.stringify({ files: { "app.js": "new THREE.TextureLoader().load('https://unpkg.com/world.png');" } });
+      },
+    });
+    assert.equal(result.ok, false);
+    if (!result.ok) assert.equal(result.status, 502);
     assert.equal(repairs.length, 3);
-    assert.match(repairs[1] ?? "", /no network/);
-    assert.match(repairs[1] ?? "", /SophiaEarth\.texture/);
-    assert.ok(result.ok);
-    assert.equal(result.source, "fallback");
-    assert.match(result.reply, /Earth globe/);
-    const applied = applyStudioEdit(sketchApp(), result.edit);
-    assert.ok(applied.ok);
-    assert.ok(isSketch3dFiles(applied.files));
-    assert.match(applied.files["app.js"]!, /SophiaEarth\.texture/);
-    assert.ok(validateStudioFiles(applied.files).ok);
+    assert.match(repairs[1] ?? "", /no network|SophiaEarth/);
   });
 
   it("for other asks the same failure is a clear, friendly error (no internals) and changes nothing", async () => {
@@ -142,17 +145,18 @@ describe("studio edit: model failure modes are survivable and explained", () => 
     assert.match(failed.error, /too big/);
   });
 
-  it("a timeout is not retried; a globe ask still gets the offline Earth, others get a clear message", async () => {
+  it("a timeout is not retried and returns a clear 502 message with no fallback", async () => {
     let calls = 0;
-    const timeout: StudioCompletion = async () => { calls += 1; throw new SophiaModelError("model_unreachable", null, "TimeoutError: The operation was aborted due to timeout"); };
+    const timeout: StudioCompletion = async () => { calls += 1; throw new SophiaModelError("model_unreachable", 0, "The operation was aborted due to timeout"); };
     const globe = await generateStudio({ ...base(), prompt: ASK, files: sketchApp(), complete: timeout });
-    assert.equal(calls, 1);
-    assert.ok(globe.ok && globe.source === "fallback");
+    assert.equal(calls, 1, "timed-out call is not repeated");
+    assert.ok(!globe.ok && globe.status === 502);
+    assert.match(globe.error, /took too long/i);
     calls = 0;
-    const other = await generateStudio({ ...base(), prompt: "make it spin faster", files: sketchApp(), complete: timeout });
+    const dragon = await generateStudio({ ...base(), prompt: "make it a dragon", files: sketchApp(), complete: timeout });
     assert.equal(calls, 1);
-    assert.ok(!other.ok);
-    assert.match(other.error, /too long/);
+    assert.ok(!dragon.ok && dragon.status === 502);
+    assert.match(dragon.error, /took too long/i);
   });
 
   it("retries once after a flaky upstream reply, but never after a bad key", async () => {
@@ -169,10 +173,9 @@ describe("studio edit: model failure modes are survivable and explained", () => 
     assert.match(failed.error, /couldn't be reached/);
   });
 
-  it("without a cloud model, a globe ask on a sketch app still works offline; other edits are refused", async () => {
+  it("without a cloud model, all sketch edits are refused with 503", async () => {
     const globe = await generateStudio({ ...base(), prompt: ASK, files: sketchApp() });
-    assert.ok(globe.ok);
-    assert.equal(globe.source, "mock");
+    assert.ok(!globe.ok && globe.status === 503);
     const other = await generateStudio({ ...base(), prompt: "make it blue", files: sketchApp() });
     assert.ok(!other.ok && other.status === 503);
   });
@@ -210,10 +213,10 @@ describe("studio edit through the real model client (fake upstream)", () => {
     assert.match(JSON.stringify(bodies[1]), /cut off/);
   });
 
-  it("a model timeout on a globe ask still ends with a working Earth, after one call", async () => {
+  it("a model timeout on a globe ask fails cleanly with 502 after one call", async () => {
     const bodies: Record<string, unknown>[] = [];
     const result = await generateStudio({ ...base(), prompt: ASK, files: sketchApp(), config: config(upstream(bodies, ["timeout"])) });
-    assert.ok(result.ok && result.source === "fallback");
+    assert.ok(!result.ok && result.status === 502);
     assert.equal(bodies.length, 1);
   });
 });

@@ -7,7 +7,7 @@ import {
   parseStudioEdit, parseStudioShare, remoteStudioReferences, studioDiff, utf8Bytes, validateStudioFiles,
 } from "../src/studio-spec.js";
 import { STUDIO_SYSTEM, generateStudio, studioUserMessage } from "../src/studio-generate.js";
-import { cameraMirrorTemplate, pickStudioTemplate } from "../src/studio-templates.js";
+import { cameraMirrorTemplate } from "../src/studio-templates.js";
 import type { RateBucket } from "../src/rate-limit.js";
 
 const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
@@ -74,18 +74,10 @@ describe("studio: generation", () => {
     assert.match(STUDIO_SYSTEM, /camera, mirror or photo app/);
   });
 
-  it("without a model, a hair camera request gets the real camera mirror", async () => {
+  it("without a model, app creation returns an honest 503 with no template fallback", async () => {
     const result = await generateStudio({ ...base(), prompt: "camera app so I can check my hair" });
-    assert.ok(result.ok && result.mode === "create" && result.source === "mock");
-    const files = result.edit.files!;
-    assert.match(files["app.js"]!, /sophia\.camera\.start\(\{ facing: facing/);
-    assert.match(files["app.js"]!, /sophia\.camera\.zoom/);
-    assert.match(files["app.js"]!, /sophia\.camera\.snapshot/);
-    assert.match(files["index.html"]!, /Brightness/);
-    assert.equal(validateStudioFiles(files).ok, true);
-    assert.doesNotThrow(() => new Function(files["app.js"]!), "the template script parses");
-    assert.deepEqual(missingStudioReferences(files), []);
-    assert.equal(pickStudioTemplate("a todo list").name, "a todo list");
+    assert.ok(!result.ok && result.status === 503);
+    assert.match(result.error, /cloud model/i);
   });
 
   it("without a model, edits are refused and nothing changes", async () => {
@@ -104,11 +96,17 @@ describe("studio: generation", () => {
     assert.match(repairs[2]!, /missing\.js/);
   });
 
-  it("insists a camera request actually uses the camera", async () => {
+  it("insists a camera request actually uses the camera and returns honest 502 if model refuses", async () => {
     const checklist = JSON.stringify({ name: "List", files: { "index.html": "<ul><li>hair ok?</li></ul>" } });
-    const result = await generateStudio({ ...base(), prompt: "camera to check my hair", complete: async () => checklist });
-    assert.ok(result.ok && result.source === "fallback");
-    assert.match(result.edit.files!["app.js"]!, /sophia\.camera\.start/);
+    const repairs: (string | undefined)[] = [];
+    const result = await generateStudio({
+      ...base(),
+      prompt: "camera to check my hair",
+      complete: async ({ repair }) => { repairs.push(repair); return checklist; },
+    });
+    assert.ok(!result.ok && result.status === 502);
+    assert.equal(repairs.length, 3);
+    assert.match(repairs[1] ?? "", /sophia\.camera\.start/);
   });
 
   it("edits the current app with patches and sends files plus chat history to the model", async () => {
@@ -126,10 +124,11 @@ describe("studio: generation", () => {
     assert.ok(studioUserMessage({ prompt: "x" }).startsWith("NEW APP REQUEST"));
   });
 
-  it("refuses remote scripts and oversized edit input", async () => {
-    const remote = JSON.stringify({ files: { "index.html": "<script src=\"https://cdn.x/y.js\"><\/script>" } });
+  it("refuses remote scripts with honest 502 and rejects oversized edit input", async () => {
+    const remote = JSON.stringify({ files: { "index.html": '<script src="https://cdn.x/y.js"></' + 'script>' } });
     const result = await generateStudio({ ...base(), prompt: "a game", complete: async () => remote });
-    assert.ok(result.ok && result.source === "fallback");
+    assert.ok(!result.ok && result.status === 502);
+    assert.match(result.error, /nothing was charged/i);
     const huge: Record<string, string> = { "index.html": "x" };
     for (let i = 0; i < 3; i++) huge["f" + i + ".js"] = "x".repeat(300_000);
     const tooBig = await generateStudio({ ...base(), prompt: "change it", files: huge, complete: async () => "{}" });
@@ -152,13 +151,18 @@ describe("studio routes", () => {
     process.env.TOTP_ENCRYPTION_KEY ??= "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
     process.env.FRONTEND_ORIGIN ??= "http://localhost:3000";
     const { studioRoutes } = await import("../src/routes/studio.js");
+    const { MemoryUsageLedgerStore } = await import("../src/usage-ledger.js");
     const server = Fastify();
+    const ledger = new MemoryUsageLedgerStore();
+    const goodMirror = JSON.stringify({ name: "Hair Mirror", emoji: "🪞", description: "Live mirror", reply: "Built it.", files: cameraMirrorTemplate().files });
     await server.register(studioRoutes, {
       requireUser: (async (request: { headers: Record<string, unknown> }, reply: { code: (n: number) => { send: (b: unknown) => void } }) => {
         if (request.headers["x-test-user"] !== "u1") { reply.code(401).send({ error: "Sign in" }); return null; }
         return { sub: "u1" };
       }) as never,
       modelConfig: {},
+      ledger,
+      complete: async () => ({ text: goodMirror, inputTokens: 800, outputTokens: 1200 }),
     });
     const anon = await server.inject({ method: "POST", url: "/studio/generate", payload: { prompt: "a mirror" } });
     assert.equal(anon.statusCode, 401);
@@ -166,9 +170,58 @@ describe("studio routes", () => {
     assert.equal(bad.statusCode, 400);
     const extra = await server.inject({ method: "POST", url: "/studio/generate", headers: { "x-test-user": "u1" }, payload: { prompt: "a mirror", evil: true } });
     assert.equal(extra.statusCode, 400);
+
+    const before = await ledger.getOrCreateAccount("u1", new Date());
     const ok = await server.inject({ method: "POST", url: "/studio/generate", headers: { "x-test-user": "u1" }, payload: { prompt: "a selfie mirror for my hair" } });
     assert.equal(ok.statusCode, 200);
-    assert.equal(ok.json().name, "Hair Mirror");
+    const body = ok.json();
+    assert.equal(body.name, "Hair Mirror");
+    assert.ok(body.creditsCharged > 0, "charges token-based credits on success");
+    const after = await ledger.getOrCreateAccount("u1", new Date());
+    assert.equal(after.reservedCredits, 0, "releases reservation after settle");
+    assert.equal(before.balanceCredits - after.balanceCredits, body.creditsCharged);
     await server.close();
+  });
+
+  it("refunds 100% of credits on generation failure and returns 402 when balance is too low", async () => {
+    const { studioRoutes } = await import("../src/routes/studio.js");
+    const { MemoryUsageLedgerStore } = await import("../src/usage-ledger.js");
+    const ledger = new MemoryUsageLedgerStore();
+    const server = Fastify();
+    await server.register(studioRoutes, {
+      requireUser: (async () => ({ sub: "u-fail" })) as never,
+      modelConfig: {},
+      ledger,
+      complete: async () => "not valid json",
+    });
+    const before = await ledger.getOrCreateAccount("u-fail", new Date());
+    const failed = await server.inject({ method: "POST", url: "/studio/generate", payload: { prompt: "a budget tracker" } });
+    assert.equal(failed.statusCode, 502);
+    const after = await ledger.getOrCreateAccount("u-fail", new Date());
+    assert.equal(after.balanceCredits, before.balanceCredits, "0 credits charged on failure");
+    assert.equal(after.reservedCredits, 0, "no stuck reserved credits");
+
+    // Exhaust balance and verify 402 blocks model calls
+    let modelCalled = false;
+    const poorLedger = new MemoryUsageLedgerStore();
+    const acc = await poorLedger.getOrCreateAccount("u-poor", new Date());
+    const drain = await poorLedger.reserve({ userId: "u-poor", kind: "chat", referenceId: "drain", estimatedCredits: acc.balanceCredits, now: new Date() });
+    assert.ok(drain.ok);
+    await poorLedger.settle({ reservationId: drain.reservation.id, actualCredits: acc.balanceCredits, status: "settled", summary: "drain", now: new Date() });
+
+    const server2 = Fastify();
+    await server2.register(studioRoutes, {
+      requireUser: (async () => ({ sub: "u-poor" })) as never,
+      modelConfig: {},
+      ledger: poorLedger,
+      complete: async () => { modelCalled = true; return "{}"; },
+    });
+    const denied = await server2.inject({ method: "POST", url: "/studio/generate", payload: { prompt: "a timer app" } });
+    assert.equal(denied.statusCode, 402);
+    assert.equal(denied.json().code, "insufficient_credits");
+    assert.equal(modelCalled, false, "model is never called when credits are insufficient");
+
+    await server.close();
+    await server2.close();
   });
 });
