@@ -19,6 +19,7 @@ import {
   isGroupCallRecord,
   joinGroupCall,
   leaveGroupCall,
+  removeGroupCallParticipant,
   type GroupCallRecord,
 } from "./group-call.js";
 import {
@@ -31,12 +32,21 @@ import { relayGroupTyping } from "./group-typing.js";
 import { queueCallPush } from "./notifications-dispatch.js";
 
 const ringingTtlSeconds = 45;
+/** A started call with one person left stays open this long so others can rejoin. */
+const loneTtlSeconds = 120;
 const activeTtlSeconds = 4 * 60 * 60;
 
 const signalRateLimits = new Map<
   string,
   { startedAt: number; count: number; invites: number }
 >();
+
+function groupCallTtl(state: GroupCallRecord | null | undefined) {
+  if (!state) return ringingTtlSeconds;
+  if (state.status === "active") return activeTtlSeconds;
+  if (state.started) return loneTtlSeconds;
+  return ringingTtlSeconds;
+}
 
 const callKey = (callId: string) => `call:${callId}`;
 const inviteKey = (callId: string) => `call-invite:${callId}`;
@@ -146,9 +156,7 @@ async function updateGroupCallAtomically(
 
     const deleteState = result.ended || !result.state;
 
-    const ttl = result.state?.status === "active"
-      ? activeTtlSeconds
-      : ringingTtlSeconds;
+    const ttl = groupCallTtl(result.state);
 
     const saved = await redis.eval(
       groupCallCasScript,
@@ -198,6 +206,42 @@ function enforceSignalRateLimit(userId: string, type: string) {
   if (rate.count > 120 || rate.invites > 5) {
     throw new Error("Too many call requests. Please wait a moment.");
   }
+}
+
+async function groupCallRoster(state: GroupCallRecord) {
+  const members = await prisma.conversationMember.findMany({
+    where: { conversationId: state.conversationId, userId: { in: state.participantIds } },
+    select: {
+      userId: true,
+      user: { select: { id: true, username: true, displayName: true, avatarUrl: true } },
+    },
+  });
+  return members.map((member) => ({
+    id: member.user.id,
+    username: member.user.username,
+    displayName: member.user.displayName,
+    avatarUrl: member.user.avatarUrl ?? null,
+  }));
+}
+
+/** The live group call of a conversation, if any (stale index entries are pruned). */
+async function findLiveGroupCall(conversationId: string): Promise<{ callId: string; state: GroupCallRecord } | null> {
+  const indexKey = groupCallIndexKey(conversationId);
+  const callIds: string[] = await redis.smembers(indexKey);
+  for (const callId of callIds) {
+    const stateJson = await redis.get(callKey(callId));
+    let state: CallState | null = null;
+    try {
+      state = stateJson ? parseCallState(JSON.parse(stateJson)) : null;
+    } catch {
+      state = null;
+    }
+    if (state && isGroupCallRecord(state) && state.conversationId === conversationId) {
+      return { callId, state };
+    }
+    await redis.srem(indexKey, callId);
+  }
+  return null;
 }
 
 async function publishToUsers(userIds: string[], payload: unknown) {
@@ -381,6 +425,19 @@ export async function relayCallSignal(
       (member) => member.userId,
     );
 
+    // One call per group: if one is already going, tell the caller so the app can join it.
+    const live = await findLiveGroupCall(signal.conversationId);
+    if (live && live.callId !== signal.callId) {
+      await publishToUsers([userId], {
+        type: "call:group-existing",
+        callId: live.callId,
+        conversationId: signal.conversationId,
+        mode: live.state.mode,
+        joinedIds: live.state.joinedIds,
+      });
+      throw new Error("A group call is already in progress. Join it instead.");
+    }
+
     const initialState = createGroupCall({
       conversationId: signal.conversationId,
       callerId: userId,
@@ -423,6 +480,7 @@ export async function relayCallSignal(
               id: true,
               username: true,
               displayName: true,
+              avatarUrl: true,
             },
           },
         },
@@ -437,7 +495,7 @@ export async function relayCallSignal(
           signal.callId,
           signal.conversationId,
           (current) => current.participantIds.includes(participantId)
-            ? leaveGroupCall(current, participantId)
+            ? removeGroupCallParticipant(current, participantId)
             : { state: current, ended: false, notifyIds: [] },
         );
         state = result.state;
@@ -537,7 +595,7 @@ export async function relayCallSignal(
         signal.callId,
         signal.conversationId,
         (current) => {
-          const updated = joinGroupCall(current, userId);
+          const updated = joinGroupCall(current, userId, true);
 
           return {
             state: updated,
@@ -551,9 +609,26 @@ export async function relayCallSignal(
         throw new Error("Group call has ended.");
       }
 
+      const joined = result.state;
+      const roster = await groupCallRoster(joined);
+      // Tell the joiner who is in the call, so it only negotiates with people who joined.
+      await publishToUsers([userId], {
+        type: "call:group-state",
+        callId: signal.callId,
+        conversationId: joined.conversationId,
+        mode: joined.mode,
+        callerId: joined.callerId,
+        status: joined.status,
+        started: Boolean(joined.started),
+        startedAt: joined.startedAt ?? null,
+        participants: roster,
+        joinedIds: joined.joinedIds,
+      });
+
       await publishToUsers(result.notifyIds, {
         ...signal,
         senderId: userId,
+        joinedIds: joined.joinedIds,
       });
 
       return;
@@ -570,6 +645,7 @@ export async function relayCallSignal(
         ...signal,
         senderId: userId,
         ended: result.ended,
+        joinedIds: result.state?.joinedIds ?? [],
       });
 
       return;
@@ -608,7 +684,10 @@ export async function relayCallSignal(
 
     assertGroupMediaRoute(latestState, userId, signal.peerId);
 
-    await redis.expire(callKey(signal.callId), activeTtlSeconds);
+    await redis.expire(
+      callKey(signal.callId),
+      isGroupCallRecord(latestState) ? groupCallTtl(latestState) : activeTtlSeconds,
+    );
     await redis.sadd(
       groupCallIndexKey(signal.conversationId),
       signal.callId,
@@ -746,7 +825,7 @@ export async function revokeGroupCallMembership(
         callId,
         conversationId,
         (current) => current.participantIds.includes(userId)
-          ? leaveGroupCall(current, userId)
+          ? removeGroupCallParticipant(current, userId)
           : { state: current, ended: false, notifyIds: [] },
       );
     } catch (error) {
@@ -765,7 +844,7 @@ export async function revokeGroupCallMembership(
       ended: result.ended,
     };
 
-    await publishToUsers(result.notifyIds, leaveSignal);
+    await publishToUsers(result.notifyIds, { ...leaveSignal, removedFromGroup: true });
     await publishToUsers([userId], { ...leaveSignal, removed: true });
   }
 }
@@ -872,6 +951,24 @@ export async function registerCallIceServerRoute(
       });
     }
 
+    // A group call can be joined (or rejoined) while it is active, not only while it rings.
+    if (isGroup && isGroupCallRecord(state)) {
+      if (!state.participantIds.includes(session.sub) && state.participantIds.length >= 8) {
+        return reply.code(409).send({ error: "This group call is full." });
+      }
+      return {
+        callId,
+        conversationId: state.conversationId,
+        senderId: invite.senderId,
+        mode: state.mode,
+        scope: "group",
+        status: state.status,
+        started: Boolean(state.started),
+        participants: await groupCallRoster(state),
+        joinedIds: state.joinedIds,
+      };
+    }
+
     const result = readRingingInvite({
       userId: session.sub,
       state,
@@ -885,6 +982,43 @@ export async function registerCallIceServerRoute(
     }
 
     return result.invite;
+  });
+
+  // The live group call in a conversation, so members can join late or rejoin after a drop.
+  app.get("/conversations/:conversationId/group-call", async (request, reply) => {
+    const session = await requireUser(request, reply);
+    if (!session) return;
+
+    const params = z.object({
+      conversationId: z.string().uuid(),
+    }).safeParse(request.params);
+
+    if (!params.success) {
+      return reply.code(400).send({ error: "Invalid conversation ID." });
+    }
+
+    const conversationId = params.data.conversationId;
+    if (!(await areConversationMembers(conversationId, [session.sub]))) {
+      return reply.code(403).send({ error: "You are not a member of this group." });
+    }
+
+    const live = await findLiveGroupCall(conversationId);
+    if (!live) return { call: null };
+
+    return {
+      call: {
+        callId: live.callId,
+        conversationId,
+        mode: live.state.mode,
+        status: live.state.status,
+        started: Boolean(live.state.started),
+        startedAt: live.state.startedAt ?? null,
+        callerId: live.state.callerId,
+        participants: await groupCallRoster(live.state),
+        joinedIds: live.state.joinedIds,
+        joined: live.state.joinedIds.includes(session.sub),
+      },
+    };
   });
 }
 
