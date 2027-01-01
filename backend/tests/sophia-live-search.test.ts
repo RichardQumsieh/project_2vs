@@ -232,7 +232,7 @@ describe("prompt and honesty", () => {
     assert.match(prompt, /Never say you have no live feed/);
     assert.match(prompt, /search_x/);
     assert.match(prompt, /open_app/);
-    assert.match(prompt, /Connected apps/);
+    assert.match(prompt, /The app then shows a connect card inline/);
     assert.match(prompt, /Asia\/Amman/);
     const off = agentSystemPrompt({ memory: [], summary: null, appState: {}, mediaEnabled: false, searchEnabled: false });
     assert.match(off, /Live search \(X, web, news\): not configured/);
