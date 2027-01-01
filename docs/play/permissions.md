@@ -15,7 +15,7 @@ Package: com.sophia.messenger. The Android project is generated from mobile/app.
 | --- | --- |
 | SYSTEM_ALERT_WINDOW | Removed with android.blockedPermissions. It came from Expo's default template. Sophia doesn't draw over other apps. |
 | WRITE_CONTACTS | Removed with android.blockedPermissions. expo-contacts added it, but Sophia never edits contacts. Sharing a contact now requests read access only. |
-| READ_MEDIA_IMAGES, READ_MEDIA_VIDEO, READ_MEDIA_VISUAL_USER_SELECTED, READ_EXTERNAL_STORAGE | Removed with android.blockedPermissions. Picking uses the Android system photo picker. |
+| READ_MEDIA_IMAGES, READ_MEDIA_VIDEO, READ_MEDIA_VISUAL_USER_SELECTED | Removed with android.blockedPermissions. Picking uses the Android system photo picker. |
 | QUERY_ALL_PACKAGES | Not requested. mobile/plugins/with-app-queries.js lists specific apps, including Uber (com.ubercab), Careem (com.careem.acma) and Talabat (com.talabat), plus the link types Sophia opens. Sophia opens ride and food services through https links and never lists all installed apps. |
 | SCHEDULE_EXACT_ALARM, USE_EXACT_ALARM | Not requested. Reminders use ordinary local notifications. |
 | REQUEST_INSTALL_PACKAGES | Not requested. Play builds open Google Play for updates. |
@@ -62,11 +62,15 @@ Disclose that voice or text sent to the AI assistant is processed by the AI serv
 
 ### Photos and videos
 
-READ_MEDIA_IMAGES, READ_MEDIA_VIDEO, READ_MEDIA_VISUAL_USER_SELECTED and READ_EXTERNAL_STORAGE are removed with android.blockedPermissions. No photo and video declaration is needed. See [Google's Photo and Video Permissions policy](https://support.google.com/googleplay/android-developer/answer/14115180).
+READ_MEDIA_IMAGES, READ_MEDIA_VIDEO and READ_MEDIA_VISUAL_USER_SELECTED are removed with android.blockedPermissions. No photo and video declaration is needed. See [Google's Photo and Video Permissions policy](https://support.google.com/googleplay/android-developer/answer/14115180).
 
 Choosing photos or videos opens Android's system photo picker, which gives Sophia access only to the items the user selects. This covers chat attachments, the profile picture, journeys, Glow posts, the studio and the avatar screen. Camera capture still asks for camera permission.
 
 Saving photos, videos and QR codes to the gallery writes new items through MediaStore and doesn't need read permission. This covers the media, image and journey photo viewers, My files, the studio and the contact QR screen.
+
+### Music on Android 10 to 12
+
+READ_EXTERNAL_STORAGE stays declared, limited to Android 12 (API 32) and below with `android:maxSdkVersion="32"`. On those versions Android has no READ_MEDIA_AUDIO permission, so listing the songs on the phone for the music library needs READ_EXTERNAL_STORAGE. The media, file system, image and image picker libraries already declare it with that limit, so no config plugin is needed. Android 13 and newer never receive it; they use READ_MEDIA_AUDIO. It does not give access to photos or videos on Android 13 and newer, and photo and video picking uses the system photo picker on every version. `scripts/verify-play-aab.py` fails if READ_EXTERNAL_STORAGE appears without `maxSdkVersion` 32 or lower.
 
 ### Audio files: READ_MEDIA_AUDIO
 
@@ -92,7 +96,8 @@ Saving photos, videos and QR codes to the gallery writes new items through Media
 | POST_NOTIFICATIONS, VIBRATE | Message alerts, calls and reminders, with haptic feedback. |
 | WAKE_LOCK | Keeps the device active during an ongoing call or audio playback. |
 | RECEIVE_BOOT_COMPLETED | Added by notification libraries to restore scheduled local notifications after a restart. |
-| WRITE_EXTERNAL_STORAGE | Legacy storage access, limited to Android 12 (API 32) and below. The app requires Android 13, so this has no effect on supported devices. |
+| WRITE_EXTERNAL_STORAGE | Legacy storage access, limited to Android 12 (API 32) and below. Used only when saving to the gallery on those versions. |
+| READ_EXTERNAL_STORAGE | Legacy storage access, limited to Android 12 (API 32) and below. Lets the music library list songs on Android 10 to 12. See "Music on Android 10 to 12" above. |
 | USE_BIOMETRIC, USE_FINGERPRINT | Device authentication for secure storage and app lock. |
 | com.google.android.c2dm.permission.RECEIVE | Firebase messaging library used for push notifications. |
 | com.google.android.finsky.permission.BIND_GET_INSTALL_REFERRER_SERVICE | Added by expo-application's install referrer library. |

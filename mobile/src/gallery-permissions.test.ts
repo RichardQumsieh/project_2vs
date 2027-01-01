@@ -12,7 +12,6 @@ const removed = [
   "android.permission.READ_MEDIA_IMAGES",
   "android.permission.READ_MEDIA_VIDEO",
   "android.permission.READ_MEDIA_VISUAL_USER_SELECTED",
-  "android.permission.READ_EXTERNAL_STORAGE",
 ];
 
 function sourceFiles(dir: string): string[] {
@@ -53,6 +52,8 @@ describe("gallery permissions", () => {
     for (const permission of removed) expect(app.android.permissions).not.toContain(permission);
     expect(app.android.permissions).toContain("android.permission.READ_MEDIA_AUDIO");
     expect(app.android.blockedPermissions).not.toContain("android.permission.READ_MEDIA_AUDIO");
+    // Android 10-12 list device music through READ_EXTERNAL_STORAGE; libraries declare it with maxSdkVersion 32.
+    expect(app.android.blockedPermissions).not.toContain("android.permission.READ_EXTERNAL_STORAGE");
     const media = app.plugins.find((plugin: unknown) => Array.isArray(plugin) && plugin[0] === "expo-media-library");
     expect(media[1].granularPermissions).toEqual(["audio"]);
   });
