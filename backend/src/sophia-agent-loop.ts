@@ -14,7 +14,8 @@ import { CONTINUATION_REQUEST, cleanReply, continueTruncatedReply, jsonReplyComp
 import { hitOutputLimit } from "./sophia-reply-limits.js";
 import { normalizePerformance, type AvatarPerformance } from "./sophia-performance.js";
 import type { StoredBody } from "./sophia-history.js";
-import { isClientTool, parseToolArguments, type ToolName } from "./sophia-tools.js";
+import { isClientTool, isToolName, parseToolArguments, type ToolName } from "./sophia-tools.js";
+import { connectionCapability, mergeConnectionNeeds, parseRawToolArgs, type ConnectionNeed, type ConnectionPrompt, type StoredConnectionPrompt } from "./sophia-connect-prompt.js";
 
 export const DEFAULT_MAX_STEPS = 8;
 
@@ -39,6 +40,7 @@ export type ToolOutcome = {
   data?: Record<string, unknown>;
   error?: string;
   effect?: ClientEffect;
+  connectionNeed?: ConnectionNeed;
 };
 
 export type ToolEvent = { id: string; tool: string; ok: boolean; summary: string };
@@ -48,10 +50,21 @@ export type PendingClientCall = { id: string; name: ToolName; args: Record<strin
 export type ModelStep = { text: string; toolCalls: ChatToolCall[]; finishReason?: string };
 
 export type LoopDeps = {
+  /** Interactive chat only. */
+  connectionCards?: {
+    check: (name: ToolName, args: Record<string, unknown>) => Promise<ConnectionNeed | null>;
+    finish: (need: ConnectionNeed, completed: ToolEvent[]) => Promise<{ reply: string; stored: StoredConnectionPrompt; prompt: ConnectionPrompt }>;
+  };
   complete: (messages: ChatMessage[], tools: ChatTool[]) => Promise<ModelStep>;
-  executeServerTool: (name: ToolName, args: Record<string, unknown>) => Promise<ToolOutcome>;
+  executeServerTool: (name: ToolName, args: Record<string, unknown>, callId?: string) => Promise<ToolOutcome>;
   tools: ChatTool[];
   maxSteps?: number;
+  /**
+   * Client (phone) tools this caller can run itself on the server, e.g. an
+   * unattended routine reading a connected Google/Outlook calendar. They are
+   * executed through executeServerTool instead of pausing the loop.
+   */
+  serverRunnableClientTools?: ReadonlySet<string>;
 };
 
 export type FinalAnswer = {
@@ -73,6 +86,7 @@ export type LoopResult = {
   steps: number;
   /** Set when the model call itself failed; the reply then says so honestly. */
   failure?: unknown;
+  connection?: ConnectionPrompt;
 };
 
 export function toolResultContent(outcome: ToolOutcome) {
@@ -204,30 +218,86 @@ export async function runAgentLoop(messages: ChatMessage[], deps: LoopDeps, prio
     appended.push(assistant);
     working.push({ role: "assistant", content: step.text || null, tool_calls: step.toolCalls });
     const pending: PendingClientCall[] = [];
+    let connectionNeed: ConnectionNeed | null = null;
+    const addNeed = (need: ConnectionNeed) => {
+      connectionNeed = connectionNeed ? mergeConnectionNeeds(connectionNeed, need) : need;
+    };
+    const recordTool = (id: string, name: string, content: string, ok: boolean, summary: string) => {
+      appended.push({ role: "tool", toolCallId: id, name, content });
+      working.push({ role: "tool", tool_call_id: id, content });
+      events.push({ id, tool: name, ok, summary });
+    };
     for (const call of step.toolCalls) {
-      const parsed = parseToolArguments(call.function.name, call.function.arguments);
-      if (!parsed.ok) {
-        const content = JSON.stringify({ ok: false, invalid_arguments: true, error: parsed.error });
-        appended.push({ role: "tool", toolCallId: call.id, name: call.function.name, content });
-        working.push({ role: "tool", tool_call_id: call.id, content });
-        events.push({ id: call.id, tool: call.function.name, ok: false, summary: parsed.error });
+      const cards = deps.connectionCards;
+      if (connectionNeed && cards) {
+        // Don't run further actions: the request will be rerun once the account is connected.
+        const name = call.function.name;
+        if (isToolName(name) && connectionCapability(name) === (connectionNeed as ConnectionNeed).capability) {
+          const more = await cards.check(name, parseRawToolArgs(call.function.arguments)).catch(() => null);
+          if (more) addNeed(more);
+        }
+        const summary = "Not done: waiting for the person to connect an account.";
+        recordTool(call.id, name, JSON.stringify({ ok: false, cancelled: true, summary }), false, summary);
         continue;
       }
-      if (isClientTool(parsed.name)) {
+      const parsed = parseToolArguments(call.function.name, call.function.arguments);
+      if (!parsed.ok) {
+        // The model still asked for an email or calendar tool; if no account is connected, offer to connect one.
+        const name = call.function.name;
+        if (cards && isToolName(name) && connectionCapability(name)) {
+          const need = await cards.check(name, parseRawToolArgs(call.function.arguments)).catch(() => null);
+          if (need) {
+            addNeed(need);
+            const summary = "Not done: an account connection is required.";
+            recordTool(call.id, name, JSON.stringify({ ok: false, summary, data: { not_connected: true } }), false, summary);
+            continue;
+          }
+        }
+        const content = JSON.stringify({ ok: false, invalid_arguments: true, error: parsed.error });
+        recordTool(call.id, call.function.name, content, false, parsed.error);
+        continue;
+      }
+      if (isClientTool(parsed.name) && !deps.serverRunnableClientTools?.has(parsed.name)) {
         pending.push({ id: call.id, name: parsed.name, args: parsed.args });
         continue;
       }
       let outcome: ToolOutcome;
       try {
-        outcome = await deps.executeServerTool(parsed.name, parsed.args);
+        outcome = await deps.executeServerTool(parsed.name, parsed.args, call.id);
       } catch (error) {
-        outcome = { ok: false, summary: `${parsed.name} failed`, error: error instanceof Error ? error.message.slice(0, 300) : "The tool failed." };
+        outcome = { ok: false, summary: parsed.name + " failed", error: error instanceof Error ? error.message.slice(0, 300) : "The tool failed." };
       }
-      const content = toolResultContent(outcome);
-      appended.push({ role: "tool", toolCallId: call.id, name: parsed.name, content });
-      working.push({ role: "tool", tool_call_id: call.id, content });
-      events.push({ id: call.id, tool: parsed.name, ok: outcome.ok, summary: outcome.ok ? outcome.summary : outcome.error ?? outcome.summary });
+      if (cards && outcome.connectionNeed) addNeed(outcome.connectionNeed);
+      recordTool(call.id, parsed.name, toolResultContent(outcome), outcome.ok, outcome.ok ? outcome.summary : outcome.error ?? outcome.summary);
       if (outcome.ok && outcome.effect) effects.push(outcome.effect);
+    }
+    if (deps.connectionCards) {
+      const cards = deps.connectionCards;
+      // Check phone tools before showing a confirmation or asking the phone to do anything.
+      for (const call of pending) {
+        if (!connectionCapability(call.name)) continue;
+        const need = await cards.check(call.name, call.args);
+        if (need) addNeed(need);
+      }
+      if (connectionNeed) {
+        for (const call of pending) {
+          const summary = "Not done: waiting for the person to connect an account.";
+          recordTool(call.id, call.name, JSON.stringify({ ok: false, cancelled: true, summary }), false, summary);
+        }
+        const completed = [...priorEvents, ...events].filter((event) => event.ok);
+        const blocked = await cards.finish(connectionNeed, completed);
+        appended.push({ role: "assistant", content: blocked.reply, connection: blocked.stored });
+        return {
+          appended,
+          status: "final",
+          final: { reply: blocked.reply, actions: [], performance: { gestures: [], camera: [] }, memory: [], title: null },
+          pending: [],
+          effects,
+          events,
+          steps,
+          connection: blocked.prompt,
+        };
+      }
     }
     if (pending.length > 0) {
       return { appended, status: "awaiting_client", final: null, pending, effects, events, steps };

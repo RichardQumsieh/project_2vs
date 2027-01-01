@@ -9,6 +9,7 @@
  */
 
 import type { prisma } from "./db.js";
+import { BILLING_PLANS, VIDEO_CREDITS_PER_SECOND, type FairUseDailyCap } from "./billing-constants.js";
 import { billingEnabled } from "./env.js";
 import { planIsEntitled } from "./plans.js";
 
@@ -24,38 +25,42 @@ export const TIER_ENTITLEMENTS: Record<
     maxVideoSeconds: number;
     monthlyGrantCredits: number;
     paid: boolean;
+    videoAllowed: boolean;
+    fairUseDaily: FairUseDailyCap;
   }
 > = {
   free: {
-    label: "Free",
-    maxVideoSeconds: 10,
-    monthlyGrantCredits: 500,
-    paid: false,
+    label: BILLING_PLANS.free.label,
+    maxVideoSeconds: BILLING_PLANS.free.maxVideoSeconds,
+    monthlyGrantCredits: BILLING_PLANS.free.monthlyGrantCredits,
+    paid: BILLING_PLANS.free.paid,
+    videoAllowed: BILLING_PLANS.free.videoAllowed,
+    fairUseDaily: BILLING_PLANS.free.fairUseDaily,
   },
   pro: {
-    label: "Pro",
-    maxVideoSeconds: 3600, // 60 minutes
-    monthlyGrantCredits: 5_000,
-    paid: true,
+    label: BILLING_PLANS.pro.label,
+    maxVideoSeconds: BILLING_PLANS.pro.maxVideoSeconds,
+    monthlyGrantCredits: BILLING_PLANS.pro.monthlyGrantCredits,
+    paid: BILLING_PLANS.pro.paid,
+    videoAllowed: BILLING_PLANS.pro.videoAllowed,
+    fairUseDaily: BILLING_PLANS.pro.fairUseDaily,
   },
   studio: {
-    label: "Studio",
-    maxVideoSeconds: 3600, // 60 minutes
-    monthlyGrantCredits: 25_000,
-    paid: true,
+    label: BILLING_PLANS.studio.label,
+    maxVideoSeconds: BILLING_PLANS.studio.maxVideoSeconds,
+    monthlyGrantCredits: BILLING_PLANS.studio.monthlyGrantCredits,
+    paid: BILLING_PLANS.studio.paid,
+    videoAllowed: BILLING_PLANS.studio.videoAllowed,
+    fairUseDaily: BILLING_PLANS.studio.fairUseDaily,
   },
 };
 
 /**
- * Display credit pricing (100 credits = $1.00 reference unit).
- * Tune these once final provider rates and retail margins are decided.
+ * Credit pricing table. Video rates are raised (18 / 28 / 42 cr/s) so heavy
+ * video usage remains profitable after Play's 15% fee and upstream video API costs.
  */
 export const USAGE_PRICING = {
-  videoCreditsPerSecond: {
-    "480p": 10,
-    "720p": 15,
-    "1080p": 22,
-  } as Record<VideoResolution, number>,
+  videoCreditsPerSecond: VIDEO_CREDITS_PER_SECOND as Record<VideoResolution, number>,
   chatInputCreditsPer1kTokens: 1,
   chatOutputCreditsPer1kTokens: 3,
   minChatTurnCredits: 1,
@@ -142,11 +147,15 @@ export type ReservationRecord = {
   settledAt: Date | null;
 };
 
+export type FairUseCheckResult =
+  | { ok: true; usedToday: number; dailyLimit: number }
+  | { ok: false; code: "video_paid_only" | "fair_use_exceeded"; message: string; usedToday: number; dailyLimit: number; tier: UsageTier };
+
 export type ReserveResult =
   | { ok: true; reservation: ReservationRecord; balanceAfter: number }
   | {
       ok: false;
-      code: "insufficient_credits" | "duration_exceeds_tier";
+      code: "insufficient_credits" | "duration_exceeds_tier" | "video_paid_only" | "fair_use_exceeded";
       message: string;
       availableCredits: number;
       requiredCredits: number;
@@ -183,6 +192,7 @@ export interface UsageLedgerStore {
     now: Date;
   }): Promise<SettleResult>;
   recentReservations(userId: string, limit?: number): Promise<ReservationRecord[]>;
+  checkFairUseDaily?(userId: string, kind: "video" | "image", amount: number, now: Date): Promise<FairUseCheckResult>;
 }
 
 export class PrismaUsageLedgerStore implements UsageLedgerStore {
@@ -278,16 +288,43 @@ export class PrismaUsageLedgerStore implements UsageLedgerStore {
     const account = await this.getOrCreateAccount(input.userId, input.now);
     const estimated = Math.max(1, Math.round(input.estimatedCredits));
 
+    if (input.kind === "video" && account.maxVideoSeconds <= 0) {
+      return {
+        ok: false,
+        code: "video_paid_only",
+        message: "Video generation is available on Pro and Studio plans. Upgrade in Plans & Credits to create videos.",
+        availableCredits: account.balanceCredits,
+        requiredCredits: estimated,
+        maxVideoSeconds: 0,
+        tier: account.tier,
+      };
+    }
+
     if (input.kind === "video" && input.requestedVideoSeconds !== undefined && input.requestedVideoSeconds > account.maxVideoSeconds) {
       return {
         ok: false,
         code: "duration_exceeds_tier",
-        message: `Your ${TIER_ENTITLEMENTS[account.tier].label} plan allows videos up to ${account.maxVideoSeconds}s. Upgrade to Pro or Studio for videos up to 60 minutes.`,
+        message: `Your ${TIER_ENTITLEMENTS[account.tier].label} plan allows videos up to ${account.maxVideoSeconds}s. Upgrade to Studio for longer videos.`,
         availableCredits: account.balanceCredits,
         requiredCredits: estimated,
         maxVideoSeconds: account.maxVideoSeconds,
         tier: account.tier,
       };
+    }
+
+    if (input.kind === "video" && input.requestedVideoSeconds !== undefined) {
+      const fairUse = await this.checkFairUseDaily(input.userId, "video", input.requestedVideoSeconds, input.now);
+      if (!fairUse.ok) {
+        return {
+          ok: false,
+          code: fairUse.code,
+          message: fairUse.message,
+          availableCredits: account.balanceCredits,
+          requiredCredits: estimated,
+          maxVideoSeconds: account.maxVideoSeconds,
+          tier: account.tier,
+        };
+      }
     }
 
     return await this.db.$transaction(async (tx) => {
@@ -398,6 +435,29 @@ export class PrismaUsageLedgerStore implements UsageLedgerStore {
       });
 
       if (cappedActual > 0) {
+        // Deduct from unexpired top-up lots (FIFO) only when spend exceeds the monthly credit pool.
+        const activeLots = await tx.playPurchase.findMany({
+          where: {
+            userId: existing.userId,
+            kind: "topup",
+            status: { not: "revoked" },
+            remainingCredits: { gt: 0 },
+            creditsExpireAt: { gt: input.now },
+          },
+          orderBy: { creditsExpireAt: "asc" },
+        });
+        const totalTopupRemaining = activeLots.reduce((sum, lot) => sum + lot.remainingCredits, 0);
+        // Any deficit below totalTopupRemaining means top-up credits were consumed.
+        let topupToConsume = Math.max(0, totalTopupRemaining - updated.balanceCredits);
+        for (const lot of activeLots) {
+          if (topupToConsume <= 0) break;
+          const take = Math.min(lot.remainingCredits, topupToConsume);
+          await tx.playPurchase.update({
+            where: { id: lot.id },
+            data: { remainingCredits: lot.remainingCredits - take },
+          });
+          topupToConsume -= take;
+        }
         await tx.usageLedgerEntry.create({
           data: {
             userId: existing.userId,
@@ -441,13 +501,67 @@ export class PrismaUsageLedgerStore implements UsageLedgerStore {
     });
     return rows as ReservationRecord[];
   }
-}
+
 
 /** Pure in-memory ledger store for deterministic unit tests. */
+  async checkFairUseDaily(userId: string, kind: "video" | "image", amount: number, now: Date): Promise<FairUseCheckResult> {
+    if (!this.db?.userUsageAccount?.findUnique) {
+      return { ok: true, usedToday: 0, dailyLimit: Number.MAX_SAFE_INTEGER };
+    }
+    const account = await this.getOrCreateAccount(userId, now);
+    const caps = TIER_ENTITLEMENTS[account.tier].fairUseDaily;
+    const dailyLimit = kind === "video" ? caps.maxVideoSecondsPerDay : caps.maxImagesPerDay;
+    if (kind === "video" && dailyLimit <= 0) {
+      return {
+        ok: false,
+        code: "video_paid_only",
+        message: "Video generation is available on Pro and Studio plans. Upgrade in Plans & Credits to create videos.",
+        usedToday: 0,
+        dailyLimit: 0,
+        tier: account.tier,
+      };
+    }
+    const dayStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+    let usedToday = 0;
+    if (kind === "image") {
+      usedToday = await this.db.sophiaMedia.count({
+        where: { userId, kind: "image", createdAt: { gte: dayStart } },
+      });
+    } else {
+      const [shortAgg, longAgg] = await Promise.all([
+        this.db.sophiaMedia.aggregate({
+          where: { userId, kind: "video", createdAt: { gte: dayStart } },
+          _sum: { durationSeconds: true },
+        }),
+        this.db.longVideoJob.aggregate({
+          where: { userId, status: { notIn: ["failed", "canceled"] }, createdAt: { gte: dayStart } },
+          _sum: { requestedSeconds: true },
+        }),
+      ]);
+      usedToday = (shortAgg._sum.durationSeconds ?? 0) + (longAgg._sum.requestedSeconds ?? 0);
+    }
+    if (usedToday + amount > dailyLimit) {
+      return {
+        ok: false,
+        code: "fair_use_exceeded",
+        message:
+          kind === "video"
+            ? `You've reached your ${TIER_ENTITLEMENTS[account.tier].label} daily video limit (${dailyLimit}s/day). Try again tomorrow or upgrade your plan.`
+            : `You've reached your ${TIER_ENTITLEMENTS[account.tier].label} daily image limit (${dailyLimit}/day). Try again tomorrow or upgrade your plan.`,
+        usedToday,
+        dailyLimit,
+        tier: account.tier,
+      };
+    }
+    return { ok: true, usedToday, dailyLimit };
+  }
+}
+
 export class MemoryUsageLedgerStore implements UsageLedgerStore {
   readonly accounts = new Map<string, UsageAccountSnapshot>();
   readonly reservations = new Map<string, ReservationRecord>();
   readonly ledger: Array<{ userId: string; reservationId?: string; kind: string; deltaCredits: number; balanceAfter: number; summary: string }> = [];
+  readonly dailyUsage = new Map<string, number>();
   private seq = 0;
 
   seedAccount(userId: string, overrides: Partial<UsageAccountSnapshot> = {}): UsageAccountSnapshot {
@@ -483,6 +597,17 @@ export class MemoryUsageLedgerStore implements UsageLedgerStore {
   }): Promise<ReserveResult> {
     const acct = this.accounts.get(input.userId) ?? this.seedAccount(input.userId, { periodStart: input.now });
     const estimated = Math.max(1, Math.round(input.estimatedCredits));
+    if (input.kind === "video" && acct.maxVideoSeconds <= 0) {
+      return {
+        ok: false,
+        code: "video_paid_only",
+        message: "Video generation is available on Pro and Studio plans. Upgrade in Plans & Credits to create videos.",
+        availableCredits: acct.balanceCredits,
+        requiredCredits: estimated,
+        maxVideoSeconds: 0,
+        tier: acct.tier,
+      };
+    }
     if (input.kind === "video" && input.requestedVideoSeconds !== undefined && input.requestedVideoSeconds > acct.maxVideoSeconds) {
       return {
         ok: false,
@@ -493,6 +618,22 @@ export class MemoryUsageLedgerStore implements UsageLedgerStore {
         maxVideoSeconds: acct.maxVideoSeconds,
         tier: acct.tier,
       };
+    }
+    if (input.kind === "video" && input.requestedVideoSeconds !== undefined) {
+      const fairUse = await this.checkFairUseDaily(input.userId, "video", input.requestedVideoSeconds, input.now);
+      if (!fairUse.ok) {
+        return {
+          ok: false,
+          code: fairUse.code,
+          message: fairUse.message,
+          availableCredits: acct.balanceCredits,
+          requiredCredits: estimated,
+          maxVideoSeconds: acct.maxVideoSeconds,
+          tier: acct.tier,
+        };
+      }
+      const key = `${input.userId}:video:${input.now.toISOString().slice(0, 10)}`;
+      this.dailyUsage.set(key, (this.dailyUsage.get(key) ?? 0) + input.requestedVideoSeconds);
     }
     if (acct.balanceCredits < estimated) {
       return {
@@ -589,6 +730,35 @@ export class MemoryUsageLedgerStore implements UsageLedgerStore {
       .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
       .slice(0, limit);
   }
+
+  async checkFairUseDaily(userId: string, kind: "video" | "image", amount: number, now: Date): Promise<FairUseCheckResult> {
+    const acct = this.accounts.get(userId) ?? this.seedAccount(userId, { periodStart: now });
+    const caps = TIER_ENTITLEMENTS[acct.tier].fairUseDaily;
+    const dailyLimit = kind === "video" ? caps.maxVideoSecondsPerDay : caps.maxImagesPerDay;
+    if (kind === "video" && dailyLimit <= 0) {
+      return {
+        ok: false,
+        code: "video_paid_only",
+        message: "Video generation is available on Pro and Studio plans. Upgrade in Plans & Credits to create videos.",
+        usedToday: 0,
+        dailyLimit: 0,
+        tier: acct.tier,
+      };
+    }
+    const key = `${userId}:${kind}:${now.toISOString().slice(0, 10)}`;
+    const usedToday = this.dailyUsage.get(key) ?? 0;
+    if (usedToday + amount > dailyLimit) {
+      return {
+        ok: false,
+        code: "fair_use_exceeded",
+        message: `You've reached your ${TIER_ENTITLEMENTS[acct.tier].label} daily ${kind} limit (${dailyLimit}/day).`,
+        usedToday,
+        dailyLimit,
+        tier: acct.tier,
+      };
+    }
+    return { ok: true, usedToday, dailyLimit };
+  }
 }
 
 export async function getUsageMeterView(store: UsageLedgerStore, userId: string, now = new Date()) {
@@ -602,6 +772,8 @@ export async function getUsageMeterView(store: UsageLedgerStore, userId: string,
     availableCredits: account.balanceCredits,
     monthlyGrantCredits: account.monthlyGrantCredits,
     maxVideoSeconds: account.maxVideoSeconds,
+    videoAllowed: account.maxVideoSeconds > 0,
+    fairUseDaily: TIER_ENTITLEMENTS[account.tier].fairUseDaily,
     pricing: USAGE_PRICING,
     recentReservations: recent.map((r) => ({
       id: r.id,

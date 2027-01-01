@@ -31,6 +31,7 @@ import {
   registerSchema,
 } from "../schemas.js";
 import { passwordErrorFromBody, passwordPolicyFailure } from "../password-policy.js";
+import { PRIVACY_VERSION, TERMS_VERSION, validateAgeGate } from "../legal-policy.js";
 import { publicUser } from "../util.js";
 import { normalizePrivacy } from "../profile.js";
 import { networkPrefixForIp } from "../trusted-browser.js";
@@ -268,6 +269,24 @@ export async function authRoutes(app: FastifyInstance) {
         return reply.code(400).send({ error: passwordError });
       }
 
+      const ageCheck = validateAgeGate({
+        dateOfBirth: parsed.data.dateOfBirth,
+        ageAttested18Plus: parsed.data.ageAttested18Plus,
+      });
+      if (!ageCheck.ok) {
+        return reply.code(400).send({ error: ageCheck.error, code: ageCheck.code });
+      }
+      if (
+        parsed.data.termsAcceptedVersion !== TERMS_VERSION ||
+        parsed.data.privacyAcceptedVersion !== PRIVACY_VERSION
+      ) {
+        return reply.code(400).send({
+          error: "Please accept the current Terms of Service and Privacy Policy to create an account.",
+          code: "legal_consent_required",
+          required: { termsVersion: TERMS_VERSION, privacyVersion: PRIVACY_VERSION },
+        });
+      }
+
       const {
         username,
         email,
@@ -293,12 +312,19 @@ export async function authRoutes(app: FastifyInstance) {
           type: argon2.argon2id,
         });
         user = await prisma.$transaction(async (tx) => {
+          const consentedAt = new Date();
           const created = await tx.user.create({
             data: {
               username,
               email,
               passwordHash,
               displayName: displayName ?? username,
+              dateOfBirth: ageCheck.dateOfBirth,
+              ageAttestedAt: ageCheck.ageAttestedAt,
+              termsAcceptedVersion: TERMS_VERSION,
+              termsAcceptedAt: consentedAt,
+              privacyAcceptedVersion: PRIVACY_VERSION,
+              privacyAcceptedAt: consentedAt,
             },
           });
           const consent = parsed.data.cloudSophiaConsent;

@@ -4,7 +4,7 @@ import { requireUser } from "../auth.js";
 import { prisma } from "../db.js";
 import { hasBlocked } from "../blocks-store.js";
 import { b2Configured, env } from "../env.js";
-import { createMediaDownloadUrl, deleteMediaObject, putMediaObject } from "../media-storage.js";
+import { createMediaDownloadUrl, deleteMediaObject, getMediaObject, putMediaObject } from "../media-storage.js";
 import {
   checkProfileImage,
   normalizePrivacy,
@@ -238,6 +238,17 @@ export async function profileRoutes(app: FastifyInstance) {
     if (!image) return reply.code(404).send({ error: "Not found" });
     if (image.objectKey) {
       if (!b2Configured) return reply.code(404).send({ error: "Not found" });
+      const query = request.query as { inline?: string } | undefined;
+      if (query?.inline === "1") {
+        // The web page only loads images from the API origin, so serve the bytes directly.
+        const bytes = await getMediaObject(image.objectKey);
+        if (!bytes) return reply.code(404).send({ error: "Not found" });
+        reply.header("Content-Type", image.mime);
+        reply.header("Cache-Control", "private, max-age=240");
+        reply.header("Cross-Origin-Resource-Policy", "cross-origin");
+        reply.header("Content-Disposition", "inline");
+        return reply.send(Buffer.from(bytes));
+      }
       reply.header("Cache-Control", "private, max-age=240");
       return reply.redirect(await createMediaDownloadUrl(image.objectKey), 302);
     }

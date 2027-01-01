@@ -95,12 +95,10 @@ describe("sketch to 3D: spec and runtime contract", () => {
 });
 
 describe("sketch to 3D: generation", () => {
-  it("never fails without a model: offline scene from the sketch", async () => {
-    const result = await generateSketch3d({ ...base(), prompt: "make it 3d and rotationable globe", image: IMAGE, config: {} });
-    assert.ok(result.ok);
-    assert.equal(result.source, "mock");
-    assert.equal(result.name, "Sketch Globe");
-    assert.ok(result.edit.files?.["sketch.js"]);
+  it("without a cloud model, returns an honest 503 with no template fallback", async () => {
+    const result = await generateSketch3d({ ...base(), prompt: "globe", image: IMAGE });
+    assert.equal(result.ok, false);
+    if (!result.ok) assert.equal(result.status, 503);
   });
 
   it("defaults the prompt and rejects bad images", async () => {
@@ -143,27 +141,26 @@ describe("sketch to 3D: generation", () => {
     assert.equal(result.notice, null);
   });
 
-  it("asks for repairs, then falls back to a ready-made scene", async () => {
+  it("asks for repairs, then returns an honest 502 with no fallback", async () => {
     const repairs: (string | undefined)[] = [];
     const complete: SketchCompletion = async ({ repair }) => {
       repairs.push(repair);
-      return JSON.stringify({ files: { "index.html": "<script src=\"https://cdn.example.com/three.js\"><\/script><script src=\"app.js\"><\/script>", "app.js": "new THREE.Scene()" } });
+      return JSON.stringify({ files: { "index.html": '<script src="https://cdn.example.com/three.js"></' + 'script><script src="app.js"></' + 'script>', "app.js": "new THREE.Scene()" } });
     };
     const result = await generateSketch3d({ ...base(), prompt: "dice", image: IMAGE, complete });
-    assert.ok(result.ok);
-    assert.equal(result.source, "fallback");
-    assert.equal(result.name, "Sketch Cube");
+    assert.equal(result.ok, false);
+    if (!result.ok) assert.equal(result.status, 502);
     assert.equal(repairs.length, 3);
     assert.match(repairs[1] ?? "", /remote/);
   });
 
-  it("rejects scenes that don't use three.js and survives total model failure", async () => {
+  it("rejects scenes that don't use three.js and returns honest 502 on model failure", async () => {
     const noThree = await generateSketch3d({ ...base(), image: IMAGE, complete: async () => JSON.stringify({ files: { "index.html": "<p>flat</p>" } }) });
-    assert.ok(noThree.ok);
-    assert.equal(noThree.source, "fallback");
+    assert.equal(noThree.ok, false);
+    if (!noThree.ok) assert.equal(noThree.status, 502);
     const broken = await generateSketch3d({ ...base(), image: IMAGE, complete: async () => { throw new Error("down"); } });
-    assert.ok(broken.ok);
-    assert.equal(broken.source, "fallback");
+    assert.equal(broken.ok, false);
+    if (!broken.ok) assert.equal(broken.status, 502);
   });
 
   it("rate limits per user", async () => {
@@ -174,7 +171,7 @@ describe("sketch to 3D: generation", () => {
     if (last && !last.ok) assert.equal(last.status, 429);
   });
 
-  it("route: auth, strict body, offline scene", async () => {
+  it("route: auth, strict body, model scene and credit metering", async () => {
     process.env.DATABASE_URL ??= "postgresql://test:test@127.0.0.1:5432/test";
     process.env.REDIS_URL ??= "redis://127.0.0.1:6379";
     process.env.JWT_SECRET ??= "test-jwt-secret-test-jwt-secret-32";
@@ -188,6 +185,7 @@ describe("sketch to 3D: generation", () => {
         return { sub: "u1" };
       }) as never,
       modelConfig: {},
+      completeSketch: async () => sceneReply,
     });
     const user = { "x-test-user": "u1" };
     assert.equal((await server.inject({ method: "POST", url: "/studio/sketch3d", payload: { image: IMAGE } })).statusCode, 401);
@@ -196,8 +194,8 @@ describe("sketch to 3D: generation", () => {
     assert.equal((await server.inject({ method: "POST", url: "/studio/sketch3d", headers: user, payload: { image: "data:text/plain;base64,aGk=" } })).statusCode, 400);
     const ok = await server.inject({ method: "POST", url: "/studio/sketch3d", headers: user, payload: { image: IMAGE, prompt: "make it 3d and rotationable" } });
     assert.equal(ok.statusCode, 200);
-    assert.equal(ok.json().name, "Sketch in 3D");
-    assert.equal(ok.json().source, "mock");
+    assert.equal(ok.json().name, "Spinning Globe");
+    assert.equal(ok.json().source, "model");
     await server.close();
   });
 });

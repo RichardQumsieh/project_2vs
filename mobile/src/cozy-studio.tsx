@@ -19,7 +19,8 @@ import {
 import Animated, { Easing, FadeInDown, useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useCallControls } from "./call-session";
-import { appLocale, t, type CopyKey } from "./i18n";
+import { appLocale, dirIcon, t, type CopyKey } from "./i18n";
+import { musicStudioBack, queueReturnFlow, type MusicStudioFlow } from "./music-studio-navigation";
 import {
   clearStudioVocal,
   loadStudioVocal,
@@ -118,7 +119,7 @@ const GENRE_LABEL: Record<MusicGenre, CopyKey> = {
   synth: "ambient.genre.synth",
 };
 
-type Flow = "none" | "create" | "generations" | "library" | "search" | "now" | "queue";
+type Flow = MusicStudioFlow;
 type RailAction = { id: Exclude<Flow, "none" | "now" | "queue">; icon: keyof typeof Ionicons.glyphMap; label: CopyKey };
 
 const LEFT_RAIL: RailAction[] = [
@@ -180,6 +181,24 @@ export function CozyStudio({
   const [noticeQueueAction, setNoticeQueueAction] = useState(false);
   // Set when Library / YouTube search was opened from the queue, so Back returns there.
   const [returnToQueue, setReturnToQueue] = useState(false);
+  const [queueOrigin, setQueueOrigin] = useState<Flow>("now");
+  const [queueOriginReturn, setQueueOriginReturn] = useState(false);
+  const [returnedFromQueue, setReturnedFromQueue] = useState(false);
+  const queueScroll = useRef(0);
+
+  function openQueue() {
+    setQueueOrigin(flow === "queue" ? "now" : flow);
+    setQueueOriginReturn(returnToQueue);
+    setReturnToQueue(false);
+    setReturnedFromQueue(false);
+    setFlow("queue");
+  }
+
+  function backFromQueue() {
+    setReturnToQueue(queueOriginReturn);
+    setReturnedFromQueue(true);
+    setFlow(queueReturnFlow(queueOrigin));
+  }
   const railPressAt = useRef(0);
   const [energy, setEnergy] = useState(0);
   const [vocalUri, setVocalUri] = useState<string | null>(null);
@@ -234,8 +253,7 @@ export function CozyStudio({
   function openQueueFromNotice() {
     setNotice("");
     setNoticeQueueAction(false);
-    setReturnToQueue(false);
-    setFlow("queue");
+    openQueue();
   }
 
   function closePickerSheet() {
@@ -290,6 +308,8 @@ export function CozyStudio({
     setStudioVisible(visible);
     if (!visible) {
       setStudioOpen(false);
+      setReturnedFromQueue(false);
+      queueScroll.current = 0;
       setFocus(false);
       setYtFullscreen(false);
       setYtLandscape(false);
@@ -348,20 +368,25 @@ export function CozyStudio({
         setYtMenu("none");
         return true;
       }
-      if ((flow === "library" || flow === "search" || flow === "generations") && returnToQueue) {
-        setReturnToQueue(false);
-        setFlow("queue");
+      if (flow === "queue") {
+        backFromQueue();
         return true;
       }
-      if (flow !== "none") {
-        setFlow("none");
+      const back = musicStudioBack(flow, returnToQueue, queueOrigin);
+      if (!back.closeStudio) {
+        setReturnToQueue(back.returnToQueue);
+        setFlow(back.flow);
         return true;
       }
       close();
       return true;
     });
     return () => sub.remove();
-  }, [visible, flow, ytFullscreen, returnToQueue]);
+  }, [visible, flow, ytFullscreen, returnToQueue, queueOrigin, queueOriginReturn]);
+
+  useEffect(() => {
+    if (flow !== "now" && flow !== "queue") setReturnedFromQueue(false);
+  }, [flow]);
 
   useEffect(() => {
     if (!visible || !prefsReady.current) return;
@@ -635,6 +660,7 @@ export function CozyStudio({
               room={room}
               energy={playing ? Math.max(energy, 0.18) : 0.12}
               active={visible}
+              paused={ytFullscreen}
               onRoomChange={setRoom}
               onSceneTap={onSceneTap}
               tapBlocked={flow !== "none" || focus}
@@ -779,7 +805,7 @@ export function CozyStudio({
             <Animated.View pointerEvents={showChrome ? "box-none" : "none"} style={[styles.chrome, chromeStyle]}>
               <View style={[styles.topBar, { paddingTop: insets.top + 8 }]}>
                 <Pressable accessibilityRole="button" accessibilityLabel={t("ambient.close")} onPress={close} style={styles.glassBtn}>
-                  <Ionicons name="chevron-back" size={22} color="#F7F1E6" />
+                  <Ionicons name={dirIcon("chevron-back")} size={22} color="#F7F1E6" />
                 </Pressable>
                 <Pressable
                   onPress={() => setFlow("now")}
@@ -944,14 +970,15 @@ export function CozyStudio({
               repeat={player.queue.repeat}
               liked={Boolean(current && player.liked.some((row: { id: string }) => row.id === current.id))}
               queueCount={player.queue.items.length}
-              onClose={() => setFlow("none")}
+              transition={returnedFromQueue ? "backward" : undefined}
+              onClose={() => { setReturnedFromQueue(false); setFlow("none"); }}
               onToggle={() => void toggleCurrent()}
               onSeek={(ms) => void seekPlayback(ms, true)}
               onPrev={() => void skipPrevious()}
               onNext={() => void skipNext()}
               onShuffle={shuffleQueue}
               onRepeat={repeatQueue}
-              onQueue={() => setFlow("queue")}
+              onQueue={openQueue}
               onOpenLibrary={() => { setReturnToQueue(false); setFlow("library"); }}
               onOpenYoutube={() => { setSearchSeed(undefined); setFlow("search"); }}
               onSelectStyle={(query) => { setSearchSeed(query); setFlow("search"); }}
@@ -967,7 +994,10 @@ export function CozyStudio({
               items={player.queue.items}
               index={player.queue.index}
               playing={playing}
-              onClose={() => setFlow("now")}
+              onBack={backFromQueue}
+              backLabel={queueReturnFlow(queueOrigin) === "now" ? t("studio.backToNowPlaying") : t("studio.back")}
+              onClose={backFromQueue}
+              scrollPosition={queueScroll}
               onPlayIndex={(index) => { void playTracks(player.queue.items, index); }}
               onTogglePlay={() => void toggleCurrent()}
               onMove={moveQueueItem}

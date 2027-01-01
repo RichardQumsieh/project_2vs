@@ -1,3 +1,4 @@
+import { checkGallerySavePermission } from "./gallery-permissions";
 import { Ionicons } from "@expo/vector-icons";
 import { useEvent } from "expo";
 import { BlurView } from "expo-blur";
@@ -686,7 +687,7 @@ export function MediaViewerModal({
     if (!currentItem) return;
     try {
       const uri = await ensureLocalUri(currentItem);
-      const perm = await withExternalActivity(() => requestPermissionsAsync(true));
+      const perm = await checkGallerySavePermission(() => withExternalActivity(() => requestPermissionsAsync(true)));
       if (!perm.granted) {
         flashNotice(t("couldNotSave"));
         return;

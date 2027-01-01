@@ -69,7 +69,7 @@ export function studioLibSource(name: string): string | null {
 
 /** Inline <script src>, <link rel=stylesheet href> and <img src="x.svg"> that point at files in the bundle. */
 export function inlineStudioFiles(files: StudioFiles): string {
-  let html = files["index.html"] ?? "<p>This app has no index.html.</p>";
+  let html = (files["index.html"] ?? "<p>This app has no index.html.</p>").replace(/<base\b[^>]*>/gi, "");
   html = html.replace(/<script\b([^>]*)\bsrc\s*=\s*(["'])(.*?)\2([^>]*)>\s*<\/script>/gi, (whole, before: string, _q: string, src: string, after: string) => {
     const lib = /^sophia:([a-z]+)$/i.exec(src.trim());
     if (lib) {

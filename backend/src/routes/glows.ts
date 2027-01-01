@@ -214,6 +214,38 @@ export type GlowRouteOptions = {
   musicTrackAudio?: (trackId: string) => Promise<{ bytes: Uint8Array; mimeType: string } | null>;
 };
 
+/** The current profile photo, as a URL the app can load directly. */
+export function glowAvatarUrl(value: string | null | undefined, origin: string, canonicalOrigin?: string): string | null {
+  const url = typeof value === "string" ? value.trim() : "";
+  if (!url) return null;
+  if (url.startsWith("/") && !url.startsWith("//")) return origin.replace(/\/$/, "") + url;
+  if (canonicalOrigin) {
+    try {
+      const parsed = new URL(url);
+      // Uploaded photos keep the origin they were uploaded through; use the current public one.
+      if (/^\/profile-images\/[0-9a-f-]{36}\/?$/i.test(parsed.pathname) && !parsed.username && !parsed.password) {
+        return canonicalOrigin.replace(/\/$/, "") + "/profile-images/" + parsed.pathname.split("/")[2];
+      }
+    } catch {
+      // Leave other values to the client, which only loads safe image URLs.
+    }
+  }
+  return url;
+}
+
+/** Glow photos are shown only to the person themself and their current, unblocked contacts. */
+function glowPeople(people: GlowPerson[], viewerId: string, contacts: Iterable<string>, request: FastifyRequest): GlowPerson[] {
+  const allowed = new Set(contacts);
+  allowed.add(viewerId);
+  const origin = env.API_PUBLIC_ORIGIN || (request.protocol + "://" + request.host);
+  return people.map((person) => ({
+    id: person.id,
+    username: person.username,
+    displayName: person.displayName,
+    avatarUrl: allowed.has(person.id) ? glowAvatarUrl(person.avatarUrl, origin, env.API_PUBLIC_ORIGIN) : null,
+  }));
+}
+
 function mediaSummary(glow: GlowRecord) {
   if (!glow.mediaMime) return null;
   return { mime: glow.mediaMime, durationSec: glow.mediaDurationSec, width: glow.mediaWidth, height: glow.mediaHeight, bytes: glow.mediaBytes };
@@ -368,8 +400,10 @@ export async function glowRoutes(app: FastifyInstance, options: GlowRouteOptions
     const [views, counts, people] = await Promise.all([
       store.viewsBy(session.sub, visible.map((glow) => glow.id)),
       store.viewCounts(mine.map((glow) => glow.id)),
-      store.people([...new Set(visible.map((glow) => glow.authorUserId))]),
+      store.people([...new Set([session.sub, ...visible.map((glow) => glow.authorUserId)])]),
     ]);
+    const visiblePeople = glowPeople(people, session.sub, contacts, request);
+    const me = visiblePeople.find((person) => person.id === session.sub) ?? null;
     const grouped = new Map<string, (ReturnType<typeof glowDto> & { seen: boolean; myReaction: string | null })[]>();
     for (const glow of visible) {
       const view = views.get(glow.id);
@@ -377,7 +411,7 @@ export async function glowRoutes(app: FastifyInstance, options: GlowRouteOptions
       list.push({ ...glowDto(glow), seen: !!view, myReaction: view?.reaction ?? null });
       grouped.set(glow.authorUserId, list);
     }
-    const rows = people.map((person) => {
+    const rows = visiblePeople.filter((person) => person.id !== session.sub).map((person) => {
       const glows = grouped.get(person.id) ?? [];
       return {
         person,
@@ -387,7 +421,9 @@ export async function glowRoutes(app: FastifyInstance, options: GlowRouteOptions
       };
     }).filter((row) => row.glows.length)
       .sort((a, b) => Number(a.allSeen) - Number(b.allSeen) || (b.latestAt ?? "").localeCompare(a.latestAt ?? ""));
+    reply.header("Cache-Control", "no-store");
     return {
+      ...(me ? { me } : {}),
       mine: mine.map((glow) => ({ ...glowDto(glow), viewCount: counts.get(glow.id) ?? 0 })),
       people: rows,
     };
@@ -399,7 +435,8 @@ export async function glowRoutes(app: FastifyInstance, options: GlowRouteOptions
     const contacts = await store.contactIds(session.sub);
     const [people, close] = await Promise.all([store.people(contacts), store.closeFriendIds(session.sub)]);
     const allowed = new Set(contacts);
-    return { contacts: people, closeFriendIds: close.filter((id) => allowed.has(id)) };
+    reply.header("Cache-Control", "no-store");
+    return { contacts: glowPeople(people.filter((person) => allowed.has(person.id)), session.sub, contacts, request), closeFriendIds: close.filter((id) => allowed.has(id)) };
   });
 
   app.put("/glows/close-friends", { config: { rateLimit: { max: 20, timeWindow: "1 minute" } } }, async (request, reply) => {
@@ -635,7 +672,12 @@ export async function glowRoutes(app: FastifyInstance, options: GlowRouteOptions
     const glow = await ownGlow(id, session.sub, reply);
     if (!glow) return;
     const views = await store.viewsOf(glow.id);
-    const people = new Map((await store.people(views.map((view) => view.viewerUserId))).map((person) => [person.id, person]));
+    const [peopleRows, contacts] = await Promise.all([
+      store.people(views.map((view) => view.viewerUserId)),
+      store.contactIds(session.sub),
+    ]);
+    const people = new Map(glowPeople(peopleRows, session.sub, contacts, request).map((person) => [person.id, person]));
+    reply.header("Cache-Control", "no-store");
     return {
       viewers: views.flatMap((view) => {
         const person = people.get(view.viewerUserId);

@@ -2,7 +2,8 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { apiRequest } from "@/lib/api";
-import { glowBubbles, glowCopy, glowGradient, glowSeconds, isSafeHttpsLink, type WebGlowFeed, type WebGlowRow } from "@/lib/glows-web";
+import { glowBubbles, glowCopy, glowGradient, glowSeconds, isSafeHttpsLink, webGlowAvatarUrl, type WebGlowFeed, type WebGlowRow } from "@/lib/glows-web";
+import { resolveApiUrl } from "@/lib/api-url";
 import { useI18n } from "@/lib/i18n/locale";
 
 /** Minimal web view of Glows: the people strip and a full-screen player. Posting happens on the phone. */
@@ -30,9 +31,9 @@ export function GlowsStrip() {
             const colors = glowBubbles(row.glows[row.glows.length - 1]!);
             return (
               <button key={row.person.id} type="button" onClick={() => setOpen({ row: index, glow: 0 })} className="flex w-16 shrink-0 flex-col items-center gap-1">
-                <span className="relative flex h-14 w-14 items-center justify-center rounded-[20px] bg-white text-lg font-bold text-violet-700"
+                <span className="relative flex h-14 w-14 items-center justify-center overflow-hidden rounded-[20px] bg-white text-lg font-bold text-violet-700"
                   style={{ boxShadow: row.allSeen ? "0 0 0 1.5px var(--border)" : "0 0 18px 4px " + colors[0] + ", 0 0 30px 8px " + colors[1] + "80" }}>
-                  {name.charAt(0).toUpperCase()}
+                  <GlowAvatar person={row.person} />
                 </span>
                 <span className="w-full truncate text-center text-xs text-(--muted)">{name}</span>
               </button>
@@ -87,7 +88,10 @@ function GlowPlayer({ rows, at, onMove, onClose }: { rows: WebGlowRow[]; at: { r
           ))}
         </div>
         <div className="absolute inset-x-4 top-7 z-10 flex items-center justify-between text-white">
-          <span className="font-semibold">{row.person.displayName || row.person.username}</span>
+          <span className="flex min-w-0 items-center gap-2">
+            <span className="relative flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-white/20 font-bold"><GlowAvatar person={row.person} /></span>
+            <span className="truncate font-semibold">{row.person.displayName || row.person.username}</span>
+          </span>
           <button type="button" onClick={onClose} aria-label={copy.close} className="rounded-full bg-black/30 px-3 py-1 text-sm">✕</button>
         </div>
         {glow.media && mediaUrl ? (
@@ -106,4 +110,15 @@ function GlowPlayer({ rows, at, onMove, onClose }: { rows: WebGlowRow[]; at: { r
       </div>
     </div>
   );
+}
+
+function GlowAvatar({ person }: { person: WebGlowRow["person"] }) {
+  const url = webGlowAvatarUrl(person.avatarUrl, resolveApiUrl());
+  const [failed, setFailed] = useState<string | null>(null);
+  if (url && failed !== url) {
+    // eslint-disable-next-line @next/next/no-img-element
+    return <img key={url} src={url} alt="" referrerPolicy="no-referrer" className="absolute inset-0 h-full w-full object-cover" onError={() => setFailed(url)} />;
+  }
+  const name = (person.displayName || person.username || "").trim();
+  return <>{(Array.from(name)[0] ?? "?").toUpperCase()}</>;
 }

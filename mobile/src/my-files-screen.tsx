@@ -3,6 +3,7 @@
  * kept in the cloud. Filter chips, debounced search, a thumbnail grid with infinite scroll and
  * pull to refresh, and open / share / download / bookmark / delete on each file.
  */
+import { checkGallerySavePermission } from "./gallery-permissions";
 import { Ionicons } from "@expo/vector-icons";
 import { BlurView } from "expo-blur";
 import { createAudioPlayer, setAudioModeAsync, type AudioPlayer } from "expo-audio";
@@ -390,7 +391,7 @@ export function MyFilesScreen({ cookie, focusId, onFocusHandled }: {
       const target = openTargetFor(item);
       if (mode === "download" && (target === "image" || target === "video")) {
         const local = await cacheLibraryFile(cookie, url, item.id + "-" + filename, mime);
-        const permission = await withExternalActivity(() => requestPermissionsAsync(true));
+        const permission = await checkGallerySavePermission(() => withExternalActivity(() => requestPermissionsAsync(true)));
         if (!permission.granted) throw new Error("permission");
         await Asset.create(local);
         showSavedFeedback(t("myFiles.savedToGallery"));

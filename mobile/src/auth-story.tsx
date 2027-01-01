@@ -41,6 +41,17 @@ import { FloatingBackdrop, useCalmMotion } from "./floating-backdrop";
 import { getGoogleIdToken, GoogleSignInCancelled, googleNativeAvailable } from "./google-auth";
 import { PressableScale, useReduceMotion } from "./motion";
 import { useColors, type Palette } from "./theme";
+import { isRTL } from "./i18n";
+import { tLegal } from "./i18n-legal";
+import {
+  CLOUD_SOPHIA_CONSENT_VERSION,
+  CLOUD_SOPHIA_PURPOSE,
+  PRIVACY_VERSION,
+  TERMS_VERSION,
+  validateMobileAgeGate,
+  type LegalPolicySlug,
+} from "./legal-policies";
+import { LegalViewerModal } from "./legal-viewer-modal";
 import { accentLabelColor } from "./theme-controls";
 import { Card, Input, Notice } from "./ui";
 import { t, dirIcon } from "./i18n";
@@ -74,6 +85,11 @@ export function AuthStory({ onSignedIn }: { onSignedIn: (cookie: string, passwor
   const [totpSetup, setTotpSetup] = useState<TotpSetup | null>(null);
   const [recoveryCodes, setRecoveryCodes] = useState<string[]>([]);
   const [codesSaved, setCodesSaved] = useState(false);
+  const [dob, setDob] = useState("");
+  const [ageConfirmed, setAgeConfirmed] = useState(false);
+  const [legalAccepted, setLegalAccepted] = useState(false);
+  const [cloudAiAccepted, setCloudAiAccepted] = useState(false);
+  const [viewingPolicy, setViewingPolicy] = useState<LegalPolicySlug | null>(null);
   const [googleToken, setGoogleToken] = useState<string | null>(null);
   const [googleName, setGoogleName] = useState<string | null>(null);
   const [isNewAccount, setIsNewAccount] = useState(false);
@@ -193,6 +209,17 @@ export function AuthStory({ onSignedIn }: { onSignedIn: (cookie: string, passwor
 
   const submitSignup = () => run("primary", async () => {
     if (password !== passwordConfirm) throw new Error("Your passwords do not match.");
+    const ageCheck = validateMobileAgeGate({ dateOfBirth: dob, ageAttested18Plus: ageConfirmed });
+    if (!ageCheck.ok) {
+      throw new Error(
+        ageCheck.code === "underage"
+          ? tLegal("errUnderage")
+          : ageCheck.code === "invalid_dob"
+            ? tLegal("errInvalidDob")
+            : tLegal("errAgeRequired"),
+      );
+    }
+    if (!legalAccepted) throw new Error(tLegal("errLegalRequired"));
     setMethod("password");
     const result = await api.register({
       username: username.trim(),
@@ -200,6 +227,19 @@ export function AuthStory({ onSignedIn }: { onSignedIn: (cookie: string, passwor
       email: email.trim(),
       password,
       passwordConfirm,
+      ...(ageCheck.dateOfBirth ? { dateOfBirth: ageCheck.dateOfBirth } : {}),
+      ageAttested18Plus: true,
+      termsAcceptedVersion: TERMS_VERSION,
+      privacyAcceptedVersion: PRIVACY_VERSION,
+      ...(cloudAiAccepted
+        ? {
+            cloudSophiaConsent: {
+              accepted: true as const,
+              purposeText: CLOUD_SOPHIA_PURPOSE,
+              versionId: CLOUD_SOPHIA_CONSENT_VERSION,
+            },
+          }
+        : {}),
     });
     setTotpSetup(result);
     setCode("");
@@ -324,7 +364,25 @@ export function AuthStory({ onSignedIn }: { onSignedIn: (cookie: string, passwor
             {step === "signup-account" && <>
               <Input label={t("authStory.emailAddress")} value={email} onChangeText={setEmail} placeholder={t("authStory.youExampleCom")} autoCapitalize="none" autoComplete="email" keyboardType="email-address" editable={!busy} returnKeyType="next" />
               <Input label={t("accountRecovery.password")} value={password} onChangeText={setPassword} placeholder={t("authStory.useAStrongUnique")} secureTextEntry autoComplete="new-password" editable={!busy} returnKeyType="next" />
-              <Input label={t("authStory.confirmPassword")} value={passwordConfirm} onChangeText={setPasswordConfirm} placeholder={t("authStory.enterYourPasswordAgain")} secureTextEntry autoComplete="new-password" editable={!busy} onSubmitEditing={submitSignup} />
+              <Input label={t("authStory.confirmPassword")} value={passwordConfirm} onChangeText={setPasswordConfirm} placeholder={t("authStory.enterYourPasswordAgain")} secureTextEntry autoComplete="new-password" editable={!busy} returnKeyType="next" />
+              <Input label={tLegal("dobLabel")} value={dob} onChangeText={setDob} placeholder={tLegal("dobPlaceholder")} autoCapitalize="none" keyboardType="numbers-and-punctuation" editable={!busy} returnKeyType="done" />
+              <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: ageConfirmed }} onPress={() => setAgeConfirmed((v) => !v)} style={[s.checkRow, { flexDirection: isRTL() ? "row-reverse" : "row" }]}>
+                <Ionicons name={ageConfirmed ? "checkbox" : "square-outline"} size={20} color={ageConfirmed ? accent : colors.muted} />
+                <Text style={{ flex: 1, fontSize: 13, lineHeight: 18, color: colors.ink, textAlign: isRTL() ? "right" : "left" }}>{tLegal("ageCheckLabel")}</Text>
+              </Pressable>
+              <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: legalAccepted }} onPress={() => setLegalAccepted((v) => !v)} style={[s.checkRow, { flexDirection: isRTL() ? "row-reverse" : "row" }]}>
+                <Ionicons name={legalAccepted ? "checkbox" : "square-outline"} size={20} color={legalAccepted ? accent : colors.muted} />
+                <Text style={{ flex: 1, fontSize: 13, lineHeight: 18, color: colors.ink, textAlign: isRTL() ? "right" : "left" }}>
+                  {tLegal("legalCheckPrefix")}
+                  <Text style={{ color: accent, fontWeight: "600" }} onPress={() => setViewingPolicy("terms")}>{tLegal("termsLink")}</Text>
+                  {tLegal("andWord")}
+                  <Text style={{ color: accent, fontWeight: "600" }} onPress={() => setViewingPolicy("privacy")}>{tLegal("privacyLink")}</Text>.
+                </Text>
+              </Pressable>
+              <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: cloudAiAccepted }} onPress={() => setCloudAiAccepted((v) => !v)} style={[s.checkRow, { flexDirection: isRTL() ? "row-reverse" : "row" }]}>
+                <Ionicons name={cloudAiAccepted ? "checkbox" : "square-outline"} size={20} color={cloudAiAccepted ? accent : colors.muted} />
+                <Text style={{ flex: 1, fontSize: 12.5, lineHeight: 18, color: colors.muted, textAlign: isRTL() ? "right" : "left" }}>{tLegal("cloudAiCheckLabel")}</Text>
+              </Pressable>
               <StoryButton title={t("authStory.createAccount")} busyTitle="Making room for you" icon="sparkles-outline" onPress={submitSignup} busy={busy === "primary"} colors={colors} floating={floating} />
             </>}
 
@@ -371,6 +429,7 @@ export function AuthStory({ onSignedIn }: { onSignedIn: (cookie: string, passwor
       </Animated.View>
     </KeyboardAwareScrollView>
     <ForgotPasswordModal visible={forgotOpen} onClose={() => setForgotOpen(false)} />
+    <LegalViewerModal slug={viewingPolicy} onClose={() => setViewingPolicy(null)} />
   </SafeAreaView>;
 }
 

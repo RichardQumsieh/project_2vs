@@ -6,14 +6,15 @@ import { withExternalActivity } from "./app-lock";
 import { deviceCalendarEnabled, setDeviceCalendarEnabled } from "./device-calendar";
 import { t } from "./i18n";
 import { PressableScale } from "./motion";
-import { connectedMeanwhile, connectOutcome } from "./connected-apps-outcome";
+import { connectedMeanwhile } from "./connected-apps-outcome";
+import { CONNECTED_APPS_RETURN_URL, launchAccountConnection } from "./connect-account";
 import { sophiaAgentApi, type ConnectionProvider } from "./sophia-agent-api";
 import { useColors } from "./theme";
 import { accentLabelColor } from "./theme-controls";
 
 WebBrowser.maybeCompleteAuthSession();
 
-const RETURN_URL = "com.sophia.messenger://connected-apps";
+const RETURN_URL = CONNECTED_APPS_RETURN_URL;
 
 const ABOUT: Record<string, { icon: keyof typeof Ionicons.glyphMap; envHint: string }> = {
   google: {
@@ -116,10 +117,7 @@ export function ConnectedAppsScreen({ cookie }: { cookie: string }) {
     setError("");
     setNotice("");
     try {
-      const { url, returnUrl } = await sophiaAgentApi.startConnection(cookie, provider.id);
-      const targetReturn = returnUrl || RETURN_URL;
-      const result = await withExternalActivity(() => WebBrowser.openAuthSessionAsync(url, targetReturn));
-      const outcome = result.type === "success" ? connectOutcome(result.url) : null;
+      const { result, outcome } = await launchAccountConnection(cookie, provider.id);
       if (outcome && !outcome.ok) {
         setError(describeConnectError(provider.label, outcome.reason, outcome.detail, redirectUri));
         await load();

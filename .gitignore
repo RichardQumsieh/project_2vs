@@ -71,3 +71,8 @@ tsbuildinfo
 *.tsbuildinfo
 
 .kotlin/
+# Google Play signing exports
+*.jks
+*.pepk
+pepk-output*
+**/__pycache__/
