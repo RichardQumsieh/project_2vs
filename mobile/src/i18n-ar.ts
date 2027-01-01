@@ -1,3 +1,4 @@
+import { supportAr } from "./i18n-support";
 import { myFilesAr } from "./i18n-my-files";
 import { dailyYouAr } from "./i18n-daily-you";
 import { billingAr } from "./i18n-billing";
@@ -23,6 +24,7 @@ import { tasteMatchAr } from "./i18n-taste-match";
 import { longVideoAr } from "./i18n-long-video";
 
 export const ar: Record<CopyKey, string> = {
+  ...supportAr,
   ...chatExtrasAr,
   ...build51Ar,
   ...exploreAr,
