@@ -1,18 +1,18 @@
 {
   "android": {
     "version": "1.0.0",
-    "build": 88,
+    "build": 89,
     "notes": [
-      "Group voice and video calls for up to 8 people",
-      "New fixed You tab and unified Living Studio",
-      "Play-ready legal, privacy controls, and AI memory toggle",
-      "In-app Help & Support center",
-      "Studio hands-free and live music backgrounds",
-      "Android 10+ support and full Arabic localization"
+      "Hands-free fixed",
+      "Calls ring right away",
+      "Sophia's voice is more reliable",
+      "Photo and video collages",
+      "Clearer picture actions",
+      "Smoother music seeking"
     ],
-    "downloadUrl": "https://github.com/RichardQumsieh/project_2vs/releases/download/build-80/Sophia-build-80.apk",
+    "downloadUrl": "https://github.com/RichardQumsieh/project_2vs/releases/download/build-81/Sophia-build-81.apk",
     "minSupportedBuild": 0,
-    "publishedAt": "2027-01-01T08:03:23.661Z"
+    "publishedAt": "2027-01-01T10:26:03.898Z"
   },
   "ios": {
     "version": "1.0.0",
