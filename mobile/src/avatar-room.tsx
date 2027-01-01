@@ -60,6 +60,8 @@ import { FigureCards } from "./sophia-figure-cards";
 import { CrisisSupportCard } from "./crisis-card";
 import { crisisOf, type CrisisCardData } from "./crisis-card-model";
 import { historyToLines, MAX_LINES as HISTORY_MAX_LINES } from "./avatar-room-history";
+import { ConnectionCard } from "./connection-card";
+import { connectionOf, type ConnectionPromptData, type ConnectionProviderId } from "./connection-card-model";
 import { figuresOf } from "./sophia-figures";
 import { type SophiaFigure } from "./sophia-figures";
 import {
@@ -125,7 +127,7 @@ import { AgentVoiceButton, AgentVoiceLiveBar, useAgentVoice } from "./agent-voic
 import type { SophiaViewMode } from "./chat-mode";
 import { NativeThread } from "./native-thread";
 
-type Line = { id: string; role: "user" | "sophia" | "event"; text: string; character?: CharacterId; performanceId?: number; ok?: boolean; figures?: SophiaFigure[]; crisis?: CrisisCardData; pendingStatus?: "waiting"; clientMessageId?: string };
+type Line = { id: string; role: "user" | "sophia" | "event"; text: string; character?: CharacterId; performanceId?: number; ok?: boolean; figures?: SophiaFigure[]; crisis?: CrisisCardData; connection?: ConnectionPromptData; pendingStatus?: "waiting"; clientMessageId?: string };
 type MiniChat = { conversation: Conversation; state: MiniWindowState };
 type ChatDraft = { conversation: Conversation; text: string };
 
@@ -282,6 +284,9 @@ export function AvatarRoom({
   const copiedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const interruptRef = useRef<() => void>(() => undefined);
   const runTurnRef = useRef<(spokenText: string) => void>(() => undefined);
+  const connectionStartToken = useRef(0);
+  const resumeTurnRef = useRef<(card: ConnectionPromptData, provider: ConnectionProviderId, startedAt: { token: number }) => Promise<void>>(async () => undefined);
+  const resumeRunRef = useRef<(text: string, opts: Parameters<typeof runTurn>[1]) => Promise<boolean>>(async () => false);
   const isChatOnly = viewMode === "chat";
   const characterRef = useRef<CharacterId>(characterId);
   characterRef.current = characterId;
@@ -907,7 +912,7 @@ export function AvatarRoom({
     },
     timeZone: () => Intl.DateTimeFormat().resolvedOptions().timeZone ?? "UTC",
     connectedApps: () => connectedRef.current,
-    accountEvents: (from, to) => connectedRef.current.length ? sophiaAgentApi.events(cookie, from, to) : Promise.resolve({ accounts: [], events: [], errors: [] }),
+    accountEvents: (from, to) => sophiaAgentApi.events(cookie, from, to),
     deviceEvents: (from, to) => listDeviceEvents(from, to),
     createAccountEvent: async (event) => (await sophiaAgentApi.createEvent(cookie, event)).event,
     updateAccountEvent: async (id, event) => (await sophiaAgentApi.updateEvent(cookie, id, event)).event,
@@ -1052,15 +1057,45 @@ export function AvatarRoom({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cookie]);
 
+  function renderConnection(line: Line) {
+    const card = line.connection;
+    if (!card) return null;
+    const index = lines.findIndex((entry) => entry.id === line.id);
+    const superseded = index >= 0 && lines.slice(index + 1).some((entry) => entry.role === "user");
+    return (
+      <ConnectionCard
+        key={card.id}
+        card={card}
+        cookie={cookie}
+        disabled={busy}
+        superseded={superseded}
+        onConnectStart={() => { connectionStartToken.current = turnToken.current; interrupt(); }}
+        onResume={(provider) => resumeTurnRef.current(card, provider, { token: connectionStartToken.current })}
+      />
+    );
+  }
+
   async function runTurn(
     text: string,
-    opts?: { existingLineId?: string; clientMessageId?: string; retriesRemaining?: number; fromOutbox?: boolean },
+    opts?: {
+      existingLineId?: string; clientMessageId?: string; retriesRemaining?: number; fromOutbox?: boolean;
+      connectionResume?: {
+        conversationId: string; promptId: string; provider: ConnectionProviderId;
+        onAccepted: () => void; onError: (error: unknown) => void;
+      };
+    },
   ): Promise<boolean> {
+    const resume = opts?.connectionResume;
+    let resumeAccepted = false;
     const clientMessageId = opts?.clientMessageId ?? makeClientMessageId();
     const id = opts?.existingLineId ?? `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     const retriesRemaining = opts?.retriesRemaining ?? 1;
 
     // Offline at send time: persist in FIFO outbox and display quietly as "waiting".
+    if (resume && !connectivity.isOnline()) {
+      resume.onError(Object.assign(new Error("offline"), { code: "offline" }));
+      return false;
+    }
     if (!connectivity.isOnline()) {
       setNotice("");
       setLines((current) => {
@@ -1088,7 +1123,7 @@ export function AvatarRoom({
     setNotice("");
     setPickingChat(null);
     interrupt();
-    setLines((current) => {
+    if (!resume) setLines((current) => {
       if (current.some((l) => l.id === id)) {
         return current.map((l) => (l.id === id ? { ...l, pendingStatus: undefined, clientMessageId } : l));
       }
@@ -1113,7 +1148,16 @@ export function AvatarRoom({
       setBookingCard((current) => (current && !isTravelBooking(current) ? current : null));
     }
     try {
-      const first = await sophiaAgentApi.turn(cookie, { conversationId: conversationRef.current ?? undefined, text, appState: appState(), clientMessageId });
+      const first = resume
+        ? await sophiaAgentApi.resumeConnection(cookie, { conversationId: resume.conversationId, promptId: resume.promptId, provider: resume.provider, appState: appState() })
+        : await sophiaAgentApi.turn(cookie, { conversationId: conversationRef.current ?? undefined, text, appState: appState(), clientMessageId });
+      if (resume) {
+        resumeAccepted = true;
+        resume.onAccepted();
+        if (token === turnToken.current && alive.current) {
+          setLines((current) => current.map((l) => l.connection?.id === resume.promptId ? { ...l, connection: { ...l.connection, state: "continued" } } : l));
+        }
+      }
       const final: AgentTurnResponse = await driveTurn(first, {
         runTools: async (pending) => {
           setWorking(describeCalls(pending));
@@ -1140,12 +1184,14 @@ export function AvatarRoom({
       const speakerChar: CharacterId = final.character === "oscar" ? "oscar" : characterRef.current;
       const figures = figuresOf(final);
       const crisis = crisisOf(final.crisis);
+      const connection = connectionOf(final.connection, final.conversationId);
+      if (connection) setSuggestConnect(false);
       await offlineOutbox.remove(clientMessageId);
       if (final.conversationId) {
         await offlineOutbox.updateConversationId(final.conversationId);
       }
       setLines((current) => {
-        const nextLines = [...current, { id: `${id}-sophia`, role: "sophia", text: reply, character: speakerChar, performanceId, ...(figures.length > 0 ? { figures } : {}), ...(crisis ? { crisis } : {}) } satisfies Line].slice(-MAX_LINES);
+        const nextLines = [...current, { id: `${id}-sophia`, role: "sophia", text: reply, character: speakerChar, performanceId, ...(figures.length > 0 ? { figures } : {}), ...(crisis ? { crisis } : {}), ...(connection ? { connection } : {}) } satisfies Line].slice(-MAX_LINES);
         if (final.conversationId) {
           const cachedMsgs = nextLines
             .filter((l) => l.role === "user" || l.role === "sophia")
@@ -1156,6 +1202,7 @@ export function AvatarRoom({
               character: l.character,
               figures: l.figures,
               ...(l.crisis ? { crisis: l.crisis } : {}),
+              ...(l.connection ? { connection: l.connection } : {}),
             }));
           const nowIso = new Date().toISOString();
           void saveSophiaChatCache(
@@ -1175,6 +1222,17 @@ export function AvatarRoom({
       }
       return true;
     } catch (error) {
+      if (resume && !resumeAccepted) {
+        if (token === turnToken.current) connectionStartToken.current = token;
+        resume.onError(error);
+        return false;
+      }
+      if (resume) {
+        if (token === turnToken.current && alive.current) {
+          setNotice(friendlySophiaError(error));
+        }
+        return false;
+      }
       if (token !== turnToken.current || !alive.current) return false;
       const isNetworkDrop = !connectivity.isOnline() || (error instanceof ApiError && error.status === 0);
       if (isNetworkDrop && retriesRemaining > 0) {
@@ -1232,6 +1290,30 @@ export function AvatarRoom({
 
   interruptRef.current = interrupt;
   runTurnRef.current = (spokenText: string) => { void runTurn(spokenText); };
+  resumeRunRef.current = runTurn;
+  resumeTurnRef.current = (card, provider, startedAt) => new Promise<void>((resolve, reject) => {
+    const conversation = card.conversationId ?? conversationRef.current;
+    if (!conversation || conversation !== conversationRef.current || startedAt.token !== turnToken.current) {
+      reject(Object.assign(new Error("changed chat"), { code: "changed_chat" }));
+      return;
+    }
+    void (async () => {
+      try {
+        const info = await sophiaAgentApi.connections(cookie);
+        connectedRef.current = info.providers.filter((entry) => entry.connected && entry.status === "connected").map((entry) => entry.id);
+      } catch {
+        connectedRef.current = [...new Set([...connectedRef.current, provider])];
+      }
+      if (!alive.current || conversation !== conversationRef.current || startedAt.token !== turnToken.current) {
+        reject(Object.assign(new Error("changed chat"), { code: "changed_chat" }));
+        return;
+      }
+      await resumeRunRef.current("", {
+        connectionResume: { conversationId: conversation, promptId: card.id, provider, onAccepted: resolve, onError: reject },
+      });
+      reject(Object.assign(new Error("changed chat"), { code: "changed_chat" }));
+    })().catch(reject);
+  });
 
   function send() {
     const text = draft.trim();
@@ -1318,7 +1400,7 @@ export function AvatarRoom({
     try {
       const result = await sophiaAgentApi.history(cookie, id);
       rememberConversation(id);
-      setLines(historyToLines(result.messages));
+      setLines(historyToLines(result.messages, id));
       setNotice(`Back in "${result.conversation.title}". This conversation is remembered.`);
       void saveSophiaChatCache(result.conversation, result.messages);
     } catch (error) {
@@ -1327,7 +1409,7 @@ export function AvatarRoom({
         const cached = await loadSophiaChatCache(id);
         if (cached) {
           rememberConversation(id);
-          setLines(historyToLines(cached.messages));
+          setLines(historyToLines(cached.messages, id));
           setNotice("");
           return;
         }
@@ -1552,6 +1634,7 @@ export function AvatarRoom({
             </Animated.View> : null}
             {line.role === "sophia" && line.figures?.length ? <FigureCards figures={line.figures} cookie={cookie} /> : null}
             {line.role === "sophia" && line.crisis ? <CrisisSupportCard card={line.crisis} /> : null}
+            {line.role === "sophia" && line.connection ? renderConnection(line) : null}
             </React.Fragment>
           )
         ))}
@@ -1915,6 +1998,7 @@ export function AvatarRoom({
               </Animated.View></MessageHighlight></View> : null}
               {line.role === "sophia" && line.figures?.length ? <FigureCards figures={line.figures} cookie={cookie} /> : null}
             {line.role === "sophia" && line.crisis ? <CrisisSupportCard card={line.crisis} /> : null}
+            {line.role === "sophia" && line.connection ? renderConnection(line) : null}
               </React.Fragment>
             )
           ))}

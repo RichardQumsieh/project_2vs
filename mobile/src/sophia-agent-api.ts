@@ -1,6 +1,7 @@
 /** Client for Sophia's agent chat, studio scene and generated media. */
 
 import type { StudioScene } from "../../frontend/lib/sophia/studio-scene";
+import type { ConnectionPromptData, ConnectionProviderId } from "./connection-card-model";
 import { request, requestBytes } from "./api";
 import type { SophiaDocSummary } from "./sophia-docs-api";
 import type { SophiaFigure } from "./sophia-figures";
@@ -136,6 +137,8 @@ export type AgentTurnResponse = {
   learned: number;
   /** Plots, diagrams and charts drawn for this reply (STEM answers). */
   figures?: SophiaFigure[];
+  /** Inline connect card when the request needs Google or Outlook. */
+  connection?: ConnectionPromptData;
   /** Crisis support card when the server detected crisis or self-harm signs. */
   crisis?: import("./crisis-card-model").CrisisCardData | null;
 };
@@ -164,13 +167,15 @@ export type SophiaSearchResult = {
 };
 
 export type SophiaConversationSummary = { id: string; title: string; createdAt: string; updatedAt: string; messageCount: number };
-export type SophiaHistoryLine = { seq: number; role: "user" | "sophia" | "tool"; text: string; character?: "sophia" | "oscar"; tool?: string; ok?: boolean; figures?: SophiaFigure[]; crisis?: import("./crisis-card-model").CrisisCardData | null };
+export type SophiaHistoryLine = { connection?: ConnectionPromptData; seq: number; role: "user" | "sophia" | "tool"; text: string; character?: "sophia" | "oscar"; tool?: string; ok?: boolean; figures?: SophiaFigure[]; crisis?: import("./crisis-card-model").CrisisCardData | null };
 
 export const sophiaAgentApi = {
   turn: (cookie: string, body: { conversationId?: string; text: string; appState: SophiaAppState; clientMessageId?: string }) =>
     request<AgentTurnResponse>("/sophia/chat/turn", { method: "POST", body: JSON.stringify(body) }, cookie),
   toolResults: (cookie: string, body: { conversationId: string; appState: SophiaAppState; results: ClientToolResult[] }) =>
     request<AgentTurnResponse>("/sophia/chat/tool-results", { method: "POST", body: JSON.stringify(body) }, cookie),
+  resumeConnection: (cookie: string, body: { conversationId: string; promptId: string; provider: ConnectionProviderId; appState: SophiaAppState }) =>
+    request<AgentTurnResponse>("/sophia/chat/connect-resume", { method: "POST", body: JSON.stringify(body) }, cookie),
   search: (cookie: string, query: string, limit = 20) =>
     request<SophiaSearchResult>(`/sophia/search?q=${encodeURIComponent(query)}&limit=${limit}`, {}, cookie),
   conversations: (cookie: string) => request<{ conversations: SophiaConversationSummary[] }>("/sophia/conversations", {}, cookie),
