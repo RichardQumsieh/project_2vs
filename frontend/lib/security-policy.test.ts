@@ -51,3 +51,14 @@ describe("createContentSecurityPolicy", () => {
     ).toThrow();
   });
 });
+
+describe("image content security policy", () => {
+  it("allows images only from the site itself and the exact configured API origin", () => {
+    const policy = createContentSecurityPolicy("test-nonce", {
+      development: false,
+      apiUrl: "https://api.example.test/v1",
+    });
+    const image = policy.split("; ").find((part) => part.startsWith("img-src "));
+    expect(image).toBe("img-src 'self' data: blob: https://api.example.test");
+  });
+});

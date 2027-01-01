@@ -55,6 +55,26 @@ export function glowCopy(locale: string) {
   return locale === "ar" ? COPY.ar : COPY.en;
 }
 
+export function webGlowAvatarUrl(value: string | null | undefined, base: string): string | null {
+  const url = typeof value === "string" ? value.trim() : "";
+  if (!url) return null;
+  if (/^data:image\/(png|jpe?g|webp);base64,[A-Za-z0-9+/=]+$/i.test(url)) return url;
+  try {
+    const parsed = url.startsWith("/") && !url.startsWith("//") && !url.includes("\\")
+      ? new URL(base.replace(/\/$/, "") + url)
+      : new URL(url);
+    if ((parsed.protocol !== "https:" && parsed.protocol !== "http:") || parsed.username || parsed.password) return null;
+    const stored = /^\/profile-images\/([0-9a-f-]{36})\/?$/i.exec(parsed.pathname);
+    if (stored) {
+      // Ask the API for the bytes themselves, so B2 redirects don't leave the allowed image origin.
+      return base.replace(/\/$/, "") + "/profile-images/" + stored[1] + "?inline=1";
+    }
+    return parsed.toString();
+  } catch {
+    return null;
+  }
+}
+
 export function isSafeHttpsLink(link: string | null | undefined) {
   if (!link) return false;
   try {

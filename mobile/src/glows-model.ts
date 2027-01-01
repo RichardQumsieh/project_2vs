@@ -161,7 +161,7 @@ export function withDesignDefaults(design: Partial<GlowDesign> | null | undefine
 /** Normalizes every Glow in a feed (old payloads, missing arrays). */
 export function normalizeFeed(feed: GlowFeed): GlowFeed {
   const fix = (glow: GlowItem): GlowItem => ({ ...glow, design: withDesignDefaults(glow.design) });
-  return { mine: (feed.mine ?? []).map(fix), people: (feed.people ?? []).map((row) => ({ ...row, glows: row.glows.map(fix) })) };
+  return { ...(feed.me ? { me: feed.me } : {}), mine: (feed.mine ?? []).map(fix), people: (feed.people ?? []).map((row) => ({ ...row, glows: row.glows.map(fix) })) };
 }
 
 export const GLOW_MUSIC_CLIP_MIN_MS = 15_000;

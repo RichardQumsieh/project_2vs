@@ -208,6 +208,10 @@ export function GlowsRow({ cookie, profile, refreshKey, variant = "strip", grid 
     return () => clearInterval(timer);
   }, [load]);
 
+  // Forget the feed's copy when this app's profile changes, so a later change can't restore it.
+  useEffect(() => {
+    setFreshSelf((current) => current && (current.id !== profile.id || current.base !== profile.avatarUrl) ? null : current);
+  }, [profile.id, profile.avatarUrl]);
   // A photo saved in this app since the last feed load takes precedence.
   const myAvatarUrl = freshSelf && freshSelf.id === profile.id && freshSelf.base === profile.avatarUrl ? freshSelf.avatarUrl : profile.avatarUrl;
   const meRow: GlowPerson = { id: profile.id, username: profile.username, displayName: profile.displayName, avatarUrl: myAvatarUrl };
