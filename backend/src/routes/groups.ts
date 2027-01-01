@@ -28,6 +28,23 @@ import {
   setGroupRoleSchema,
 } from "../schemas.js";
 import { redis } from "../redis.js";
+import { randomUUID } from "node:crypto";
+import type { FastifyRequest } from "fastify";
+import { b2Configured, env } from "../env.js";
+import { getBlockedUserIds } from "../blocks-store.js";
+import { checkProfileImage } from "../profile.js";
+import { createMediaDownloadUrl, deleteMediaObject, putMediaObject } from "../media-storage.js";
+import { meterUsage } from "../usage-meter.js";
+import {
+  blockGroupSchema,
+  createGroupDetailsSchema,
+  groupImageUrl,
+  normalizeDescription,
+  planGroupProfileEdit,
+  reportGroupSchema,
+  updateGroupDetailsSchema,
+  uploadGroupPhotoSchema,
+} from "../group-profile.js";
 import { bytesToB64 } from "../util.js";
 import { serializeConversation } from "./conversations.js";
 
@@ -44,6 +61,12 @@ export async function groupRoutes(app: FastifyInstance) {
 
     const parsed = createGroupSchema.safeParse(request.body);
     if (!parsed.success) return reply.code(400).send({ error: "Invalid input" });
+    const details = createGroupDetailsSchema.safeParse(
+      request.body && typeof request.body === "object" && "description" in request.body
+        ? { description: (request.body as { description?: unknown }).description }
+        : {},
+    );
+    if (!details.success) return reply.code(400).send({ error: "Group description can be up to 500 characters" });
     const requestedIds = [...(parsed.data.memberUserIds ?? [])];
     if (parsed.data.memberUsernames && parsed.data.memberUsernames.length > 0) {
       const named = await prisma.user.findMany({
@@ -66,10 +89,16 @@ export async function groupRoutes(app: FastifyInstance) {
       return reply.code(404).send({ error: "User not found" });
     }
 
+    const blockedIds = await getBlockedUserIds(session.sub);
+    if (planned.members.some((member) => member.userId !== session.sub && blockedIds.has(member.userId))) {
+      return reply.code(403).send({ error: "You can't add someone while either of you has blocked the other", code: "blocked" });
+    }
+
     const conversation = await prisma.conversation.create({
       data: {
         type: "GROUP",
         title: parsed.data.title,
+        description: normalizeDescription(details.data.description),
         initiatedByUserId: session.sub,
         members: {
           create: planned.members.map((member) => ({ userId: member.userId, role: member.role })),
@@ -86,18 +115,35 @@ export async function groupRoutes(app: FastifyInstance) {
     const session = await requireUser(request, reply);
     if (!session) return;
     const { id } = request.params as { id: string };
-    const parsed = renameGroupSchema.safeParse(request.body);
+    const body = request.body && typeof request.body === "object" ? (request.body as Record<string, unknown>) : {};
+    const withDescription = "description" in body;
+    const parsed = withDescription ? updateGroupDetailsSchema.safeParse(body) : renameGroupSchema.safeParse(body);
     if (!parsed.success) return reply.code(400).send({ error: "Invalid input" });
     const conversation = await loadGroup(id);
     if (!conversation) return reply.code(404).send({ error: "Conversation not found" });
     const planned = planGroupRename(conversation.members, session.sub);
     if (!planned.ok) return deny(reply, planned);
     const previousTitle = conversation.title;
-    await prisma.conversation.update({
+    const nextTitle = parsed.data.title;
+    const nextDescription = "description" in parsed.data && parsed.data.description !== undefined
+      ? normalizeDescription(parsed.data.description)
+      : undefined;
+    const updated = await prisma.conversation.update({
       where: { id },
-      data: { title: parsed.data.title },
+      data: {
+        ...(nextTitle !== undefined ? { title: nextTitle } : {}),
+        ...(nextDescription !== undefined ? { description: nextDescription } : {}),
+      },
+      select: { title: true, description: true },
     });
-    return { ok: true, title: parsed.data.title, previousTitle };
+    await notifyMembers(conversation.members.map((member) => member.userId), id);
+    return {
+      ok: true,
+      title: updated.title,
+      description: updated.description,
+      previousTitle,
+      previousDescription: conversation.description,
+    };
   });
 
   app.post("/conversations/:id/members", async (request, reply) => {
@@ -120,6 +166,16 @@ export async function groupRoutes(app: FastifyInstance) {
           select: { id: true },
         });
     if (!user) return reply.code(404).send({ error: "User not found" });
+    if ((await getBlockedUserIds(session.sub)).has(user.id)) {
+      return reply.code(403).send({ error: "You can't add someone while either of you has blocked the other", code: "blocked" });
+    }
+    const blockedGroup = await prisma.groupBlock.findUnique({
+      where: { userId_conversationId: { userId: user.id, conversationId: id } },
+      select: { userId: true },
+    });
+    if (blockedGroup) {
+      return reply.code(403).send({ error: "This person blocked this group and can't be added back", code: "group_blocked" });
+    }
     const planned = planMembershipChange(
       conversation.members,
       session.sub,
@@ -441,6 +497,172 @@ export async function groupRoutes(app: FastifyInstance) {
     };
   });
 
+
+  // Group details for the info screen: description, photo, and this member's mute/block state.
+  app.get("/conversations/:id/group", async (request, reply) => {
+    const session = await requireUser(request, reply);
+    if (!session) return;
+    const { id } = request.params as { id: string };
+    const conversation = await loadGroup(id);
+    if (!conversation) return reply.code(404).send({ error: "Conversation not found" });
+    const access = groupAccess(conversation.members.map((member) => member.userId), session.sub);
+    if (!access.ok) return deny(reply, access);
+    const [mute, block] = await Promise.all([
+      prisma.conversationMute.findUnique({
+        where: { userId_conversationId: { userId: session.sub, conversationId: id } },
+        select: { mutedUntil: true },
+      }),
+      prisma.groupBlock.findUnique({
+        where: { userId_conversationId: { userId: session.sub, conversationId: id } },
+        select: { userId: true },
+      }),
+    ]);
+    const muted = Boolean(mute) && (!mute?.mutedUntil || mute.mutedUntil.getTime() > Date.now());
+    reply.header("Cache-Control", "no-store");
+    return {
+      id,
+      title: conversation.title,
+      description: conversation.description,
+      photoUrl: conversation.photoUrl,
+      muted,
+      blockedByMe: Boolean(block),
+      members: serializeMembers(conversation.members),
+    };
+  });
+
+  // Upload or replace the group photo. Admins only. Stored like profile photos (inline, or B2 when configured).
+  app.post("/conversations/:id/photo", { bodyLimit: 3 * 1024 * 1024, config: { rateLimit: { max: 10, timeWindow: "1 minute" } } }, async (request, reply) => {
+    const session = await requireUser(request, reply);
+    if (!session) return;
+    const { id } = request.params as { id: string };
+    const parsed = uploadGroupPhotoSchema.safeParse(request.body);
+    if (!parsed.success) return reply.code(400).send({ error: "Use a JPEG, PNG or WebP image" });
+    const conversation = await loadGroup(id);
+    if (!conversation) return reply.code(404).send({ error: "Conversation not found" });
+    const planned = planGroupProfileEdit(conversation.members, session.sub);
+    if (!planned.ok) return reply.code(planned.status).send({ error: planned.error });
+    const bytes = new Uint8Array(Buffer.from(parsed.data.data, "base64"));
+    const checked = checkProfileImage("avatar", parsed.data.mime, bytes);
+    if ("error" in checked) return reply.code(400).send({ error: checked.error });
+
+    const imageId = randomUUID();
+    let objectKey: string | null = null;
+    if (b2Configured) {
+      objectKey = "group/" + randomUUID();
+      try {
+        await putMediaObject(objectKey, bytes, checked.mime);
+      } catch (error) {
+        request.log.warn({ detail: error instanceof Error ? error.message : String(error) }, "group photo upload to B2 failed; storing inline");
+        objectKey = null;
+      }
+    }
+    await prisma.groupImage.create({
+      data: {
+        id: imageId,
+        conversationId: id,
+        uploadedByUserId: session.sub,
+        mime: checked.mime,
+        byteSize: bytes.length,
+        width: checked.width,
+        height: checked.height,
+        bytes: objectKey ? null : Buffer.from(bytes),
+        objectKey,
+      },
+    });
+    const url = groupImageUrl(publicOrigin(request), imageId);
+    await prisma.conversation.update({ where: { id }, data: { photoUrl: url } });
+    await dropGroupImages(id, imageId);
+    meterUsage({ feature: "upload:group-photo", kind: "upload", bytes: bytes.length, userId: session.sub });
+    await notifyMembers(conversation.members.map((member) => member.userId), id);
+    reply.header("Cache-Control", "no-store");
+    return { ok: true, photoUrl: url };
+  });
+
+  app.delete("/conversations/:id/photo", async (request, reply) => {
+    const session = await requireUser(request, reply);
+    if (!session) return;
+    const { id } = request.params as { id: string };
+    const conversation = await loadGroup(id);
+    if (!conversation) return reply.code(404).send({ error: "Conversation not found" });
+    const planned = planGroupProfileEdit(conversation.members, session.sub);
+    if (!planned.ok) return reply.code(planned.status).send({ error: planned.error });
+    await prisma.conversation.update({ where: { id }, data: { photoUrl: null } });
+    await dropGroupImages(id);
+    await notifyMembers(conversation.members.map((member) => member.userId), id);
+    return { ok: true, photoUrl: null };
+  });
+
+  // Public, unguessable, immutable: each upload gets a new id.
+  app.get("/group-images/:id", { config: { rateLimit: { max: 600, timeWindow: "1 minute" } } }, async (request, reply) => {
+    const { id } = request.params as { id: string };
+    if (typeof id !== "string" || !/^[0-9a-f-]{36}$/i.test(id)) return reply.code(404).send({ error: "Not found" });
+    const image = await prisma.groupImage.findUnique({ where: { id }, select: { mime: true, bytes: true, objectKey: true, conversation: { select: { photoUrl: true } } } });
+    if (!image || !image.conversation.photoUrl?.endsWith("/group-images/" + id)) return reply.code(404).send({ error: "Not found" });
+    if (image.objectKey) {
+      if (!b2Configured) return reply.code(404).send({ error: "Not found" });
+      reply.header("Cache-Control", "private, max-age=240");
+      return reply.redirect(await createMediaDownloadUrl(image.objectKey), 302);
+    }
+    if (!image.bytes) return reply.code(404).send({ error: "Not found" });
+    reply.header("Content-Type", image.mime);
+    reply.header("Cache-Control", "public, max-age=31536000, immutable");
+    reply.header("Cross-Origin-Resource-Policy", "cross-origin");
+    reply.header("Content-Disposition", "inline");
+    return reply.send(Buffer.from(image.bytes));
+  });
+
+  // Report a group to the Sophia team. Members only. Metadata only.
+  app.post("/conversations/:id/report", { config: { rateLimit: { max: 10, timeWindow: "10 minutes" } } }, async (request, reply) => {
+    const session = await requireUser(request, reply);
+    if (!session) return;
+    const { id } = request.params as { id: string };
+    const parsed = reportGroupSchema.safeParse(request.body);
+    if (!parsed.success) return reply.code(400).send({ error: "Choose a reason for the report" });
+    const conversation = await loadGroup(id);
+    if (!conversation) return reply.code(404).send({ error: "Conversation not found" });
+    const access = groupAccess(conversation.members.map((member) => member.userId), session.sub);
+    if (!access.ok) return deny(reply, access);
+    const report = await prisma.groupReport.create({
+      data: {
+        reporterUserId: session.sub,
+        conversationId: id,
+        reason: parsed.data.reason,
+        details: parsed.data.details?.trim() || null,
+      },
+      select: { id: true, status: true, createdAt: true },
+    });
+    return reply.code(201).send({ report: { ...report, createdAt: report.createdAt.toISOString() } });
+  });
+
+  // Block or unblock a group for yourself: blocking also mutes it; unblocking unmutes it.
+  app.put("/conversations/:id/block", async (request, reply) => {
+    const session = await requireUser(request, reply);
+    if (!session) return;
+    const { id } = request.params as { id: string };
+    const parsed = blockGroupSchema.safeParse(request.body);
+    if (!parsed.success) return reply.code(400).send({ error: "Invalid input" });
+    const conversation = await loadGroup(id);
+    if (!conversation) return reply.code(404).send({ error: "Conversation not found" });
+    const access = groupAccess(conversation.members.map((member) => member.userId), session.sub);
+    if (!access.ok) return deny(reply, access);
+    if (parsed.data.blocked) {
+      await prisma.groupBlock.upsert({
+        where: { userId_conversationId: { userId: session.sub, conversationId: id } },
+        create: { userId: session.sub, conversationId: id },
+        update: {},
+      });
+      await prisma.conversationMute.upsert({
+        where: { userId_conversationId: { userId: session.sub, conversationId: id } },
+        create: { userId: session.sub, conversationId: id, mutedUntil: null },
+        update: { mutedUntil: null },
+      });
+      return { ok: true, blockedByMe: true, muted: true };
+    }
+    await prisma.groupBlock.deleteMany({ where: { userId: session.sub, conversationId: id } });
+    await prisma.conversationMute.deleteMany({ where: { userId: session.sub, conversationId: id } });
+    return { ok: true, blockedByMe: false, muted: false };
+  });
+
   app.get("/conversations/:id/group-devices", async (request, reply) => {
     const enabled = gateGroupE2ee(groupE2eeEnabled);
     if (!enabled.ok) return deny(reply, enabled);
@@ -492,6 +714,8 @@ async function loadGroup(id: string) {
       id: true,
       type: true,
       title: true,
+      description: true,
+      photoUrl: true,
       mlsEpoch: true,
       members: { select: { userId: true, role: true } },
     },
@@ -555,4 +779,21 @@ async function notifyMembers(userIds: string[], conversationId: string, kind?: G
     ...(kind ? { kind } : {}),
   });
   await Promise.all(userIds.map((userId) => redis.publish(`user:${userId}`, payload)));
+}
+
+function publicOrigin(request: FastifyRequest) {
+  if (env.API_PUBLIC_ORIGIN) return env.API_PUBLIC_ORIGIN;
+  return request.protocol + "://" + request.host;
+}
+
+async function dropGroupImages(conversationId: string, keepId?: string) {
+  const old = await prisma.groupImage.findMany({
+    where: { conversationId, ...(keepId ? { id: { not: keepId } } : {}) },
+    select: { id: true, objectKey: true },
+  });
+  if (old.length === 0) return;
+  await prisma.groupImage.deleteMany({ where: { id: { in: old.map((row) => row.id) } } });
+  for (const row of old) {
+    if (row.objectKey && b2Configured) await deleteMediaObject(row.objectKey).catch(() => undefined);
+  }
 }

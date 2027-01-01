@@ -32,6 +32,9 @@ export type VadTracker = {
   startedAt: number;
   heardSpeech: boolean;
   lastSpeechAt: number;
+  /** Recent levels, used to recognise steady background noise. */
+  recent?: number[];
+  noiseFloor?: number;
 };
 
 export type VadDecision = "continue" | "commit" | "restart_silent";
@@ -50,7 +53,23 @@ export function stepVad(
   now: number,
   config: VadConfig = DEFAULT_VAD_CONFIG,
 ): VadDecision {
-  if (level >= config.speechThreshold) {
+  // Steady background noise above the fixed threshold must not keep the turn open forever.
+  const recent = tracker.recent ?? (tracker.recent = []);
+  recent.push(level);
+  if (recent.length > 40) recent.shift();
+  if (recent.length >= 20) {
+    const sorted = [...recent].sort((a, b) => a - b);
+    const low = sorted[Math.floor(sorted.length * 0.2)];
+    const high = sorted[Math.floor(sorted.length * 0.8)];
+    if (low >= config.speechThreshold && high - low <= 0.1) {
+      tracker.noiseFloor = low;
+    } else if (low < config.speechThreshold) {
+      tracker.noiseFloor = 0;
+    }
+  }
+  const floor = tracker.noiseFloor ?? 0;
+  const threshold = floor >= config.speechThreshold ? floor + 0.12 : config.speechThreshold;
+  if (level >= threshold) {
     tracker.heardSpeech = true;
     tracker.lastSpeechAt = now;
   }

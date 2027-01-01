@@ -32,6 +32,7 @@ import { GroupBlendCard } from "./taste-match-card";
 import { StatusLine, StatusPill } from "./status-line";
 import { useColors } from "./theme";
 import { ChatFindPanel } from "./chat-find";
+import { GroupActions, GroupProfileHeader, type GroupEvent } from "./group-info-panel";
 
 const NEON = "#67E8F9";
 export type InfoTab = "board" | "members" | "media" | "find";
@@ -49,7 +50,7 @@ const PAGE = 60;
  */
 export function ChatInfoScreen({
   conversation, messages, selfUserId, visible, initialTab = "board", onClose, onChanged, onLeave, onRemoveMember, onRenamed,
-  onShowInChat, onDeleteMedia, deleteScopesFor,
+  onShowInChat, onDeleteMedia, deleteScopesFor, onGroupEvent,
 }: {
   conversation: Conversation;
   messages: readonly LocalMessage[];
@@ -64,6 +65,7 @@ export function ChatInfoScreen({
   onShowInChat: (messageId: string) => void;
   onDeleteMedia: (message: LocalMessage, scope: DeleteScope) => Promise<void>;
   deleteScopesFor: (message: LocalMessage) => DeleteScope[];
+  onGroupEvent?: (event: GroupEvent | "promoted" | "demoted", target?: { name: string; userId: string }) => Promise<void>;
 }) {
   const colors = useColors();
   const autoTranslate = useAutoTranslateSettings();
@@ -173,9 +175,10 @@ export function ChatInfoScreen({
             return;
           }
           const role = action === "promote" ? "ADMIN" : "MEMBER";
-          void api.setGroupMemberRole(conversation.id, member.userId, role).then(() => {
+          void api.setGroupMemberRole(conversation.id, member.userId, role).then(async () => {
             setMembers((current) => current.map((item) => item.userId === member.userId ? { ...item, role } : item));
             onChanged();
+            await onGroupEvent?.(action === "promote" ? "promoted" : "demoted", { name: label, userId: member.userId }).catch(() => undefined);
           }).catch((cause) => setError(cause instanceof Error ? cause.message : t("chatInfo.couldNotChangeThat")));
         },
       },
@@ -231,7 +234,8 @@ export function ChatInfoScreen({
         <KeyboardAwareScrollView bottomOffset={24} contentContainerStyle={[styles.content, { paddingBottom: Math.max(insets.bottom, 16) + 24 }]} keyboardShouldPersistTaps="handled">
           {tab === "find" ? <ChatFindPanel conversationId={conversation.id} messages={messages} nameOf={(message) => nameOf(message.senderUserId, Boolean(message.fromMe))} onShowInChat={onShowInChat} /> : null}
           {tab === "board" ? <>
-            <View style={styles.hero}>
+            {group ? <GroupProfileHeader conversation={conversation} admin={Boolean(admin)} memberCount={members.length} onChanged={onChanged} onEvent={onGroupEvent ? (event) => onGroupEvent(event) : undefined} onError={setError} /> : null}
+            <View style={[styles.hero, group ? { display: "none" } : null]}>
               {group
                 ? <View style={[styles.avatar, { backgroundColor: memberColor(conversation.id) }]}><Text style={styles.avatarText}>{memberInitials(heading)}</Text></View>
                 : <Pressable accessibilityRole="button" accessibilityLabel={"View " + heading + "'s profile"} disabled={!conversation.peer} onPress={() => setProfileOpen(true)}>
@@ -357,6 +361,7 @@ export function ChatInfoScreen({
                   </Pressable>
                 </View>
               </> : null}
+              <GroupActions conversation={conversation} onSearch={() => setTab("find")} onMedia={() => setTab("media")} onChanged={onChanged} onError={setError} />
               {onLeave ? <Pressable accessibilityRole="button" accessibilityLabel={t("leaveGroup")} onPress={() => void onLeave(me?.displayName?.trim() || me?.username || "A member")} style={styles.leave}>
                 <Text style={styles.danger}>{t("leaveGroup")}</Text>
               </Pressable> : null}

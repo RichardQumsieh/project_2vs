@@ -5,7 +5,7 @@ import * as SecureStore from "expo-secure-store";
 import { AppState, Platform } from "react-native";
 import { API_URL } from "./api";
 import {
-  CHECK_INTERVAL_MS, parseLatestRelease, releaseKey, shouldCheck, updateStatus,
+  CHECK_INTERVAL_MS, isPlayStoreBuild, parseLatestRelease, releaseKey, shouldCheck, updateStatus, updateTargets,
   type InstalledApp, type LatestRelease, type UpdateStatus,
 } from "./app-update";
 import { CHIME_SOUND } from "./push-registration";
@@ -174,8 +174,16 @@ export function startUpdateChecks() {
   setInterval(() => { void checkForUpdate("interval"); }, CHECK_INTERVAL_MS);
 }
 
+/** True for builds made for Google Play (EAS production profile). */
+export const PLAY_STORE_BUILD = isPlayStoreBuild(process.env.EXPO_PUBLIC_PLAY_STORE);
+
+/**
+ * Open the update. Sideloaded builds open the APK download, as before.
+ * Play builds open Sophia's Google Play listing (Play forbids self-updates from outside Play).
+ */
 export async function openDownload(latest: LatestRelease | null) {
   const { Linking } = await import("react-native");
-  const url = latest?.downloadUrl || "https://github.com/RichardQumsieh/project_2vs/releases/latest";
-  try { await Linking.openURL(url); } catch { /* nothing else to do */ }
+  for (const url of updateTargets(latest, PLAY_STORE_BUILD)) {
+    try { await Linking.openURL(url); return; } catch { /* try the next candidate */ }
+  }
 }

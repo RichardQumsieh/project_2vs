@@ -58,6 +58,8 @@ import { MathText } from "./math-text-view";
 import { hasMath } from "./math-text";
 import { FigureCards } from "./sophia-figure-cards";
 import { CrisisSupportCard } from "./crisis-card";
+import { tLegal } from "./i18n-legal";
+import { ReportContentModal, type ReportTarget } from "./report-content-modal";
 import { crisisOf, type CrisisCardData } from "./crisis-card-model";
 import { historyToLines, MAX_LINES as HISTORY_MAX_LINES } from "./avatar-room-history";
 import { figuresOf } from "./sophia-figures";
@@ -120,6 +122,8 @@ import { sophiaDocsApi, type SophiaDocumentItem } from "./sophia-docs-routines-a
 import { SophiaMemoryModal } from "./sophia-memory-screen";
 import { SophiaRoutinesModal } from "./sophia-routines-screen";
 import { GlassOrbs } from "./chat-glass";
+import { StudioMoreSheet, StudioStatusPill } from "./studio-more-sheet";
+import { studioStatusKind } from "./studio-rail-model";
 import * as Clipboard from "expo-clipboard";
 import { AgentVoiceButton, AgentVoiceLiveBar, useAgentVoice } from "./agent-voice-bar";
 import type { SophiaViewMode } from "./chat-mode";
@@ -130,6 +134,8 @@ type MiniChat = { conversation: Conversation; state: MiniWindowState };
 type ChatDraft = { conversation: Conversation; text: string };
 
 const MAX_LINES = HISTORY_MAX_LINES;
+/** Extra height under the studio top bar for the status pill line. */
+const STUDIO_STATUS_ROW = 38;
 const CHAT_CACHE_MS = 30_000;
 const MEDIA_POLL_MS = 2500;
 const MEDIA_WAIT_MS = 6 * 60_000;
@@ -242,6 +248,7 @@ export function AvatarRoom({
   const [memoryOpen, setMemoryOpen] = useState(false);
   const [routinesOpen, setRoutinesOpen] = useState(false);
   const [copiedLineId, setCopiedLineId] = useState<string | null>(null);
+  const [reportTarget, setReportTarget] = useState<ReportTarget | null>(null);
   const [aiSearchOpen, setAiSearchOpen] = useState(false);
   const [aiSearchQuery, setAiSearchQuery] = useState("");
   const [aiSearchIndex, setAiSearchIndex] = useState(0);
@@ -317,6 +324,7 @@ export function AvatarRoom({
   const [paymentReceipt, setPaymentReceipt] = useState<PaymentLedgerView | null>(null);
   const [moneySummary, setMoneySummary] = useState<MoneySummaryEffect | null>(null);
   const [moneyOpen, setMoneyOpen] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
   const [activeStudioDoc, setActiveStudioDoc] = useState<SophiaDocSummary | null>(null);
   const [viewerDoc, setViewerDoc] = useState<{ doc: SophiaDocSummary; present: boolean } | null>(null);
   const [suggestConnect, setSuggestConnect] = useState(false);
@@ -644,7 +652,7 @@ export function AvatarRoom({
   // Room between the top bar and the chat composer (and keyboard), shared by the results stacks.
   const stackMaxHeight = travelPanelMaxHeight({
     screenHeight: height,
-    top: chrome.topBarTop + 56,
+    top: chrome.topBarTop + 56 + (isChatOnly ? 0 : STUDIO_STATUS_ROW),
     composerHeight: panelHeight,
     bottomInset: chrome.bottom,
   });
@@ -1730,20 +1738,20 @@ export function AvatarRoom({
       <Pressable
         accessibilityRole="tab"
         accessibilityState={{ selected: !isChatOnly }}
-        accessibilityLabel="3D Studio mode"
+        accessibilityLabel={t("studioMore.studioTabA11y")}
         onPress={() => { tap(); onViewModeChange("studio"); }}
         style={[styles.modeToggleBtn, !isChatOnly && styles.modeToggleBtnActive]}
       >
-        <Text style={[styles.modeToggleText, !isChatOnly && styles.modeToggleTextActive]}>Studio</Text>
+        <Text style={[styles.modeToggleText, !isChatOnly && styles.modeToggleTextActive]}>{t("studioMore.studioTab")}</Text>
       </Pressable>
       <Pressable
         accessibilityRole="tab"
         accessibilityState={{ selected: isChatOnly }}
-        accessibilityLabel="Chat-only mode"
+        accessibilityLabel={t("studioMore.chatTabA11y")}
         onPress={() => { tap(); onViewModeChange("chat"); }}
         style={[styles.modeToggleBtn, isChatOnly && styles.modeToggleBtnActive]}
       >
-        <Text style={[styles.modeToggleText, isChatOnly && styles.modeToggleTextActive]}>Chat</Text>
+        <Text style={[styles.modeToggleText, isChatOnly && styles.modeToggleTextActive]}>{t("studioMore.chatTab")}</Text>
       </Pressable>
     </View>
   ) : null;
@@ -1911,6 +1919,23 @@ export function AvatarRoom({
                       </Text>
                     ) : null}
                   </Pressable>
+                  {line.role === "sophia" ? (
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={tLegal("reportAiLabel")}
+                      hitSlop={8}
+                      onPress={() =>
+                        setReportTarget({
+                          targetType: "ai_message",
+                          targetId: line.id,
+                          excerpt: line.text.slice(0, 600),
+                        })
+                      }
+                      style={({ pressed }) => [styles.copyBtn, pressed && { opacity: 0.6 }]}
+                    >
+                      <Ionicons name="flag-outline" size={12} color={colors.muted} />
+                    </Pressable>
+                  ) : null}
                 </View>
               </Animated.View></MessageHighlight></View> : null}
               {line.role === "sophia" && line.figures?.length ? <FigureCards figures={line.figures} cookie={cookie} /> : null}
@@ -1920,6 +1945,7 @@ export function AvatarRoom({
           ))}
 
           {activeMedia ? (
+            <>
             <MediaCard
               media={activeMedia}
               cookie={cookie}
@@ -1929,6 +1955,24 @@ export function AvatarRoom({
               onSend={() => void startMediaSend()}
               onDismiss={() => { showMedia(null); setPickingChat(null); }}
             />
+            {activeMedia.status === "ready" ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={tLegal("reportAiLabel")}
+                onPress={() =>
+                  setReportTarget({
+                    targetType: "ai_media",
+                    targetId: activeMedia.id,
+                    excerpt: activeMedia.prompt?.slice(0, 600),
+                  })
+                }
+                style={({ pressed }) => [{ alignSelf: "flex-end", flexDirection: "row", alignItems: "center", gap: 4, paddingVertical: 4, paddingHorizontal: 8 }, pressed && { opacity: 0.6 }]}
+              >
+                <Ionicons name="flag-outline" size={12} color={colors.muted} />
+                <Text style={{ fontSize: 11, color: colors.muted }}>{tLegal("reportAiLabel")}</Text>
+              </Pressable>
+            ) : null}
+            </>
           ) : null}
           {activeStudioDoc ? (
             <DocResultCard
@@ -2208,6 +2252,7 @@ export function AvatarRoom({
           </View>
         ) : null}
 
+        <ReportContentModal target={reportTarget} cookie={cookie} onClose={() => setReportTarget(null)} />
         {drawerOpen ? (
           <SophiaHistoryDrawer
             conversations={history}
@@ -2294,7 +2339,7 @@ export function AvatarRoom({
 
   return (
     <View pointerEvents="box-none" style={StyleSheet.absoluteFill}>
-      {/* Minimal, uncluttered top bar: back button, single-line name & status, character switcher pill */}
+      {/* Top bar: chats, Studio/Chat toggle, More options, character switcher. Status sits on its own line below. */}
       <View pointerEvents="box-none" style={[styles.topBar, { top: chrome.topBarTop }]}>
         <Pressable
           accessibilityRole="button"
@@ -2307,29 +2352,18 @@ export function AvatarRoom({
           <BlurView pointerEvents="none" intensity={42} tint={tint} style={StyleSheet.absoluteFill} />
           <Ionicons name="people-outline" size={19} color={colors.ink} />
         </Pressable>
-        <View style={styles.titleBlock}>
-          <Text accessibilityRole="header" numberOfLines={1} ellipsizeMode="tail" style={styles.title}>{copy.name}</Text>
-          <View style={styles.statusRow}>
-            <View style={[styles.statusDot, busy && { backgroundColor: colors.amber }]} />
-            <Text numberOfLines={1} ellipsizeMode="tail" style={[styles.statusText, directionStyle(status, I18nManager.isRTL)]} accessibilityLiveRegion="polite">{bidiText(status)}</Text>
-          </View>
-        </View>
+        <View style={styles.topBarSpacer} />
         {modeToggle}
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={t("search.inChatPlaceholder")}
+          accessibilityLabel={t("studioMore.open")}
+          accessibilityState={{ expanded: moreOpen }}
           hitSlop={6}
-          onPress={() => {
-            tap();
-            setAiSearchOpen((open) => {
-              if (open) setAiSearchQuery("");
-              return !open;
-            });
-          }}
-          style={({ pressed }) => [styles.iconButton, pressed && styles.pressed]}
+          onPress={() => { tap(); setMoreOpen(true); }}
+          style={({ pressed }) => [styles.iconButton, (moreOpen || aiSearchOpen) && styles.railButtonActive, pressed && styles.pressed]}
         >
           <BlurView pointerEvents="none" intensity={42} tint={tint} style={StyleSheet.absoluteFill} />
-          <Ionicons name="search-outline" size={18} color={aiSearchOpen ? colors.purple : colors.ink} />
+          <Ionicons name="ellipsis-horizontal" size={20} color={moreOpen || aiSearchOpen ? colors.purple : colors.ink} />
         </Pressable>
         <Pressable
           accessibilityRole="button"
@@ -2346,8 +2380,16 @@ export function AvatarRoom({
         </Pressable>
       </View>
 
+      <StudioStatusPill
+        name={copy.name}
+        status={status}
+        kind={studioStatusKind({ busy, speaking, waiting: Boolean(confirm || chatDraft) })}
+        top={chrome.topBarTop + 54}
+      />
+
+
       {aiSearchOpen ? (
-        <View style={{ position: "absolute", left: 4, right: 4, top: chrome.topBarTop + 52, zIndex: 30 }}>
+        <View style={{ position: "absolute", left: 4, right: 4, top: chrome.topBarTop + 52 + STUDIO_STATUS_ROW, zIndex: 30 }}>
           <ChatSearchBar
             query={aiSearchQuery}
             onChangeQuery={setAiSearchQuery}
@@ -2360,8 +2402,8 @@ export function AvatarRoom({
         </View>
       ) : null}
 
-      {/* Vertical left-edge studio rail: secondary controls with consistent 44px touch targets */}
-      <View pointerEvents="box-none" style={[styles.sideRail, { top: chrome.topBarTop + 62 }]}>
+      {/* Left-edge studio rail: the two most-used controls plus More options (everything else lives in the sheet). */}
+      <View pointerEvents="box-none" style={[styles.sideRail, { top: chrome.topBarTop + 62 + STUDIO_STATUS_ROW }]}>
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={copy.pastChatsLabel}
@@ -2383,63 +2425,16 @@ export function AvatarRoom({
           <BlurView pointerEvents="none" intensity={42} tint={tint} style={StyleSheet.absoluteFill} />
           <Ionicons name={muted ? "volume-mute-outline" : "volume-high-outline"} size={19} color={muted ? colors.muted : colors.purple} />
         </Pressable>
-        {onOpenSaved ? (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={t("saved.openSaved")}
-            hitSlop={4}
-            onPress={() => { tap(); onOpenSaved(); }}
-            style={({ pressed }) => [styles.railButton, pressed && styles.pressed]}
-          >
-            <BlurView pointerEvents="none" intensity={42} tint={tint} style={StyleSheet.absoluteFill} />
-            <Ionicons name="bookmark-outline" size={19} color={colors.purple} />
-          </Pressable>
-        ) : null}
-        {onOpenDailyYou ? (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={t("dailyYou.openA11y")}
-            hitSlop={4}
-            onPress={() => { tap(); onOpenDailyYou(); }}
-            style={({ pressed }) => [styles.railButton, pressed && styles.pressed]}
-          >
-            <BlurView pointerEvents="none" intensity={42} tint={tint} style={StyleSheet.absoluteFill} />
-            <Ionicons name="sunny-outline" size={19} color={colors.purple} />
-          </Pressable>
-        ) : null}
-        {onOpenMyFiles ? (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={t("myFiles.open")}
-            hitSlop={4}
-            onPress={() => { tap(); onOpenMyFiles(); }}
-            style={({ pressed }) => [styles.railButton, pressed && styles.pressed]}
-          >
-            <BlurView pointerEvents="none" intensity={42} tint={tint} style={StyleSheet.absoluteFill} />
-            <Ionicons name="folder-open-outline" size={19} color={colors.purple} />
-          </Pressable>
-        ) : null}
-        <Pressable
-          accessibilityRole="switch"
-          accessibilityLabel={copy.autoToggleLabel}
-          accessibilityState={{ checked: automatic }}
-          hitSlop={4}
-          onPress={toggleAuto}
-          style={({ pressed }) => [styles.railAutoButton, automatic && styles.railButtonActive, pressed && styles.pressed]}
-        >
-          <BlurView pointerEvents="none" intensity={42} tint={tint} style={StyleSheet.absoluteFill} />
-          <Ionicons name="body-outline" size={17} color={automatic ? colors.purple : colors.muted} />
-          <Text numberOfLines={1} style={[styles.railAutoLabel, automatic && styles.railAutoLabelActive]}>{t("avatarRoom.auto")}</Text>
-        </Pressable>
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={t("concierge.money.openLabel")}
+          accessibilityLabel={t("studioMore.open")}
+          accessibilityState={{ expanded: moreOpen }}
           hitSlop={4}
-          onPress={() => { tap(); setMoneyOpen(true); }}
-          style={({ pressed }) => [styles.railButton, pressed && styles.pressed]}
+          onPress={() => { tap(); setMoreOpen(true); }}
+          style={({ pressed }) => [styles.railButton, moreOpen && styles.railButtonActive, pressed && styles.pressed]}
         >
           <BlurView pointerEvents="none" intensity={42} tint={tint} style={StyleSheet.absoluteFill} />
-          <Ionicons name="wallet-outline" size={18} color={colors.purple} />
+          <Ionicons name="ellipsis-horizontal" size={20} color={colors.purple} />
         </Pressable>
       </View>
 
@@ -2447,7 +2442,7 @@ export function AvatarRoom({
         <Animated.View
           pointerEvents="none"
           entering={SOPHIA_ENTER}
-          style={[styles.autoTooltip, { top: chrome.topBarTop + 62 + 168 }]}
+          style={[styles.autoTooltip, { top: chrome.topBarTop + 62 + STUDIO_STATUS_ROW + 168 }]}
         >
           <BlurView pointerEvents="none" intensity={48} tint={tint} style={StyleSheet.absoluteFill} />
           <Text numberOfLines={1} style={styles.autoTooltipText}>{autoHint}</Text>
@@ -2464,7 +2459,7 @@ export function AvatarRoom({
           />
           <Animated.View
             entering={SOPHIA_ENTER}
-            style={[styles.characterSheet, { top: chrome.topBarTop + 56 }]}
+            style={[styles.characterSheet, { top: chrome.topBarTop + 56 + STUDIO_STATUS_ROW }]}
           >
             <BlurView pointerEvents="none" intensity={56} tint={tint} style={StyleSheet.absoluteFill} />
             <Text style={styles.characterSheetEyebrow}>STUDIO COMPANION</Text>
@@ -2556,14 +2551,14 @@ export function AvatarRoom({
       {capabilitiesOpen ? (
         <CapabilityPanel
           character={copy}
-          top={chrome.topBarTop + 56}
+          top={chrome.topBarTop + 56 + STUDIO_STATUS_ROW}
           bottom={chrome.bottom + 8}
           onPick={useCapabilityPrompt}
           onClose={() => { tap(); setCapabilitiesOpen(false); }}
         />
       ) : null}
       {travelPanelVisible ? (
-        <View pointerEvents="box-none" style={[styles.linkChrome, styles.travelChrome, { top: chrome.topBarTop + 56, maxHeight: stackMaxHeight }]}>
+        <View pointerEvents="box-none" style={[styles.linkChrome, styles.travelChrome, { top: chrome.topBarTop + 56 + STUDIO_STATUS_ROW, maxHeight: stackMaxHeight }]}>
           <TravelResultsPanel
             booking={travelBooking}
             results={results}
@@ -2587,7 +2582,7 @@ export function AvatarRoom({
         </View>
       ) : (
         /* Non-travel cards share one column so they stack instead of overlapping. */
-        <View pointerEvents="box-none" style={[styles.linkChrome, styles.cardStack, { top: chrome.topBarTop + 56, maxHeight: stackMaxHeight }]}>
+        <View pointerEvents="box-none" style={[styles.linkChrome, styles.cardStack, { top: chrome.topBarTop + 56 + STUDIO_STATUS_ROW, maxHeight: stackMaxHeight }]}>
           {bookingCard && !isTravelBooking(bookingCard) ? (
             <BookingOptionsCard
               booking={bookingCard}
@@ -2667,11 +2662,26 @@ export function AvatarRoom({
       {moneyOpen ? (
         <MoneyOverviewPanel
           cookie={cookie}
-          top={chrome.topBarTop + 56}
+          top={chrome.topBarTop + 56 + STUDIO_STATUS_ROW}
           bottom={chrome.bottom + 8}
           onClose={() => { tap(); setMoneyOpen(false); }}
         />
       ) : null}
+      <StudioMoreSheet
+        visible={moreOpen}
+        automatic={automatic}
+        autoLabel={copy.autoToggleLabel}
+        onClose={() => setMoreOpen(false)}
+        actions={{
+          search: () => { tap(); setAiSearchOpen(true); },
+          saved: onOpenSaved ? () => { tap(); onOpenSaved(); } : undefined,
+          dailyYou: onOpenDailyYou ? () => { tap(); onOpenDailyYou(); } : undefined,
+          myFiles: onOpenMyFiles ? () => { tap(); onOpenMyFiles(); } : undefined,
+          toggleAuto: () => { toggleAuto(); },
+          money: () => { tap(); setMoneyOpen(true); },
+        }}
+      />
+      <ReportContentModal target={reportTarget} cookie={cookie} onClose={() => setReportTarget(null)} />
       {drawerOpen ? (
         <SophiaHistoryDrawer
           conversations={history}
@@ -2715,7 +2725,7 @@ function makeStyles(colors: Palette) {
       borderWidth: StyleSheet.hairlineWidth,
       borderColor: glassLine,
     },
-    titleBlock: { flex: 1, minWidth: 0 },
+    topBarSpacer: { flex: 1, minWidth: 0 },
     title: { color: colors.ink, fontSize: 17, lineHeight: 22, fontWeight: "700", letterSpacing: 0.2 },
     statusRow: { flexDirection: "row", alignItems: "center", gap: 6 },
     statusDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: colors.green },
