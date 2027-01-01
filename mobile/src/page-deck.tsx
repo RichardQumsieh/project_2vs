@@ -29,7 +29,7 @@ type Props = {
    * `stageReady` is false until Sophia's page has settled after opening, so the heavy 3D scene
    * mounts only after the transition and never drops its frames.
    */
-  renderHome: (live: boolean, stageReady: boolean) => React.ReactNode;
+  renderHome: (live: boolean, stageReady: boolean, stageSettled: boolean) => React.ReactNode;
   app: React.ReactNode;
   reduceMotion?: boolean;
 };
@@ -55,6 +55,8 @@ export function PageDeck({ side, onSideChange, canTurnFromApp, homeReservedBotto
   // The 3D stage waits for the first settle on Sophia's page (cold start counts as settled).
   const [stageMounted, setStageMounted] = useState(false);
   const stageReady = stageMayMount({ mounted: stageMounted, homeSettled: interactive === "home", side });
+  // Settled on Sophia's page: only then does the 3D stage draw, so it never competes with transition frames.
+  const stageSettled = interactive === "home" && side === "home";
   useEffect(() => { if (stageReady && !stageMounted) setStageMounted(true); }, [stageReady, stageMounted]);
   const sleepTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -189,7 +191,7 @@ export function PageDeck({ side, onSideChange, canTurnFromApp, homeReservedBotto
           importantForAccessibility={homeHidden ? "no-hide-descendants" : "auto"}
           accessibilityElementsHidden={homeHidden}
         >
-          {renderHome(homeLive, stageReady)}
+          {renderHome(homeLive, stageReady, stageSettled)}
           {!homeHidden ? (
             <EdgeTab rtl={rtl} onPress={() => commit("app")} />
           ) : null}

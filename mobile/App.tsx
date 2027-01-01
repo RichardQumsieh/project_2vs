@@ -338,7 +338,7 @@ function AppContent() {
     setCookie(session);
     setProfile(response.user);
     setPendingTour(Boolean(options?.isNewUser));
-    setPage("inbox"); setActiveTab("inbox"); setDeck("home");
+    setPage("inbox"); setActiveTab("inbox"); setDeck("home"); navHistory.current = [];
   }, []);
 
   // A new photo, cover or status saved on the profile screen shows across the app at once.
@@ -354,7 +354,7 @@ const token = currentPushToken();
     await wipeDecryptedCache().catch(() => undefined);
     // Sign-out wipes the stay-unlocked keys from the keystore as well as the in-memory keys.
     await wipeRememberedDevices().catch(() => undefined);
-    setCookie(null); setProfile(null); setPage("inbox"); setActiveTab("inbox"); setDeck("home"); setActiveConversation(null); setChatOpen(false);
+    setCookie(null); setProfile(null); setPage("inbox"); setActiveTab("inbox"); setDeck("home"); setActiveConversation(null); setChatOpen(false); navHistory.current = [];
     if (session && token) await api.unregisterPushDevice(token, session).catch(() => undefined);
     if (session) await api.logout(session).catch(() => undefined);
     await clearApiCookie().catch(() => undefined);
@@ -367,7 +367,7 @@ const token = currentPushToken();
       void wipeDecryptedCache().catch(() => undefined);
       void wipeRememberedDevices().catch(() => undefined);
       void clearApiCookie().catch(() => undefined);
-      setCookie(null); setProfile(null); setPage("inbox"); setActiveTab("inbox"); setDeck("home"); setActiveConversation(null); setChatOpen(false);
+      setCookie(null); setProfile(null); setPage("inbox"); setActiveTab("inbox"); setDeck("home"); setActiveConversation(null); setChatOpen(false); navHistory.current = [];
     });
     return () => setSessionRejectedHandler(null);
   }, [cookie]);
@@ -574,10 +574,10 @@ const token = currentPushToken();
   const entering = pageEntering(pushDirection, reduceMotion);
   const exiting = pageExiting(pushDirectionSV, reduceMotion);
 
-  const home = (live: boolean, stageReady: boolean) => <View style={{ flex: 1, backgroundColor: colors.bg }}>
+  const home = (live: boolean, stageReady: boolean, stageSettled: boolean) => <View style={{ flex: 1, backgroundColor: colors.bg }}>
     {live && stageReady && viewMode === "studio" ? <Suspense fallback={null}><LazyAvatarStage
       fill
-      active={live && deck === "home"}
+      active={live && stageSettled && deck === "home"}
       person={profile}
       action={avatarAction}
       directives={avatarDirectives}
