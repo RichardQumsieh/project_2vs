@@ -51,8 +51,13 @@ const NETWORK_SECURITY_CONFIG_XML = `<?xml version="1.0" encoding="utf-8"?>
 `;
 
 function applyManifestSecurity(manifest) {
+  manifest.manifest.$ = manifest.manifest.$ || {};
+  manifest.manifest.$["xmlns:tools"] = manifest.manifest.$["xmlns:tools"] || "http://schemas.android.com/tools";
   const app = AndroidConfig.Manifest.getMainApplicationOrThrow(manifest);
   app.$["android:allowBackup"] = "false";
+  const existingReplace = String(app.$["tools:replace"] || "").split(",").map((x) => x.trim()).filter(Boolean);
+  if (!existingReplace.includes("android:allowBackup")) existingReplace.push("android:allowBackup");
+  app.$["tools:replace"] = existingReplace.join(",");
   app.$["android:usesCleartextTraffic"] = "false";
   app.$["android:dataExtractionRules"] = "@xml/data_extraction_rules";
   app.$["android:fullBackupContent"] = "@xml/backup_rules";
