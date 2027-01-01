@@ -50,6 +50,32 @@ let buffering = false;
 let sample: PlayerClockSample = { positionMs: 0, durationMs: 0, playing: false, at: 0, seekSeq: 0, rate: 1, buffering: false, started: false };
 const listeners = new Set<Listener>();
 
+/** Explicit seek awaiting the first matching report from the media player. */
+let pendingSeek: { targetMs: number; at: number } | null = null;
+const SEEK_GUARD_MS = 7500;
+const SEEK_GUARD_TOLERANCE_MS = 3000;
+
+/**
+ * Ignore delayed pre-seek reports in either direction. A real report near the
+ * target releases the guard; it also expires so a failed seek cannot lock the clock.
+ */
+function filterSeekReport(positionMs: number, now: number): number {
+  const pending = pendingSeek;
+  if (!pending) return positionMs;
+  const elapsed = Math.max(0, now - pending.at);
+  if (elapsed >= SEEK_GUARD_MS) {
+    pendingSeek = null;
+    return positionMs;
+  }
+  const lower = pending.targetMs - SEEK_GUARD_TOLERANCE_MS;
+  const upper = pending.targetMs + elapsed * 2 + SEEK_GUARD_TOLERANCE_MS;
+  if (Number.isFinite(positionMs) && positionMs >= lower && positionMs <= upper) {
+    pendingSeek = null;
+    return positionMs;
+  }
+  return estimatedPositionMs(sample, now);
+}
+
 function clearSilenceTimer() {
   if (silenceTimer !== null) {
     clearTimeout(silenceTimer);
@@ -122,6 +148,7 @@ export function onPlayerClock(listener: Listener) {
 export function useLocalClockMaster() {
   if (master === "youtube") {
     master = "local";
+    pendingSeek = null;
     clearSilenceTimer();
   }
 }
@@ -130,6 +157,7 @@ export function useLocalClockMaster() {
 export function publishClock(positionMs: number, durationMs: number, playing: boolean, now = monotonicNow()) {
   useLocalClockMaster();
   buffering = false;
+  positionMs = filterSeekReport(positionMs, now);
   beat.report(positionMs, durationMs, playing ? "playing" : "paused", now);
   sync(now);
   notify();
@@ -139,9 +167,11 @@ export function publishClock(positionMs: number, durationMs: number, playing: bo
 export function publishYoutubeClock(positionMs: number, durationMs: number, status: YoutubeMasterStatus, now = monotonicNow()) {
   if (master !== "youtube") {
     master = "youtube";
+    pendingSeek = null;
     yt.reset(beat.snapshot().positionMs, durationMs || beat.snapshot().durationMs, false, now);
   }
   buffering = status === "buffering";
+  positionMs = filterSeekReport(positionMs, now);
   yt.report(positionMs, durationMs, status, now);
   sync(now);
   notify();
@@ -153,6 +183,10 @@ export function publishMasterClock(positionMs: number, durationMs: number, statu
   publishYoutubeClock(positionMs, durationMs, status, now);
 }
 
+function armSeekGuard(now: number) {
+  pendingSeek = { targetMs: sample.positionMs, at: now };
+}
+
 /** Record a user seek: listeners snap to the target immediately. */
 export function publishClockSeek(positionMs: number, durationMs: number, playing: boolean, now = monotonicNow()) {
   buffering = false;
@@ -160,6 +194,7 @@ export function publishClockSeek(positionMs: number, durationMs: number, playing
     if (durationMs > 0) yt.reset(positionMs, durationMs, playing, now);
     else yt.seek(positionMs, playing, now);
     sync(now);
+    armSeekGuard(now);
     notify();
     armSilenceTimer();
     return;
@@ -167,6 +202,7 @@ export function publishClockSeek(positionMs: number, durationMs: number, playing
   if (durationMs > 0) beat.reset(positionMs, durationMs, playing, now);
   else beat.seek(positionMs, playing, now);
   sync(now);
+  armSeekGuard(now);
   notify();
 }
 
@@ -177,12 +213,14 @@ export function publishYoutubeClockSeek(positionMs: number, durationMs: number, 
   if (durationMs > 0) yt.reset(positionMs, durationMs, playing, now);
   else yt.seek(positionMs, playing, now);
   sync(now);
+  armSeekGuard(now);
   notify();
   armSilenceTimer();
 }
 
 /** Reset the clock for a new track. */
 export function resetClock(positionMs: number, durationMs: number, playing: boolean, now = monotonicNow()) {
+  pendingSeek = null;
   buffering = false;
   // A new track: the next source-specific report picks the master again.
   master = "local";

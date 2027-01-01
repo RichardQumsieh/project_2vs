@@ -1,5 +1,5 @@
-import React, { useEffect } from "react";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import React, { useEffect, useRef } from "react";
+import { AppState, Pressable, StyleSheet, Text, View } from "react-native";
 import * as Haptics from "expo-haptics";
 import Animated, {
   cancelAnimation,
@@ -11,6 +11,9 @@ import Animated, {
   withTiming,
 } from "react-native-reanimated";
 import { t } from "./i18n";
+import { monotonicNow } from "./player/beat-clock";
+import { BeatPulseScheduler } from "./player/beat-pulse-scheduler";
+import { onPlayerClock, playerClockSample } from "./player/player-clock";
 
 const EASE = Easing.bezier(0.22, 1, 0.36, 1);
 
@@ -38,6 +41,11 @@ export function StudioNowPlaying({
     opacity.value = withTiming(visible ? 1 : 0, { duration: 240, easing: EASE });
   }, [opacity, visible]);
 
+  const energyRef = useRef(energy);
+  useEffect(() => {
+    energyRef.current = energy;
+  }, [energy]);
+
   useEffect(() => {
     if (!visible) {
       cancelAnimation(pulse);
@@ -45,17 +53,61 @@ export function StudioNowPlaying({
       return;
     }
     const beat = Math.max(280, Math.round(60000 / Math.max(48, bpm || 84)));
-    const peak = 0.35 + Math.min(0.65, energy || 0.4);
-    pulse.value = withRepeat(
-      withSequence(
-        withTiming(peak, { duration: Math.round(beat * 0.42), easing: EASE }),
-        withTiming(0.26, { duration: Math.round(beat * 0.58), easing: EASE }),
-      ),
-      -1,
-      false,
+    let independent = false;
+    const scheduler = new BeatPulseScheduler(
+      () => {
+        const peak = 0.35 + Math.min(0.65, energyRef.current || 0.4);
+        pulse.value = withSequence(
+          withTiming(peak, { duration: Math.round(beat * 0.42), easing: EASE }),
+          withTiming(0.26, { duration: Math.round(beat * 0.58), easing: EASE }),
+        );
+      },
+      monotonicNow,
+      bpm,
+      () => {
+        cancelAnimation(pulse);
+        pulse.value = withTiming(0.28, { duration: 180, easing: EASE });
+      },
     );
-    return () => cancelAnimation(pulse);
-  }, [bpm, energy, pulse, visible]);
+    const apply = (sample: ReturnType<typeof playerClockSample>) => {
+      if (sample.started === false) {
+        if (independent) return;
+        independent = true;
+        const peak = 0.35 + Math.min(0.65, energyRef.current || 0.4);
+        pulse.value = withRepeat(
+          withSequence(
+            withTiming(peak, { duration: Math.round(beat * 0.42), easing: EASE }),
+            withTiming(0.26, { duration: Math.round(beat * 0.58), easing: EASE }),
+          ),
+          -1,
+          false,
+        );
+        return;
+      }
+      independent = false;
+      scheduler.update(sample);
+    };
+    let foreground = AppState.currentState !== "background" && AppState.currentState !== "inactive";
+    const off = onPlayerClock((sample) => {
+      if (foreground) apply(sample);
+    });
+    const appState = AppState.addEventListener("change", (state) => {
+      foreground = state === "active";
+      scheduler.stop();
+      independent = false;
+      if (state === "active") apply(playerClockSample());
+      else {
+        cancelAnimation(pulse);
+        pulse.value = withTiming(0.28, { duration: 180, easing: EASE });
+      }
+    });
+    return () => {
+      off();
+      appState.remove();
+      scheduler.stop();
+      cancelAnimation(pulse);
+    };
+  }, [bpm, pulse, visible]);
 
   const wrap = useAnimatedStyle(() => ({
     opacity: opacity.value * pressOpacity.value,
