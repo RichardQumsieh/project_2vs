@@ -86,6 +86,7 @@ export function pageForNavTarget(to: string): Page | "avatar" {
   if (to === "horizon" || to === "places" || to === "explore" || to === "activities") return "horizon";
   if (to === "pulse" || to === "magazine") return "pulse";
   if (to === "you" || to === "themes" || to === "notifications" || to === "agent" || to === "negotiations") return to;
+  if (to === "settings" || to === "profile") return "you";
   if (to === "memory" || to === "sophia-memory") return "sophia-memory";
   if (to === "capsules") return "capsules";
   if (to === "daily-you" || to === "daily") return "daily-you";

@@ -3,10 +3,12 @@
 Living Studio is Sophia's app builder. You describe an app, the cloud model writes a real
 multi-file web app (`index.html` plus JS and CSS), and the phone runs it in a locked-down
 WebView. You keep improving it through conversation, with several chats per app and a
-version history. Open it from **You → Living Studio**, from the banner in **Living canvas**,
+version history. Open it from the **Studio** tab, from **You → Living Studio**,
 or from a chat's attach menu (**Studio app**).
 
-The older Living canvas (themes, screens and interpreter mini-apps) is unchanged.
+The older Living canvas (themes, screens and interpreter mini-apps) is now a section of Living Studio,
+below Your apps. Its saved mini-apps, pinned screens and mini-app data stay in the same encrypted storage
+on the phone. Old navigation targets and links (living, living-canvas, library) open that section.
 
 ## Runtime and sandbox
 

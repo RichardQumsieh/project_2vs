@@ -20,6 +20,7 @@ import { markQuest } from "./quest-store";
 import { useMobileTheme } from "./theme-provider";
 import { requestOpenStudio } from "./studio-nav";
 import { t, dirIcon } from "./i18n";
+import { useTabFocused } from "./tab-pager";
 
 type Kind = "auto" | "screen" | "miniapp" | "theme";
 type Result =
@@ -67,6 +68,14 @@ export function LivingStudio({ cookie, onNavigate, onOpenConversation, embedded 
     return subscribeLibrary(load);
   }, []);
   useEffect(() => () => themes.setPreview(null), []);
+  const focused = useTabFocused();
+  const themePreview = useRef(themes);
+  themePreview.current = themes;
+  useEffect(() => {
+    if (!embedded || focused) return;
+    themePreview.current.setPreview(null);
+    setResult((current) => current?.kind === "theme" ? null : current);
+  }, [embedded, focused]);
 
   async function build(text = prompt, chosen = kind) {
     const request = text.trim();
