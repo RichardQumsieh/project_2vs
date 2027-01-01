@@ -1,6 +1,7 @@
 import { Ionicons } from "@expo/vector-icons";
 import { BlurView } from "expo-blur";
 import * as Haptics from "expo-haptics";
+import { notePositiveMoment } from "./review-prompt";
 import { playUi } from "./sounds";
 import * as WebBrowser from "expo-web-browser";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -734,6 +735,8 @@ export function AvatarRoom({
           // A dropped poll is not a failure; try again on the next tick.
         }
       }
+      // A finished image or video is a positive moment; the review prompt decides if it may show.
+      if (item.status === "ready") notePositiveMoment();
       return item;
     })().finally(() => { polls.current.delete(id); });
     polls.current.set(id, run);

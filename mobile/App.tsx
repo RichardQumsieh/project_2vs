@@ -77,6 +77,7 @@ import { rememberQuickReply } from "../frontend/lib/notifications/reply-store";
 import { FloatingBackdrop, useCalmMotion } from "./src/floating-backdrop";
 import { useChromeTheme, useColors } from "./src/theme";
 import { AppErrorBoundary } from "./src/app-error-boundary";
+import { startReviewTracking } from "./src/review-prompt";
 import { useScreenColors, type ScreenColors } from "./src/screen-colors";
 import { BlurView } from "expo-blur";
 import { saveChromeTheme, type ChromeTheme } from "./src/theme-preference";
@@ -202,6 +203,7 @@ export default function App() {
     return deferAfterFirstPaint(() => { prepareSounds(); });
   }, []);
   useEffect(() => bindIdleAudioRelease(), []);
+  useEffect(() => startReviewTracking(), []);
   useEffect(() => {
     // Arabic lays the whole app out right to left. The native direction only changes on a reload,
     // so a mismatch (first Arabic start, or a language picked "for next time") reloads once.
