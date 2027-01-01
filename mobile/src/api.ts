@@ -108,7 +108,12 @@ export async function request<T>(path: string, options: RequestInit = {}, cookie
       });
       connectivity.reportNetworkSuccess();
       return res;
-    } catch {
+    } catch (err) {
+      if (options.signal?.aborted || (err instanceof Error && err.name === "AbortError")) {
+        const abortErr = new Error("Request cancelled.");
+        abortErr.name = "AbortError";
+        throw abortErr;
+      }
       connectivity.reportNetworkFailure();
       throw new ApiError(`Can’t reach Sophia at ${new URL(API_URL).host}. Check your connection and try again.`, 0);
     }
@@ -452,8 +457,8 @@ export const api = {
     request<{ ok: true; findings: import("../../frontend/lib/agents/deal-room").FindingDraft[]; searches: number; provider: string | null; degraded: "search_unconfigured" | "search_failed" | "model_unavailable" | null; notice: string | null }>("/deal-rooms/research", { method: "POST", body: JSON.stringify(body) }, cookie),
   livingGenerate: (body: { prompt: string; kind?: "auto" | "screen" | "miniapp" | "theme" }, cookie?: string | null) =>
     request<{ ok: true; kind: "screen" | "miniapp" | "theme"; screen?: unknown; app?: unknown; theme?: unknown; warnings: string[]; source: "model" | "mock" | "fallback"; notice: string | null }>("/living/generate", { method: "POST", body: JSON.stringify(body) }, cookie),
-  studioGenerate: (body: { prompt: string; name?: string; files?: Record<string, string>; history?: { role: "user" | "assistant"; text: string }[] }, cookie?: string | null) =>
-    request<{ ok: true; mode: "create" | "edit"; name: string; emoji: string; description: string; reply: string; edit: { files?: Record<string, string>; patches?: { path: string; find: string; replace: string }[]; delete?: string[] }; bytes: number; warnings: string[]; source: "model" | "mock" | "fallback"; notice: string | null }>("/studio/generate", { method: "POST", body: JSON.stringify(body) }, cookie),
+  studioGenerate: (body: { prompt: string; name?: string; files?: Record<string, string>; history?: { role: "user" | "assistant"; text: string }[] }, cookie?: string | null, signal?: AbortSignal) =>
+    request<{ ok: true; mode: "create" | "edit"; name: string; emoji: string; description: string; reply: string; edit: { files?: Record<string, string>; patches?: { path: string; find: string; replace: string }[]; delete?: string[] }; bytes: number; warnings: string[]; source: "model"; notice: string | null; creditsCharged?: number }>("/studio/generate", { method: "POST", body: JSON.stringify(body), ...(signal ? { signal } : {}) }, cookie),
   /** Sophia's cloud voice: base64 mp3 plus optional per-character timing for lip sync. */
   voiceTts: (body: { text: string; persona?: "masculine" | "feminine"; emotion?: string; language?: string }, cookie?: string | null) =>
     request<{ audio: string; mime: string; chars?: string[]; times?: number[]; duration?: number; voice: string; language: string; style: string; provider: string; cached: boolean }>("/voice/tts", { method: "POST", body: JSON.stringify(body) }, cookie),
@@ -462,8 +467,8 @@ export const api = {
     request<{ text: string; language: string | null; provider: string; durationSeconds?: number }>("/voice/stt", { method: "POST", body: JSON.stringify(body) }, cookie),
   voiceStatus: (cookie?: string | null) =>
     request<{ available: boolean; provider: string; sttAvailable: boolean; sttProvider: string }>("/voice/status", { method: "GET" }, cookie),
-  studioSketch3d: (body: { prompt?: string; image?: string | null }, cookie?: string | null) =>
-    request<{ ok: true; mode: "create"; name: string; emoji: string; description: string; reply: string; edit: { files?: Record<string, string> }; bytes: number; warnings: string[]; source: "model" | "mock" | "fallback"; notice: string | null }>("/studio/sketch3d", { method: "POST", body: JSON.stringify(body) }, cookie),
+  studioSketch3d: (body: { prompt?: string; image?: string | null }, cookie?: string | null, signal?: AbortSignal) =>
+    request<{ ok: true; mode: "create"; name: string; emoji: string; description: string; reply: string; edit: { files?: Record<string, string> }; bytes: number; warnings: string[]; source: "model"; notice: string | null; creditsCharged?: number }>("/studio/sketch3d", { method: "POST", body: JSON.stringify(body), ...(signal ? { signal } : {}) }, cookie),
   forgotPassword: (identifier: string) => request<{ ok: true; message: string }>("/auth/password/forgot", { method: "POST", body: JSON.stringify({ identifier }) }),
   resetPassword: (body: { identifier: string; emailCode: string; code: string; password: string; passwordConfirm: string }) =>
     request<{ ok: true; vaultResetRequired: true }>("/auth/password/reset", { method: "POST", body: JSON.stringify(body) }),

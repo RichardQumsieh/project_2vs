@@ -232,28 +232,34 @@ export class StudioStore {
   async addVersion(id: string, input: { files: StudioFiles; prompt: string; reply?: string; chatId?: string; restoredFrom?: number; name?: string; emoji?: string; description?: string }): Promise<StudioVersion> {
     const checked = validateStudioFiles(input.files);
     if (!checked.ok) throw new Error(checked.error);
-    const meta = await this.getApp(id);
-    if (!meta) throw new Error("This app no longer exists.");
-    const previous = await this.loadVersion(id, meta.version);
-    const n = Math.max(0, ...meta.versions) + 1;
-    const diff = studioDiff(previous?.files ?? {}, checked.files);
-    const at = this.now().toISOString();
-    const version: StudioVersion = {
-      n, createdAt: at, prompt: input.prompt.slice(0, 2000), ...(input.reply ? { reply: input.reply.slice(0, 2000) } : {}),
-      ...(input.chatId ? { chatId: input.chatId } : {}), ...(input.restoredFrom ? { restoredFrom: input.restoredFrom } : {}),
-      files: checked.files, bytes: checked.bytes,
-      diff: { added: diff.added, removed: diff.removed, changed: diff.changed, changedBytes: diff.changedBytes },
-    };
-    await this.fs.writeText(versionPath(id, n), JSON.stringify(version));
-    const versions = [...meta.versions, n];
-    const dropped = versions.length > STUDIO_MAX_VERSIONS ? versions.splice(0, versions.length - STUDIO_MAX_VERSIONS) : [];
-    for (const old of dropped) await this.fs.remove(versionPath(id, old));
-    await this.updateMeta(id, (current) => ({
-      ...current, version: n, versions, bytes: checked.bytes, updatedAt: at,
-      ...(input.name?.trim() ? { name: input.name.trim().slice(0, 60) } : {}),
-      ...(input.emoji?.trim() ? { emoji: input.emoji.trim().slice(0, 8) } : {}),
-      ...(input.description?.trim() ? { description: input.description.trim().slice(0, 200) } : {}),
-    }));
+    const version = await this.locked(async () => {
+      const apps = await this.listApps();
+      const index = apps.findIndex((entry) => entry.id === id);
+      if (index < 0) throw new Error("This app no longer exists.");
+      const meta = apps[index]!;
+      const previous = await this.loadVersion(id, meta.version);
+      const n = Math.max(0, ...meta.versions) + 1;
+      const diff = studioDiff(previous?.files ?? {}, checked.files);
+      const at = this.now().toISOString();
+      const nextVersion: StudioVersion = {
+        n, createdAt: at, prompt: input.prompt.slice(0, 2000), ...(input.reply ? { reply: input.reply.slice(0, 2000) } : {}),
+        ...(input.chatId ? { chatId: input.chatId } : {}), ...(input.restoredFrom ? { restoredFrom: input.restoredFrom } : {}),
+        files: checked.files, bytes: checked.bytes,
+        diff: { added: diff.added, removed: diff.removed, changed: diff.changed, changedBytes: diff.changedBytes },
+      };
+      await this.fs.writeText(versionPath(id, n), JSON.stringify(nextVersion));
+      const versions = [...meta.versions, n];
+      const dropped = versions.length > STUDIO_MAX_VERSIONS ? versions.splice(0, versions.length - STUDIO_MAX_VERSIONS) : [];
+      for (const old of dropped) await this.fs.remove(versionPath(id, old));
+      apps[index] = {
+        ...meta, version: n, versions, bytes: checked.bytes, updatedAt: at,
+        ...(input.name?.trim() ? { name: input.name.trim().slice(0, 60) } : {}),
+        ...(input.emoji?.trim() ? { emoji: input.emoji.trim().slice(0, 8) } : {}),
+        ...(input.description?.trim() ? { description: input.description.trim().slice(0, 200) } : {}),
+      };
+      await this.writeIndex(apps);
+      return nextVersion;
+    });
     this.changed();
     return version;
   }
@@ -331,6 +337,12 @@ export class StudioStore {
     await this.locked(async () => {
       const chats = (await this.listChats(id)).filter((chat) => chat.id !== chatId);
       await this.writeChats(id, chats);
+      const apps = await this.listApps();
+      const index = apps.findIndex((entry) => entry.id === id);
+      if (index >= 0 && apps[index]!.activeChatId === chatId) {
+        apps[index] = { ...apps[index]!, activeChatId: chats[chats.length - 1]?.id ?? null };
+        await this.writeIndex(apps);
+      }
     });
     this.changed();
   }

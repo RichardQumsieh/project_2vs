@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, StyleSheet, Text, View, type StyleProp, type ViewStyle } from "react-native";
+import { ActivityIndicator, Pressable, StyleSheet, Text, View, type StyleProp, type ViewStyle } from "react-native";
 import { WebView } from "react-native-webview";
 import type { StudioCapability, StudioFiles } from "../../frontend/lib/studio/spec";
 import { createStudioBridge, studioReplyScript, type StudioLog } from "./studio-bridge";
@@ -20,6 +20,8 @@ export type StudioRunnerData = {
   permissions: StudioPermissions;
   grant: (capability: StudioCapability) => Promise<void>;
 };
+
+const MAX_AUTO_RECOVER_CRASHES = 3;
 
 /**
  * Runs one Studio app in a locked-down WebView: its own throwaway origin, no file access, no
@@ -61,7 +63,10 @@ export function StudioRunner({ appId, name, version, files, data, reloadKey, onL
     ...nativeStudioCapabilities,
   }), [appId, name, data]);
 
-  useEffect(() => { setLoading(true); }, [html, reloadKey]);
+  useEffect(() => {
+    setLoading(true);
+    setCrashed(0);
+  }, [html, reloadKey]);
 
   function onMessage(event: WebViewMessageEvent) {
     const raw = event.nativeEvent.data;
@@ -71,15 +76,19 @@ export function StudioRunner({ appId, name, version, files, data, reloadKey, onL
     });
   }
 
+  const crashStopped = crashed > MAX_AUTO_RECOVER_CRASHES;
+
   return <View style={[styles.wrap, transparent && styles.clear, style]}>
-    <NativeWebView
+    {!crashStopped ? <NativeWebView
       key={String(reloadKey ?? 0) + ":" + crashed}
       ref={ref}
       source={{ html, baseUrl: origin + "/" }}
-      originWhitelist={[origin + "/*", origin, "about:*"]}
+      originWhitelist={[origin + "/*", origin, "about:blank", "about:srcdoc"]}
       onShouldStartLoadWithRequest={(request: { url: string }) => isStudioNavigationAllowed(request.url, origin)}
       onMessage={onMessage}
       onLoadEnd={() => setLoading(false)}
+      onError={() => setLoading(false)}
+      onHttpError={() => setLoading(false)}
       onContentProcessDidTerminate={() => setCrashed((n) => n + 1)}
       onRenderProcessGone={() => setCrashed((n) => n + 1)}
       javaScriptEnabled
@@ -108,9 +117,19 @@ export function StudioRunner({ appId, name, version, files, data, reloadKey, onL
       applicationNameForUserAgent="SophiaStudio/1.0"
       opaque={!transparent}
       style={[styles.web, transparent && styles.clear]}
-    />
-    {loading ? <View pointerEvents="none" style={styles.loading}><ActivityIndicator color="#67E8F9" /></View> : null}
-    {crashed > 3 ? <View style={styles.loading}><Text style={styles.crash}>{t("studioWebview.thisAppKeepsCrashing")}</Text></View> : null}
+    /> : null}
+    {loading && !crashStopped ? <View pointerEvents="none" style={styles.loading}><ActivityIndicator color="#67E8F9" /></View> : null}
+    {crashStopped ? <View style={styles.loading}>
+      <Text style={styles.crash}>{t("studioWebview.thisAppKeepsCrashing")}</Text>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={t("studioScreen.reloadApp")}
+        onPress={() => { setCrashed(0); setLoading(true); }}
+        style={({ pressed }) => [styles.retryBtn, pressed && { opacity: 0.75 }]}
+      >
+        <Text style={styles.retryText}>{t("studioScreen.reloadApp")}</Text>
+      </Pressable>
+    </View> : null}
   </View>;
 }
 
@@ -118,6 +137,8 @@ const styles = StyleSheet.create({
   wrap: { flex: 1, overflow: "hidden", backgroundColor: "#05060F" },
   web: { flex: 1, backgroundColor: "#05060F" },
   clear: { backgroundColor: "transparent" },
-  loading: { position: "absolute", top: 0, left: 0, right: 0, bottom: 0, alignItems: "center", justifyContent: "center", padding: 24 },
+  loading: { position: "absolute", top: 0, left: 0, right: 0, bottom: 0, alignItems: "center", justifyContent: "center", padding: 24, gap: 14 },
   crash: { color: "#FB7185", textAlign: "center", fontWeight: "700" },
+  retryBtn: { borderRadius: 12, paddingHorizontal: 18, minHeight: 40, backgroundColor: "#67E8F9", alignItems: "center", justifyContent: "center" },
+  retryText: { color: "#061018", fontWeight: "800", fontSize: 14 },
 });
