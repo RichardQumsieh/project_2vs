@@ -3,20 +3,12 @@ import { Image } from "expo-image";
 import React, { useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
 import { RTCView } from "react-native-webrtc";
+import type { GroupTileModel } from "./group-call-logic";
 import { groupGridLayout, personName, resolveCallAvatar } from "./group-call-logic";
 import { API_URL } from "./api";
 import { t } from "./i18n";
 
-export type GroupTile = {
-  id: string;
-  person: { displayName: string | null; username: string; avatarUrl?: string | null } | null;
-  url: string | null;
-  self?: boolean;
-  muted: boolean;
-  cameraOff: boolean;
-  speaking: boolean;
-  ringing?: boolean;
-};
+export type GroupTile = GroupTileModel;
 
 function TileAvatar({ tile, size }: { tile: GroupTile; size: number }) {
   const [failed, setFailed] = useState(false);

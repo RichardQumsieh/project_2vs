@@ -168,3 +168,64 @@ export function audioLevelsFromStats(report: unknown): { inbound: number | null;
   }
   return { inbound, outbound };
 }
+
+export type GroupTileModel = {
+  id: string;
+  person: { displayName: string | null; username: string; avatarUrl?: string | null } | null;
+  url: string | null;
+  self?: boolean;
+  muted: boolean;
+  cameraOff: boolean;
+  speaking: boolean;
+  ringing?: boolean;
+};
+
+/** Tiles for the group grid: yourself first, then people in the call, then people still being rung. */
+export function buildGroupTiles(input: {
+  selfId: string;
+  participants: readonly CallPerson[];
+  joinedIds: readonly string[];
+  streams: readonly { id: string; url: string }[];
+  localUrl: string | null;
+  selfMuted: boolean;
+  selfCameraOff: boolean;
+  peerMedia: Readonly<Record<string, { muted: boolean; cameraOff: boolean }>>;
+  speakingIds: readonly string[];
+  ringing: boolean;
+}): GroupTileModel[] {
+  const byId = new Map(input.participants.map((person) => [person.id, person]));
+  const joined = new Set(input.joinedIds);
+  const streams = new Map(input.streams.map((stream) => [stream.id, stream.url]));
+  const speaking = new Set(input.speakingIds);
+  const self = byId.get(input.selfId) ?? null;
+  const tiles: GroupTileModel[] = [{
+    id: input.selfId,
+    person: self,
+    url: input.localUrl,
+    self: true,
+    muted: input.selfMuted,
+    cameraOff: input.selfCameraOff,
+    speaking: speaking.has(input.selfId) && !input.selfMuted,
+  }];
+  const others = input.participants.filter((person) => person.id !== input.selfId);
+  const inCall = others.filter((person) => joined.has(person.id) || streams.has(person.id));
+  const waiting = others.filter((person) => !inCall.includes(person));
+  for (const person of inCall) {
+    const media = input.peerMedia[person.id];
+    tiles.push({
+      id: person.id,
+      person,
+      url: streams.get(person.id) ?? null,
+      muted: Boolean(media?.muted),
+      cameraOff: Boolean(media?.cameraOff),
+      speaking: speaking.has(person.id) && !media?.muted,
+    });
+  }
+  // People who were invited but have not answered yet, only while the call is still ringing them.
+  if (input.ringing || joined.size < 2) {
+    for (const person of waiting) {
+      tiles.push({ id: person.id, person, url: null, muted: false, cameraOff: true, speaking: false, ringing: true });
+    }
+  }
+  return tiles.slice(0, maxGroupCallParticipants);
+}

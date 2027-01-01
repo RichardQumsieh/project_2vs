@@ -9,7 +9,8 @@ import { formatCallDuration, layoutControls } from "./call-controls-layout";
 import { PressableScale, useReduceMotion } from "./motion";
 import { NeonOrbs } from "./neon-orbs";
 import { t } from "./i18n";
-import { GroupCallGrid, type GroupTile } from "./group-call-grid";
+import { GroupCallGrid } from "./group-call-grid";
+import type { GroupTileModel } from "./group-call-logic";
 
 export type CallControl = {
   id: string;
@@ -30,7 +31,7 @@ type Props = {
   cameraOn: boolean;
   groupTiles: { id: string; url: string }[];
   /** Group calls: tiles with names, photos, mute/camera and speaking state. */
-  group?: { tiles: GroupTile[]; renderVideo: boolean } | null;
+  group?: { tiles: GroupTileModel[]; renderVideo: boolean } | null;
   controls: CallControl[];
   pip: boolean;
   onMinimize: () => void;

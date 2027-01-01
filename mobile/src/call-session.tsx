@@ -44,7 +44,7 @@ import {
   type AudioRoute,
   type CallPerson,
 } from "./group-call-logic";
-import type { GroupTile } from "./group-call-grid";
+import { buildGroupTiles } from "./group-call-logic";
 
 
 type Mode = "audio" | "video";
@@ -1396,6 +1396,21 @@ export function CallProvider({ cookie, userId, children }: { cookie: string; use
           localUrl={localUrl}
           cameraOn={cameraOn}
           groupTiles={groupTiles}
+          group={call.kind === "group" ? {
+            tiles: buildGroupTiles({
+              selfId: userId,
+              participants: call.participants,
+              joinedIds: call.joinedIds ?? joinedGroupIdsRef.current,
+              streams: groupTiles,
+              localUrl,
+              selfMuted: muted,
+              selfCameraOff: call.mode === "video" && !cameraOn,
+              peerMedia,
+              speakingIds,
+              ringing: call.phase !== "active",
+            }),
+            renderVideo: appActive && !minimized,
+          } : null}
           controls={controls}
           pip={pip}
           onMinimize={() => void minimize()}
