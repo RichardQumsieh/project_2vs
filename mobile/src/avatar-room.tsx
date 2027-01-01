@@ -73,10 +73,14 @@ import {
   type ClientEffect,
   type PendingClientCall,
   type SophiaAppState,
+  type MediaCollage,
   type SophiaConversationSummary,
   type SophiaMedia,
   type ToolEvent,
 } from "./sophia-agent-api";
+import { MediaCollageCard } from "./sophia-collage-card";
+import { saveRemoteMediaToGallery, shareRemoteMedia } from "./sophia-media-actions";
+import { SendToChatModal } from "./send-to-chat-modal";
 import { buildToolHandlers, driveTurn, runClientTools, type ToolDeps } from "./sophia-agent-tools";
 import { DraftCard, MediaCard, SearchResultCards } from "./sophia-cards";
 import { DocResultCard } from "./sophia-doc-card";
@@ -136,7 +140,7 @@ import { subscribeVoiceUnavailable } from "./cloud-voice-engine";
 import type { SophiaViewMode } from "./chat-mode";
 import { NativeThread } from "./native-thread";
 
-type Line = { id: string; role: "user" | "sophia" | "event"; text: string; character?: CharacterId; performanceId?: number; ok?: boolean; figures?: SophiaFigure[]; crisis?: CrisisCardData; connection?: ConnectionPromptData; pendingStatus?: "waiting"; clientMessageId?: string };
+type Line = { id: string; role: "user" | "sophia" | "event"; text: string; character?: CharacterId; performanceId?: number; ok?: boolean; figures?: SophiaFigure[]; collage?: MediaCollage; crisis?: CrisisCardData; connection?: ConnectionPromptData; pendingStatus?: "waiting"; clientMessageId?: string };
 type MiniChat = { conversation: Conversation; state: MiniWindowState };
 type ChatDraft = { conversation: Conversation; text: string };
 
@@ -361,7 +365,12 @@ export function AvatarRoom({
   const [activeMediaId, setActiveMediaId] = useState<string | null>(null);
   const activeMediaRef = useRef<string | null>(null);
   const [mediaSending, setMediaSending] = useState(false);
-  const [pickingChat, setPickingChat] = useState<Conversation[] | null>(null);
+  const [mediaSavingGallery, setMediaSavingGallery] = useState(false);
+  const [mediaSharing, setMediaSharing] = useState(false);
+  const [chatPickerOpen, setChatPickerOpen] = useState(false);
+  const [chatPickerLoading, setChatPickerLoading] = useState(false);
+  const [chatPickerError, setChatPickerError] = useState<string | null>(null);
+  const [pickerChats, setPickerChats] = useState<Conversation[]>([]);
   useDismissKeyboardOnChange([
     viewMode,
     drawerOpen,
@@ -372,7 +381,7 @@ export function AvatarRoom({
     moneyOpen,
     Boolean(viewerDoc),
     Boolean(paymentProposal),
-    Boolean(pickingChat),
+    chatPickerOpen,
   ]);
   const polls = useRef(new Map<string, Promise<SophiaMedia>>());
   const seenEvents = useRef(new Set<string>());
@@ -786,11 +795,11 @@ export function AvatarRoom({
     });
   }
 
-  /** The person tapped Send on the media card (their tap is the confirm). */
+  /** The person chose a chat in the "Send to a chat…" picker. */
   async function sendMediaTo(conversation: Conversation) {
     const item = activeMediaId ? media[activeMediaId] : null;
     if (!item) return;
-    setPickingChat(null);
+    setChatPickerOpen(false);
     setMediaSending(true);
     const name = chatLabel(conversation);
     try {
@@ -815,16 +824,68 @@ export function AvatarRoom({
     }
   }
 
-  async function startMediaSend() {
+  async function openSendToChatPicker() {
     tap();
-    if (miniRef.current) {
-      await sendMediaTo(miniRef.current.conversation);
-      return;
-    }
+    setChatPickerOpen(true);
+    setChatPickerLoading(true);
+    setChatPickerError(null);
     try {
-      setPickingChat((await loadChats()).slice(0, 8));
+      const list = await loadChats(true);
+      setPickerChats(list);
     } catch (error) {
-      setNotice(friendlySophiaError(error));
+      setChatPickerError(friendlySophiaError(error));
+    } finally {
+      setChatPickerLoading(false);
+    }
+  }
+
+  async function saveGeneratedToGallery() {
+    const item = activeMediaId ? media[activeMediaId] : null;
+    const mediaPath = item?.fileUrl ?? (item ? `/sophia/media/${item.id}/file` : null);
+    if (!item || !mediaPath || mediaSavingGallery) return;
+    tap();
+    setMediaSavingGallery(true);
+    try {
+      const res = await saveRemoteMediaToGallery({
+        urlOrPath: mediaPath,
+        cookie,
+        id: item.id,
+        mime: item.mime,
+        kind: item.kind,
+      });
+      if (res.ok) {
+        void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => undefined);
+        showSavedFeedback(t("mediaCard.savedToGallery"));
+      } else if (res.reason === "permission") {
+        setNotice(t("mediaCard.galleryPermission"));
+      } else {
+        setNotice(t("mediaCard.saveFailed"));
+      }
+    } finally {
+      setMediaSavingGallery(false);
+    }
+  }
+
+  async function shareGeneratedMedia() {
+    const item = activeMediaId ? media[activeMediaId] : null;
+    const mediaPath = item?.fileUrl ?? (item ? `/sophia/media/${item.id}/file` : null);
+    if (!item || !mediaPath || mediaSharing) return;
+    tap();
+    setMediaSharing(true);
+    try {
+      const res = await shareRemoteMedia({
+        urlOrPath: mediaPath,
+        cookie,
+        id: item.id,
+        mime: item.mime,
+        kind: item.kind,
+        dialogTitle: item.prompt,
+      });
+      if (!res.ok) {
+        setNotice(t("mediaCard.shareFailed"));
+      }
+    } finally {
+      setMediaSharing(false);
     }
   }
 
@@ -1155,7 +1216,7 @@ export function AvatarRoom({
     const token = ++turnToken.current;
     if (gate.current) gate.answer(false);
     setNotice("");
-    setPickingChat(null);
+    setChatPickerOpen(false);
     interrupt();
     if (!resume) setLines((current) => {
       if (current.some((l) => l.id === id)) {
@@ -1192,6 +1253,7 @@ export function AvatarRoom({
           setLines((current) => current.map((l) => l.connection?.id === resume.promptId ? { ...l, connection: { ...l.connection, state: "continued" } } : l));
         }
       }
+      let turnCollage: MediaCollage | null = null;
       const final: AgentTurnResponse = await driveTurn(first, {
         runTools: async (pending) => {
           setWorking(describeCalls(pending));
@@ -1204,6 +1266,9 @@ export function AvatarRoom({
         onStep: (response) => {
           if (token !== turnToken.current) return;
           rememberConversation(response.conversationId);
+          for (const effect of response.effects) {
+            if (effect.type === "media_collage") turnCollage = effect.collage;
+          }
           applyEffects(response.effects);
           addEvents(response.events);
         },
@@ -1225,7 +1290,7 @@ export function AvatarRoom({
         await offlineOutbox.updateConversationId(final.conversationId);
       }
       setLines((current) => {
-        const nextLines = [...current, { id: `${id}-sophia`, role: "sophia", text: reply, character: speakerChar, performanceId, ...(figures.length > 0 ? { figures } : {}), ...(crisis ? { crisis } : {}), ...(connection ? { connection } : {}) } satisfies Line].slice(-MAX_LINES);
+        const nextLines = [...current, { id: `${id}-sophia`, role: "sophia", text: reply, character: speakerChar, performanceId, ...(figures.length > 0 ? { figures } : {}), ...(turnCollage ? { collage: turnCollage } : {}), ...(crisis ? { crisis } : {}), ...(connection ? { connection } : {}) } satisfies Line].slice(-MAX_LINES);
         if (final.conversationId) {
           const cachedMsgs = nextLines
             .filter((l) => l.role === "user" || l.role === "sophia")
@@ -1667,6 +1732,7 @@ export function AvatarRoom({
               </View>
             </Animated.View> : null}
             {line.role === "sophia" && line.figures?.length ? <FigureCards figures={line.figures} cookie={cookie} /> : null}
+            {line.role === "sophia" && line.collage ? <MediaCollageCard collage={line.collage} cookie={cookie} /> : null}
             {line.role === "sophia" && line.crisis ? <CrisisSupportCard card={line.crisis} /> : null}
             {line.role === "sophia" && line.connection ? renderConnection(line) : null}
             </React.Fragment>
@@ -1724,10 +1790,14 @@ export function AvatarRoom({
           media={activeMedia}
           cookie={cookie}
           sending={mediaSending}
+          savingToGallery={mediaSavingGallery}
+          sharing={mediaSharing}
           onSave={() => void toggleSaveMedia()}
+          onSaveToGallery={() => void saveGeneratedToGallery()}
+          onShare={() => void shareGeneratedMedia()}
           onRegenerate={regenerateMedia}
-          onSend={() => void startMediaSend()}
-          onDismiss={() => { showMedia(null); setPickingChat(null); }}
+          onSendToChat={() => void openSendToChatPicker()}
+          onDismiss={() => { showMedia(null); setChatPickerOpen(false); }}
         />
       ) : null}
       {suggestConnect && onOpenConnectedApps ? (
@@ -1741,27 +1811,7 @@ export function AvatarRoom({
           <Text style={styles.cloudButtonText}>{t("avatarRoom.connectEmailAndCalendar")}</Text>
         </Pressable>
       ) : null}
-      {pickingChat ? (
-        <View style={styles.picker}>
-          <Text style={styles.pickerTitle}>{t("avatarRoom.sendItTo")}</Text>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips} keyboardShouldPersistTaps="handled">
-            {pickingChat.map((conversation) => (
-              <Pressable
-                key={conversation.id}
-                accessibilityRole="button"
-                onPress={() => { tap(); void sendMediaTo(conversation); }}
-                style={({ pressed }) => [styles.chip, pressed && styles.chipPressed]}
-              >
-                <Ionicons name={conversation.type === "GROUP" ? "people-outline" : "person-outline"} size={14} color={colors.purple} />
-                <Text style={styles.chipText}>{chatLabel(conversation)}</Text>
-              </Pressable>
-            ))}
-            <Pressable accessibilityRole="button" onPress={() => setPickingChat(null)} style={({ pressed }) => [styles.chip, pressed && styles.chipPressed]}>
-              <Text style={styles.chipText}>{t("app.cancel")}</Text>
-            </Pressable>
-          </ScrollView>
-        </View>
-      ) : null}
+
       {notice ? <Text style={styles.notice}>{notice}</Text> : null}
       {voiceUnavailable ? <Text style={styles.voiceUnavailableNote} accessibilityLiveRegion="polite">{t("voice.unavailableShowingText")}</Text> : null}
       {offerCloud ? (
@@ -2049,6 +2099,7 @@ export function AvatarRoom({
                 </View>
               </Animated.View></MessageHighlight></View> : null}
               {line.role === "sophia" && line.figures?.length ? <FigureCards figures={line.figures} cookie={cookie} /> : null}
+              {line.role === "sophia" && line.collage ? <MediaCollageCard collage={line.collage} cookie={cookie} /> : null}
             {line.role === "sophia" && line.crisis ? <CrisisSupportCard card={line.crisis} /> : null}
             {line.role === "sophia" && line.connection ? renderConnection(line) : null}
               </React.Fragment>
@@ -2061,10 +2112,14 @@ export function AvatarRoom({
               media={activeMedia}
               cookie={cookie}
               sending={mediaSending}
+              savingToGallery={mediaSavingGallery}
+              sharing={mediaSharing}
               onSave={() => void toggleSaveMedia()}
+              onSaveToGallery={() => void saveGeneratedToGallery()}
+              onShare={() => void shareGeneratedMedia()}
               onRegenerate={regenerateMedia}
-              onSend={() => void startMediaSend()}
-              onDismiss={() => { showMedia(null); setPickingChat(null); }}
+              onSendToChat={() => void openSendToChatPicker()}
+              onDismiss={() => { showMedia(null); setChatPickerOpen(false); }}
             />
             {activeMedia.status === "ready" ? (
               <Pressable
@@ -2234,27 +2289,7 @@ export function AvatarRoom({
               <Text style={styles.cloudButtonText}>{t("avatarRoom.connectEmailAndCalendar")}</Text>
             </Pressable>
           ) : null}
-          {pickingChat ? (
-            <View style={styles.picker}>
-              <Text style={styles.pickerTitle}>{t("avatarRoom.sendItTo")}</Text>
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips} keyboardShouldPersistTaps="handled">
-                {pickingChat.map((conversation) => (
-                  <Pressable
-                    key={conversation.id}
-                    accessibilityRole="button"
-                    onPress={() => { tap(); void sendMediaTo(conversation); }}
-                    style={({ pressed }) => [styles.chip, pressed && styles.chipPressed]}
-                  >
-                    <Ionicons name={conversation.type === "GROUP" ? "people-outline" : "person-outline"} size={14} color={colors.purple} />
-                    <Text style={styles.chipText}>{chatLabel(conversation)}</Text>
-                  </Pressable>
-                ))}
-                <Pressable accessibilityRole="button" onPress={() => setPickingChat(null)} style={({ pressed }) => [styles.chip, pressed && styles.chipPressed]}>
-                  <Text style={styles.chipText}>{t("app.cancel")}</Text>
-                </Pressable>
-              </ScrollView>
-            </View>
-          ) : null}
+
           {offerCloud ? (
             <Pressable
               accessibilityRole="button"
@@ -2364,7 +2399,19 @@ export function AvatarRoom({
           </View>
         ) : null}
 
-        <ReportContentModal target={reportTarget} cookie={cookie} onClose={() => setReportTarget(null)} />
+        <SendToChatModal
+        visible={chatPickerOpen}
+        kind={activeMedia?.kind === "video" ? "video" : "image"}
+        chats={pickerChats}
+        loading={chatPickerLoading}
+        error={chatPickerError}
+        openChatId={mini?.conversation.id ?? null}
+        labelOf={chatLabel}
+        onSelect={(conversation) => { tap(); void sendMediaTo(conversation); }}
+        onRetry={() => void openSendToChatPicker()}
+        onClose={() => setChatPickerOpen(false)}
+      />
+      <ReportContentModal target={reportTarget} cookie={cookie} onClose={() => setReportTarget(null)} />
         {drawerOpen ? (
           <SophiaHistoryDrawer
             conversations={history}
@@ -2793,6 +2840,18 @@ export function AvatarRoom({
           toggleAuto: () => { toggleAuto(); },
           money: () => { tap(); setMoneyOpen(true); },
         }}
+      />
+      <SendToChatModal
+        visible={chatPickerOpen}
+        kind={activeMedia?.kind === "video" ? "video" : "image"}
+        chats={pickerChats}
+        loading={chatPickerLoading}
+        error={chatPickerError}
+        openChatId={mini?.conversation.id ?? null}
+        labelOf={chatLabel}
+        onSelect={(conversation) => { tap(); void sendMediaTo(conversation); }}
+        onRetry={() => void openSendToChatPicker()}
+        onClose={() => setChatPickerOpen(false)}
       />
       <ReportContentModal target={reportTarget} cookie={cookie} onClose={() => setReportTarget(null)} />
       {drawerOpen ? (
