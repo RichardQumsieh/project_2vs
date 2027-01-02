@@ -373,7 +373,7 @@ export function GlowViewer({ rows: initialRows, startPerson, cookie, myUserId, m
         </KeyboardAvoidingView>
       </Animated.View>
 
-      {confirming ? <View style={StyleSheet.absoluteFill}>
+      {confirming ? <View style={[StyleSheet.absoluteFill, { zIndex: 200, elevation: 200 }]} collapsable={false}>
         <Animated.View entering={FadeIn.duration(200)} exiting={FadeOut.duration(160)} style={StyleSheet.absoluteFill}>
           <Pressable accessibilityRole="button" accessibilityLabel={t("cancel")} style={styles.confirmScrim} onPress={() => { if (!deleting) setConfirming(false); }} />
         </Animated.View>

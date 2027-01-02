@@ -62,11 +62,38 @@ function useKeyboardHeight(): number {
 
 // ---- host ---------------------------------------------------------------------------------------
 
-export function AlertToastHost() {
+type BackController = { dismiss: (() => void) | null };
+const BackContext = React.createContext<{ controller: BackController } | null>(null);
+
+function isConfirmation(alert: AlertRequest): boolean {
+  return alert.buttons.length > 1 || alert.buttons.some((b) => b.style === "destructive");
+}
+
+export function AlertToastHost({ insideModal = false }: { insideModal?: boolean }) {
   const isTop = useIsTopHost();
   const alert = useCurrentAlert();
+  const back = React.useContext(BackContext);
+  const [controller] = useState<BackController>(() => ({ dismiss: null }));
+  const localBack = useMemo(() => ({ controller: back?.controller ?? controller }), [back, controller]);
   if (!isTop || !alert) return null;
-  return <View pointerEvents="box-none" style={StyleSheet.absoluteFill}>
+
+  // A confirmation opened on the main screen gets its own window above every screen.
+  // Inside an existing native Modal, draw in that same window: Android can put a nested
+  // Modal behind its parent when the parent re-renders (see inline-overlay.tsx).
+  if (!insideModal && isConfirmation(alert)) {
+    return <BackContext.Provider value={localBack}>
+      <Modal visible transparent animationType="none" statusBarTranslucent navigationBarTranslucent
+        presentationStyle="overFullScreen" onRequestClose={() => localBack.controller.dismiss?.()}>
+        <View pointerEvents="auto" style={[StyleSheet.absoluteFill, s.host]} collapsable={false} accessibilityViewIsModal>
+          <Pressable style={[StyleSheet.absoluteFill, s.scrim]} accessible={false}
+            onPress={() => localBack.controller.dismiss?.()} />
+          <AlertCard key={alert.id} alert={alert} />
+        </View>
+      </Modal>
+    </BackContext.Provider>;
+  }
+
+  return <View pointerEvents="box-none" style={[StyleSheet.absoluteFill, s.host]} collapsable={false}>
     <AlertCard key={alert.id} alert={alert} />
   </View>;
 }
@@ -106,6 +133,18 @@ function AlertCard({ alert }: { alert: AlertRequest }) {
     const timer = setTimeout(() => closeRef.current("auto"), alert.autoDismissMs);
     return () => clearTimeout(timer);
   }, [alert.autoDismissMs]);
+
+  const back = React.useContext(BackContext);
+  useEffect(() => {
+    if (!back) return;
+    const dismiss = () => {
+      if (alert.cancelable) closeRef.current("back");
+    };
+    back.controller.dismiss = dismiss;
+    return () => {
+      if (back.controller.dismiss === dismiss) back.controller.dismiss = null;
+    };
+  }, [back, alert.cancelable]);
 
   // Android Back closes the card, like it closed the native dialog.
   useEffect(() => {
@@ -201,19 +240,37 @@ export function installAlertToasts() {
   installAlertOverride(ReactNative.Alert as unknown as { alert: (...args: any[]) => void });
   const Original = Modal as unknown as React.ComponentType<any>;
   const Wrapped = React.forwardRef<unknown, any>(function ModalWithAlertHost(props, ref) {
-    return <Original {...props} ref={ref}>{props.children}<AlertToastHost /></Original>;
+    const [value] = useState(() => ({ controller: { dismiss: null } as BackController }));
+    const onRequestClose = (...args: unknown[]) => {
+      if (value.controller.dismiss) {
+        value.controller.dismiss();
+        return;
+      }
+      props.onRequestClose?.(...args);
+    };
+    return <Original {...props} ref={ref} onRequestClose={onRequestClose}>
+      {props.children}
+      <BackContext.Provider value={value}><AlertToastHost insideModal /></BackContext.Provider>
+    </Original>;
   });
   Wrapped.displayName = "Modal";
   const Context = (Original as unknown as { Context?: unknown }).Context;
   if (Context) (Wrapped as unknown as { Context?: unknown }).Context = Context;
   try {
-    Object.defineProperty(ReactNative, "Modal", { configurable: true, enumerable: true, get: () => Wrapped });
+    // Babel copies React Native's CommonJS exports into a separate namespace for
+    // import * as ReactNative. Patch the actual module that every screen reads.
+    const actualReactNative = require("react-native") as typeof ReactNative;
+    Object.defineProperty(actualReactNative, "Modal", { configurable: true, enumerable: true, get: () => Wrapped });
   } catch {
     // If Modal can't be replaced, alerts inside modals still work through the root host after the modal closes.
   }
 }
 
 const s = StyleSheet.create({
+  // The outer container determines the order among screens and sheets; the card's own
+  // zIndex and elevation only apply within this container.
+  host: { zIndex: 10000, elevation: 10000 },
+  scrim: { backgroundColor: "rgba(0,0,0,0.55)" },
   card: {
     position: "absolute", left: 12, right: 12, borderRadius: 20, borderWidth: StyleSheet.hairlineWidth,
     paddingLeft: 14, paddingRight: 6, paddingVertical: 6,

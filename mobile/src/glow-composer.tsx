@@ -1079,7 +1079,7 @@ function GlowComposerBody({ visible, cookie: _cookie, prefill, onClose }: { visi
       </View>
     </Animated.View> : null}
 
-    {confirmDiscard ? <View style={StyleSheet.absoluteFill}>
+    {confirmDiscard ? <View style={[StyleSheet.absoluteFill, { zIndex: 200, elevation: 200 }]} collapsable={false}>
       <Animated.View entering={FadeIn.duration(200)} exiting={FadeOut.duration(160)} style={StyleSheet.absoluteFill}>
         <Pressable accessibilityRole="button" accessibilityLabel={t("glows.keepEditing")} style={styles.confirmScrim} onPress={() => setConfirmDiscard(false)} />
       </Animated.View>
