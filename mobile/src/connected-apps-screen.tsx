@@ -20,7 +20,11 @@ const ABOUT: Record<string, { icon: keyof typeof Ionicons.glyphMap; envHint: str
   google: {
     icon: "logo-google",
     
-    envHint: "GOOGLE_OAUTH_CLIENT_ID and GOOGLE_OAUTH_CLIENT_SECRET",
+    envHint: "GOOGLE_OAUTH_CLIENT_ID and GOOGLE_OAUTH_CLIENT_SECRET (or GOOGLE_CALENDAR_CLIENT_ID and GOOGLE_CALENDAR_CLIENT_SECRET)",
+  },
+  gmail: {
+    icon: "mail-outline",
+    envHint: "GOOGLE_MAIL_CLIENT_ID and GOOGLE_MAIL_CLIENT_SECRET (or GOOGLE_OAUTH_CLIENT_ID and GOOGLE_OAUTH_CLIENT_SECRET)",
   },
   microsoft: {
     icon: "logo-microsoft",

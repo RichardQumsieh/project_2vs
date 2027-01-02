@@ -7,6 +7,9 @@ import { createHash, randomUUID } from "node:crypto";
 import {
   accessToken,
   CONNECTOR_PROVIDERS,
+  gmailConnectorEnabled,
+  googleCalendarCredentials,
+  googleMailCredentials,
   ConnectorError,
   isProvider,
   listAccounts,
@@ -79,7 +82,11 @@ export function deviceCanAnswer(name: string, args: Record<string, unknown>, dev
 function availableProviders(deps: ConnectorDeps): ConnectorProvider[] {
   const cfg = deps.config;
   if (!cfg.enabled || !cfg.redirectUri) return [];
-  return CONNECTOR_PROVIDERS.filter((provider) => Boolean(cfg[provider]));
+  return CONNECTOR_PROVIDERS.filter((provider) =>
+    provider === "google"
+      ? Boolean(googleCalendarCredentials(cfg) || (gmailConnectorEnabled(cfg) && googleMailCredentials(cfg)))
+      : Boolean(cfg[provider]),
+  );
 }
 
 /**
@@ -107,7 +114,7 @@ export async function findConnectionNeed(
 
   if (provider) {
     try {
-      await accessToken(deps, userId, provider);
+      await accessToken(deps, userId, provider, capability);
       if (!options.failed) return null;
     } catch (error) {
       if (!(error instanceof ConnectorError) || (error.code !== "not_connected" && error.code !== "reconnect")) {
@@ -137,9 +144,14 @@ export async function findConnectionNeed(
 
 async function authorizationSnapshot(deps: ConnectorDeps, userId: string, provider: ConnectorProvider): Promise<string | null> {
   try {
-    const row = await deps.db.sophiaConnectedAccount?.findFirst({ where: { userId, provider } });
-    if (!row) return null;
-    return createHash("sha256").update(JSON.stringify([row.id, row.accessCiphertext, row.refreshCiphertext, row.status, row.scopes])).digest("hex");
+    const table = deps.db.sophiaConnectedAccount;
+    if (!table) return null;
+    // Google can have a second row ("google_mail") when Gmail uses its own OAuth client.
+    const rows = provider === "google" && typeof table.findMany === "function"
+      ? (await table.findMany({ where: { userId } })).filter((row) => row.provider === "google" || row.provider === "google_mail").sort((a, b) => a.provider.localeCompare(b.provider))
+      : [await table.findFirst({ where: { userId, provider } })].filter((row) => row !== null);
+    if (rows.length === 0) return null;
+    return createHash("sha256").update(JSON.stringify(rows.map((row) => [row.id, row.accessCiphertext, row.refreshCiphertext, row.status, row.scopes]))).digest("hex");
   } catch (error) {
     if (deps.db.sophiaConnectedAccount && (error as { code?: string })?.code !== "P2021") throw error;
     return null;

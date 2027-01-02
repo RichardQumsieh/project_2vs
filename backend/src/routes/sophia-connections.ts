@@ -29,6 +29,14 @@ import {
   disconnect,
   exchangeCode,
   isProvider,
+  isConnectTarget,
+  gmailIsSeparate,
+  gmailConnectorEnabled,
+  googleClientsShared,
+  googleCalendarCredentials,
+  googleMailCredentials,
+  googleConnectScopes,
+  GOOGLE_MAIL_STORE_KEY,
   listAccountsWithStatus,
   listEvents,
   parseConnectState,
@@ -50,6 +58,13 @@ export function liveConnectorConfig(): ConnectorConfig {
     tenant: env.MS_OAUTH_TENANT,
     google: env.GOOGLE_OAUTH_CLIENT_ID && env.GOOGLE_OAUTH_CLIENT_SECRET ? { clientId: env.GOOGLE_OAUTH_CLIENT_ID, clientSecret: env.GOOGLE_OAUTH_CLIENT_SECRET } : null,
     microsoft: env.MS_OAUTH_CLIENT_ID && env.MS_OAUTH_CLIENT_SECRET ? { clientId: env.MS_OAUTH_CLIENT_ID, clientSecret: env.MS_OAUTH_CLIENT_SECRET } : null,
+    googleCalendar: env.GOOGLE_CALENDAR_CLIENT_ID && env.GOOGLE_CALENDAR_CLIENT_SECRET
+      ? { clientId: env.GOOGLE_CALENDAR_CLIENT_ID, clientSecret: env.GOOGLE_CALENDAR_CLIENT_SECRET }
+      : null,
+    googleMail: env.GOOGLE_MAIL_CLIENT_ID && env.GOOGLE_MAIL_CLIENT_SECRET
+      ? { clientId: env.GOOGLE_MAIL_CLIENT_ID, clientSecret: env.GOOGLE_MAIL_CLIENT_SECRET }
+      : null,
+    gmailEnabled: env.SOPHIA_GOOGLE_GMAIL_ENABLED,
   };
 }
 
@@ -59,7 +74,18 @@ export function connectorDeps(db: unknown, key: string, config: ConnectorConfig,
 
 export function connectable(config: ConnectorConfig) {
   if (!config.enabled || !config.redirectUri) return [];
-  return CONNECTOR_PROVIDERS.filter((provider) => Boolean(config[provider]));
+  return CONNECTOR_PROVIDERS.filter((provider) =>
+    provider === "google"
+      ? Boolean(googleCalendarCredentials(config) || (gmailConnectorEnabled(config) && googleMailCredentials(config)))
+      : Boolean(config[provider]),
+  );
+}
+
+/** Label of the "google" row, which depends on whether Gmail is requested together with Calendar. */
+export function googleRowLabel(config: ConnectorConfig): string {
+  if (!googleCalendarCredentials(config) && gmailConnectorEnabled(config)) return "Gmail";
+  if (gmailConnectorEnabled(config) && googleClientsShared(config)) return "Google (Gmail and Calendar)";
+  return "Google Calendar";
 }
 
 export type SophiaConnectionsOptions = {
@@ -117,11 +143,15 @@ export async function sophiaConnectionsRoutes(app: FastifyInstance, opts: Sophia
       enabled: cfg.enabled,
       schemaReady,
       redirectUri: cfg.redirectUri,
-      providers: CONNECTOR_PROVIDERS.map((provider) => {
-        const account = accounts.find((entry) => entry.provider === provider) ?? null;
-        return {
-          id: provider,
-          label: provider === "google" ? "Google (Gmail and Calendar)" : "Microsoft (Outlook mail and calendar)",
+      providers: CONNECTOR_PROVIDERS.flatMap((provider) => {
+        const separateGmail = provider === "google" && gmailIsSeparate(cfg);
+        const account = (provider === "google"
+          ? accounts.find((entry) => entry.storeKey === "google")
+            ?? (gmailIsSeparate(cfg) ? null : accounts.find((entry) => entry.storeKey === GOOGLE_MAIL_STORE_KEY) ?? null)
+          : accounts.find((entry) => entry.provider === provider) ?? null);
+        const row = {
+          id: provider as string,
+          label: provider === "google" ? googleRowLabel(cfg) : "Microsoft (Outlook mail and calendar)",
           configured: ready.includes(provider),
           connected: Boolean(account),
           status: account?.status ?? null,
@@ -129,6 +159,18 @@ export async function sophiaConnectionsRoutes(app: FastifyInstance, opts: Sophia
           scopes: account?.scopes ?? [],
           connectedAt: account?.connectedAt ?? null,
         };
+        if (!separateGmail) return [row];
+        const mail = accounts.find((entry) => entry.storeKey === GOOGLE_MAIL_STORE_KEY) ?? null;
+        return [row, {
+          id: "gmail",
+          label: "Gmail",
+          configured: cfg.enabled && Boolean(cfg.redirectUri),
+          connected: Boolean(mail),
+          status: mail?.status ?? null,
+          email: mail?.email ?? null,
+          scopes: mail?.scopes ?? [],
+          connectedAt: mail?.connectedAt ?? null,
+        }];
       }),
     };
   });
@@ -138,7 +180,7 @@ export async function sophiaConnectionsRoutes(app: FastifyInstance, opts: Sophia
     if (!session) return;
     reply.header("Cache-Control", "no-store");
     const provider = (request.params as { provider?: string }).provider;
-    if (!isProvider(provider)) return reply.code(404).send({ error: "Unknown provider." });
+    if (!isConnectTarget(provider)) return reply.code(404).send({ error: "Unknown provider." });
     try {
       const { verifier, challenge } = pkcePair();
       const state = createConnectState({ userId: session.sub, provider, verifier }, deps().key);
@@ -186,7 +228,7 @@ export async function sophiaConnectionsRoutes(app: FastifyInstance, opts: Sophia
         actorUserId: state.userId,
         actorLabel: "Sophia",
         action: "SETTING_CHANGED",
-        summary: `Connected ${providerLabel(state.provider)}${account.email ? ` (${account.email})` : ""} for Sophia`,
+        summary: `Connected ${state.provider === "gmail" ? "Gmail" : providerLabel(state.provider)}${account.email ? ` (${account.email})` : ""} for Sophia`,
         subjectKind: "setting",
         subjectId: "sophia-connections",
       }).catch(() => undefined);
@@ -214,7 +256,7 @@ export async function sophiaConnectionsRoutes(app: FastifyInstance, opts: Sophia
     const session = await authenticate(request, reply);
     if (!session) return;
     const provider = (request.params as { provider?: string }).provider;
-    if (!isProvider(provider)) return reply.code(404).send({ error: "Unknown provider." });
+    if (!isConnectTarget(provider)) return reply.code(404).send({ error: "Unknown provider." });
     try {
       return await disconnect(deps(), session.sub, provider);
     } catch (error) {

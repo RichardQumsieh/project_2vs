@@ -138,7 +138,8 @@ export type SearchResults = {
 };
 
 export type ConnectionProvider = {
-  id: "google" | "microsoft";
+  /** "gmail" appears only when Gmail uses its own Google OAuth client. */
+  id: "google" | "microsoft" | "gmail";
   label: string;
   configured: boolean;
   connected: boolean;
