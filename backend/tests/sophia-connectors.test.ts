@@ -84,7 +84,8 @@ describe("OAuth state and PKCE", () => {
     assert.equal(google.searchParams.get("code_challenge_method"), "S256");
     assert.equal(google.searchParams.get("code_challenge"), "C");
     assert.equal(google.searchParams.get("access_type"), "offline");
-    assert.match(google.searchParams.get("scope")!, /gmail\.readonly.*gmail\.compose.*calendar\.events/);
+    // Default: Calendar only (Gmail stays off until SOPHIA_GOOGLE_GMAIL_ENABLED=true).
+    assert.equal(google.searchParams.get("scope"), "openid email https://www.googleapis.com/auth/calendar.events");
     assert.equal(google.searchParams.get("redirect_uri"), CONFIG.redirectUri);
     const ms = new URL(buildAuthorizeUrl("microsoft", CONFIG, "S", "C"));
     assert.equal(ms.hostname, "login.microsoftonline.com");

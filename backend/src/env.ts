@@ -143,6 +143,12 @@ const envSchema = z.object({
   /** Sophia connected apps (per-user mail and calendar). On unless exactly "false". */
   SOPHIA_CONNECTED_APPS_ENABLED: z.preprocess((value) => value === "false" ? false : true, z.boolean()),
   /**
+   * Gmail inside Sophia's Connected apps. Off unless exactly "true": the Google button then asks
+   * only for Calendar (calendar.events, a sensitive scope). Turn on only after Google has approved
+   * the restricted Gmail scopes (verification + annual CASA). See docs/google-oauth-setup.md.
+   */
+  SOPHIA_GOOGLE_GMAIL_ENABLED: z.preprocess((value) => value === "true", z.boolean()),
+  /**
    * "Sign in with Google": comma-separated OAuth client IDs whose ID tokens are accepted
    * (Web first, then Android/iOS). Empty turns Google sign-in off (/auth/google answers 503).
    * See docs/social-sign-in.md.

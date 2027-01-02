@@ -24,6 +24,26 @@ export const CONNECTOR_PROVIDERS: ConnectorProvider[] = ["google", "microsoft"];
 
 export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
 
+/**
+ * Google scopes are split so Calendar can be verified on its own.
+ * - Calendar: openid, email, calendar.events (sensitive: verification only).
+ * - Gmail: openid, email, gmail.readonly, gmail.compose (restricted: verification + annual CASA).
+ * Google reviews a Cloud project by every scope its clients request, so Gmail and
+ * Calendar can only be verified separately when they use clients from different
+ * Cloud projects. See docs/google-oauth-setup.md.
+ */
+export const GOOGLE_CALENDAR_CONNECTOR_SCOPES = [
+  "openid",
+  "email",
+  "https://www.googleapis.com/auth/calendar.events",
+];
+export const GOOGLE_GMAIL_CONNECTOR_SCOPES = [
+  "openid",
+  "email",
+  "https://www.googleapis.com/auth/gmail.readonly",
+  "https://www.googleapis.com/auth/gmail.compose",
+];
+/** Both together: used when Gmail and Calendar share one OAuth client and Gmail is enabled. */
 export const GOOGLE_SCOPES = [
   "openid",
   "email",
@@ -31,6 +51,12 @@ export const GOOGLE_SCOPES = [
   "https://www.googleapis.com/auth/gmail.compose",
   "https://www.googleapis.com/auth/calendar.events",
 ];
+
+/** Stored provider key for a Gmail grant issued by a Gmail-only OAuth client. */
+export const GOOGLE_MAIL_STORE_KEY = "google_mail";
+/** Connection targets the phone can start. "gmail" only exists when Gmail uses its own client. */
+export type ConnectTarget = ConnectorProvider | "gmail";
+export type Capability = "mail" | "calendar";
 export const MICROSOFT_SCOPES = ["openid", "email", "offline_access", "User.Read", "Mail.ReadWrite", "Mail.Send", "Calendars.ReadWrite"];
 
 export const APP_RETURN_URL = "com.sophia.messenger://connected-apps";
@@ -43,7 +69,49 @@ export type ConnectorConfig = {
   tenant: string;
   google: ProviderCredentials | null;
   microsoft: ProviderCredentials | null;
+  /** Optional Gmail-only client (GOOGLE_MAIL_CLIENT_ID/SECRET). Falls back to `google`. */
+  googleMail?: ProviderCredentials | null;
+  /** Optional Calendar-only client (GOOGLE_CALENDAR_CLIENT_ID/SECRET). Falls back to `google`. */
+  googleCalendar?: ProviderCredentials | null;
+  /** SOPHIA_GOOGLE_GMAIL_ENABLED. Off unless exactly "true": Gmail then isn't requested at all. */
+  gmailEnabled?: boolean;
 };
+
+export function googleCalendarCredentials(config: ConnectorConfig): ProviderCredentials | null {
+  return config.googleCalendar ?? config.google ?? null;
+}
+export function googleMailCredentials(config: ConnectorConfig): ProviderCredentials | null {
+  return config.googleMail ?? config.google ?? null;
+}
+export function gmailConnectorEnabled(config: ConnectorConfig): boolean {
+  return config.gmailEnabled === true && Boolean(googleMailCredentials(config));
+}
+/** True when Gmail and Calendar grants come from the same OAuth client (one stored Google account). */
+export function googleClientsShared(config: ConnectorConfig): boolean {
+  const cal = googleCalendarCredentials(config);
+  const mail = googleMailCredentials(config);
+  return Boolean(cal && mail && cal.clientId === mail.clientId);
+}
+/** Gmail gets its own row in Connected apps only when it uses a different client from Calendar. */
+export function gmailIsSeparate(config: ConnectorConfig): boolean {
+  return gmailConnectorEnabled(config) && !googleClientsShared(config) && Boolean(googleCalendarCredentials(config));
+}
+/** Scopes the "google" button asks for. */
+export function googleConnectScopes(config: ConnectorConfig): string[] {
+  if (!googleCalendarCredentials(config) && gmailConnectorEnabled(config)) return GOOGLE_GMAIL_CONNECTOR_SCOPES;
+  if (gmailConnectorEnabled(config) && googleClientsShared(config)) return GOOGLE_SCOPES;
+  return GOOGLE_CALENDAR_CONNECTOR_SCOPES;
+}
+export function isConnectTarget(value: unknown): value is ConnectTarget {
+  return isProvider(value) || value === "gmail";
+}
+const familyOf = (target: ConnectTarget): ConnectorProvider => target === "microsoft" ? "microsoft" : "google";
+function credentialsFor(target: ConnectTarget | typeof GOOGLE_MAIL_STORE_KEY, config: ConnectorConfig): ProviderCredentials | null {
+  if (target === "microsoft") return config.microsoft;
+  if (target === GOOGLE_MAIL_STORE_KEY || target === "gmail") return googleMailCredentials(config);
+  // "google": the Calendar client, unless only a Gmail client exists.
+  return googleCalendarCredentials(config) ?? googleMailCredentials(config);
+}
 
 export class ConnectorError extends Error {
   constructor(
@@ -73,9 +141,9 @@ export function pkceChallenge(verifier: string) {
   return createHash("sha256").update(verifier).digest("base64url");
 }
 
-export type ConnectState = { userId: string; provider: ConnectorProvider; verifier: string; exp: number; nonce: string };
+export type ConnectState = { userId: string; provider: ConnectTarget; verifier: string; exp: number; nonce: string };
 
-export function createConnectState(input: { userId: string; provider: ConnectorProvider; verifier: string; now?: number }, keyHex: string) {
+export function createConnectState(input: { userId: string; provider: ConnectTarget; verifier: string; now?: number }, keyHex: string) {
   const payload: ConnectState = {
     userId: input.userId,
     provider: input.provider,
@@ -91,7 +159,7 @@ export function parseConnectState(state: string, keyHex: string, now = Date.now(
   if (typeof state !== "string" || state.length > 2_000) return null;
   try {
     const value = JSON.parse(decryptMemoryText(state, keyHex)) as Partial<ConnectState>;
-    if (typeof value.userId !== "string" || !value.userId || !isProvider(value.provider) || typeof value.verifier !== "string"
+    if (typeof value.userId !== "string" || !value.userId || !isConnectTarget(value.provider) || typeof value.verifier !== "string"
       || value.verifier.length < 43 || typeof value.exp !== "number" || value.exp <= now) return null;
     return value as ConnectState;
   } catch {
@@ -99,26 +167,30 @@ export function parseConnectState(state: string, keyHex: string, now = Date.now(
   }
 }
 
-function authorizeEndpoint(provider: ConnectorProvider, tenant: string) {
-  return provider === "google" ? "https://accounts.google.com/o/oauth2/v2/auth" : `https://login.microsoftonline.com/${tenant}/oauth2/v2.0/authorize`;
+function authorizeEndpoint(provider: ConnectTarget, tenant: string) {
+  return provider !== "microsoft" ? "https://accounts.google.com/o/oauth2/v2/auth" : `https://login.microsoftonline.com/${tenant}/oauth2/v2.0/authorize`;
 }
 
-function tokenEndpoint(provider: ConnectorProvider, tenant: string) {
-  return provider === "google" ? "https://oauth2.googleapis.com/token" : `https://login.microsoftonline.com/${tenant}/oauth2/v2.0/token`;
+function tokenEndpoint(provider: ConnectTarget | typeof GOOGLE_MAIL_STORE_KEY, tenant: string) {
+  return provider !== "microsoft" ? "https://oauth2.googleapis.com/token" : `https://login.microsoftonline.com/${tenant}/oauth2/v2.0/token`;
 }
 
-export function buildAuthorizeUrl(provider: ConnectorProvider, config: ConnectorConfig, state: string, challenge: string) {
-  const creds = config[provider];
-  if (!config.enabled || !creds || !config.redirectUri) throw new ConnectorError("not_configured", `${providerLabel(provider)} sign-in isn't set up on this server.`);
+export function buildAuthorizeUrl(provider: ConnectTarget, config: ConnectorConfig, state: string, challenge: string) {
+  const creds = credentialsFor(provider, config);
+  const gmailOff = (provider === "gmail" || (provider === "google" && !googleCalendarCredentials(config))) && !gmailConnectorEnabled(config);
+  if (!config.enabled || !creds || !config.redirectUri || gmailOff) throw new ConnectorError("not_configured", `${providerLabel(familyOf(provider))} sign-in isn't set up on this server.`);
   const url = new URL(authorizeEndpoint(provider, config.tenant));
   url.searchParams.set("client_id", creds.clientId);
   url.searchParams.set("redirect_uri", config.redirectUri);
   url.searchParams.set("response_type", "code");
-  url.searchParams.set("scope", (provider === "google" ? GOOGLE_SCOPES : MICROSOFT_SCOPES).join(" "));
+  const scopes = provider === "microsoft" ? MICROSOFT_SCOPES
+    : provider === "gmail" ? GOOGLE_GMAIL_CONNECTOR_SCOPES
+    : googleConnectScopes(config);
+  url.searchParams.set("scope", scopes.join(" "));
   url.searchParams.set("state", state);
   url.searchParams.set("code_challenge", challenge);
   url.searchParams.set("code_challenge_method", "S256");
-  if (provider === "google") {
+  if (provider !== "microsoft") {
     url.searchParams.set("access_type", "offline");
     url.searchParams.set("prompt", "consent");
     url.searchParams.set("include_granted_scopes", "true");
@@ -142,9 +214,9 @@ function emailFromIdToken(idToken: unknown): string | null {
   }
 }
 
-async function tokenRequest(provider: ConnectorProvider, config: ConnectorConfig, params: Record<string, string>, fetchImpl: FetchLike): Promise<TokenSet> {
-  const creds = config[provider];
-  if (!creds) throw new ConnectorError("not_configured", `${providerLabel(provider)} sign-in isn't set up on this server.`);
+async function tokenRequest(provider: ConnectTarget | typeof GOOGLE_MAIL_STORE_KEY, config: ConnectorConfig, params: Record<string, string>, fetchImpl: FetchLike): Promise<TokenSet> {
+  const creds = credentialsFor(provider, config);
+  if (!creds) throw new ConnectorError("not_configured", `${providerLabel(provider === "microsoft" ? "microsoft" : "google")} sign-in isn't set up on this server.`);
   const body = new URLSearchParams({ client_id: creds.clientId, client_secret: creds.clientSecret, ...params });
   if (provider === "microsoft") body.set("scope", MICROSOFT_SCOPES.join(" "));
   const response = await fetchImpl(tokenEndpoint(provider, config.tenant), {
@@ -155,8 +227,8 @@ async function tokenRequest(provider: ConnectorProvider, config: ConnectorConfig
   const json = await response.json().catch(() => ({})) as Record<string, unknown>;
   if (!response.ok || typeof json.access_token !== "string") {
     const providerCode = typeof json.error === "string" ? json.error.trim().slice(0, 60) : String(response.status);
-    if (json.error === "invalid_grant") throw new ConnectorError("reconnect", `${providerLabel(provider)} access expired or was removed. Reconnect it in Settings > Connected apps.`, "invalid_grant");
-    throw new ConnectorError("provider_error", `${providerLabel(provider)} sign-in failed (${providerCode}).`, providerCode);
+    if (json.error === "invalid_grant") throw new ConnectorError("reconnect", `${providerLabel(provider === "microsoft" ? "microsoft" : "google")} access expired or was removed. Reconnect it in Settings > Connected apps.`, "invalid_grant");
+    throw new ConnectorError("provider_error", `${providerLabel(provider === "microsoft" ? "microsoft" : "google")} sign-in failed (${providerCode}).`, providerCode);
   }
   const expiresIn = typeof json.expires_in === "number" ? json.expires_in : Number(json.expires_in ?? 3600) || 3600;
   return {
@@ -168,11 +240,11 @@ async function tokenRequest(provider: ConnectorProvider, config: ConnectorConfig
   };
 }
 
-export function exchangeCode(provider: ConnectorProvider, config: ConnectorConfig, code: string, verifier: string, fetchImpl: FetchLike = fetch) {
+export function exchangeCode(provider: ConnectTarget, config: ConnectorConfig, code: string, verifier: string, fetchImpl: FetchLike = fetch) {
   return tokenRequest(provider, config, { grant_type: "authorization_code", code, code_verifier: verifier, redirect_uri: config.redirectUri ?? "" }, fetchImpl);
 }
 
-export function refreshAccess(provider: ConnectorProvider, config: ConnectorConfig, refreshToken: string, fetchImpl: FetchLike = fetch) {
+export function refreshAccess(provider: ConnectTarget | typeof GOOGLE_MAIL_STORE_KEY, config: ConnectorConfig, refreshToken: string, fetchImpl: FetchLike = fetch) {
   return tokenRequest(provider, config, { grant_type: "refresh_token", refresh_token: refreshToken }, fetchImpl);
 }
 
@@ -202,7 +274,17 @@ type AccountDelegate = {
 
 export type ConnectorDeps = { db: { sophiaConnectedAccount?: AccountDelegate }; key: string; config: ConnectorConfig; fetch?: FetchLike };
 
-export type AccountView = { provider: ConnectorProvider; email: string | null; status: string; scopes: string[]; connectedAt: string; mail: boolean; calendar: boolean };
+export type AccountView = {
+  provider: ConnectorProvider;
+  email: string | null;
+  status: string;
+  scopes: string[];
+  connectedAt: string;
+  mail: boolean;
+  calendar: boolean;
+  /** Database key: "google", "microsoft" or "google_mail" (Gmail on its own OAuth client). */
+  storeKey: string;
+};
 
 function delegate(deps: ConnectorDeps): AccountDelegate {
   const table = deps.db.sophiaConnectedAccount;
@@ -213,14 +295,16 @@ function delegate(deps: ConnectorDeps): AccountDelegate {
 function viewOf(row: AccountRow): AccountView {
   const scopes = row.scopes ?? [];
   const has = (needle: RegExp) => scopes.length === 0 || scopes.some((scope) => needle.test(scope));
+  const mailOnly = row.provider === GOOGLE_MAIL_STORE_KEY;
   return {
-    provider: row.provider as ConnectorProvider,
+    provider: (mailOnly ? "google" : row.provider) as ConnectorProvider,
+    storeKey: row.provider,
     email: row.accountEmail,
     status: row.status,
     scopes,
     connectedAt: row.createdAt.toISOString(),
-    mail: has(/gmail|mail\./i),
-    calendar: has(/calendar/i),
+    mail: mailOnly ? true : has(/gmail|mail\./i),
+    calendar: mailOnly ? false : has(/calendar/i),
   };
 }
 
@@ -242,8 +326,15 @@ export async function listAccounts(deps: ConnectorDeps, userId: string): Promise
   return (await listAccountsWithStatus(deps, userId)).accounts;
 }
 
-export async function saveAccount(deps: ConnectorDeps, userId: string, provider: ConnectorProvider, tokens: TokenSet) {
+export async function saveAccount(deps: ConnectorDeps, userId: string, target: ConnectTarget, tokens: TokenSet) {
   const table = delegate(deps);
+  // A Gmail grant from its own OAuth client is stored apart, so it never overwrites the Calendar grant.
+  const provider: string = target === "gmail"
+    ? (googleClientsShared(deps.config) ? "google" : GOOGLE_MAIL_STORE_KEY)
+    : target === "google" && !googleCalendarCredentials(deps.config) && gmailConnectorEnabled(deps.config)
+      ? GOOGLE_MAIL_STORE_KEY
+      : target;
+  const label = providerLabel(target === "microsoft" ? "microsoft" : "google");
   try {
     let refreshCiphertext = tokens.refreshToken ? encryptMemoryText(tokens.refreshToken, deps.key) : null;
     if (!refreshCiphertext) {
@@ -253,7 +344,7 @@ export async function saveAccount(deps: ConnectorDeps, userId: string, provider:
     if (!refreshCiphertext) {
       throw new ConnectorError(
         "provider_error",
-        `${providerLabel(provider)} didn't return offline access. Remove Sophia from your account permissions and connect again.`,
+        `${label} didn't return offline access. Remove Sophia from your account permissions and connect again.`,
         "no_refresh_token",
       );
     }
@@ -279,12 +370,33 @@ export async function saveAccount(deps: ConnectorDeps, userId: string, provider:
   }
 }
 
-export async function disconnect(deps: ConnectorDeps, userId: string, provider: ConnectorProvider) {
+export async function disconnect(deps: ConnectorDeps, userId: string, target: ConnectTarget) {
   const table = delegate(deps);
+  if (target === "gmail") {
+    const separate = await table.findFirst({ where: { userId, provider: GOOGLE_MAIL_STORE_KEY } });
+    if (separate) return removeRow(deps, table, userId, GOOGLE_MAIL_STORE_KEY, separate);
+    // Shared client: Gmail and Calendar live in one Google grant, so disconnecting removes both.
+    target = "google";
+  }
+  const provider: string = target;
   const row = await table.findFirst({ where: { userId, provider } });
-  if (!row) return { removed: false, revoked: false };
+  if (!row) {
+    // "google" with only a Gmail-only client configured.
+    const mailOnly = target === "google" ? await table.findFirst({ where: { userId, provider: GOOGLE_MAIL_STORE_KEY } }) : null;
+    if (mailOnly) return removeRow(deps, table, userId, GOOGLE_MAIL_STORE_KEY, mailOnly);
+    return { removed: false, revoked: false };
+  }
+  const result = await removeRow(deps, table, userId, provider, row);
+  if (target === "google" && !gmailIsSeparate(deps.config)) {
+    const mailOnly = await table.findFirst({ where: { userId, provider: GOOGLE_MAIL_STORE_KEY } });
+    if (mailOnly) await removeRow(deps, table, userId, GOOGLE_MAIL_STORE_KEY, mailOnly);
+  }
+  return result;
+}
+
+async function removeRow(deps: ConnectorDeps, table: AccountDelegate, userId: string, provider: string, row: AccountRow) {
   let revoked = false;
-  if (provider === "google") {
+  if (provider !== "microsoft") {
     try {
       const token = decryptMemoryText(row.refreshCiphertext, deps.key);
       const response = await (deps.fetch ?? fetch)(`https://oauth2.googleapis.com/revoke?token=${encodeURIComponent(token)}`, { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" } });
@@ -297,11 +409,31 @@ export async function disconnect(deps: ConnectorDeps, userId: string, provider: 
   return { removed: true, revoked };
 }
 
+/**
+ * Finds the stored grant for a provider. Google may have two rows when Gmail uses its own
+ * OAuth client: "google" (Calendar, or a legacy grant with both) and "google_mail" (Gmail).
+ */
+async function findAccountRow(deps: ConnectorDeps, userId: string, provider: ConnectorProvider, capability?: Capability): Promise<AccountRow | null> {
+  const table = deps.db.sophiaConnectedAccount!;
+  if (provider !== "google") return table.findFirst({ where: { userId, provider } });
+  // Two point lookups rather than findMany: some callers' stores return partial rows from findMany.
+  const main = await table.findFirst({ where: { userId, provider: "google" } });
+  const mailOnly = await table.findFirst({ where: { userId, provider: GOOGLE_MAIL_STORE_KEY } });
+  if (capability === "calendar") return main;
+  if (capability === "mail") {
+    const mainHasMail = main ? viewOf(main).mail : false;
+    if (main && mainHasMail && main.status === "connected") return main;
+    if (mailOnly) return mailOnly;
+    return main;
+  }
+  return main ?? mailOnly;
+}
+
 /** A fresh access token, refreshing (and rotating) when needed. */
-export async function accessToken(deps: ConnectorDeps, userId: string, provider: ConnectorProvider) {
+export async function accessToken(deps: ConnectorDeps, userId: string, provider: ConnectorProvider, capability?: Capability) {
   let row: AccountRow | null;
   try {
-    row = deps.db.sophiaConnectedAccount ? await deps.db.sophiaConnectedAccount.findFirst({ where: { userId, provider } }) : null;
+    row = deps.db.sophiaConnectedAccount ? await findAccountRow(deps, userId, provider, capability) : null;
   } catch (error) {
     if (!isSchemaMissing(error)) throw error;
     row = null;
@@ -312,7 +444,7 @@ export async function accessToken(deps: ConnectorDeps, userId: string, provider:
     return decryptMemoryText(row.accessCiphertext, deps.key);
   }
   try {
-    const tokens = await refreshAccess(provider, deps.config, decryptMemoryText(row.refreshCiphertext, deps.key), deps.fetch);
+    const tokens = await refreshAccess(row.provider as ConnectTarget | typeof GOOGLE_MAIL_STORE_KEY, deps.config, decryptMemoryText(row.refreshCiphertext, deps.key), deps.fetch);
     await delegate(deps).update({
       where: { id: row.id },
       data: {
@@ -368,7 +500,7 @@ const header = (headers: unknown, name: string) => Array.isArray(headers)
 
 export async function listEmails(deps: ConnectorDeps, userId: string, input: { query?: string; max?: number; unreadOnly?: boolean; provider?: unknown }): Promise<MailSummary[]> {
   const provider = await pickProvider(deps, userId, input.provider, "mail");
-  const token = await accessToken(deps, userId, provider);
+  const token = await accessToken(deps, userId, provider, "mail");
   const max = Math.max(1, Math.min(20, input.max ?? 8));
   if (provider === "google") {
     const url = new URL("https://gmail.googleapis.com/gmail/v1/users/me/messages");
@@ -417,7 +549,7 @@ export async function listEmails(deps: ConnectorDeps, userId: string, input: { q
 
 export async function readEmail(deps: ConnectorDeps, userId: string, id: string) {
   const { provider, raw } = splitId(id);
-  const token = await accessToken(deps, userId, provider);
+  const token = await accessToken(deps, userId, provider, "mail");
   if (provider === "google") {
     const message = await api(deps, token, `https://gmail.googleapis.com/gmail/v1/users/me/messages/${encodeURIComponent(raw)}?format=full`);
     const headers = (message.payload as { headers?: unknown } | undefined)?.headers;
@@ -503,7 +635,7 @@ export async function readEmailWithAttachments(
   id: string,
 ): Promise<MailWithAttachments> {
   const { provider, raw } = splitId(id);
-  const token = await accessToken(deps, userId, provider);
+  const token = await accessToken(deps, userId, provider, "mail");
   if (provider === "google") {
     const message = await api(deps, token, `https://gmail.googleapis.com/gmail/v1/users/me/messages/${encodeURIComponent(raw)}?format=full`);
     const headers = (message.payload as { headers?: unknown } | undefined)?.headers;
@@ -649,7 +781,7 @@ function graphMessage(mail: ReturnType<typeof validateOutgoing>) {
 export async function draftEmail(deps: ConnectorDeps, userId: string, input: OutgoingMail) {
   const mail = validateOutgoing(input);
   const provider = input.replyToId ? splitId(input.replyToId).provider : await pickProvider(deps, userId, input.provider, "mail");
-  const token = await accessToken(deps, userId, provider);
+  const token = await accessToken(deps, userId, provider, "mail");
   if (provider === "google") {
     const reply = await gmailReplyContext(deps, token, input.replyToId);
     const draft = await api(deps, token, "https://gmail.googleapis.com/gmail/v1/users/me/drafts", { method: "POST", body: JSON.stringify({ message: { raw: buildRfc822({ ...mail, inReplyTo: reply.inReplyTo }), ...(reply.threadId ? { threadId: reply.threadId } : {}) } }) });
@@ -662,7 +794,7 @@ export async function draftEmail(deps: ConnectorDeps, userId: string, input: Out
 export async function sendEmail(deps: ConnectorDeps, userId: string, input: OutgoingMail) {
   const mail = validateOutgoing(input);
   const provider = input.replyToId ? splitId(input.replyToId).provider : await pickProvider(deps, userId, input.provider, "mail");
-  const token = await accessToken(deps, userId, provider);
+  const token = await accessToken(deps, userId, provider, "mail");
   if (provider === "google") {
     const reply = await gmailReplyContext(deps, token, input.replyToId);
     const sent = await api(deps, token, "https://gmail.googleapis.com/gmail/v1/users/me/messages/send", { method: "POST", body: JSON.stringify({ raw: buildRfc822({ ...mail, inReplyTo: reply.inReplyTo }), ...(reply.threadId ? { threadId: reply.threadId } : {}) }) });
@@ -760,7 +892,7 @@ export async function listEvents(deps: ConnectorDeps, userId: string, from: stri
   const errors: Array<{ provider: string; error: string }> = [];
   for (const account of accounts) {
     try {
-      const token = await accessToken(deps, userId, account.provider);
+      const token = await accessToken(deps, userId, account.provider, "calendar");
       if (account.provider === "google") {
         const url = new URL("https://www.googleapis.com/calendar/v3/calendars/primary/events");
         url.searchParams.set("timeMin", new Date(from).toISOString());
@@ -794,7 +926,7 @@ export async function createEvent(deps: ConnectorDeps, userId: string, input: Ev
   validTime(input.end, "end");
   if (Date.parse(input.end!) <= Date.parse(input.start!)) throw new ConnectorError("invalid", "The end must be after the start.");
   const provider = await pickProvider(deps, userId, input.provider, "calendar");
-  const token = await accessToken(deps, userId, provider);
+  const token = await accessToken(deps, userId, provider, "calendar");
   if (provider === "google") {
     const invite = input.attendees?.length ? "?sendUpdates=all" : "";
     return googleEventView(await api(deps, token, `https://www.googleapis.com/calendar/v3/calendars/primary/events${invite}`, { method: "POST", body: JSON.stringify(googleEventBody(input)) }));
@@ -804,7 +936,7 @@ export async function createEvent(deps: ConnectorDeps, userId: string, input: Ev
 
 export async function updateEvent(deps: ConnectorDeps, userId: string, id: string, input: EventInput) {
   const { provider, raw } = splitId(id);
-  const token = await accessToken(deps, userId, provider);
+  const token = await accessToken(deps, userId, provider, "calendar");
   if (provider === "google") {
     return googleEventView(await api(deps, token, `https://www.googleapis.com/calendar/v3/calendars/primary/events/${encodeURIComponent(raw)}?sendUpdates=all`, { method: "PATCH", body: JSON.stringify(googleEventBody(input)) }));
   }
